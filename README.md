@@ -4,7 +4,8 @@ This package holds the data, labels, prompts, judge outputs and scripts for our 
 We replicate HalluJudge (Tantithamthavorn et al., FSE 2026 Companion) on public review comments
 written by LLM-based review tools on GitHub. The comments come from the AIDev dataset (v5).
 
-Due do the size of dataset we upload the full replication package in Zenodo : https://zenodo.org/records/25411694?token=eyJhbGciOiJIUzUxMiJ9.eyJpZCI6ImJiYmZlOTAyLTc4NjEtNGUxMC1iMDJhLTM2NTM2ZGIzYzRkYiIsImRhdGEiOnt9LCJyYW5kb20iOiI3ZGVjNmFlOGE5ODhiOGQ2YmRlOTQxYThjNGMyZjBlZCJ9.3pZZhtq2EQt3FAiXsYqEqnX0dql5aquEZG9agJsfgZfJ-_e2lvOWz2h0DMsuOgTCbkrV3jGlGomOnwXSkAN4Qg
+Due do the size of dataset we upload the full replication package in Zenodo.
+Shanto, M. H. (2026). Can We Trust a Thumbs Up? Replication Study of a Review Comment Hallucination [Dataset]. Zenodo. https://doi.org/10.5281/zenodo.25411694
 
 ## What is in the package
 
