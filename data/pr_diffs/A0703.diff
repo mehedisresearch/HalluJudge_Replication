@@ -1,0 +1,583 @@
+diff --git a/cartography/data/jobs/cleanup/gcp_storage_bucket_cleanup.json b/cartography/data/jobs/cleanup/gcp_storage_bucket_cleanup.json
+deleted file mode 100644
+index d32f7d3e59..0000000000
+--- a/cartography/data/jobs/cleanup/gcp_storage_bucket_cleanup.json
++++ /dev/null
+@@ -1,29 +0,0 @@
+-{
+-  "statements": [
+-    {
+-      "query": "MATCH (n:GCPBucket) WHERE n.lastupdated <> $UPDATE_TAG WITH n LIMIT $LIMIT_SIZE DETACH DELETE (n)",
+-      "iterative": true,
+-      "iterationsize": 100,
+-      "__comment__": "Delete GCP Storage Buckets that no longer exist and detach them from all previously connected nodes."
+-    },
+-    {
+-      "query": "MATCH (n:GCPBucketLabel) WHERE n.lastupdated <> $UPDATE_TAG WITH n LIMIT $LIMIT_SIZE DETACH DELETE (n)",
+-      "iterative": true,
+-      "iterationsize": 100,
+-      "__comment__": "Delete GCP Storage Labels that no longer exist and detach them from all previously connected nodes."
+-    },
+-    {
+-      "query": "MATCH (:GCPBucket)<-[r:RESOURCE]-(:GCPProject) WHERE r.lastupdated <> $UPDATE_TAG WITH r LIMIT $LIMIT_SIZE DELETE (r)",
+-      "iterative": true,
+-      "iterationsize": 100,
+-      "__comment__": "Remove GCP Storage Bucket-to-Project relationships that are out of date."
+-    },
+-    {
+-      "query": "MATCH (:GCPBucketLabel)<-[r:LABELED]-(:GCPBucket) WHERE r.lastupdated <> $UPDATE_TAG WITH r LIMIT $LIMIT_SIZE DELETE (r)",
+-      "iterative": true,
+-      "iterationsize": 100,
+-      "__comment__": "Remove GCP Storage Bucket-to-Label relationships that are out of date."
+-    }
+-  ],
+-  "name": "cleanup GCP Storage Bucket Instances"
+-}
+diff --git a/cartography/intel/gcp/storage.py b/cartography/intel/gcp/storage.py
+index 61b0ec231b..b3aec9fbe5 100644
+--- a/cartography/intel/gcp/storage.py
++++ b/cartography/intel/gcp/storage.py
+@@ -1,13 +1,17 @@
+ import logging
+ from typing import Dict
+ from typing import List
++from typing import Tuple
+ 
+ import neo4j
+ from googleapiclient.discovery import HttpError
+ from googleapiclient.discovery import Resource
+ 
++from cartography.client.core.tx import load
++from cartography.graph.job import GraphJob
+ from cartography.intel.gcp import compute
+-from cartography.util import run_cleanup_job
++from cartography.models.gcp.storage.bucket import GCPBucketLabelSchema
++from cartography.models.gcp.storage.bucket import GCPBucketSchema
+ from cartography.util import timeit
+ 
+ logger = logging.getLogger(__name__)
+@@ -58,165 +62,83 @@ def get_gcp_buckets(storage: Resource, project_id: str) -> Dict:
+ 
+ 
+ @timeit
+-def transform_gcp_buckets(bucket_res: Dict) -> List[Dict]:
++def transform_gcp_buckets(bucket_res: Dict) -> Tuple[List[Dict], List[Dict]]:
+     """
+-    Transform the GCP Storage Bucket response object for Neo4j ingestion
++    Transform the GCP Storage Bucket response object for Neo4j ingestion.
+ 
+-    :type bucket_res: The GCP storage resource object (https://cloud.google.com/storage/docs/json_api/v1/buckets)
+-    :param bucket_res: The return data
+-
+-    :rtype: list
+-    :return: List of buckets ready for ingestion to Neo4j
++    :param bucket_res: The raw GCP bucket response.
++    :return: A tuple of (buckets, bucket_labels) ready for ingestion to Neo4j.
+     """
+ 
+-    bucket_list = []
++    buckets: List[Dict] = []
++    labels: List[Dict] = []
+     for b in bucket_res.get("items", []):
+-        bucket = {}
+-        bucket["etag"] = b.get("etag")
+-        bucket["iam_config_bucket_policy_only"] = (
+-            b.get("iamConfiguration", {})
+-            .get("bucketPolicyOnly", {})
+-            .get("enabled", None)
+-        )
+-        bucket["id"] = b["id"]
+-        bucket["labels"] = [(key, val) for (key, val) in b.get("labels", {}).items()]
+-        bucket["owner_entity"] = b.get("owner", {}).get("entity")
+-        bucket["owner_entity_id"] = b.get("owner", {}).get("entityId")
+-        bucket["kind"] = b.get("kind")
+-        bucket["location"] = b.get("location")
+-        bucket["location_type"] = b.get("locationType")
+-        bucket["meta_generation"] = b.get("metageneration", None)
+-        bucket["project_number"] = b["projectNumber"]
+-        bucket["self_link"] = b.get("selfLink")
+-        bucket["storage_class"] = b.get("storageClass")
+-        bucket["time_created"] = b.get("timeCreated")
+-        bucket["updated"] = b.get("updated")
+-        bucket["versioning_enabled"] = b.get("versioning", {}).get("enabled", None)
+-        bucket["default_event_based_hold"] = b.get("defaultEventBasedHold", None)
+-        bucket["retention_period"] = b.get("retentionPolicy", {}).get(
+-            "retentionPeriod",
+-            None,
+-        )
+-        bucket["default_kms_key_name"] = b.get("encryption", {}).get(
+-            "defaultKmsKeyName",
+-        )
+-        bucket["log_bucket"] = b.get("logging", {}).get("logBucket")
+-        bucket["requester_pays"] = b.get("billing", {}).get("requesterPays", None)
+-        bucket_list.append(bucket)
+-    return bucket_list
++        bucket = {
++            "iam_config_bucket_policy_only": (
++                b.get("iamConfiguration", {}).get("bucketPolicyOnly", {}).get("enabled")
++            ),
++            "id": b["id"],
++            "owner_entity": b.get("owner", {}).get("entity"),
++            "owner_entity_id": b.get("owner", {}).get("entityId"),
++            "kind": b.get("kind"),
++            "location": b.get("location"),
++            "location_type": b.get("locationType"),
++            "meta_generation": b.get("metageneration"),
++            "project_number": b.get("projectNumber"),
++            "self_link": b.get("selfLink"),
++            "storage_class": b.get("storageClass"),
++            "time_created": b.get("timeCreated"),
++            "versioning_enabled": b.get("versioning", {}).get("enabled"),
++            "retention_period": b.get("retentionPolicy", {}).get("retentionPeriod"),
++            "default_kms_key_name": b.get("encryption", {}).get("defaultKmsKeyName"),
++            "log_bucket": b.get("logging", {}).get("logBucket"),
++            "requester_pays": b.get("billing", {}).get("requesterPays"),
++        }
++        buckets.append(bucket)
++        for key, val in b.get("labels", {}).items():
++            labels.append(
++                {
++                    "id": f"GCPBucket_{key}",
++                    "key": key,
++                    "value": val,
++                    "bucket_id": b["id"],
++                }
++            )
++    return buckets, labels
+ 
+ 
+ @timeit
+ def load_gcp_buckets(
+     neo4j_session: neo4j.Session,
+     buckets: List[Dict],
++    project_id: str,
+     gcp_update_tag: int,
+ ) -> None:
+-    """
+-    Ingest GCP Storage Buckets to Neo4j
+-
+-    :type neo4j_session: Neo4j session object
+-    :param neo4j session: The Neo4j session object
+-
+-    :type buckets: list
+-    :param buckets: List of GCP Storage Buckets to injest
+-
+-    :type gcp_update_tag: timestamp
+-    :param gcp_update_tag: The timestamp value to set our new Neo4j nodes with
+-
+-    :rtype: NoneType
+-    :return: Nothing
+-    """
+-
+-    query = """
+-    MERGE(p:GCPProject{projectnumber:$ProjectNumber})
+-    ON CREATE SET p.firstseen = timestamp()
+-    SET p.lastupdated = $gcp_update_tag
+-
+-    MERGE(bucket:GCPBucket{id:$BucketId})
+-    ON CREATE SET bucket.firstseen = timestamp(),
+-    bucket.bucket_id = $BucketId
+-    SET bucket.self_link = $SelfLink,
+-    bucket.project_number = $ProjectNumber,
+-    bucket.kind = $Kind,
+-    bucket.location = $Location,
+-    bucket.location_type = $LocationType,
+-    bucket.meta_generation = $MetaGeneration,
+-    bucket.storage_class = $StorageClass,
+-    bucket.time_created = $TimeCreated,
+-    bucket.retention_period = $RetentionPeriod,
+-    bucket.iam_config_bucket_policy_only = $IamConfigBucketPolicyOnly,
+-    bucket.owner_entity = $OwnerEntity,
+-    bucket.owner_entity_id = $OwnerEntityId,
+-    bucket.lastupdated = $gcp_update_tag,
+-    bucket.versioning_enabled = $VersioningEnabled,
+-    bucket.log_bucket = $LogBucket,
+-    bucket.requester_pays = $RequesterPays,
+-    bucket.default_kms_key_name = $DefaultKmsKeyName
+-
+-    MERGE (p)-[r:RESOURCE]->(bucket)
+-    ON CREATE SET r.firstseen = timestamp()
+-    SET r.lastupdated = $gcp_update_tag
+-    """
+-    for bucket in buckets:
+-        neo4j_session.run(
+-            query,
+-            ProjectNumber=bucket["project_number"],
+-            BucketId=bucket["id"],
+-            SelfLink=bucket["self_link"],
+-            Kind=bucket["kind"],
+-            Location=bucket["location"],
+-            LocationType=bucket["location_type"],
+-            MetaGeneration=bucket["meta_generation"],
+-            StorageClass=bucket["storage_class"],
+-            TimeCreated=bucket["time_created"],
+-            RetentionPeriod=bucket["retention_period"],
+-            IamConfigBucketPolicyOnly=bucket["iam_config_bucket_policy_only"],
+-            OwnerEntity=bucket["owner_entity"],
+-            OwnerEntityId=bucket["owner_entity_id"],
+-            VersioningEnabled=bucket["versioning_enabled"],
+-            LogBucket=bucket["log_bucket"],
+-            RequesterPays=bucket["requester_pays"],
+-            DefaultKmsKeyName=bucket["default_kms_key_name"],
+-            gcp_update_tag=gcp_update_tag,
+-        )
+-        _attach_gcp_bucket_labels(neo4j_session, bucket, gcp_update_tag)
++    """Ingest GCP Storage Buckets to Neo4j."""
++    load(
++        neo4j_session,
++        GCPBucketSchema(),
++        buckets,
++        lastupdated=gcp_update_tag,
++        PROJECT_ID=project_id,
++    )
+ 
+ 
+ @timeit
+-def _attach_gcp_bucket_labels(
++def load_gcp_bucket_labels(
+     neo4j_session: neo4j.Session,
+-    bucket: Resource,
++    bucket_labels: List[Dict],
++    project_id: str,
+     gcp_update_tag: int,
+ ) -> None:
+-    """
+-    Attach GCP bucket labels to the bucket.
+-    :param neo4j_session: The neo4j session
+-    :param bucket: The GCP bucket object
+-    :param gcp_update_tag: The update tag for this sync
+-    :return: Nothing
+-    """
+-    query = """
+-    MERGE (l:Label:GCPBucketLabel{id: $BucketLabelId})
+-    ON CREATE SET l.firstseen = timestamp(),
+-    l.key = $Key
+-    SET l.value = $Value,
+-    l.lastupdated = $gcp_update_tag
+-    WITH l
+-    MATCH (bucket:GCPBucket{id:$BucketId})
+-    MERGE (l)<-[r:LABELED]-(bucket)
+-    ON CREATE SET r.firstseen = timestamp()
+-    SET r.lastupdated = $gcp_update_tag
+-    """
+-    for key, val in bucket.get("labels", []):
+-        neo4j_session.run(
+-            query,
+-            BucketLabelId=f"GCPBucket_{key}",
+-            Key=key,
+-            Value=val,
+-            BucketId=bucket["id"],
+-            gcp_update_tag=gcp_update_tag,
+-        )
++    """Ingest GCP Storage Bucket labels and attach them to buckets."""
++    load(
++        neo4j_session,
++        GCPBucketLabelSchema(),
++        bucket_labels,
++        lastupdated=gcp_update_tag,
++        PROJECT_ID=project_id,
++    )
+ 
+ 
+ @timeit
+@@ -224,22 +146,14 @@ def cleanup_gcp_buckets(
+     neo4j_session: neo4j.Session,
+     common_job_parameters: Dict,
+ ) -> None:
+-    """
+-    Delete out-of-date GCP Storage Bucket nodes and relationships
+-
+-    :type neo4j_session: The Neo4j session object
+-    :param neo4j_session: The Neo4j session
+-
+-    :type common_job_parameters: dict
+-    :param common_job_parameters: Dictionary of other job parameters to pass to Neo4j
+-
+-    :rtype: NoneType
+-    :return: Nothing
+-    """
+-    run_cleanup_job(
+-        "gcp_storage_bucket_cleanup.json",
++    """Delete out-of-date GCP Storage Bucket nodes and relationships."""
++    # Bucket labels depend on buckets, so we must remove labels first to avoid
++    # dangling references before deleting the buckets themselves.
++    GraphJob.from_node_schema(GCPBucketLabelSchema(), common_job_parameters).run(
++        neo4j_session,
++    )
++    GraphJob.from_node_schema(GCPBucketSchema(), common_job_parameters).run(
+         neo4j_session,
+-        common_job_parameters,
+     )
+ 
+ 
+@@ -274,7 +188,7 @@ def sync_gcp_buckets(
+     """
+     logger.info("Syncing Storage objects for project %s.", project_id)
+     storage_res = get_gcp_buckets(storage, project_id)
+-    bucket_list = transform_gcp_buckets(storage_res)
+-    load_gcp_buckets(neo4j_session, bucket_list, gcp_update_tag)
+-    # TODO scope the cleanup to the current project - https://github.com/cartography-cncf/cartography/issues/381
++    buckets, bucket_labels = transform_gcp_buckets(storage_res)
++    load_gcp_buckets(neo4j_session, buckets, project_id, gcp_update_tag)
++    load_gcp_bucket_labels(neo4j_session, bucket_labels, project_id, gcp_update_tag)
+     cleanup_gcp_buckets(neo4j_session, common_job_parameters)
+diff --git a/cartography/models/gcp/storage/__init__.py b/cartography/models/gcp/storage/__init__.py
+new file mode 100644
+index 0000000000..e69de29bb2
+diff --git a/cartography/models/gcp/storage/bucket.py b/cartography/models/gcp/storage/bucket.py
+new file mode 100644
+index 0000000000..da34db41b0
+--- /dev/null
++++ b/cartography/models/gcp/storage/bucket.py
+@@ -0,0 +1,117 @@
++from dataclasses import dataclass
++
++from cartography.models.core.common import PropertyRef
++from cartography.models.core.nodes import CartographyNodeProperties
++from cartography.models.core.nodes import CartographyNodeSchema
++from cartography.models.core.relationships import CartographyRelProperties
++from cartography.models.core.relationships import CartographyRelSchema
++from cartography.models.core.relationships import LinkDirection
++from cartography.models.core.relationships import make_target_node_matcher
++from cartography.models.core.relationships import OtherRelationships
++from cartography.models.core.relationships import TargetNodeMatcher
++
++
++@dataclass(frozen=True)
++class GCPBucketNodeProperties(CartographyNodeProperties):
++    id: PropertyRef = PropertyRef("id", extra_index=True)
++    project_number: PropertyRef = PropertyRef("project_number")
++    self_link: PropertyRef = PropertyRef("self_link")
++    kind: PropertyRef = PropertyRef("kind")
++    location: PropertyRef = PropertyRef("location")
++    location_type: PropertyRef = PropertyRef("location_type")
++    meta_generation: PropertyRef = PropertyRef("meta_generation")
++    storage_class: PropertyRef = PropertyRef("storage_class")
++    time_created: PropertyRef = PropertyRef("time_created")
++    retention_period: PropertyRef = PropertyRef("retention_period")
++    iam_config_bucket_policy_only: PropertyRef = PropertyRef(
++        "iam_config_bucket_policy_only"
++    )
++    owner_entity: PropertyRef = PropertyRef("owner_entity")
++    owner_entity_id: PropertyRef = PropertyRef("owner_entity_id")
++    versioning_enabled: PropertyRef = PropertyRef("versioning_enabled")
++    log_bucket: PropertyRef = PropertyRef("log_bucket")
++    requester_pays: PropertyRef = PropertyRef("requester_pays")
++    default_kms_key_name: PropertyRef = PropertyRef("default_kms_key_name")
++    lastupdated: PropertyRef = PropertyRef("lastupdated", set_in_kwargs=True)
++
++
++@dataclass(frozen=True)
++class GCPBucketToProjectRelProperties(CartographyRelProperties):
++    lastupdated: PropertyRef = PropertyRef("lastupdated", set_in_kwargs=True)
++
++
++@dataclass(frozen=True)
++# (:GCPProject)-[:RESOURCE]->(:GCPBucket)
++class GCPBucketToProjectRel(CartographyRelSchema):
++    target_node_label: str = "GCPProject"
++    target_node_matcher: TargetNodeMatcher = make_target_node_matcher(
++        {"id": PropertyRef("PROJECT_ID", set_in_kwargs=True)}
++    )
++    direction: LinkDirection = LinkDirection.INWARD
++    rel_label: str = "RESOURCE"
++    properties: GCPBucketToProjectRelProperties = GCPBucketToProjectRelProperties()
++
++
++@dataclass(frozen=True)
++class GCPBucketSchema(CartographyNodeSchema):
++    label: str = "GCPBucket"
++    properties: GCPBucketNodeProperties = GCPBucketNodeProperties()
++    sub_resource_relationship: GCPBucketToProjectRel = GCPBucketToProjectRel()
++
++
++@dataclass(frozen=True)
++class GCPBucketLabelNodeProperties(CartographyNodeProperties):
++    id: PropertyRef = PropertyRef("id", extra_index=True)
++    key: PropertyRef = PropertyRef("key", extra_index=True)
++    value: PropertyRef = PropertyRef("value")
++    lastupdated: PropertyRef = PropertyRef("lastupdated", set_in_kwargs=True)
++
++
++@dataclass(frozen=True)
++class GCPBucketLabelToProjectRelProperties(CartographyRelProperties):
++    lastupdated: PropertyRef = PropertyRef("lastupdated", set_in_kwargs=True)
++
++
++@dataclass(frozen=True)
++# (:GCPProject)-[:RESOURCE]->(:GCPBucketLabel)
++class GCPBucketLabelToProjectRel(CartographyRelSchema):
++    target_node_label: str = "GCPProject"
++    target_node_matcher: TargetNodeMatcher = make_target_node_matcher(
++        {"id": PropertyRef("PROJECT_ID", set_in_kwargs=True)}
++    )
++    direction: LinkDirection = LinkDirection.INWARD
++    rel_label: str = "RESOURCE"
++    properties: GCPBucketLabelToProjectRelProperties = (
++        GCPBucketLabelToProjectRelProperties()
++    )
++
++
++@dataclass(frozen=True)
++class GCPBucketLabelToBucketRelProperties(CartographyRelProperties):
++    lastupdated: PropertyRef = PropertyRef("lastupdated", set_in_kwargs=True)
++
++
++@dataclass(frozen=True)
++# (:GCPBucket)-[:LABELED]->(:GCPBucketLabel)
++class GCPBucketLabelToBucketRel(CartographyRelSchema):
++    target_node_label: str = "GCPBucket"
++    target_node_matcher: TargetNodeMatcher = make_target_node_matcher(
++        {"id": PropertyRef("bucket_id")}
++    )
++    direction: LinkDirection = LinkDirection.INWARD
++    rel_label: str = "LABELED"
++    properties: GCPBucketLabelToBucketRelProperties = (
++        GCPBucketLabelToBucketRelProperties()
++    )
++
++
++@dataclass(frozen=True)
++class GCPBucketLabelSchema(CartographyNodeSchema):
++    label: str = "GCPBucketLabel"
++    properties: GCPBucketLabelNodeProperties = GCPBucketLabelNodeProperties()
++    sub_resource_relationship: GCPBucketLabelToProjectRel = GCPBucketLabelToProjectRel()
++    other_relationships: OtherRelationships = OtherRelationships(
++        [
++            GCPBucketLabelToBucketRel(),
++        ]
++    )
+diff --git a/tests/integration/cartography/intel/gcp/test_storage.py b/tests/integration/cartography/intel/gcp/test_storage.py
+index 534d1b52cc..f44b560d18 100644
+--- a/tests/integration/cartography/intel/gcp/test_storage.py
++++ b/tests/integration/cartography/intel/gcp/test_storage.py
+@@ -10,11 +10,23 @@
+ 
+ 
+ def _ensure_local_neo4j_has_test_storage_bucket_data(neo4j_session):
++    # Create test project first
++    _create_test_project(neo4j_session)
++
+     bucket_res = tests.data.gcp.storage.STORAGE_RESPONSE
+-    bucket_list = cartography.intel.gcp.storage.transform_gcp_buckets(bucket_res)
++    buckets, bucket_labels = cartography.intel.gcp.storage.transform_gcp_buckets(
++        bucket_res
++    )
+     cartography.intel.gcp.storage.load_gcp_buckets(
+         neo4j_session,
+-        bucket_list,
++        buckets,
++        "project-abc",  # project_id parameter
++        TEST_UPDATE_TAG,
++    )
++    cartography.intel.gcp.storage.load_gcp_bucket_labels(
++        neo4j_session,
++        bucket_labels,
++        "project-abc",  # project_id parameter
+         TEST_UPDATE_TAG,
+     )
+ 
+@@ -69,6 +81,19 @@ def test_attach_storage_bucket_labels(neo4j_session):
+     assert actual_nodes == expected_nodes
+ 
+ 
++def _create_test_project(neo4j_session):
++    # Create Test GCP Project
++    neo4j_session.run(
++        """
++        MERGE (project:GCPProject{id: $project_id})
++        ON CREATE SET project.firstseen = timestamp()
++        SET project.lastupdated = $update_tag
++        """,
++        project_id="project-abc",
++        update_tag=TEST_UPDATE_TAG,
++    )
++
++
+ @patch.object(
+     cartography.intel.gcp.storage,
+     "get_gcp_buckets",
+@@ -77,6 +102,10 @@ def test_attach_storage_bucket_labels(neo4j_session):
+ def test_sync_gcp_buckets(mock_get_buckets, neo4j_session):
+     common_job_parameters = {"UPDATE_TAG": TEST_UPDATE_TAG, "PROJECT_ID": "project-abc"}
+     """Test sync_gcp_buckets() loads buckets and creates relationships."""
++
++    # Arrange - Create test project
++    _create_test_project(neo4j_session)
++
+     # Act
+     cartography.intel.gcp.storage.sync_gcp_buckets(
+         neo4j_session,
+@@ -109,13 +138,13 @@ def test_sync_gcp_buckets(mock_get_buckets, neo4j_session):
+     assert check_rels(
+         neo4j_session,
+         "GCPProject",
+-        "projectnumber",
++        "id",
+         "GCPBucket",
+         "id",
+         "RESOURCE",
+         rel_direction_right=True,
+     ) == {
+-        (9999, "bucket_name"),
++        ("project-abc", "bucket_name"),
+     }
+     assert check_rels(
+         neo4j_session,
+@@ -129,3 +158,15 @@ def test_sync_gcp_buckets(mock_get_buckets, neo4j_session):
+         ("bucket_name", "GCPBucket_label_key_1"),
+         ("bucket_name", "GCPBucket_label_key_2"),
+     }
++    assert check_rels(
++        neo4j_session,
++        "GCPProject",
++        "id",
++        "GCPBucketLabel",
++        "id",
++        "RESOURCE",
++        rel_direction_right=True,
++    ) == {
++        ("project-abc", "GCPBucket_label_key_1"),
++        ("project-abc", "GCPBucket_label_key_2"),
++    }
+diff --git a/tests/unit/cartography/intel/gcp/test_storage.py b/tests/unit/cartography/intel/gcp/test_storage.py
+index 3ac0c295f4..d147f5cb17 100644
+--- a/tests/unit/cartography/intel/gcp/test_storage.py
++++ b/tests/unit/cartography/intel/gcp/test_storage.py
+@@ -3,11 +3,32 @@
+ 
+ 
+ def test_transform_gcp_buckets():
+-    bucket_list = cartography.intel.gcp.storage.transform_gcp_buckets(STORAGE_RESPONSE)
+-    assert len(bucket_list) == 1
+-    bucket = bucket_list[0]
+-    assert bucket["etag"] == "CAE="
++    buckets, labels = cartography.intel.gcp.storage.transform_gcp_buckets(
++        STORAGE_RESPONSE
++    )
++
++    # Test buckets
++    assert len(buckets) == 1
++    bucket = buckets[0]
+     assert bucket["project_number"] == 9999
+     assert bucket["id"] == "bucket_name"
+     assert bucket["self_link"] == "https://www.googleapis.com/storage/v1/b/bucket_name"
+     assert bucket["retention_period"] is None
++    assert bucket["iam_config_bucket_policy_only"] is False
++    assert bucket["location"] == "US"
++    assert bucket["location_type"] == "multi-region"
++    assert bucket["storage_class"] == "STANDARD"
++
++    # Test labels
++    assert len(labels) == 2
++    label_keys = [label["key"] for label in labels]
++    label_values = [label["value"] for label in labels]
++    assert "label_key_1" in label_keys
++    assert "label_key_2" in label_keys
++    assert "label_value_1" in label_values
++    assert "label_value_2" in label_values
++
++    # Check that all labels have the correct bucket_id
++    for label in labels:
++        assert label["bucket_id"] == "bucket_name"
++        assert label["id"].startswith("GCPBucket_")

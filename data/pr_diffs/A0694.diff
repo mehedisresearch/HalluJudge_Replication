@@ -1,0 +1,593 @@
+diff --git a/cartography/cli.py b/cartography/cli.py
+index 7ce11d421f..7ea80330cd 100644
+--- a/cartography/cli.py
++++ b/cartography/cli.py
+@@ -700,6 +700,15 @@ def _build_parser(self):
+                 "Required if you are using the Trivy module. Ignored otherwise."
+             ),
+         )
++        parser.add_argument(
++            "--trivy-results-dir",
++            type=str,
++            default=None,
++            help=(
++                "Path to a directory containing Trivy JSON results on disk. "
++                "Required if you are using the Trivy module with local results."
++            ),
++        )
+         parser.add_argument(
+             "--scaleway-org",
+             type=str,
+@@ -1089,6 +1098,9 @@ def main(self, argv: str) -> int:
+         if config.trivy_s3_prefix:
+             logger.debug(f"Trivy S3 prefix: {config.trivy_s3_prefix}")
+ 
++        if config.trivy_results_dir:
++            logger.debug(f"Trivy results dir: {config.trivy_results_dir}")
++
+         # Scaleway config
+         if config.scaleway_secret_key_env_var:
+             logger.debug(
+diff --git a/cartography/config.py b/cartography/config.py
+index 329e43b499..a69ba30219 100644
+--- a/cartography/config.py
++++ b/cartography/config.py
+@@ -152,6 +152,8 @@ class Config:
+     :param trivy_s3_bucket: The S3 bucket name containing Trivy scan results. Optional.
+     :type trivy_s3_prefix: str
+     :param trivy_s3_prefix: The S3 prefix path containing Trivy scan results. Optional.
++    :type trivy_results_dir: str
++    :param trivy_results_dir: Local directory containing Trivy scan results. Optional.
+     :type scaleway_access_key: str
+     :param scaleway_access_key: Scaleway access key. Optional.
+     :type scaleway_secret_key: str
+@@ -243,6 +245,7 @@ def __init__(
+         airbyte_api_url=None,
+         trivy_s3_bucket=None,
+         trivy_s3_prefix=None,
++        trivy_results_dir=None,
+         scaleway_access_key=None,
+         scaleway_secret_key=None,
+         scaleway_org=None,
+@@ -327,6 +330,7 @@ def __init__(
+         self.airbyte_api_url = airbyte_api_url
+         self.trivy_s3_bucket = trivy_s3_bucket
+         self.trivy_s3_prefix = trivy_s3_prefix
++        self.trivy_results_dir = trivy_results_dir
+         self.scaleway_access_key = scaleway_access_key
+         self.scaleway_secret_key = scaleway_secret_key
+         self.scaleway_org = scaleway_org
+diff --git a/cartography/intel/trivy/__init__.py b/cartography/intel/trivy/__init__.py
+index b2195ad437..3247222716 100644
+--- a/cartography/intel/trivy/__init__.py
++++ b/cartography/intel/trivy/__init__.py
+@@ -8,7 +8,9 @@
+ from cartography.client.aws.ecr import get_ecr_images
+ from cartography.config import Config
+ from cartography.intel.trivy.scanner import cleanup
++from cartography.intel.trivy.scanner import get_json_files_in_dir
+ from cartography.intel.trivy.scanner import get_json_files_in_s3
++from cartography.intel.trivy.scanner import sync_single_image_from_file
+ from cartography.intel.trivy.scanner import sync_single_image_from_s3
+ from cartography.stats import get_stats_client
+ from cartography.util import timeit
+@@ -124,21 +126,66 @@ def sync_trivy_aws_ecr_from_s3(
+     cleanup(neo4j_session, common_job_parameters)
+ 
+ 
++@timeit
++def sync_trivy_aws_ecr_from_dir(
++    neo4j_session: Session,
++    results_dir: str,
++    update_tag: int,
++    common_job_parameters: dict[str, Any],
++) -> None:
++    """Sync Trivy scan results from local files for AWS ECR images."""
++    logger.info(f"Using Trivy scan results from {results_dir}")
++
++    images_in_graph: set[str] = get_scan_targets(neo4j_session)
++    json_files: set[str] = get_json_files_in_dir(results_dir)
++
++    if not json_files:
++        logger.error(
++            f"Trivy sync was configured, but no json files were found in {results_dir}."
++        )
++        raise ValueError("No Trivy json results found on disk")
++
++    logger.info(f"Processing {len(json_files)} local Trivy result files")
++
++    for file_path in json_files:
++        artifact_name, image_digest = sync_single_image_from_file(
++            neo4j_session,
++            file_path,
++            update_tag,
++        )
++        if artifact_name and artifact_name not in images_in_graph:
++            logger.debug(
++                f"Skipping results for {artifact_name} since the image is not present in the graph"
++            )
++
++    cleanup(neo4j_session, common_job_parameters)
++
++
+ @timeit
+ def start_trivy_ingestion(neo4j_session: Session, config: Config) -> None:
+-    """
+-    Start Trivy scan ingestion from S3.
++    """Start Trivy scan ingestion from S3 or local files.
+ 
+     Args:
+         neo4j_session: Neo4j session for database operations
+-        config: Configuration object containing S3 settings
++        config: Configuration object containing S3 or directory paths
+     """
+-    # Check if S3 configuration is provided
++
++    if config.trivy_results_dir:
++        common_job_parameters = {
++            "UPDATE_TAG": config.update_tag,
++        }
++        sync_trivy_aws_ecr_from_dir(
++            neo4j_session,
++            config.trivy_results_dir,
++            config.update_tag,
++            common_job_parameters,
++        )
++        return
++
+     if not config.trivy_s3_bucket:
+-        logger.info("Trivy S3 configuration not provided. Skipping Trivy ingestion.")
++        logger.info("Trivy configuration not provided. Skipping Trivy ingestion.")
+         return
+ 
+-    # Default to empty string if s3 prefix is not provided
+     if config.trivy_s3_prefix is None:
+         config.trivy_s3_prefix = ""
+ 
+@@ -146,7 +193,6 @@ def start_trivy_ingestion(neo4j_session: Session, config: Config) -> None:
+         "UPDATE_TAG": config.update_tag,
+     }
+ 
+-    # Get ECR images to scan
+     boto3_session = boto3.Session()
+ 
+     sync_trivy_aws_ecr_from_s3(
+diff --git a/cartography/intel/trivy/scanner.py b/cartography/intel/trivy/scanner.py
+index b21d8ac84a..decfa65dc1 100644
+--- a/cartography/intel/trivy/scanner.py
++++ b/cartography/intel/trivy/scanner.py
+@@ -1,5 +1,6 @@
+ import json
+ import logging
++import os
+ from typing import Any
+ 
+ import boto3
+@@ -177,6 +178,18 @@ def get_json_files_in_s3(
+     return results
+ 
+ 
++@timeit
++def get_json_files_in_dir(results_dir: str) -> set[str]:
++    """Return set of JSON file paths under a directory."""
++    results = set()
++    for root, _dirs, files in os.walk(results_dir):
++        for filename in files:
++            if filename.endswith(".json"):
++                results.add(os.path.join(root, filename))
++    logger.info(f"Found {len(results)} json files in {results_dir}")
++    return results
++
++
+ @timeit
+ def cleanup(neo4j_session: Session, common_job_parameters: dict[str, Any]) -> None:
+     """
+@@ -361,3 +374,61 @@ def sync_single_image_from_s3(
+             f"Failed to process S3 scan results for {image_uri} from {s3_object_key}: {e}"
+         )
+         raise
++
++
++@timeit
++def read_scan_results_from_file(
++    file_path: str,
++) -> tuple[str | None, list[dict], str | None]:
++    """Read and parse Trivy scan results from a local file."""
++    logger.debug(f"Reading scan results from file: {file_path}")
++    with open(file_path, encoding="utf-8") as f:
++        trivy_data = json.load(f)
++
++    artifact_name = trivy_data.get("ArtifactName")
++
++    if "Results" in trivy_data and trivy_data["Results"]:
++        results = trivy_data["Results"]
++    else:
++        stat_handler.incr("image_scan_no_results_count")
++        logger.warning(
++            f"File scan data did not contain a `Results` key for {file_path}; continuing."
++        )
++        results = []
++
++    image_digest = None
++    if "Metadata" in trivy_data and trivy_data["Metadata"]:
++        repo_digests = trivy_data["Metadata"].get("RepoDigests", [])
++        if repo_digests:
++            repo_digest = repo_digests[0]
++            if "@" in repo_digest:
++                image_digest = repo_digest.split("@")[1]
++
++    return artifact_name, results, image_digest
++
++
++@timeit
++def sync_single_image_from_file(
++    neo4j_session: Session,
++    file_path: str,
++    update_tag: int,
++) -> tuple[str | None, str | None]:
++    """Read a Trivy JSON file from disk and sync to Neo4j."""
++    artifact_name, results, image_digest = read_scan_results_from_file(file_path)
++    if not artifact_name or not image_digest:
++        logger.warning(f"Skipping {file_path}; missing artifact name or digest")
++        return artifact_name, image_digest
++
++    findings_list, packages_list, fixes_list = transform_scan_results(
++        results,
++        image_digest,
++    )
++
++    num_findings = len(findings_list)
++    stat_handler.incr("image_scan_cve_count", num_findings)
++
++    load_scan_vulns(neo4j_session, findings_list, update_tag=update_tag)
++    load_scan_packages(neo4j_session, packages_list, update_tag=update_tag)
++    load_scan_fixes(neo4j_session, fixes_list, update_tag=update_tag)
++    stat_handler.incr("images_processed_count")
++    return artifact_name, image_digest
+diff --git a/docs/root/modules/trivy/config.md b/docs/root/modules/trivy/config.md
+index a8201e03c3..c624d4fa5f 100644
+--- a/docs/root/modules/trivy/config.md
++++ b/docs/root/modules/trivy/config.md
+@@ -45,6 +45,14 @@ To use Trivy with Cartography,
+ 
+     The `--trivy-s3-prefix` parameter is optional and defaults to an empty string.
+ 
++1. Alternatively, place the JSON results on disk and point Cartography at the directory.
++
++    ```bash
++    cartography --selected-modules trivy --trivy-results-dir /path/to/trivy-results
++    ```
++
++    Cartography will ingest every `.json` file under the provided directory. The image URI is read from the `ArtifactName` field inside each file, so file names may contain any characters.
++
+ ## Notes on running Trivy
+ 
+ - You can use [custom OPA policies](https://trivy.dev/latest/docs/configuration/filtering/#by-rego) with Trivy to filter the results. To do this, specify the path to your policy file using `--trivy-opa-policy-file-path`
+diff --git a/tests/integration/cartography/intel/trivy/test_trivy_aws_ecr_disk.py b/tests/integration/cartography/intel/trivy/test_trivy_aws_ecr_disk.py
+new file mode 100644
+index 0000000000..d0529f4d3f
+--- /dev/null
++++ b/tests/integration/cartography/intel/trivy/test_trivy_aws_ecr_disk.py
+@@ -0,0 +1,322 @@
++from unittest.mock import MagicMock
++from unittest.mock import patch
++
++import cartography.intel.aws.ecr
++import cartography.intel.trivy
++import tests.data.aws.ecr
++from cartography.intel.trivy import sync_trivy_aws_ecr_from_dir
++from tests.data.trivy.trivy_sample import TRIVY_SAMPLE
++from tests.integration.cartography.intel.aws.common import create_test_account
++from tests.integration.util import check_nodes
++from tests.integration.util import check_rels
++
++TEST_ACCOUNT_ID = "000000000000"
++TEST_UPDATE_TAG = 123456789
++TEST_REGION = "us-east-1"
++
++
++@patch.object(
++    cartography.intel.trivy,
++    "get_json_files_in_dir",
++    return_value={"/tmp/scan.json"},
++)
++@patch.object(
++    cartography.intel.trivy.scanner,
++    "read_scan_results_from_file",
++    return_value=(
++        TRIVY_SAMPLE["ArtifactName"],
++        TRIVY_SAMPLE["Results"],
++        "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++    ),
++)
++@patch.object(
++    cartography.intel.aws.ecr,
++    "get_ecr_repositories",
++    return_value=tests.data.aws.ecr.DESCRIBE_REPOSITORIES["repositories"][
++        2:
++    ],  # just the test-repository,
++)
++@patch.object(
++    cartography.intel.aws.ecr,
++    "get_ecr_repository_images",
++    return_value=tests.data.aws.ecr.LIST_REPOSITORY_IMAGES[
++        "000000000000.dkr.ecr.us-east-1/test-repository"
++    ][
++        :1
++    ],  # just one image
++)
++def test_sync_trivy_aws_ecr(
++    mock_get_images,
++    mock_get_repos,
++    mock_get_scan_results,
++    mock_list_dir_scan_results,
++    neo4j_session,
++):
++    """
++    Ensure that Trivy scan results are properly loaded into Neo4j
++    """
++    # Arrange
++    create_test_account(neo4j_session, TEST_ACCOUNT_ID, TEST_UPDATE_TAG)
++
++    # First sync ECR data
++    boto3_session = MagicMock()
++    cartography.intel.aws.ecr.sync(
++        neo4j_session,
++        boto3_session,
++        [TEST_REGION],
++        TEST_ACCOUNT_ID,
++        TEST_UPDATE_TAG,
++        {"UPDATE_TAG": TEST_UPDATE_TAG, "AWS_ID": TEST_ACCOUNT_ID},
++    )
++
++    # Act
++    sync_trivy_aws_ecr_from_dir(
++        neo4j_session,
++        "/tmp",
++        TEST_UPDATE_TAG,
++        {"UPDATE_TAG": TEST_UPDATE_TAG, "AWS_ID": TEST_ACCOUNT_ID},
++    )
++
++    # Assert TrivyImageFinding nodes exist
++    assert check_nodes(
++        neo4j_session, "TrivyImageFinding", ["id", "name", "severity"]
++    ) == {
++        ("TIF|CVE-2023-29383", "CVE-2023-29383", "LOW"),
++        ("TIF|CVE-2023-4039", "CVE-2023-4039", "LOW"),
++        ("TIF|CVE-2023-4641", "CVE-2023-4641", "MEDIUM"),
++        ("TIF|CVE-2024-12133", "CVE-2024-12133", "MEDIUM"),
++        ("TIF|CVE-2024-13176", "CVE-2024-13176", "MEDIUM"),
++        ("TIF|CVE-2024-26462", "CVE-2024-26462", "MEDIUM"),
++        ("TIF|CVE-2024-56406", "CVE-2024-56406", "HIGH"),
++        ("TIF|CVE-2025-24528", "CVE-2025-24528", "MEDIUM"),
++        ("TIF|CVE-2025-31115", "CVE-2025-31115", "HIGH"),
++        ("TIF|CVE-2025-43859", "CVE-2025-43859", "CRITICAL"),
++    }
++
++    # Assert Package nodes exist
++    assert check_nodes(neo4j_session, "Package", ["id", "name", "version"]) == {
++        ("0.14.0|h11", "h11", "0.14.0"),
++        ("1.20.1-2+deb12u2|krb5-locales", "krb5-locales", "1.20.1-2+deb12u2"),
++        ("1.20.1-2+deb12u2|libk5crypto3", "libk5crypto3", "1.20.1-2+deb12u2"),
++        ("1.20.1-2+deb12u2|libkrb5-3", "libkrb5-3", "1.20.1-2+deb12u2"),
++        ("1.20.1-2+deb12u2|libkrb5support0", "libkrb5support0", "1.20.1-2+deb12u2"),
++        ("12.2.0-14|gcc-12-base", "gcc-12-base", "12.2.0-14"),
++        ("12.2.0-14|libstdc++6", "libstdc++6", "12.2.0-14"),
++        ("1:4.13+dfsg1-1+b1|login", "login", "1:4.13+dfsg1-1+b1"),
++        ("1:4.13+dfsg1-1+b1|passwd", "passwd", "1:4.13+dfsg1-1+b1"),
++        ("3.0.15-1~deb12u1|libssl3", "libssl3", "3.0.15-1~deb12u1"),
++        ("3.0.15-1~deb12u1|openssl", "openssl", "3.0.15-1~deb12u1"),
++        ("4.19.0-2|libtasn1-6", "libtasn1-6", "4.19.0-2"),
++        ("5.36.0-7+deb12u1|perl-base", "perl-base", "5.36.0-7+deb12u1"),
++        ("5.4.1-0.2|liblzma5", "liblzma5", "5.4.1-0.2"),
++    }
++
++    # Assert Package to ECRImage relationships
++    assert check_rels(
++        neo4j_session,
++        "Package",
++        "id",
++        "ECRImage",
++        "id",
++        "DEPLOYED",
++        rel_direction_right=True,
++    ) == {
++        (
++            "0.14.0|h11",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "1.20.1-2+deb12u2|krb5-locales",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "1.20.1-2+deb12u2|libk5crypto3",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "1.20.1-2+deb12u2|libkrb5-3",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "1.20.1-2+deb12u2|libkrb5support0",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "12.2.0-14|gcc-12-base",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "12.2.0-14|libstdc++6",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "1:4.13+dfsg1-1+b1|login",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "1:4.13+dfsg1-1+b1|passwd",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "3.0.15-1~deb12u1|libssl3",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "3.0.15-1~deb12u1|openssl",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "4.19.0-2|libtasn1-6",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "5.36.0-7+deb12u1|perl-base",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "5.4.1-0.2|liblzma5",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++    }
++
++    # Assert Package to TrivyFix relationships
++    assert check_rels(
++        neo4j_session,
++        "Package",
++        "id",
++        "TrivyFix",
++        "id",
++        "SHOULD_UPDATE_TO",
++        rel_direction_right=True,
++    ) == {
++        ("0.14.0|h11", "0.16.0|h11"),
++        ("1.20.1-2+deb12u2|krb5-locales", "1.20.1-2+deb12u3|krb5-locales"),
++        ("1.20.1-2+deb12u2|libk5crypto3", "1.20.1-2+deb12u3|libk5crypto3"),
++        ("1.20.1-2+deb12u2|libkrb5-3", "1.20.1-2+deb12u3|libkrb5-3"),
++        ("1.20.1-2+deb12u2|libkrb5support0", "1.20.1-2+deb12u3|libkrb5support0"),
++        ("12.2.0-14|gcc-12-base", "12.2.0-14+deb12u1|gcc-12-base"),
++        ("12.2.0-14|libstdc++6", "12.2.0-14+deb12u1|libstdc++6"),
++        ("1:4.13+dfsg1-1+b1|login", "1:4.13+dfsg1-1+deb12u1|login"),
++        ("1:4.13+dfsg1-1+b1|passwd", "1:4.13+dfsg1-1+deb12u1|passwd"),
++        ("3.0.15-1~deb12u1|libssl3", "3.0.16-1~deb12u1|libssl3"),
++        ("3.0.15-1~deb12u1|openssl", "3.0.16-1~deb12u1|openssl"),
++        ("4.19.0-2|libtasn1-6", "4.19.0-2+deb12u1|libtasn1-6"),
++        ("5.36.0-7+deb12u1|perl-base", "5.36.0-7+deb12u2|perl-base"),
++        ("5.4.1-0.2|liblzma5", "5.4.1-1|liblzma5"),
++    }
++
++    # Assert TrivyFix to TrivyImageFinding relationships
++    assert check_rels(
++        neo4j_session,
++        "TrivyFix",
++        "id",
++        "TrivyImageFinding",
++        "id",
++        "APPLIES_TO",
++        rel_direction_right=True,
++    ) == {
++        ("0.16.0|h11", "TIF|CVE-2025-43859"),
++        ("1.20.1-2+deb12u3|krb5-locales", "TIF|CVE-2024-26462"),
++        ("1.20.1-2+deb12u3|krb5-locales", "TIF|CVE-2025-24528"),
++        ("1.20.1-2+deb12u3|libk5crypto3", "TIF|CVE-2024-26462"),
++        ("1.20.1-2+deb12u3|libk5crypto3", "TIF|CVE-2025-24528"),
++        ("1.20.1-2+deb12u3|libkrb5-3", "TIF|CVE-2024-26462"),
++        ("1.20.1-2+deb12u3|libkrb5-3", "TIF|CVE-2025-24528"),
++        ("1.20.1-2+deb12u3|libkrb5support0", "TIF|CVE-2024-26462"),
++        ("1.20.1-2+deb12u3|libkrb5support0", "TIF|CVE-2025-24528"),
++        ("12.2.0-14+deb12u1|gcc-12-base", "TIF|CVE-2023-4039"),
++        ("12.2.0-14+deb12u1|libstdc++6", "TIF|CVE-2023-4039"),
++        ("1:4.13+dfsg1-1+deb12u1|login", "TIF|CVE-2023-29383"),
++        ("1:4.13+dfsg1-1+deb12u1|login", "TIF|CVE-2023-4641"),
++        ("1:4.13+dfsg1-1+deb12u1|passwd", "TIF|CVE-2023-29383"),
++        ("1:4.13+dfsg1-1+deb12u1|passwd", "TIF|CVE-2023-4641"),
++        ("3.0.16-1~deb12u1|libssl3", "TIF|CVE-2024-13176"),
++        ("3.0.16-1~deb12u1|openssl", "TIF|CVE-2024-13176"),
++        ("4.19.0-2+deb12u1|libtasn1-6", "TIF|CVE-2024-12133"),
++        ("5.36.0-7+deb12u2|perl-base", "TIF|CVE-2024-56406"),
++        ("5.4.1-1|liblzma5", "TIF|CVE-2025-31115"),
++    }
++
++    # Assert Package to TrivyImageFinding relationships
++    assert check_rels(
++        neo4j_session,
++        "Package",
++        "id",
++        "TrivyImageFinding",
++        "id",
++        "AFFECTS",
++        rel_direction_right=False,
++    ) == {
++        ("0.14.0|h11", "TIF|CVE-2025-43859"),
++        ("1.20.1-2+deb12u2|krb5-locales", "TIF|CVE-2024-26462"),
++        ("1.20.1-2+deb12u2|krb5-locales", "TIF|CVE-2025-24528"),
++        ("1.20.1-2+deb12u2|libk5crypto3", "TIF|CVE-2024-26462"),
++        ("1.20.1-2+deb12u2|libk5crypto3", "TIF|CVE-2025-24528"),
++        ("1.20.1-2+deb12u2|libkrb5-3", "TIF|CVE-2024-26462"),
++        ("1.20.1-2+deb12u2|libkrb5-3", "TIF|CVE-2025-24528"),
++        ("1.20.1-2+deb12u2|libkrb5support0", "TIF|CVE-2024-26462"),
++        ("1.20.1-2+deb12u2|libkrb5support0", "TIF|CVE-2025-24528"),
++        ("12.2.0-14|gcc-12-base", "TIF|CVE-2023-4039"),
++        ("12.2.0-14|libstdc++6", "TIF|CVE-2023-4039"),
++        ("1:4.13+dfsg1-1+b1|login", "TIF|CVE-2023-29383"),
++        ("1:4.13+dfsg1-1+b1|login", "TIF|CVE-2023-4641"),
++        ("1:4.13+dfsg1-1+b1|passwd", "TIF|CVE-2023-29383"),
++        ("1:4.13+dfsg1-1+b1|passwd", "TIF|CVE-2023-4641"),
++        ("3.0.15-1~deb12u1|libssl3", "TIF|CVE-2024-13176"),
++        ("3.0.15-1~deb12u1|openssl", "TIF|CVE-2024-13176"),
++        ("4.19.0-2|libtasn1-6", "TIF|CVE-2024-12133"),
++        ("5.36.0-7+deb12u1|perl-base", "TIF|CVE-2024-56406"),
++        ("5.4.1-0.2|liblzma5", "TIF|CVE-2025-31115"),
++    }
++
++    # Assert TrivyImageFinding to ECRImage relationships
++    assert check_rels(
++        neo4j_session,
++        "TrivyImageFinding",
++        "id",
++        "ECRImage",
++        "id",
++        "AFFECTS",
++        rel_direction_right=True,
++    ) == {
++        (
++            "TIF|CVE-2023-29383",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "TIF|CVE-2023-4039",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "TIF|CVE-2023-4641",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "TIF|CVE-2024-12133",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "TIF|CVE-2024-13176",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "TIF|CVE-2024-26462",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "TIF|CVE-2024-56406",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "TIF|CVE-2025-24528",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "TIF|CVE-2025-31115",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++        (
++            "TIF|CVE-2025-43859",
++            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
++        ),
++    }

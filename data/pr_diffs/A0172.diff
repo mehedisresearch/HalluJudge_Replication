@@ -1,0 +1,425 @@
+diff --git a/PySubtitle/SubtitleFormatRegistry.py b/PySubtitle/SubtitleFormatRegistry.py
+index 839b710a..8290bfc2 100644
+--- a/PySubtitle/SubtitleFormatRegistry.py
++++ b/PySubtitle/SubtitleFormatRegistry.py
+@@ -30,7 +30,10 @@ def get_handler_by_extension(cls, extension : str) -> type[SubtitleFileHandler]:
+         cls._ensure_discovered()
+         ext = extension.lower()
+         if ext not in cls._handlers:
+-            raise ValueError(f"Unknown subtitle format: {extension}")
++            available = ", ".join(sorted(cls._handlers.keys())) or "none"
++            raise ValueError(
++                f"Unknown subtitle format: {extension}. Available formats: {available}"
++            )
+         return cls._handlers[ext]
+ 
+     @classmethod
+@@ -40,7 +43,12 @@ def create_handler(cls, extension: str|None = None, filename: str|None = None) -
+             extension = os.path.splitext(filename)[1].lower()
+ 
+         if extension is None or not extension:
+-            raise ValueError(_("Format cannot be deduced from filename or extension '{name}'").format(name=filename or extension or "None"))
++            available = ", ".join(cls.enumerate_formats()) or "none"
++            raise ValueError(
++                _(
++                    "Format cannot be deduced from filename or extension '{name}'. Available formats: {formats}"
++                ).format(name=filename or extension or "None", formats=available)
++            )
+ 
+         handler_cls = cls.get_handler_by_extension(extension)
+         return handler_cls()
+diff --git a/docs/architecture.md b/docs/architecture.md
+index c412bf8c..d0a10cf5 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -33,6 +33,13 @@ Contains all subtitle processing, translation logic, and project management. Thi
+ - `TranslationProvider` – base class for pluggable backends (OpenAI, Anthropic, etc.)
+ - `Options` – centralized settings management
+ 
++### Subtitle Format Handling
++Subtitle files are processed through a pluggable system:
++- `SubtitleFileHandler` implementations read and write specific formats while exposing a common interface.
++- `SubtitleFormatRegistry` discovers handlers in `PySubtitle/Formats/` and maps file extensions to the appropriate handler based on priority.
++- `SubtitleProject` uses the registry to detect formats from filenames and can convert subtitles when the output extension differs from the source.
++CLI tools expose `--list-formats` to enumerate supported extensions.
++
+ ### GUI (User Interface)
+ PySide6-based interface using MVVM pattern. Work here for UI features, dialogs, and user interactions.
+ 
+diff --git a/docs/multi-format-support-proposal.md b/docs/multi-format-support-proposal.md
+index 5e7be407..a8f0e771 100644
+--- a/docs/multi-format-support-proposal.md
++++ b/docs/multi-format-support-proposal.md
+@@ -4,9 +4,9 @@
+ 
+ ## Executive Summary
+ 
+-This document captures the architecture and decisions behind LLM-Subtrans's multi-format subtitle support through Phase 3 and outlines the remaining work. The system now uses a format-agnostic approach with pluggable file handlers that auto-register based on file extensions.
++This document captures the architecture and decisions behind LLM-Subtrans's multi-format subtitle support through Phase 5 and outlines the remaining work. The system now uses a format-agnostic approach with pluggable file handlers that auto-register based on file extensions.
+ 
+-## Current State After Phase 3
++## Current State After Phase 5
+ 
+ ### Existing Architecture
+ - **Core Internal Representation**: `SubtitleLine` objects with timing, text, and metadata
+@@ -17,9 +17,7 @@ This document captures the architecture and decisions behind LLM-Subtrans's mult
+ 
+ ### Current Limitations
+ - Only SRT and ASS/SSA formats implemented
+-- Saving always uses the source file's handler; output format detection is pending
+ - Content-based format detection not yet supported
+-- Format conversion logic is still unimplemented
+ 
+ ## Architecture Overview
+ 
+@@ -179,10 +177,13 @@ We will need to add a "format" field to new project settings to allow the user t
+ - Review architecture.md and readme.md in full to ensure they are current and correct
+ 
+ **Acceptance Tests**:
+-- [ ] CLI can list supported formats (e.g., `--list-formats`)
+-- [ ] Help documentation includes format information
+-- [ ] Error messages specify available formats
+-- [ ] Examples provided for each supported format
++- [X] CLI can list supported formats (e.g., `--list-formats`)
++- [X] Help documentation includes format information
++- [X] Error messages specify available formats
++- [X] Examples provided for each supported format
++
++**Implementation Outcome**:
++Phase 5 adds a `--list-formats` option to all CLI tools, documents supported extensions, and improves error messages with available format hints. The architecture documentation now explains the `SubtitleFormatRegistry` and `SubtitleFileHandler` components, and README examples demonstrate format-specific usage and conversion.
+ 
+ **Files to Modify**:
+ - CLI argument parsing (subtrans_common.py)
+diff --git a/readme.md b/readme.md
+index 65588533..b0a58502 100644
+--- a/readme.md
++++ b/readme.md
+@@ -1,6 +1,8 @@
+ # LLM-Subtrans
+ LLM-Subtrans is an open source subtitle translator that uses LLMs as a translation service. It can translate subtitles between any language pairs supported by the language model.
+ 
++The application supports multiple subtitle formats through a pluggable system. Out of the box it handles `.srt` and `.ass`/`.ssa` files and can convert between them.
++
+ Note: LLM-Subtrans requires an active internet connection. Subtitles are sent to the provider's servers for translation, so their privacy policy applies.
+ 
+ ## Installation
+@@ -189,24 +191,32 @@ LLM-Subtrans can be used as a console command or shell script. The install scrip
+ 
+ The most basic usage is:
+ ```sh
++# List supported subtitle formats
++llm-subtrans --list-formats
++
+ # Use OpenRouter with automatic model selection
+-llm-subtrans --auto -l <language> <path_to_srt_file>
++llm-subtrans --auto -l <language> <path_to_subtitle_file>
+ 
+ # Use OpenRouter with a specific model
+-llm-subtrans --model google/gemini-2.5-flash -l <language> <path_to_srt_file>
++llm-subtrans --model google/gemini-2.5-flash -l <language> <path_to_subtitle_file>
++
++# Convert format while translating (ASS to SRT in this example)
++llm-subtrans -l <language> -o output.srt input.ass
+ 
+ # Use any server with an OpenAI-compatible API
+-llm-subtrans -s <server_address> -e <endpoint> -k <api_key> -l <language> <path_to_srt_file>
++llm-subtrans -s <server_address> -e <endpoint> -k <api_key> -l <language> <path_to_subtitle_file>
+ 
+ # Use specific providers
+-gpt-subtrans <path_to_srt_file> --target_language <target_language>
+-gemini-subtrans <path_to_srt_file> --target_language <target_language>
+-claude-subtrans <path_to_srt_file> --target_language <target_language>
++gpt-subtrans <path_to_subtitle_file> --target_language <target_language>
++gemini-subtrans <path_to_subtitle_file> --target_language <target_language>
++claude-subtrans <path_to_subtitle_file> --target_language <target_language>
+ 
+ # process files in different folders (the script will need editing to configure the path and provider settings)
+ python3 batch_process.py
+ ```
+ 
++The output format is inferred from file extensions. To convert between formats, provide an output path with the desired extension.
++
+ If the target language is not specified the default is English.
+ 
+ Other options that can be specified on the command line are detailed below.
+@@ -412,7 +422,7 @@ Some additional arguments are available for specific providers.
+ If you need to use proxy in your location, you can use socks proxy by using command line
+ 
+ ```sh
+-python3 gpt-subtrans.py <path_to_srt_file> --target_language <target_language> --proxy socks://127.0.0.1:1089
++python3 gpt-subtrans.py <path_to_subtitle_file> --target_language <target_language> --proxy socks://127.0.0.1:1089
+ ```
+ Remember to change the local port to yours and turn on your proxy tools such as v2ray, naiveproxy and clash.
+ 
+diff --git a/scripts/azure-subtrans.py b/scripts/azure-subtrans.py
+index e3974ba4..bee03e39 100644
+--- a/scripts/azure-subtrans.py
++++ b/scripts/azure-subtrans.py
+@@ -6,7 +6,14 @@
+ base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.append(base_path)
+ 
+-from scripts.subtrans_common import InitLogger, CreateArgParser, CreateOptions, CreateTranslator, CreateProject
++from scripts.subtrans_common import (
++    InitLogger,
++    CreateArgParser,
++    CreateOptions,
++    CreateTranslator,
++    CreateProject,
++    HandleFormatListing,
++)
+ from PySubtitle.Options import Options
+ from PySubtitle.SubtitleProject import SubtitleProject
+ from PySubtitle.SubtitleTranslator import SubtitleTranslator
+@@ -25,6 +32,7 @@
+ parser.add_argument('-a', '--apiversion', type=str, default=None, help="Azure API version")
+ parser.add_argument('--deploymentname', type=str, default=None, help="Azure deployment name")
+ args = parser.parse_args()
++HandleFormatListing(args)
+ 
+ logger_options = InitLogger("azure-subtrans", args.debug)
+ 
+diff --git a/scripts/bedrock-subtrans.py b/scripts/bedrock-subtrans.py
+index cab2c5ff..d602169c 100644
+--- a/scripts/bedrock-subtrans.py
++++ b/scripts/bedrock-subtrans.py
+@@ -6,7 +6,14 @@
+ base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.append(base_path)
+ 
+-from scripts.subtrans_common import InitLogger, CreateArgParser, CreateOptions, CreateTranslator, CreateProject
++from scripts.subtrans_common import (
++    InitLogger,
++    CreateArgParser,
++    CreateOptions,
++    CreateTranslator,
++    CreateProject,
++    HandleFormatListing,
++)
+ from PySubtitle.Options import Options
+ from PySubtitle.SubtitleProject import SubtitleProject
+ from PySubtitle.SubtitleTranslator import SubtitleTranslator
+@@ -24,6 +31,7 @@
+ parser.add_argument('-r', '--region', type=str, default=None, help="AWS Region (default: us-east-1)")
+ parser.add_argument('-m', '--model', type=str, default=None, help="Model ID to use (e.g., amazon.titan-text-express-v1)")
+ args = parser.parse_args()
++HandleFormatListing(args)
+ 
+ logger_options = InitLogger("bedrock-subtrans", args.debug)
+ 
+diff --git a/scripts/claude-subtrans.py b/scripts/claude-subtrans.py
+index 8810aae1..63cf9cb0 100644
+--- a/scripts/claude-subtrans.py
++++ b/scripts/claude-subtrans.py
+@@ -6,7 +6,14 @@
+ base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.append(base_path)
+ 
+-from scripts.subtrans_common import InitLogger, CreateArgParser, CreateOptions, CreateTranslator, CreateProject
++from scripts.subtrans_common import (
++    InitLogger,
++    CreateArgParser,
++    CreateOptions,
++    CreateTranslator,
++    CreateProject,
++    HandleFormatListing,
++)
+ 
+ from PySubtitle.Options import Options
+ from PySubtitle.SubtitleProject import SubtitleProject
+@@ -20,6 +27,7 @@
+ parser.add_argument('-m', '--model', type=str, default=None, help="The model to use for translation")
+ parser.add_argument('--proxy', type=str, default=None, help="SOCKS proxy URL (e.g., socks://127.0.0.1:1089)")
+ args = parser.parse_args()
++HandleFormatListing(args)
+ 
+ logger_options = InitLogger("claude-subtrans", args.debug)
+ 
+diff --git a/scripts/deepseek-subtrans.py b/scripts/deepseek-subtrans.py
+index 437fc7af..cea2da15 100644
+--- a/scripts/deepseek-subtrans.py
++++ b/scripts/deepseek-subtrans.py
+@@ -6,7 +6,14 @@
+ base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.append(base_path)
+ 
+-from scripts.subtrans_common import InitLogger, CreateArgParser, CreateOptions, CreateTranslator, CreateProject
++from scripts.subtrans_common import (
++    InitLogger,
++    CreateArgParser,
++    CreateOptions,
++    CreateTranslator,
++    CreateProject,
++    HandleFormatListing,
++)
+ 
+ from PySubtitle.Options import Options
+ from PySubtitle.SubtitleProject import SubtitleProject
+@@ -20,6 +27,7 @@
+ parser.add_argument('-b', '--apibase', type=str, default="https://api.deepseek.com", help="API backend base address.")
+ parser.add_argument('-m', '--model', type=str, default=None, help="The model to use for translation")
+ args = parser.parse_args()
++HandleFormatListing(args)
+ 
+ logger_options = InitLogger("deepseek-subtrans", args.debug)
+ 
+diff --git a/scripts/gemini-subtrans.py b/scripts/gemini-subtrans.py
+index 72ff7fa0..7029c705 100644
+--- a/scripts/gemini-subtrans.py
++++ b/scripts/gemini-subtrans.py
+@@ -6,7 +6,14 @@
+ base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.append(base_path)
+ 
+-from scripts.subtrans_common import InitLogger, CreateArgParser, CreateOptions, CreateTranslator, CreateProject
++from scripts.subtrans_common import (
++    InitLogger,
++    CreateArgParser,
++    CreateOptions,
++    CreateTranslator,
++    CreateProject,
++    HandleFormatListing,
++)
+ 
+ from PySubtitle.Options import Options
+ from PySubtitle.SubtitleProject import SubtitleProject
+@@ -19,6 +26,7 @@
+ parser.add_argument('-k', '--apikey', type=str, default=None, help=f"Your Gemini API Key (https://makersuite.google.com/app/apikey)")
+ parser.add_argument('-m', '--model', type=str, default=None, help="The model to use for translation")
+ args = parser.parse_args()
++HandleFormatListing(args)
+ 
+ logger_options = InitLogger("gemini-subtrans", args.debug)
+ 
+diff --git a/scripts/gpt-subtrans.py b/scripts/gpt-subtrans.py
+index e50309db..dc04155c 100644
+--- a/scripts/gpt-subtrans.py
++++ b/scripts/gpt-subtrans.py
+@@ -6,7 +6,14 @@
+ base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.append(base_path)
+ 
+-from scripts.subtrans_common import InitLogger, CreateArgParser, CreateOptions, CreateTranslator, CreateProject
++from scripts.subtrans_common import (
++    InitLogger,
++    CreateArgParser,
++    CreateOptions,
++    CreateTranslator,
++    CreateProject,
++    HandleFormatListing,
++)
+ 
+ from PySubtitle.Options import Options
+ from PySubtitle.SubtitleProject import SubtitleProject
+@@ -23,6 +30,7 @@
+ parser.add_argument('--httpx', action='store_true', help="Use the httpx library for custom api_base requests. May help if you receive a 307 redirect error.")
+ parser.add_argument('--proxy', type=str, default=None, help="SOCKS proxy URL (e.g., socks://127.0.0.1:1089)")
+ args = parser.parse_args()
++HandleFormatListing(args)
+ 
+ logger_options = InitLogger("gpt-subtrans", args.debug)
+ 
+diff --git a/scripts/llm-subtrans.py b/scripts/llm-subtrans.py
+index 8e412724..976b38e4 100644
+--- a/scripts/llm-subtrans.py
++++ b/scripts/llm-subtrans.py
+@@ -6,7 +6,14 @@
+ base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.append(base_path)
+ 
+-from scripts.subtrans_common import InitLogger, CreateArgParser, CreateOptions, CreateTranslator, CreateProject
++from scripts.subtrans_common import (
++    InitLogger,
++    CreateArgParser,
++    CreateOptions,
++    CreateTranslator,
++    CreateProject,
++    HandleFormatListing,
++)
+ 
+ from PySubtitle.Options import Options
+ from PySubtitle.SubtitleProject import SubtitleProject
+@@ -22,6 +29,7 @@
+ parser.add_argument('--chat', action='store_true', help="Use chat format requests for the endpoint")
+ parser.add_argument('--systemmessages', action='store_true', help="Indicates that the endpoint supports system messages in chat requests")
+ args = parser.parse_args()
++HandleFormatListing(args)
+ 
+ # Determine provider based on whether server is specified
+ provider = "Custom Server" if args.server else "OpenRouter"
+diff --git a/scripts/mistral-subtrans.py b/scripts/mistral-subtrans.py
+index da14b3bf..6014f5c4 100644
+--- a/scripts/mistral-subtrans.py
++++ b/scripts/mistral-subtrans.py
+@@ -6,7 +6,14 @@
+ base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.append(base_path)
+ 
+-from scripts.subtrans_common import InitLogger, CreateArgParser, CreateOptions, CreateTranslator, CreateProject
++from scripts.subtrans_common import (
++    InitLogger,
++    CreateArgParser,
++    CreateOptions,
++    CreateTranslator,
++    CreateProject,
++    HandleFormatListing,
++)
+ 
+ from PySubtitle.Options import Options
+ from PySubtitle.SubtitleProject import SubtitleProject
+@@ -20,6 +27,7 @@
+ parser.add_argument('-m', '--model', type=str, default=None, help="The model to use for translation")
+ parser.add_argument('--server_url', type=str, default=None, help="Server URL (leave blank for default).")
+ args = parser.parse_args()
++HandleFormatListing(args)
+ 
+ logger_options = InitLogger("mistral-subtrans", args.debug)
+ 
+diff --git a/scripts/subtrans_common.py b/scripts/subtrans_common.py
+index 9aa9ab6d..03b61807 100644
+--- a/scripts/subtrans_common.py
++++ b/scripts/subtrans_common.py
+@@ -8,6 +8,7 @@
+ from PySubtitle.Helpers.Parse import ParseNames
+ from PySubtitle.Options import Options, config_dir
+ from PySubtitle.Substitutions import Substitutions
++from PySubtitle.SubtitleFormatRegistry import SubtitleFormatRegistry
+ from PySubtitle.SubtitleProject import SubtitleProject
+ from PySubtitle.SubtitleTranslator import SubtitleTranslator
+ from PySubtitle.TranslationProvider import TranslationProvider
+@@ -59,8 +60,10 @@ def CreateArgParser(description : str) -> ArgumentParser:
+     Create new arg parser and parse shared command line arguments between models
+     """
+     parser = ArgumentParser(description=description)
+-    parser.add_argument('input', help="Input SRT file path")
+-    parser.add_argument('-o', '--output', help="Output SRT file path")
++    input_help = "Input subtitle file path (see --list-formats for supported formats)"
++    parser.add_argument('input', help=input_help)
++    parser.add_argument('-o', '--output', help="Output subtitle file path; format inferred from extension")
++    parser.add_argument('--list-formats', action='store_true', help="List supported subtitle formats and exit")
+     parser.add_argument('-l', '--target_language', type=str, default=None, help="The target language for the translation")
+     parser.add_argument('--batchthreshold', type=float, default=None, help="Number of seconds between lines to consider for batching")
+     parser.add_argument('--debug', action='store_true', help="Run with DEBUG log level")
+@@ -91,6 +94,15 @@ def CreateArgParser(description : str) -> ArgumentParser:
+     parser.add_argument('--writebackup', action='store_true', help="Write a backup of the project file when it is loaded (if it exists)")
+     return parser
+ 
++def HandleFormatListing(args: Namespace) -> None:
++    """Print supported subtitle formats and exit if requested."""
++    if getattr(args, "list_formats", False):
++        formats = SubtitleFormatRegistry.enumerate_formats()
++        print("Supported subtitle formats:")
++        for ext in formats:
++            print(f"  {ext}")
++        raise SystemExit(0)
++
+ def CreateOptions(args: Namespace, provider: str, **kwargs) -> Options:
+     """ Create options with additional arguments """
+     options = {
+@@ -170,4 +182,4 @@ def CreateProject(options : Options, args: Namespace) -> SubtitleProject:
+     logging.info(f"Translating {project.subtitles.linecount} subtitles from {project.subtitles.sourcepath}")
+     logging.info(f"Output path will be: {project.subtitles.outputpath}")
+ 
+-    return project
+\ No newline at end of file
++    return project

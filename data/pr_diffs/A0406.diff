@@ -1,0 +1,64 @@
+diff --git a/.changeset/chatty-webs-reply.md b/.changeset/chatty-webs-reply.md
+new file mode 100644
+index 0000000000..bc8909e9a8
+--- /dev/null
++++ b/.changeset/chatty-webs-reply.md
+@@ -0,0 +1,5 @@
++---
++"gitbook": patch
++---
++
++Show "Ask Assistant" search result immediately
+diff --git a/packages/gitbook/src/components/Search/SearchResults.tsx b/packages/gitbook/src/components/Search/SearchResults.tsx
+index cadcd62fbd..52803241cc 100644
+--- a/packages/gitbook/src/components/Search/SearchResults.tsx
++++ b/packages/gitbook/src/components/Search/SearchResults.tsx
+@@ -77,13 +77,6 @@ export const SearchResults = React.forwardRef(function SearchResults(
+ 
+     const { assistants } = useAI();
+ 
+-    if (fetching) {
+-        return (
+-            <div className={tcls('flex', 'items-center', 'justify-center', 'py-8', 'h-full')}>
+-                <Loading className={tcls('w-6', 'text-tint/6')} />
+-            </div>
+-        );
+-    }
+     if (error) {
+         return (
+             <div
+@@ -227,9 +220,16 @@ export const SearchResults = React.forwardRef(function SearchResults(
+                             }
+                         })}
+                     </div>
+-                    {!results.some((result) => result.type !== 'question') && noResults}
++                    {!fetching && !results.some((result) => result.type !== 'question')
++                        ? noResults
++                        : null}
+                 </>
+             )}
++            {fetching ? (
++                <div className={tcls('flex', 'items-center', 'justify-center', 'py-4')}>
++                    <Loading className={tcls('w-6', 'text-tint/6')} />
++                </div>
++            ) : null}
+         </div>
+     );
+ });
+diff --git a/packages/gitbook/src/components/Search/useSearchResults.ts b/packages/gitbook/src/components/Search/useSearchResults.ts
+index 694df23dc4..b95df9d694 100644
+--- a/packages/gitbook/src/components/Search/useSearchResults.ts
++++ b/packages/gitbook/src/components/Search/useSearchResults.ts
+@@ -134,7 +134,11 @@ export function useSearchResults(props: {
+                 clearTimeout(timeout);
+             };
+         }
+-        setResultsState((prev) => ({ results: prev.results, fetching: true, error: false }));
++        setResultsState({
++            results: withAI ? withAskTriggers([], query, assistants) : [],
++            fetching: true,
++            error: false,
++        });
+         let cancelled = false;
+         const timeout = setTimeout(async () => {
+             try {

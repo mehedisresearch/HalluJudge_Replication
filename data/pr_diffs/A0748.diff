@@ -1,0 +1,170 @@
+diff --git a/app/components/Nav/Main/__snapshots__/MainNavigator.test.tsx.snap b/app/components/Nav/Main/__snapshots__/MainNavigator.test.tsx.snap
+index 4c739a41fbae..6200e60439e5 100644
+--- a/app/components/Nav/Main/__snapshots__/MainNavigator.test.tsx.snap
++++ b/app/components/Nav/Main/__snapshots__/MainNavigator.test.tsx.snap
+@@ -260,6 +260,39 @@ exports[`MainNavigator Tab Bar Visibility hides tab bar when browser is active 1
+       }
+     }
+   />
++  <Screen
++    component={[Function]}
++    name="ExploreSearch"
++    options={
++      {
++        "animationEnabled": true,
++        "cardStyleInterpolator": [Function],
++        "headerShown": false,
++      }
++    }
++  />
++  <Screen
++    component={[Function]}
++    name="SitesFullView"
++    options={
++      {
++        "animationEnabled": true,
++        "cardStyleInterpolator": [Function],
++        "headerShown": false,
++      }
++    }
++  />
++  <Screen
++    component={[Function]}
++    name="BrowserTabHome"
++    options={
++      {
++        "animationEnabled": true,
++        "cardStyleInterpolator": [Function],
++        "headerShown": false,
++      }
++    }
++  />
+   <Screen
+     component={[Function]}
+     headerStyle={
+@@ -585,6 +618,39 @@ exports[`MainNavigator Tab Bar Visibility shows tab bar when not in browser 1`]
+       }
+     }
+   />
++  <Screen
++    component={[Function]}
++    name="ExploreSearch"
++    options={
++      {
++        "animationEnabled": true,
++        "cardStyleInterpolator": [Function],
++        "headerShown": false,
++      }
++    }
++  />
++  <Screen
++    component={[Function]}
++    name="SitesFullView"
++    options={
++      {
++        "animationEnabled": true,
++        "cardStyleInterpolator": [Function],
++        "headerShown": false,
++      }
++    }
++  />
++  <Screen
++    component={[Function]}
++    name="BrowserTabHome"
++    options={
++      {
++        "animationEnabled": true,
++        "cardStyleInterpolator": [Function],
++        "headerShown": false,
++      }
++    }
++  />
+   <Screen
+     component={[Function]}
+     headerStyle={
+@@ -910,6 +976,39 @@ exports[`MainNavigator matches rendered snapshot 1`] = `
+       }
+     }
+   />
++  <Screen
++    component={[Function]}
++    name="ExploreSearch"
++    options={
++      {
++        "animationEnabled": true,
++        "cardStyleInterpolator": [Function],
++        "headerShown": false,
++      }
++    }
++  />
++  <Screen
++    component={[Function]}
++    name="SitesFullView"
++    options={
++      {
++        "animationEnabled": true,
++        "cardStyleInterpolator": [Function],
++        "headerShown": false,
++      }
++    }
++  />
++  <Screen
++    component={[Function]}
++    name="BrowserTabHome"
++    options={
++      {
++        "animationEnabled": true,
++        "cardStyleInterpolator": [Function],
++        "headerShown": false,
++      }
++    }
++  />
+   <Screen
+     component={[Function]}
+     headerStyle={
+diff --git a/app/selectors/featureFlagController/assetsTrendingTokens/index.test.ts b/app/selectors/featureFlagController/assetsTrendingTokens/index.test.ts
+index 3f49e367ff26..582e9ce40ee7 100644
+--- a/app/selectors/featureFlagController/assetsTrendingTokens/index.test.ts
++++ b/app/selectors/featureFlagController/assetsTrendingTokens/index.test.ts
+@@ -12,6 +12,10 @@ jest.mock('../../../core/Engine', () => ({
+   init: () => mockedEngine.init(),
+ }));
+ 
++jest.mock('../../../util/test/utils', () => ({
++  isE2E: () => false,
++}));
++
+ beforeEach(() => {
+   jest.clearAllMocks();
+ });
+diff --git a/app/selectors/featureFlagController/assetsTrendingTokens/index.ts b/app/selectors/featureFlagController/assetsTrendingTokens/index.ts
+index e931a1017f60..b1077b349e45 100644
+--- a/app/selectors/featureFlagController/assetsTrendingTokens/index.ts
++++ b/app/selectors/featureFlagController/assetsTrendingTokens/index.ts
+@@ -2,6 +2,7 @@ import { createSelector } from 'reselect';
+ import { selectRemoteFeatureFlags } from '..';
+ import compareVersions from 'compare-versions';
+ import packageJson from '../../../../package.json';
++import { isE2E } from '../../../util/test/utils';
+ 
+ const APP_VERSION = packageJson.version;
+ 
+@@ -81,6 +82,9 @@ export const isAssetsTrendingTokensFeatureEnabled = (
+   return evaluateAssetsTrendingTokensRemoteFlag(flagValue);
+ };
+ 
++// We are enabling this feature flag to be enabled by default for non-E2E builds
++const forcedTrueOverride = () => (!isE2E ? 'true' : undefined);
++
+ /**
+  * Selector to check if the assets trending tokens feature flag is enabled.
+  * Supports environment variable override (OVERRIDE_REMOTE_FEATURE_FLAGS + ASSETS_TRENDING_TOKENS_ENABLED).
+@@ -103,7 +107,7 @@ export const selectAssetsTrendingTokensEnabled = createSelector(
+ 
+     return isAssetsTrendingTokensFeatureEnabled(
+       value,
+-      envOverride || undefined,
++      forcedTrueOverride() || envOverride || undefined,
+     );
+   },
+ );

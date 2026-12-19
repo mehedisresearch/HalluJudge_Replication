@@ -1,0 +1,34 @@
+diff --git a/.circleci/config.yml b/.circleci/config.yml
+index 0a8017b3..5fe5b0e2 100644
+--- a/.circleci/config.yml
++++ b/.circleci/config.yml
+@@ -3,7 +3,7 @@ version: 2.1
+ # Defining default values for all jobs
+ defaults: &defaults
+     docker:
+-        - image: cimg/node:lts
++        - image: cimg/node:24.12.0
+ 
+ jobs:
+     setup_project:
+diff --git a/package.json b/package.json
+index a6e2e231..a62cc5a7 100644
+--- a/package.json
++++ b/package.json
+@@ -67,7 +67,7 @@
+         "jit-grunt": "^0.10.0",
+         "lint-staged": "^16.2.7",
+         "lodash": "^4.17.21",
+-        "prettier": "3.6.2",
++        "prettier": "3.7.4",
+         "prettier-plugin-apex": "2.2.6",
+         "semver": "^7.7.3",
+         "sf-fx-sdk-nodejs": "^3.1.0",
+@@ -100,6 +100,6 @@
+         "prepare": "husky"
+     },
+     "volta": {
+-        "node": "20.17.0"
++        "node": "24.12.0"
+     }
+ }

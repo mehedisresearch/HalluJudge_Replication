@@ -1,0 +1,692 @@
+diff --git a/Sources/CodexBar/CodexMenuBarVisualizationMode.swift b/Sources/CodexBar/CodexMenuBarVisualizationMode.swift
+new file mode 100644
+index 00000000000..8318908f8b8
+--- /dev/null
++++ b/Sources/CodexBar/CodexMenuBarVisualizationMode.swift
+@@ -0,0 +1,36 @@
++import Foundation
++
++/// Controls Codex icon rendering in the menu bar when brand+text mode is disabled.
++enum CodexMenuBarVisualizationMode: String, CaseIterable, Identifiable {
++    case classic
++    case pieRing
++    case pieRingSwapped
++
++    var id: String {
++        self.rawValue
++    }
++
++    var label: String {
++        switch self {
++        case .classic: "Classic bars"
++        case .pieRing: "Pie + ring"
++        case .pieRingSwapped: "Pie + ring (swapped)"
++        }
++    }
++
++    var description: String {
++        switch self {
++        case .classic: "Default Codex bar icon."
++        case .pieRing: "Inner weekly pie + outer 5-hour ring."
++        case .pieRingSwapped: "Inner 5-hour pie + outer weekly ring."
++        }
++    }
++
++    var usesPieRingLayout: Bool {
++        self != .classic
++    }
++
++    var placesWeeklyInOuterRing: Bool {
++        self == .pieRingSwapped
++    }
++}
+diff --git a/Sources/CodexBar/IconRenderer.swift b/Sources/CodexBar/IconRenderer.swift
+index 648a3fc5f47..7b46fe408d6 100644
+--- a/Sources/CodexBar/IconRenderer.swift
++++ b/Sources/CodexBar/IconRenderer.swift
+@@ -1,6 +1,13 @@
+ import AppKit
+ import CodexBarCore
+ 
++struct CodexPieRingInvalidCharts: OptionSet, Sendable {
++    let rawValue: Int
++
++    static let pie = Self(rawValue: 1 << 0)
++    static let ring = Self(rawValue: 1 << 1)
++}
++
+ // swiftlint:disable:next type_body_length
+ enum IconRenderer {
+     private static let creditsCap: Double = 1000
+@@ -763,6 +770,132 @@ enum IconRenderer {
+ 
+     // swiftlint:enable function_body_length
+ 
++    static func makeCodexPieRingIcon(
++        weeklyUsed: Double?,
++        sessionUsed: Double?,
++        mode: CodexMenuBarVisualizationMode,
++        invalidCharts: CodexPieRingInvalidCharts = [],
++        flashInvalidChartsAsUsed: Bool = false,
++        stale: Bool,
++        statusIndicator: ProviderStatusIndicator = .none) -> NSImage
++    {
++        self.renderImage {
++            let baseFill = NSColor.labelColor
++            let trackFillAlpha: CGFloat = stale ? 0.18 : 0.28
++            let trackStrokeAlpha: CGFloat = stale ? 0.28 : 0.44
++            let fillColor = baseFill.withAlphaComponent(stale ? 0.55 : 1.0)
++            let center = CGPoint(x: self.outputSize.width / 2, y: self.outputSize.height / 2)
++
++            let outerRadius: CGFloat = 7.2
++            let outerRingWidth: CGFloat = 2.0
++            let ringGap: CGFloat = 0.8
++            let innerPieRadius = outerRadius - outerRingWidth - ringGap
++
++            let innerUsed = mode.placesWeeklyInOuterRing ? sessionUsed : weeklyUsed
++            let outerUsed = mode.placesWeeklyInOuterRing ? weeklyUsed : sessionUsed
++            let innerProgress = max(0, min((innerUsed ?? 0) / 100, 1))
++            let outerProgress = max(0, min((outerUsed ?? 0) / 100, 1))
++            let innerUnusedProgress = 1 - innerProgress
++            let outerUnusedProgress = 1 - outerProgress
++            let trackFillColor = baseFill.withAlphaComponent(trackFillAlpha)
++            let trackStrokeColor = baseFill.withAlphaComponent(trackStrokeAlpha)
++
++            let innerTrack = NSBezierPath(
++                ovalIn: CGRect(
++                    x: center.x - innerPieRadius,
++                    y: center.y - innerPieRadius,
++                    width: innerPieRadius * 2,
++                    height: innerPieRadius * 2))
++            trackFillColor.setFill()
++            innerTrack.fill()
++
++            if invalidCharts.contains(.pie) {
++                if flashInvalidChartsAsUsed {
++                    trackFillColor.setFill()
++                    innerTrack.fill()
++                } else {
++                    fillColor.setFill()
++                    innerTrack.fill()
++                }
++            } else if innerUsed != nil, innerUnusedProgress > 0 {
++                fillColor.setFill()
++                if innerUnusedProgress >= 0.999 {
++                    innerTrack.fill()
++                } else {
++                    let startAngle: CGFloat = 90
++                    let usedEndAngle = startAngle - (innerProgress * 360)
++                    let wedge = NSBezierPath()
++                    wedge.move(to: center)
++                    wedge.appendArc(
++                        withCenter: center,
++                        radius: innerPieRadius,
++                        startAngle: usedEndAngle,
++                        endAngle: startAngle,
++                        clockwise: true)
++                    wedge.close()
++                    wedge.fill()
++                }
++            }
++
++            let innerStroke = NSBezierPath(
++                ovalIn: CGRect(
++                    x: center.x - innerPieRadius,
++                    y: center.y - innerPieRadius,
++                    width: innerPieRadius * 2,
++                    height: innerPieRadius * 2))
++            innerStroke.lineWidth = 1
++            trackStrokeColor.setStroke()
++            innerStroke.stroke()
++
++            let ringRect = CGRect(
++                x: center.x - outerRadius,
++                y: center.y - outerRadius,
++                width: outerRadius * 2,
++                height: outerRadius * 2)
++
++            let outerTrack = NSBezierPath(ovalIn: ringRect)
++            outerTrack.lineWidth = outerRingWidth
++            outerTrack.lineCapStyle = .round
++            trackStrokeColor.setStroke()
++            outerTrack.stroke()
++
++            if invalidCharts.contains(.ring) {
++                let fullOuterArc = NSBezierPath(ovalIn: ringRect)
++                fullOuterArc.lineWidth = outerRingWidth
++                fullOuterArc.lineCapStyle = .round
++                if flashInvalidChartsAsUsed {
++                    trackStrokeColor.setStroke()
++                } else {
++                    fillColor.setStroke()
++                }
++                fullOuterArc.stroke()
++            } else if outerUsed != nil, outerUnusedProgress > 0 {
++                fillColor.setStroke()
++                if outerUnusedProgress >= 0.999 {
++                    let fullOuterArc = NSBezierPath(ovalIn: ringRect)
++                    fullOuterArc.lineWidth = outerRingWidth
++                    fullOuterArc.lineCapStyle = .round
++                    fullOuterArc.stroke()
++                } else {
++                    let startAngle: CGFloat = 90
++                    let usedEndAngle = startAngle - (outerProgress * 360)
++                    let outerArc = NSBezierPath()
++                    outerArc.lineWidth = outerRingWidth
++                    outerArc.lineCapStyle = .round
++                    outerArc.appendArc(
++                        withCenter: center,
++                        radius: outerRadius,
++                        startAngle: usedEndAngle,
++                        endAngle: startAngle,
++                        clockwise: true)
++                    outerArc.stroke()
++                }
++            }
++
++            Self.drawStatusOverlay(indicator: statusIndicator)
++        }
++    }
++
+     /// Morph helper: unbraids a simplified knot into our bar icon.
+     static func makeMorphIcon(progress: Double, style: IconStyle) -> NSImage {
+         let clamped = max(0, min(progress, 1))
+diff --git a/Sources/CodexBar/PreferencesDisplayPane.swift b/Sources/CodexBar/PreferencesDisplayPane.swift
+index 04050b3bb0b..25b0922bb8c 100644
+--- a/Sources/CodexBar/PreferencesDisplayPane.swift
++++ b/Sources/CodexBar/PreferencesDisplayPane.swift
+@@ -57,6 +57,26 @@ struct DisplayPane: View {
+                     }
+                     .disabled(!self.settings.menuBarShowsBrandIconWithPercent)
+                     .opacity(self.settings.menuBarShowsBrandIconWithPercent ? 1 : 0.5)
++                    HStack(alignment: .top, spacing: 12) {
++                        VStack(alignment: .leading, spacing: 4) {
++                            Text("Codex icon style")
++                                .font(.body)
++                            Text("Codex-only: Choose whether weekly or 5-hour usage appears in the pie vs ring.")
++                                .font(.footnote)
++                                .foregroundStyle(.tertiary)
++                        }
++                        Spacer()
++                        Picker("Codex icon style", selection: self.$settings.codexMenuBarVisualizationMode) {
++                            ForEach(CodexMenuBarVisualizationMode.allCases) { mode in
++                                Text(mode.label).tag(mode)
++                            }
++                        }
++                        .labelsHidden()
++                        .pickerStyle(.menu)
++                        .frame(maxWidth: 200)
++                    }
++                    .disabled(self.settings.menuBarShowsBrandIconWithPercent)
++                    .opacity(self.settings.menuBarShowsBrandIconWithPercent ? 0.5 : 1)
+                 }
+ 
+                 Divider()
+diff --git a/Sources/CodexBar/SettingsStore+Defaults.swift b/Sources/CodexBar/SettingsStore+Defaults.swift
+index a5d9924d06c..2f76df5f4f6 100644
+--- a/Sources/CodexBar/SettingsStore+Defaults.swift
++++ b/Sources/CodexBar/SettingsStore+Defaults.swift
+@@ -137,11 +137,28 @@ extension SettingsStore {
+         }
+     }
+ 
++    private var codexMenuBarVisualizationModeRaw: String? {
++        get { self.defaultsState.codexMenuBarVisualizationModeRaw }
++        set {
++            self.defaultsState.codexMenuBarVisualizationModeRaw = newValue
++            if let raw = newValue {
++                self.userDefaults.set(raw, forKey: "codexMenuBarVisualizationMode")
++            } else {
++                self.userDefaults.removeObject(forKey: "codexMenuBarVisualizationMode")
++            }
++        }
++    }
++
+     var menuBarDisplayMode: MenuBarDisplayMode {
+         get { MenuBarDisplayMode(rawValue: self.menuBarDisplayModeRaw ?? "") ?? .percent }
+         set { self.menuBarDisplayModeRaw = newValue.rawValue }
+     }
+ 
++    var codexMenuBarVisualizationMode: CodexMenuBarVisualizationMode {
++        get { CodexMenuBarVisualizationMode(rawValue: self.codexMenuBarVisualizationModeRaw ?? "") ?? .classic }
++        set { self.codexMenuBarVisualizationModeRaw = newValue.rawValue }
++    }
++
+     var showAllTokenAccountsInMenu: Bool {
+         get { self.defaultsState.showAllTokenAccountsInMenu }
+         set {
+diff --git a/Sources/CodexBar/SettingsStore+MenuObservation.swift b/Sources/CodexBar/SettingsStore+MenuObservation.swift
+index d5f3b1fad6c..88fdf079f82 100644
+--- a/Sources/CodexBar/SettingsStore+MenuObservation.swift
++++ b/Sources/CodexBar/SettingsStore+MenuObservation.swift
+@@ -16,6 +16,7 @@ extension SettingsStore {
+         _ = self.menuBarShowsBrandIconWithPercent
+         _ = self.menuBarShowsHighestUsage
+         _ = self.menuBarDisplayMode
++        _ = self.codexMenuBarVisualizationMode
+         _ = self.showAllTokenAccountsInMenu
+         _ = self.menuBarMetricPreferencesRaw
+         _ = self.costUsageEnabled
+diff --git a/Sources/CodexBar/SettingsStore.swift b/Sources/CodexBar/SettingsStore.swift
+index a45a78cf60a..b438fe380ce 100644
+--- a/Sources/CodexBar/SettingsStore.swift
++++ b/Sources/CodexBar/SettingsStore.swift
+@@ -190,6 +190,8 @@ extension SettingsStore {
+             forKey: "menuBarShowsBrandIconWithPercent") as? Bool ?? false
+         let menuBarDisplayModeRaw = userDefaults.string(forKey: "menuBarDisplayMode")
+             ?? MenuBarDisplayMode.percent.rawValue
++        let codexMenuBarVisualizationModeRaw = userDefaults.string(forKey: "codexMenuBarVisualizationMode")
++            ?? CodexMenuBarVisualizationMode.classic.rawValue
+         let showAllTokenAccountsInMenu = userDefaults.object(forKey: "showAllTokenAccountsInMenu") as? Bool ?? false
+         let storedPreferences = userDefaults.dictionary(forKey: "menuBarMetricPreferences") as? [String: String] ?? [:]
+         var resolvedPreferences = storedPreferences
+@@ -238,6 +240,7 @@ extension SettingsStore {
+             resetTimesShowAbsolute: resetTimesShowAbsolute,
+             menuBarShowsBrandIconWithPercent: menuBarShowsBrandIconWithPercent,
+             menuBarDisplayModeRaw: menuBarDisplayModeRaw,
++            codexMenuBarVisualizationModeRaw: codexMenuBarVisualizationModeRaw,
+             showAllTokenAccountsInMenu: showAllTokenAccountsInMenu,
+             menuBarMetricPreferencesRaw: resolvedPreferences,
+             costUsageEnabled: costUsageEnabled,
+diff --git a/Sources/CodexBar/SettingsStoreState.swift b/Sources/CodexBar/SettingsStoreState.swift
+index 28295b20a9e..6abccbb5a47 100644
+--- a/Sources/CodexBar/SettingsStoreState.swift
++++ b/Sources/CodexBar/SettingsStoreState.swift
+@@ -15,6 +15,7 @@ struct SettingsDefaultsState: Sendable {
+     var resetTimesShowAbsolute: Bool
+     var menuBarShowsBrandIconWithPercent: Bool
+     var menuBarDisplayModeRaw: String?
++    var codexMenuBarVisualizationModeRaw: String?
+     var showAllTokenAccountsInMenu: Bool
+     var menuBarMetricPreferencesRaw: [String: String]
+     var costUsageEnabled: Bool
+diff --git a/Sources/CodexBar/StatusItemController+Animation.swift b/Sources/CodexBar/StatusItemController+Animation.swift
+index 5981b1aabb2..71410024972 100644
+--- a/Sources/CodexBar/StatusItemController+Animation.swift
++++ b/Sources/CodexBar/StatusItemController+Animation.swift
+@@ -40,6 +40,85 @@ extension StatusItemController {
+         } else {
+             self.stopBlinking()
+         }
++
++        self.updateCodexPieRingInvalidFlashState()
++    }
++
++    private func normalizedPercentOrNil(_ value: Double?) -> Double? {
++        guard let value, value.isFinite else { return nil }
++        return max(0, min(value, 100))
++    }
++
++    private func isInvalidPercentValue(_ value: Double?) -> Bool {
++        guard let value else { return false }
++        return !value.isFinite
++    }
++
++    private func codexPieRingInvalidCharts(
++        mode: CodexMenuBarVisualizationMode,
++        weeklyUsed: Double?,
++        sessionUsed: Double?) -> CodexPieRingInvalidCharts
++    {
++        let weeklyInvalid = self.isInvalidPercentValue(weeklyUsed)
++        let sessionInvalid = self.isInvalidPercentValue(sessionUsed)
++        var charts: CodexPieRingInvalidCharts = []
++
++        if mode.placesWeeklyInOuterRing {
++            if sessionInvalid { charts.insert(.pie) }
++            if weeklyInvalid { charts.insert(.ring) }
++        } else {
++            if weeklyInvalid { charts.insert(.pie) }
++            if sessionInvalid { charts.insert(.ring) }
++        }
++
++        return charts
++    }
++
++    private func codexPieRingInvalidFlashUsesUsedColor(at date: Date = .init()) -> Bool {
++        Int(date.timeIntervalSince1970) % 2 == 0
++    }
++
++    private func shouldRunCodexPieRingInvalidFlashTicker(now: Date = .init()) -> Bool {
++        if self.needsMenuBarIconAnimation() { return false }
++        if self.settings.menuBarShowsBrandIconWithPercent { return false }
++        if !self.settings.codexMenuBarVisualizationMode.usesPieRingLayout { return false }
++
++        if self.shouldMergeIcons {
++            if self.primaryProviderForUnifiedIcon() != .codex { return false }
++        } else if !self.isVisible(.codex) {
++            return false
++        }
++
++        let snapshot = self.store.snapshot(for: .codex)
++        return self.isInvalidPercentValue(snapshot?.primary?.usedPercent) ||
++            self.isInvalidPercentValue(snapshot?.secondary?.usedPercent)
++    }
++
++    private func updateCodexPieRingInvalidFlashState(now: Date = .init()) {
++        let shouldRun = self.shouldRunCodexPieRingInvalidFlashTicker(now: now)
++        if shouldRun {
++            if self.codexPieRingInvalidFlashTask == nil {
++                self.codexPieRingInvalidFlashTask = Task { [weak self] in
++                    while !Task.isCancelled {
++                        try? await Task.sleep(for: .seconds(1))
++                        await MainActor.run {
++                            guard let self else { return }
++                            self.updateCodexPieRingInvalidFlashState()
++                            guard self.shouldRunCodexPieRingInvalidFlashTicker() else { return }
++                            let phase: Double? = self.needsMenuBarIconAnimation() ? self.animationPhase : nil
++                            if self.shouldMergeIcons {
++                                self.applyIcon(phase: phase)
++                            } else {
++                                self.applyIcon(for: .codex, phase: phase)
++                            }
++                        }
++                    }
++                }
++            }
++        } else {
++            self.codexPieRingInvalidFlashTask?.cancel()
++            self.codexPieRingInvalidFlashTask = nil
++        }
+     }
+ 
+     private func seedBlinkStatesIfNeeded() {
+@@ -269,6 +348,37 @@ extension StatusItemController {
+             return
+         }
+ 
++        if self.shouldUseCodexPieRingMenuBarIcon(provider: primaryProvider, showBrandPercent: showBrandPercent) {
++            var weeklyUsed = snapshot?.secondary?.usedPercent
++            var sessionUsed = snapshot?.primary?.usedPercent
++            let mode = self.settings.codexMenuBarVisualizationMode
++            if let phase, needsAnimation {
++                let pattern = self.animationPattern
++                sessionUsed = max(pattern.value(phase: phase), Self.loadingPercentEpsilon)
++                weeklyUsed = max(
++                    pattern.value(phase: phase + pattern.secondaryOffset),
++                    Self.loadingPercentEpsilon)
++            }
++            let invalidCharts = self.codexPieRingInvalidCharts(
++                mode: mode,
++                weeklyUsed: weeklyUsed,
++                sessionUsed: sessionUsed)
++            weeklyUsed = self.normalizedPercentOrNil(weeklyUsed)
++            sessionUsed = self.normalizedPercentOrNil(sessionUsed)
++
++            self.setButtonTitle(nil, for: button)
++            let image = IconRenderer.makeCodexPieRingIcon(
++                weeklyUsed: weeklyUsed,
++                sessionUsed: sessionUsed,
++                mode: mode,
++                invalidCharts: invalidCharts,
++                flashInvalidChartsAsUsed: self.codexPieRingInvalidFlashUsesUsedColor(),
++                stale: stale,
++                statusIndicator: statusIndicator)
++            self.setButtonImage(image, for: button)
++            return
++        }
++
+         self.setButtonTitle(nil, for: button)
+         if let morphProgress {
+             let image = IconRenderer.makeMorphIcon(progress: morphProgress, style: style)
+@@ -295,6 +405,7 @@ extension StatusItemController {
+         // user setting we pass either "percent left" or "percent used".
+         let showUsed = self.settings.usageBarsShowUsed
+         let showBrandPercent = self.settings.menuBarShowsBrandIconWithPercent
++        var stale = self.store.isStale(provider: provider)
+ 
+         if showBrandPercent,
+            let brand = ProviderBrandIcon.image(for: provider)
+@@ -316,6 +427,37 @@ extension StatusItemController {
+                 for: button)
+             return
+         }
++
++        if self.shouldUseCodexPieRingMenuBarIcon(provider: provider, showBrandPercent: showBrandPercent) {
++            var weeklyUsed = snapshot?.secondary?.usedPercent
++            var sessionUsed = snapshot?.primary?.usedPercent
++            let mode = self.settings.codexMenuBarVisualizationMode
++            if let phase, self.shouldAnimate(provider: provider) {
++                let pattern = self.animationPattern
++                sessionUsed = max(pattern.value(phase: phase), Self.loadingPercentEpsilon)
++                weeklyUsed = max(
++                    pattern.value(phase: phase + pattern.secondaryOffset),
++                    Self.loadingPercentEpsilon)
++            }
++            let invalidCharts = self.codexPieRingInvalidCharts(
++                mode: mode,
++                weeklyUsed: weeklyUsed,
++                sessionUsed: sessionUsed)
++            weeklyUsed = self.normalizedPercentOrNil(weeklyUsed)
++            sessionUsed = self.normalizedPercentOrNil(sessionUsed)
++
++            self.setButtonTitle(nil, for: button)
++            let image = IconRenderer.makeCodexPieRingIcon(
++                weeklyUsed: weeklyUsed,
++                sessionUsed: sessionUsed,
++                mode: mode,
++                invalidCharts: invalidCharts,
++                flashInvalidChartsAsUsed: self.codexPieRingInvalidFlashUsesUsedColor(),
++                stale: stale,
++                statusIndicator: self.store.statusIndicator(for: provider))
++            self.setButtonImage(image, for: button)
++            return
++        }
+         var primary = showUsed ? snapshot?.primary?.usedPercent : snapshot?.primary?.remainingPercent
+         var weekly = showUsed ? snapshot?.secondary?.usedPercent : snapshot?.secondary?.remainingPercent
+         if showUsed,
+@@ -336,7 +478,6 @@ extension StatusItemController {
+             weekly = Self.loadingPercentEpsilon
+         }
+         var credits: Double? = provider == .codex ? self.store.credits?.remaining : nil
+-        var stale = self.store.isStale(provider: provider)
+         var morphProgress: Double?
+ 
+         if let phase, self.shouldAnimate(provider: provider) {
+@@ -389,6 +530,12 @@ extension StatusItemController {
+         }
+     }
+ 
++    func shouldUseCodexPieRingMenuBarIcon(provider: UsageProvider, showBrandPercent: Bool) -> Bool {
++        provider == .codex &&
++            !showBrandPercent &&
++            self.settings.codexMenuBarVisualizationMode.usesPieRingLayout
++    }
++
+     private func setButtonImage(_ image: NSImage, for button: NSStatusBarButton) {
+         if button.image === image { return }
+         button.image = image
+@@ -623,4 +770,5 @@ extension StatusItemController {
+         self.animationPhase = 0
+         self.updateAnimationState()
+     }
++
+ }
+diff --git a/Sources/CodexBar/StatusItemController.swift b/Sources/CodexBar/StatusItemController.swift
+index 477d1ee0b10..525baa3ebe3 100644
+--- a/Sources/CodexBar/StatusItemController.swift
++++ b/Sources/CodexBar/StatusItemController.swift
+@@ -77,6 +77,7 @@ final class StatusItemController: NSObject, NSMenuDelegate, StatusItemControllin
+     var animationDriver: DisplayLinkDriver?
+     var animationPhase: Double = 0
+     var animationPattern: LoadingPattern = .knightRider
++    var codexPieRingInvalidFlashTask: Task<Void, Never>?
+     private var lastConfigRevision: Int
+     private var lastProviderOrder: [UsageProvider]
+     private var lastMergeIcons: Bool
+@@ -474,6 +475,7 @@ final class StatusItemController: NSObject, NSMenuDelegate, StatusItemControllin
+ 
+     deinit {
+         self.blinkTask?.cancel()
++        self.codexPieRingInvalidFlashTask?.cancel()
+         self.loginTask?.cancel()
+         NotificationCenter.default.removeObserver(self)
+     }
+diff --git a/Tests/CodexBarTests/SettingsStoreCoverageTests.swift b/Tests/CodexBarTests/SettingsStoreCoverageTests.swift
+index aa3c096b80f..85de80ba24d 100644
+--- a/Tests/CodexBarTests/SettingsStoreCoverageTests.swift
++++ b/Tests/CodexBarTests/SettingsStoreCoverageTests.swift
+@@ -52,6 +52,11 @@ struct SettingsStoreCoverageTests {
+ 
+         settings.menuBarDisplayMode = .pace
+         #expect(settings.menuBarDisplayMode == .pace)
++        #expect(settings.codexMenuBarVisualizationMode == .classic)
++        settings.codexMenuBarVisualizationMode = .pieRing
++        #expect(settings.codexMenuBarVisualizationMode == .pieRing)
++        settings.codexMenuBarVisualizationMode = .pieRingSwapped
++        #expect(settings.codexMenuBarVisualizationMode == .pieRingSwapped)
+ 
+         settings.resetTimesShowAbsolute = true
+         #expect(settings.resetTimeDisplayStyle == .absolute)
+diff --git a/Tests/CodexBarTests/StatusItemAnimationTests.swift b/Tests/CodexBarTests/StatusItemAnimationTests.swift
+index 626036cf2ca..547fa1b3b2e 100644
+--- a/Tests/CodexBarTests/StatusItemAnimationTests.swift
++++ b/Tests/CodexBarTests/StatusItemAnimationTests.swift
+@@ -6,6 +6,23 @@ import Testing
+ @MainActor
+ @Suite
+ struct StatusItemAnimationTests {
++    private let outerRingSamplePoints: [(Int, Int)] = [
++        (16, 31), (17, 31), (18, 31), (19, 31), (20, 31),
++        (16, 32), (17, 32), (18, 32), (19, 32), (20, 32),
++    ]
++
++    private func alphaAt(_ x: Int, _ y: Int, in rep: NSBitmapImageRep) -> CGFloat {
++        (rep.colorAt(x: x, y: y) ?? .clear).alphaComponent
++    }
++
++    private func averageAlpha(in rep: NSBitmapImageRep, points: [(Int, Int)]) -> CGFloat {
++        guard !points.isEmpty else { return 0 }
++        let total = points.reduce(CGFloat(0)) { partial, point in
++            partial + self.alphaAt(point.0, point.1, in: rep)
++        }
++        return total / CGFloat(points.count)
++    }
++
+     private func maxAlpha(in rep: NSBitmapImageRep) -> CGFloat {
+         var maxAlpha: CGFloat = 0
+         for x in 0..<rep.pixelsWide {
+@@ -83,6 +100,8 @@ struct StatusItemAnimationTests {
+         settings.mergeIcons = true
+         settings.selectedMenuProvider = .codex
+         settings.menuBarShowsBrandIconWithPercent = false
++        settings.codexMenuBarVisualizationMode = .classic
++        settings.codexMenuBarVisualizationMode = .classic
+ 
+         let registry = ProviderRegistry.shared
+         if let codexMeta = registry.metadata[.codex] {
+@@ -518,6 +537,115 @@ struct StatusItemAnimationTests {
+         #expect(displayText == expected)
+     }
+ 
++    @Test
++    func codexPieRingModeSelectionHonorsProviderAndBrandMode() {
++        let settings = SettingsStore(
++            configStore: testConfigStore(suiteName: "StatusItemAnimationTests-codex-pie-ring"),
++            zaiTokenStore: NoopZaiTokenStore(),
++            syntheticTokenStore: NoopSyntheticTokenStore())
++        settings.statusChecksEnabled = false
++        settings.refreshFrequency = .manual
++        settings.mergeIcons = true
++        settings.selectedMenuProvider = .codex
++        settings.menuBarShowsBrandIconWithPercent = false
++        settings.codexMenuBarVisualizationMode = .classic
++
++        let fetcher = UsageFetcher()
++        let store = UsageStore(fetcher: fetcher, browserDetection: BrowserDetection(cacheTTL: 0), settings: settings)
++        let controller = StatusItemController(
++            store: store,
++            settings: settings,
++            account: fetcher.loadAccountInfo(),
++            updater: DisabledUpdaterController(),
++            preferencesSelection: PreferencesSelection(),
++            statusBar: self.makeStatusBarForTesting())
++
++        #expect(controller.shouldUseCodexPieRingMenuBarIcon(provider: .codex, showBrandPercent: false) == false)
++        settings.codexMenuBarVisualizationMode = .pieRing
++        #expect(controller.shouldUseCodexPieRingMenuBarIcon(provider: .codex, showBrandPercent: false))
++        settings.codexMenuBarVisualizationMode = .pieRingSwapped
++        #expect(controller.shouldUseCodexPieRingMenuBarIcon(provider: .codex, showBrandPercent: false))
++        #expect(controller.shouldUseCodexPieRingMenuBarIcon(provider: .claude, showBrandPercent: false) == false)
++        #expect(controller.shouldUseCodexPieRingMenuBarIcon(provider: .codex, showBrandPercent: true) == false)
++    }
++
++    @Test
++    func codexPieRingIconRendersWeeklyPieAndSessionRingFills() {
++        let partialUsage = IconRenderer.makeCodexPieRingIcon(
++            weeklyUsed: 25,
++            sessionUsed: 25,
++            mode: .pieRing,
++            stale: false)
++        let fullUsage = IconRenderer.makeCodexPieRingIcon(
++            weeklyUsed: 100,
++            sessionUsed: 100,
++            mode: .pieRing,
++            stale: false)
++        let zeroUsage = IconRenderer.makeCodexPieRingIcon(
++            weeklyUsed: 0,
++            sessionUsed: 0,
++            mode: .pieRing,
++            stale: false)
++        let swappedUsage = IconRenderer.makeCodexPieRingIcon(
++            weeklyUsed: 25,
++            sessionUsed: 25,
++            mode: .pieRingSwapped,
++            stale: false)
++        let invalidRingAvailableFlash = IconRenderer.makeCodexPieRingIcon(
++            weeklyUsed: 25,
++            sessionUsed: nil,
++            mode: .pieRing,
++            invalidCharts: [.ring],
++            flashInvalidChartsAsUsed: false,
++            stale: false)
++        let invalidRingUsedFlash = IconRenderer.makeCodexPieRingIcon(
++            weeklyUsed: 25,
++            sessionUsed: nil,
++            mode: .pieRing,
++            invalidCharts: [.ring],
++            flashInvalidChartsAsUsed: true,
++            stale: false)
++
++        let partialRep = partialUsage.representations.compactMap { $0 as? NSBitmapImageRep }.first(where: {
++            $0.pixelsWide == 36 && $0.pixelsHigh == 36
++        })
++        let fullRep = fullUsage.representations.compactMap { $0 as? NSBitmapImageRep }.first(where: {
++            $0.pixelsWide == 36 && $0.pixelsHigh == 36
++        })
++        let zeroRep = zeroUsage.representations.compactMap { $0 as? NSBitmapImageRep }.first(where: {
++            $0.pixelsWide == 36 && $0.pixelsHigh == 36
++        })
++        let swappedRep = swappedUsage.representations.compactMap { $0 as? NSBitmapImageRep }.first(where: {
++            $0.pixelsWide == 36 && $0.pixelsHigh == 36
++        })
++        let invalidRingAvailableRep =
++            invalidRingAvailableFlash.representations.compactMap { $0 as? NSBitmapImageRep }.first(where: {
++                $0.pixelsWide == 36 && $0.pixelsHigh == 36
++            })
++        let invalidRingUsedRep = invalidRingUsedFlash.representations.compactMap { $0 as? NSBitmapImageRep }
++            .first(where: {
++                $0.pixelsWide == 36 && $0.pixelsHigh == 36
++            })
++
++        #expect(partialRep != nil)
++        #expect(fullRep != nil)
++        #expect(zeroRep != nil)
++        #expect(swappedRep != nil)
++        #expect(invalidRingAvailableRep != nil)
++        #expect(invalidRingUsedRep != nil)
++
++        if let zeroRep, let fullRep {
++            let zeroOuterAlpha = self.averageAlpha(in: zeroRep, points: self.outerRingSamplePoints)
++            let fullOuterAlpha = self.averageAlpha(in: fullRep, points: self.outerRingSamplePoints)
++            #expect(zeroOuterAlpha > fullOuterAlpha + 0.06)
++        }
++        if let invalidRingAvailableRep, let invalidRingUsedRep {
++            let availableOuterAlpha = self.averageAlpha(in: invalidRingAvailableRep, points: self.outerRingSamplePoints)
++            let usedOuterAlpha = self.averageAlpha(in: invalidRingUsedRep, points: self.outerRingSamplePoints)
++            #expect(availableOuterAlpha > usedOuterAlpha + 0.06)
++        }
++    }
++
+     @Test
+     func brandImageWithStatusOverlayReturnsOriginalImageWhenNoIssue() {
+         let brand = NSImage(size: NSSize(width: 16, height: 16))

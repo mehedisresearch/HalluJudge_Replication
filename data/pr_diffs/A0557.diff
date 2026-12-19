@@ -1,0 +1,252 @@
+diff --git a/.bazelrc b/.bazelrc
+new file mode 100644
+index 000000000..12450ce56
+--- /dev/null
++++ b/.bazelrc
+@@ -0,0 +1,3 @@
++# Enable C++17 for MSVC on Windows
++build:windows --cxxopt=/std:c++17
++build:windows --host_cxxopt=/std:c++17
+diff --git a/.github/workflows/bazel.yml b/.github/workflows/bazel.yml
+index e0abc6ac2..de9abe284 100644
+--- a/.github/workflows/bazel.yml
++++ b/.github/workflows/bazel.yml
+@@ -17,7 +17,7 @@ jobs:
+     runs-on: ${{ matrix.os }}
+     strategy:
+       matrix:
+-        os: [ubuntu-latest, macos-latest, macos-14]
++        os: [ubuntu-latest, macos-latest, macos-14, windows-latest]
+ 
+     steps:
+       - uses: actions/checkout@v4
+diff --git a/data/dictionary/BUILD.bazel b/data/dictionary/BUILD.bazel
+index 140e239ec..dbbc85f8f 100644
+--- a/data/dictionary/BUILD.bazel
++++ b/data/dictionary/BUILD.bazel
+@@ -58,6 +58,7 @@ cc_test(
+         "//src:lexicon",
+         "//src:marisa_dict",
+         "//src:utf8_util",
++        "@bazel_tools//tools/cpp/runfiles",
+         "@googletest//:gtest_main",
+     ],
+ )
+diff --git a/data/dictionary/DictionaryTest.cpp b/data/dictionary/DictionaryTest.cpp
+index cef0499bd..e7553278b 100644
+--- a/data/dictionary/DictionaryTest.cpp
++++ b/data/dictionary/DictionaryTest.cpp
+@@ -24,43 +24,36 @@
+ #include "src/Lexicon.hpp"
+ #include "src/MarisaDict.hpp"
+ #include "src/UTF8Util.hpp"
++#include "tools/cpp/runfiles/runfiles.h"
+ 
+-namespace opencc {
++using bazel::tools::cpp::runfiles::Runfiles;
+ 
+-const char* RUNFILE_SUFFIX = ".runfiles/_main";
++namespace opencc {
+ 
+ class DictionaryTest : public ::testing::Test,
+                        public ::testing::WithParamInterface<std::string> {
+ protected:
+   static void SetUpTestSuite() {
+-
+-    std::string program_filename = ::testing::internal::GetArgvs().front();
+-    size_t suffix_pos = program_filename.find(RUNFILE_SUFFIX);
+-    ASSERT_NE(suffix_pos, std::string::npos);
+-
+-    runfile_dir_ =
+-        program_filename.substr(0, suffix_pos + strlen(RUNFILE_SUFFIX));
++    runfiles_.reset(Runfiles::CreateForTest());
++    ASSERT_NE(nullptr, runfiles_);
+   }
+ 
+-  static std::string runfile_dir_;
++  static std::unique_ptr<Runfiles> runfiles_;
+ };
+ 
+-std::string DictionaryTest::runfile_dir_;
++std::unique_ptr<Runfiles> DictionaryTest::runfiles_;
+ 
+ class DictionaryRunfilesTest : public ::testing::Test {
+ protected:
+   static void SetUpTestSuite() {
+-    std::string program_filename = ::testing::internal::GetArgvs().front();
+-    size_t suffix_pos = program_filename.find(RUNFILE_SUFFIX);
+-    ASSERT_NE(suffix_pos, std::string::npos);
+-    runfile_dir_ =
+-        program_filename.substr(0, suffix_pos + strlen(RUNFILE_SUFFIX));
++    runfiles_.reset(Runfiles::CreateForTest());
++    ASSERT_NE(nullptr, runfiles_);
+   }
+ 
+-  static std::string runfile_dir_;
++  static std::unique_ptr<Runfiles> runfiles_;
+ };
+ 
+-std::string DictionaryRunfilesTest::runfile_dir_;
++std::unique_ptr<Runfiles> DictionaryRunfilesTest::runfiles_;
+ 
+ INSTANTIATE_TEST_SUITE_P(
+     , DictionaryTest,
+@@ -76,7 +69,7 @@ INSTANTIATE_TEST_SUITE_P(
+ 
+ TEST_P(DictionaryTest, UniqueSortedTest) {
+   const std::string dictionaryFileName =
+-      runfile_dir_ + "/data/dictionary/" + GetParam() + ".txt";
++      runfiles_->Rlocation("_main/data/dictionary/" + GetParam() + ".txt");
+   FILE* fp =
+       fopen(UTF8Util::GetPlatformString(dictionaryFileName).c_str(), "rb");
+   ASSERT_NE(fp, nullptr);
+@@ -87,7 +80,7 @@ TEST_P(DictionaryTest, UniqueSortedTest) {
+ 
+ TEST_P(DictionaryTest, BinaryTest) {
+   const std::string binaryDictionaryFileName =
+-      runfile_dir_ + "/data/dictionary/" + GetParam() + ".ocd2";
++      runfiles_->Rlocation("_main/data/dictionary/" + GetParam() + ".ocd2");
+   FILE* fp_bin = fopen(
+       UTF8Util::GetPlatformString(binaryDictionaryFileName).c_str(), "rb");
+   ASSERT_NE(fp_bin, nullptr);
+@@ -95,7 +88,7 @@ TEST_P(DictionaryTest, BinaryTest) {
+   ASSERT_NE(dict, nullptr);
+ 
+   const std::string textDictionaryFileName =
+-      runfile_dir_ + "/data/dictionary/" + GetParam() + ".txt";
++      runfiles_->Rlocation("_main/data/dictionary/" + GetParam() + ".txt");
+   FILE* fp_txt =
+       fopen(UTF8Util::GetPlatformString(textDictionaryFileName).c_str(), "rb");
+   ASSERT_NE(fp_txt, nullptr);
+@@ -106,9 +99,9 @@ TEST_P(DictionaryTest, BinaryTest) {
+ 
+ TEST_F(DictionaryRunfilesTest, TWPhrasesReverseMapping) {
+   const std::string twPhrasesFile =
+-      runfile_dir_ + "/data/dictionary/TWPhrases.txt";
++      runfiles_->Rlocation("_main/data/dictionary/TWPhrases.txt");
+   const std::string twPhrasesRevFile =
+-      runfile_dir_ + "/data/dictionary/TWPhrasesRev.txt";
++      runfiles_->Rlocation("_main/data/dictionary/TWPhrasesRev.txt");
+ 
+   auto loadLexicon = [](const std::string& path) -> LexiconPtr {
+     FILE* fp = fopen(UTF8Util::GetPlatformString(path).c_str(), "rb");
+diff --git a/test/CommandLineConvertTest.cpp b/test/CommandLineConvertTest.cpp
+index a2e132216..80e4e3c2a 100644
+--- a/test/CommandLineConvertTest.cpp
++++ b/test/CommandLineConvertTest.cpp
+@@ -23,6 +23,12 @@
+ #include <unordered_map>
+ #include <vector>
+ 
++#ifdef _WIN32
++#include <direct.h>
++#else
++#include <unistd.h>
++#endif
++
+ #include "src/Common.hpp"
+ #include "rapidjson/document.h"
+ #include "gtest/gtest.h"
+@@ -32,6 +38,24 @@
+ using bazel::tools::cpp::runfiles::Runfiles;
+ #endif
+ 
++namespace {
++// Cross-platform wrappers for POSIX directory functions
++inline char* portable_getcwd() {
++#ifdef _WIN32
++  return _getcwd(nullptr, 0);
++#else
++  return getcwd(nullptr, 0);
++#endif
++}
++inline int portable_chdir(const char* path) {
++#ifdef _WIN32
++  return _chdir(path);
++#else
++  return chdir(path);
++#endif
++}
++} // namespace
++
+ namespace opencc {
+ 
+ class CommandLineConvertTest : public ::testing::Test {
+@@ -46,11 +70,11 @@ class CommandLineConvertTest : public ::testing::Test {
+ #else
+     ASSERT_NE("", PROJECT_BINARY_DIR);
+     ASSERT_NE("", CMAKE_SOURCE_DIR);
+-    ASSERT_EQ(0, chdir(PROJECT_BINARY_DIR "/data"));
++    ASSERT_EQ(0, portable_chdir(PROJECT_BINARY_DIR "/data"));
+ #endif
+   }
+ 
+-  virtual void TearDown() { ASSERT_EQ(0, chdir(originalWorkingDirectory)); }
++  virtual void TearDown() { ASSERT_EQ(0, portable_chdir(originalWorkingDirectory)); }
+ 
+   std::string GetFileContents(const std::string& fileName) const {
+     std::ifstream fs(fileName);
+@@ -62,12 +86,21 @@ class CommandLineConvertTest : public ::testing::Test {
+   }
+ 
+   void GetCurrentWorkingDirectory() {
+-    originalWorkingDirectory = getcwd(nullptr, 0);
++    originalWorkingDirectory = portable_getcwd();
+   }
+ 
+   std::string OpenccCommand() const {
+ #ifdef BAZEL
++#ifdef _WIN32
++    // On Windows, cc_binary executables have .exe extension in the runfiles manifest
++    std::string path = runfiles_->Rlocation("_main/src/tools/command_line.exe");
++    if (path.empty()) {
++      path = runfiles_->Rlocation("_main/src/tools/command_line");
++    }
++    return path;
++#else
+     return runfiles_->Rlocation("_main/src/tools/command_line");
++#endif
+ #else
+ #ifndef _MSC_VER
+     return PROJECT_BINARY_DIR "/src/tools/opencc";
+@@ -81,6 +114,11 @@ class CommandLineConvertTest : public ::testing::Test {
+ #endif
+   }
+ 
++  // Quote a path for use in a shell command, in case the path contains spaces.
++  static std::string QuotePath(const std::string& path) {
++    return "\"" + path + "\"";
++  }
++
+   std::string OutputDirectory() const {
+ #ifdef BAZEL
+     return ::testing::TempDir() + "/";
+@@ -108,14 +146,23 @@ class CommandLineConvertTest : public ::testing::Test {
+   std::string TestCommand(const std::string& config,
+                           const std::string& inputFile,
+                           const std::string& outputFile) const {
+-    std::string cmd = OpenccCommand() + " -i " + inputFile + " -o " +
+-                      outputFile + " -c " + ConfigurationDirectory() + config +
+-                      ".json";
++    std::string cmd = QuotePath(OpenccCommand()) + " -i " +
++                      QuotePath(inputFile) + " -o " +
++                      QuotePath(outputFile) + " -c " +
++                      ConfigurationDirectory() + config + ".json";
+ #ifdef BAZEL
+-    cmd += " --path " + runfiles_->Rlocation("_main/data/dictionary") + "/" +
+-           " --path " + runfiles_->Rlocation("_main/data/config") + "/";
++    cmd += " --path " + QuotePath(runfiles_->Rlocation("_main/data/dictionary") + "/") +
++           " --path " + QuotePath(runfiles_->Rlocation("_main/data/config") + "/");
+ #endif
++#ifdef _WIN32
++    // On Windows, cmd.exe /C strips the first and last quote characters when
++    // the command starts with a quoted path, corrupting the command. Wrapping
++    // the entire command in an extra pair of outer quotes causes cmd.exe to
++    // strip only those outer quotes, leaving the inner quoted paths intact.
++    return "\"" + cmd + "\"";
++#else
+     return cmd;
++#endif
+   }
+ 
+   char* originalWorkingDirectory;

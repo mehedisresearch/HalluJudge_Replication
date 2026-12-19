@@ -1,0 +1,293 @@
+diff --git a/OTGW-ModUpdateServer-impl.h b/OTGW-ModUpdateServer-impl.h
+index f772fc9cb8..ecd9d0659e 100644
+--- a/OTGW-ModUpdateServer-impl.h
++++ b/OTGW-ModUpdateServer-impl.h
+@@ -24,12 +24,16 @@
+ #include <WiFiUdp.h>
+ #include <flash_hal.h>
+ #include <FS.h>
++#include <LittleFS.h>
+ #include "StreamString.h"
+ #include "Wire.h"
+ #include "OTGW-ModUpdateServer.h"
+ // External flag to track ESP flashing state
+ extern bool isESPFlashing;
++extern bool LittleFSmounted;
+ extern void sendWebSocketJSON(const char *json);
++extern FSInfo LittleFSinfo;
++extern bool updateLittleFSStatus(const char *probePath);
+ 
+ #ifndef Debug
+   //#warning Debug() was not defined!
+@@ -122,9 +126,13 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+         _server->client().setNoDelay(true);
+         _server->send_P(200, PSTR("text/html"), _serverSuccess);
+         _server->client().stop();
+-        delay(1000);
+-        ESP.restart();
+-        delay(3000);
++        if (_status.target != "filesystem") {
++          delay(1000);
++          ESP.restart();
++          delay(3000);
++        } else {
++          LittleFS.end();
++        }
+       }
+     },[&](){
+       // handler for the file upload, get's the sketch bytes, and writes
+@@ -176,6 +184,7 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+         if (upload.name == F("filesystem")) {
+           size_t fsSize = ((size_t) &_FS_end - (size_t) &_FS_start);
+           close_all_fs();
++          LittleFS.end();
+           if (uploadTotal > 0 && uploadTotal > fsSize) {
+             _updaterError = F("filesystem image too large");
+             _setStatus(UPDATE_ERROR, "filesystem", 0, uploadTotal, upload.filename, _updaterError);
+@@ -237,6 +246,13 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+           }
+           _setStatus(UPDATE_END, _status.target.c_str(), _status.flash_written, _status.flash_total, _status.filename, emptyString);
+           
++          if (_status.target == "filesystem") {
++            LittleFSmounted = LittleFS.begin();
++            if (LittleFSmounted) {
++              updateLittleFSStatus("/.ota_post");
++            }
++          }
++
+           // Clear global flag - flash completed successfully
+           ::isESPFlashing = false;
+         } else {
+diff --git a/OTGW-firmware.h b/OTGW-firmware.h
+index 7401fd6b98..a18f2eeda2 100644
+--- a/OTGW-firmware.h
++++ b/OTGW-firmware.h
+@@ -86,6 +86,7 @@ bool canPublishMQTT();
+ void logHeapStats();
+ void emergencyHeapRecovery();
+ void resetMQTTBufferSize();
++bool updateLittleFSStatus(const char *probePath = nullptr);
+ 
+ //prototype
+ void sendMQTTData(const char*, const char*, const bool = false);
+diff --git a/OTGW-firmware.ino b/OTGW-firmware.ino
+index 9b21ec053f..aa1206dfd4 100644
+--- a/OTGW-firmware.ino
++++ b/OTGW-firmware.ino
+@@ -63,7 +63,7 @@ void setup() {
+   setLed(LED1, ON);
+   setLed(LED2, ON);
+ 
+-  LittleFS.begin();
++  LittleFSmounted = LittleFS.begin();
+   readSettings(true);
+ 
+   // Connect to and initialise WiFi network
+diff --git a/helperStuff.ino b/helperStuff.ino
+index 90279bfdbd..a4e1d9ac30 100644
+--- a/helperStuff.ino
++++ b/helperStuff.ino
+@@ -207,6 +207,24 @@ uint32_t updateRebootCount()
+   return _reboot;
+ }
+ 
++bool updateLittleFSStatus(const char *probePath)
++{
++  const char *path = probePath ? probePath : "/.health";
++  LittleFSmounted = LittleFS.info(LittleFSinfo);
++  if (!LittleFSmounted) {
++    return false;
++  }
++  File probe = LittleFS.open(path, "a");
++  if (probe) {
++    probe.println(F("ok"));
++    probe.flush();
++    probe.close();
++  } else {
++    LittleFSmounted = false;
++  }
++  return LittleFSmounted;
++}
++
+ bool updateRebootLog(String text)
+ {
+   #define REBOOTLOG_FILE "/reboot_log.txt"
+diff --git a/restAPI.ino b/restAPI.ino
+index 4f63392856..463dc57360 100644
+--- a/restAPI.ino
++++ b/restAPI.ino
+@@ -643,13 +643,15 @@ void sendHealth()
+ {
+   sendStartJsonObj(F("health"));
+ 
+-  sendNestedJsonObj(F("status"), F("UP"));
++  updateLittleFSStatus("/.health");
++  sendNestedJsonObj(F("status"), LittleFSmounted ? F("UP") : F("DEGRADED"));
+   sendNestedJsonObj(F("uptime"), upTime());
+   sendNestedJsonObj(F("heap"), ESP.getFreeHeap());
+   sendNestedJsonObj(F("wifirssi"), WiFi.RSSI());
+   sendNestedJsonObj(F("mqttconnected"), CBOOLEAN(statusMQTTconnection));
+   sendNestedJsonObj(F("otgwconnected"), CBOOLEAN(bOTGWonline));
+   sendNestedJsonObj(F("picavailable"), CBOOLEAN(bPICavailable));
++  sendNestedJsonObj(F("littlefsmounted"), CBOOLEAN(LittleFSmounted));
+   
+   sendEndJsonObj(F("health"));
+ 
+diff --git a/updateServerHtml.h b/updateServerHtml.h
+index febf14d310..9054fc507f 100644
+--- a/updateServerHtml.h
++++ b/updateServerHtml.h
+@@ -227,10 +227,11 @@ static const char UpdateServerIndex[] PROGMEM =
+           if (successMessageEl) successMessageEl.textContent = 'Flashing successful. Rebooting device...';
+         }
+ 
+-        function updateDeviceStatus(status) {
++         function updateDeviceStatus(status) {
+           console.log('Device status:', status);
+           if (!status) return;
+           var state = status.state || 'idle';
++          var target = status.target || '';
+           if (state !== 'idle') {
+             showProgressPage('Flashing in progress');
+           }
+@@ -272,8 +273,13 @@ static const char UpdateServerIndex[] PROGMEM =
+              if (!successShown) {
+                successShown = true;
+                if (successPanel) successPanel.style.display = 'block';
+-               if (successMessageEl) successMessageEl.textContent = 'Flashing successful. Rebooting device...';
+-               startSuccessCountdown();
++               if (target === 'filesystem') {
++                 if (successMessageEl) successMessageEl.textContent = 'Flashing successful. Preparing filesystem...';
++                 handleFilesystemFlashComplete();
++               } else {
++                 if (successMessageEl) successMessageEl.textContent = 'Flashing successful. Rebooting device...';
++                 startSuccessCountdown();
++               }
+              }
+              stopPolling();
+              
+@@ -301,7 +307,7 @@ static const char UpdateServerIndex[] PROGMEM =
+            }
+          }
+ 
+-        function fetchStatus(timeoutMs) {
++         function fetchStatus(timeoutMs) {
+           var controller = null;
+           var timeoutId = null;
+           var options = { cache: 'no-store' };
+@@ -327,6 +333,84 @@ static const char UpdateServerIndex[] PROGMEM =
+             });
+         }
+ 
++        function handleFilesystemFlashComplete() {
++          setTimeout(function() {
++            pollHealthForFilesystem()
++              .then(function() {
++                return restoreSettingsFromStorage();
++              })
++              .then(function() {
++                if (successMessageEl) successMessageEl.textContent = 'Settings restored. Rebooting device...';
++                return rebootDevice();
++              })
++              .catch(function(err) {
++                console.log('Filesystem restore flow error:', err);
++                if (successMessageEl) successMessageEl.textContent = 'Restore failed. Rebooting device...';
++                rebootDevice();
++              });
++          }, 500);
++        }
++
++        function pollHealthForFilesystem() {
++          var maxAttempts = 30;
++          var attempt = 0;
++          return new Promise(function(resolve, reject) {
++            var poll = function() {
++              attempt += 1;
++              fetch('/api/v1/health?t=' + Date.now(), { cache: 'no-store' })
++                .then(function(res) { return res.json(); })
++                .then(function(json) {
++                  var data = json.health || json;
++                  var fsMounted = data.littlefsmounted || data.littlefsMounted || data.filesystemmounted;
++                  if (data.status === 'UP' && fsMounted) {
++                    if (successMessageEl) successMessageEl.textContent = 'Filesystem mounted. Restoring settings...';
++                    resolve();
++                    return;
++                  }
++                  if (attempt >= maxAttempts) {
++                    reject(new Error('Filesystem not mounted'));
++                    return;
++                  }
++                  setTimeout(poll, 500);
++                })
++                .catch(function(err) {
++                  if (attempt >= maxAttempts) {
++                    reject(err);
++                    return;
++                  }
++                  setTimeout(poll, 500);
++                });
++            };
++            poll();
++          });
++        }
++
++        function restoreSettingsFromStorage() {
++          var saved = localStorage.getItem('saved_settings_ini');
++          if (!saved) {
++            if (successMessageEl) successMessageEl.textContent = 'No saved settings found. Rebooting...';
++            return Promise.resolve();
++          }
++          var formData = new FormData();
++          var blob = new Blob([saved], { type: 'text/plain' });
++          formData.append('file', blob, 'settings.ini');
++          return fetch('/upload', {
++            method: 'POST',
++            body: formData
++          }).then(function(response) {
++            if (response.ok || response.status === 303) {
++              localStorage.removeItem('saved_settings_ini');
++              return;
++            }
++            throw new Error('Settings upload failed');
++          });
++        }
++
++        function rebootDevice() {
++          return fetch('/ReBoot', { method: 'GET' })
++            .catch(function(e) { console.log('Reboot fetch error (expected):', e); });
++        }
++
+         function scheduleNextPoll(delayMs) {
+           if (!pollActive) return;
+           if (pollTimer) clearTimeout(pollTimer);
+@@ -543,12 +627,15 @@ static const char UpdateServerIndex[] PROGMEM =
+                              };
+                              reader.readAsText(blob);
+ 
+-                             // 2. Trigger Download
++                             // 2. Trigger Download with unique filename
++                             var now = new Date();
++                             var stamp = now.toISOString().replace(/[:.]/g, '-');
++                             var filename = 'settings-' + stamp + '.ini';
+                              var url = window.URL.createObjectURL(blob);
+                              var a = document.createElement('a');
+                              a.style.display = 'none';
+                              a.href = url;
+-                             a.download = 'settings.ini';
++                             a.download = filename;
+                              document.body.appendChild(a);
+                              a.click();
+                              window.URL.revokeObjectURL(url);
+@@ -613,7 +700,11 @@ static const char UpdateServerIndex[] PROGMEM =
+                      xhr.send(new FormData(form));
+                  };
+ 
+-                 rebootAndStart(performUpload);
++                 if (formId === 'fsForm') {
++                     performUpload();
++                 } else {
++                     rebootAndStart(performUpload);
++                 }
+              }).catch(function(e) {
+                  errorEl.textContent = 'Cancelled';
+                  if (retryBtn) retryBtn.style.display = 'block';

@@ -1,0 +1,498 @@
+diff --git a/app/modules/booking/service.server.ts b/app/modules/booking/service.server.ts
+index f9c8d37a58..0bdbfc4095 100644
+--- a/app/modules/booking/service.server.ts
++++ b/app/modules/booking/service.server.ts
+@@ -48,6 +48,7 @@ import {
+   wrapKitsWithDataForNote,
+   wrapAssetsWithDataForNote,
+   wrapUserLinkForNote,
++  wrapLinkForNote,
+   wrapBookingStatusForNote,
+   wrapCustodianForNote,
+   wrapDescriptionForNote,
+@@ -2745,6 +2746,11 @@ export async function removeAssets({
+           disconnect: assetIds.map((id) => ({ id })),
+         },
+       },
++      select: {
++        id: true,
++        name: true,
++        status: true,
++      },
+     });
+     /** When removing an asset from a booking we need to make sure to set their status back to available
+      * This is needed because the user is allowed to remove an asset from a booking that is ongoing, which means the asset status will be CHECKED_OUT
+@@ -2777,10 +2783,11 @@ export async function removeAssets({
+ 
+     const userForNotes = { firstName, lastName, id: userId };
+ 
++    const bookingLink = wrapLinkForNote(`/bookings/${b.id}`, b.name);
+     await createNotes({
+       content: `${wrapUserLinkForNote(
+         userForNotes
+-      )} removed asset from booking.`,
++      )} removed assets from ${bookingLink}.`,
+       type: "UPDATE",
+       userId,
+       assetIds,
+diff --git a/app/modules/note/service.server.ts b/app/modules/note/service.server.ts
+index 385b290013..ab26bfd338 100644
+--- a/app/modules/note/service.server.ts
++++ b/app/modules/note/service.server.ts
+@@ -1,6 +1,11 @@
+ import type { Asset, Kit, Note, Prisma, User } from "@prisma/client";
+ import { db } from "~/database/db.server";
+ import { ShelfError } from "~/utils/error";
++import {
++  wrapKitsWithDataForNote,
++  wrapLinkForNote,
++  wrapUserLinkForNote,
++} from "~/utils/markdoc-wrappers";
+ 
+ const label = "Note";
+ 
+@@ -177,26 +182,47 @@ export async function createKitChangeNote({
+   isRemoving: boolean;
+ }) {
+   try {
+-    const fullName = `${firstName.trim()} ${lastName.trim()}`;
++    const userLink = wrapUserLinkForNote({
++      id: userId,
++      firstName,
++      lastName,
++    });
++    const assetLink = wrapLinkForNote(`/assets/${assetId}`, assetName.trim());
+     let message = "";
+ 
+     /** User is changing from kit to another */
+     if (currentKit && newKit && currentKit.id !== newKit.id) {
+-      message = `**${fullName}** changed kit of **${assetName.trim()}** from **[${currentKit.name.trim()}](/kits/${
+-        currentKit.id
+-      })** to **[${newKit.name.trim()}](/kits/${newKit.id})**`;
++      const currentKitLink = wrapKitsWithDataForNote(
++        { id: currentKit.id, name: currentKit.name.trim() },
++        "updated"
++      );
++      const newKitLink = wrapKitsWithDataForNote(
++        { id: newKit.id, name: newKit.name.trim() },
++        "updated"
++      );
++      message = `${userLink} changed kit of ${assetLink} from ${currentKitLink} to ${newKitLink}.`;
+     }
+ 
+     /** User is adding asset to a kit for first time */
+     if (newKit && !currentKit) {
+-      message = `**${fullName}** added asset to **[${newKit.name.trim()}](/kits/${
+-        newKit.id
+-      })**`;
++      const newKitLink = wrapKitsWithDataForNote(
++        { id: newKit.id, name: newKit.name.trim() },
++        "added"
++      );
++      message = `${userLink} added ${assetLink} to ${newKitLink}.`;
+     }
+ 
+     /** User is removing the asset from kit */
+     if (isRemoving && !newKit) {
+-      message = `**${fullName}** removed asset from **[${currentKit?.name.trim()}](/kits/${currentKit?.id})**`;
++      if (currentKit) {
++        const currentKitLink = wrapKitsWithDataForNote(
++          { id: currentKit.id, name: currentKit.name.trim() },
++          "removed"
++        );
++        message = `${userLink} removed ${assetLink} from ${currentKitLink}.`;
++      } else {
++        message = `${userLink} removed ${assetLink} from a kit.`;
++      }
+     }
+ 
+     if (!message) {
+diff --git a/app/routes/_layout+/assets.$assetId.overview.add-to-existing-booking.tsx b/app/routes/_layout+/assets.$assetId.overview.add-to-existing-booking.tsx
+index 29632d0dc2..cb12dd5e51 100644
+--- a/app/routes/_layout+/assets.$assetId.overview.add-to-existing-booking.tsx
++++ b/app/routes/_layout+/assets.$assetId.overview.add-to-existing-booking.tsx
+@@ -20,8 +20,9 @@ import { setCookie } from "~/utils/cookies.server";
+ import { sendNotification } from "~/utils/emitter/send-notification.server";
+ import { makeShelfError, ShelfError } from "~/utils/error";
+ import { isFormProcessing } from "~/utils/form";
+-
+ import { data, error, getParams, parseData } from "~/utils/http.server";
++import { wrapLinkForNote, wrapUserLinkForNote } from "~/utils/markdoc-wrappers";
++
+ import {
+   PermissionAction,
+   PermissionEntity,
+@@ -112,10 +113,17 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+       userId,
+     });
+ 
++    const actor = wrapUserLinkForNote({
++      id: authSession.userId,
++      firstName: user?.firstName,
++      lastName: user?.lastName,
++    });
++    const bookingLink = wrapLinkForNote(
++      `/bookings/${booking.id}`,
++      booking.name
++    );
+     await createNotes({
+-      content: `**${user?.firstName?.trim()} ${user?.lastName?.trim()}** added asset to booking **[${
+-        booking.name
+-      }](/bookings/${booking.id})**.`,
++      content: `${actor} added assets to ${bookingLink}.`,
+       type: "UPDATE",
+       userId: authSession.userId,
+       assetIds: finalAssetIds,
+diff --git a/app/routes/_layout+/assets.$assetId.overview.assign-custody.tsx b/app/routes/_layout+/assets.$assetId.overview.assign-custody.tsx
+index 901bbf91a6..5f052e1e13 100644
+--- a/app/routes/_layout+/assets.$assetId.overview.assign-custody.tsx
++++ b/app/routes/_layout+/assets.$assetId.overview.assign-custody.tsx
+@@ -33,6 +33,11 @@ import {
+   getParams,
+   parseData,
+ } from "~/utils/http.server";
++import {
++  wrapCustodianForNote,
++  wrapLinkForNote,
++  wrapUserLinkForNote,
++} from "~/utils/markdoc-wrappers";
+ import {
+   PermissionAction,
+   PermissionEntity,
+@@ -169,7 +174,18 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+     const custodianTeamMember = await getTeamMember({
+       id: custodianId,
+       organizationId,
+-      select: { id: true, userId: true },
++      select: {
++        id: true,
++        name: true,
++        userId: true,
++        user: {
++          select: {
++            id: true,
++            firstName: true,
++            lastName: true,
++          },
++        },
++      },
+     }).catch((cause) => {
+       throw new ShelfError({
+         cause,
+@@ -181,6 +197,9 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+       });
+     });
+ 
++    const custodianDisplayName =
++      custodianTeamMember.name?.trim() || custodianName.trim();
++
+     if (isSelfService && custodianTeamMember.userId !== user.id) {
+       throw new ShelfError({
+         cause: null,
+@@ -227,17 +246,41 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+       });
+ 
+     /** Once the asset is updated, we create the note */
++    const actor = wrapUserLinkForNote({
++      id: userId,
++      firstName: user.firstName,
++      lastName: user.lastName,
++    });
++    const assetLink = wrapLinkForNote(
++      `/assets/${asset.id}`,
++      asset.title.trim()
++    );
++    const custodianDisplay = wrapCustodianForNote({
++      teamMember: {
++        name: custodianDisplayName,
++        user: custodianTeamMember.user
++          ? {
++              id: custodianTeamMember.user.id,
++              firstName: custodianTeamMember.user.firstName,
++              lastName: custodianTeamMember.user.lastName,
++            }
++          : null,
++      },
++    });
++
++    const content = isSelfService
++      ? `${actor} took custody of ${assetLink}.`
++      : `${actor} assigned custody of ${assetLink} to ${custodianDisplay}.`;
++
+     await createNote({
+-      content: `**${user.firstName?.trim()} ${user.lastName?.trim()}** has ${
+-        isSelfService ? "taken" : `given **${custodianName.trim()}**`
+-      } custody over **${asset.title.trim()}**`,
++      content,
+       type: "UPDATE",
+       userId: userId,
+       assetId: asset.id,
+     });
+ 
+     sendNotification({
+-      title: `‘${asset.title}’ is now in custody of ${custodianName}`,
++      title: `‘${asset.title}’ is now in custody of ${custodianDisplayName}`,
+       message:
+         "Remember, this asset will be unavailable until custody is manually released.",
+       icon: { name: "success", variant: "success" },
+diff --git a/app/routes/_layout+/assets.$assetId.overview.release-custody.tsx b/app/routes/_layout+/assets.$assetId.overview.release-custody.tsx
+index a8792b5788..de0c6391b9 100644
+--- a/app/routes/_layout+/assets.$assetId.overview.release-custody.tsx
++++ b/app/routes/_layout+/assets.$assetId.overview.release-custody.tsx
+@@ -16,6 +16,11 @@ import { sendNotification } from "~/utils/emitter/send-notification.server";
+ import { ShelfError, makeShelfError } from "~/utils/error";
+ import { isFormProcessing } from "~/utils/form";
+ import { data, error, getParams, parseData } from "~/utils/http.server";
++import {
++  wrapCustodianForNote,
++  wrapLinkForNote,
++  wrapUserLinkForNote,
++} from "~/utils/markdoc-wrappers";
+ import {
+   PermissionAction,
+   PermissionEntity,
+@@ -123,17 +128,28 @@ export const action = async ({
+ 
+     const user = await getUserByID(userId);
+ 
+-    if (isSelfService) {
+-      const custody = await db.custody.findUnique({
+-        where: { assetId },
+-        select: {
+-          custodian: {
+-            select: { id: true, userId: true },
++    const custodyRecord = await db.custody.findUnique({
++      where: { assetId },
++      select: {
++        custodian: {
++          select: {
++            id: true,
++            name: true,
++            userId: true,
++            user: {
++              select: {
++                id: true,
++                firstName: true,
++                lastName: true,
++              },
++            },
+           },
+         },
+-      });
++      },
++    });
+ 
+-      if (custody?.custodian?.userId !== user.id) {
++    if (isSelfService) {
++      if (custodyRecord?.custodian?.userId !== user.id) {
+         throw new ShelfError({
+           cause: null,
+           title: "Action not allowed",
+@@ -159,18 +175,46 @@ export const action = async ({
+         }
+       );
+ 
++      const custodianDisplayName =
++        custodyRecord?.custodian?.name?.trim() || custodianName.trim();
++      const custodianDisplay = custodyRecord?.custodian
++        ? wrapCustodianForNote({
++            teamMember: {
++              name: custodianDisplayName,
++              user: custodyRecord.custodian.user
++                ? {
++                    id: custodyRecord.custodian.user.id,
++                    firstName: custodyRecord.custodian.user.firstName,
++                    lastName: custodyRecord.custodian.user.lastName,
++                  }
++                : null,
++            },
++          })
++        : `**${custodianDisplayName}**`;
++      const actor = wrapUserLinkForNote({
++        id: user.id,
++        firstName: user.firstName,
++        lastName: user.lastName,
++      });
++      const assetLink = wrapLinkForNote(
++        `/assets/${asset.id}`,
++        asset.title?.trim() ?? ""
++      );
++
++      const content = isSelfService
++        ? `${actor} released their custody of ${assetLink}.`
++        : `${actor} released ${custodianDisplay}'s custody of ${assetLink}.`;
++
+       /** Once the asset is updated, we create the note */
+       await createNote({
+-        content: `**${user.firstName?.trim()} ${user.lastName}** has released ${
+-          isSelfService ? "their" : `**${custodianName?.trim()}'s**`
+-        } custody over **${asset.title?.trim()}**`,
++        content,
+         type: "UPDATE",
+         userId: asset.userId,
+         assetId: asset.id,
+       });
+ 
+       sendNotification({
+-        title: `‘${asset.title}’ is no longer in custody of ‘${custodianName}’`,
++        title: `‘${asset.title}’ is no longer in custody of ‘${custodianDisplayName}’`,
+         message: "This asset is available again.",
+         icon: { name: "success", variant: "success" },
+         senderId: userId,
+diff --git a/app/routes/_layout+/assets.new.tsx b/app/routes/_layout+/assets.new.tsx
+index 78e7e24aa4..810ea38684 100644
+--- a/app/routes/_layout+/assets.new.tsx
++++ b/app/routes/_layout+/assets.new.tsx
+@@ -32,6 +32,7 @@ import {
+   getCurrentSearchParams,
+   parseData,
+ } from "~/utils/http.server";
++import { wrapLinkForNote, wrapUserLinkForNote } from "~/utils/markdoc-wrappers";
+ import {
+   PermissionAction,
+   PermissionEntity,
+@@ -207,18 +208,29 @@ export async function action({ context, request }: LoaderFunctionArgs) {
+       senderId: authSession.userId,
+     });
+ 
++    const actor = wrapUserLinkForNote({
++      id: authSession.userId,
++      firstName: asset.user.firstName,
++      lastName: asset.user.lastName,
++    });
+     await createNote({
+-      content: `Asset was created by **${asset.user.firstName?.trim()} ${asset.user.lastName?.trim()}**`,
++      content: `Asset was created by ${actor}.`,
+       type: "UPDATE",
+       userId: authSession.userId,
+       assetId: asset.id,
+     });
+ 
+     if (asset.location) {
++      const assetLink = wrapLinkForNote(
++        `/assets/${asset.id}`,
++        asset.title?.trim() ?? "this asset"
++      );
++      const locationLink = wrapLinkForNote(
++        `/locations/${asset.location.id}`,
++        asset.location.name.trim()
++      );
+       await createNote({
+-        content: `**${asset.user.firstName?.trim()} ${asset.user.lastName?.trim()}** set the location of **${asset.title?.trim()}** to *[${asset.location.name.trim()}](/locations/${
+-          asset.location.id
+-        })**`,
++        content: `${actor} set the location of ${assetLink} to ${locationLink}.`,
+         type: "UPDATE",
+         userId: authSession.userId,
+         assetId: asset.id,
+diff --git a/app/routes/_layout+/bookings.$bookingId.overview.manage-assets.tsx b/app/routes/_layout+/bookings.$bookingId.overview.manage-assets.tsx
+index 545d038d47..b9f4302fed 100644
+--- a/app/routes/_layout+/bookings.$bookingId.overview.manage-assets.tsx
++++ b/app/routes/_layout+/bookings.$bookingId.overview.manage-assets.tsx
+@@ -75,7 +75,7 @@ import {
+   parseData,
+ } from "~/utils/http.server";
+ import { ALL_SELECTED_KEY, isSelectingAllItems } from "~/utils/list";
+-import { wrapUserLinkForNote } from "~/utils/markdoc-wrappers";
++import { wrapLinkForNote, wrapUserLinkForNote } from "~/utils/markdoc-wrappers";
+ import {
+   PermissionAction,
+   PermissionEntity,
+@@ -377,10 +377,11 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+       });
+ 
+       /** We create notes for the newly added assets */
++      const bookingLink = wrapLinkForNote(`/bookings/${b.id}`, b.name);
+       await createNotes({
+-        content: `${wrapUserLinkForNote(user!)} added asset to booking **[${
+-          b.name
+-        }](/bookings/${b.id})**.`,
++        content: `${wrapUserLinkForNote(
++          user!
++        )} added assets to ${bookingLink}.`,
+         type: "UPDATE",
+         userId: authSession.userId,
+         assetIds: newAssetIds,
+diff --git a/app/routes/_layout+/bookings.$bookingId.overview.tsx b/app/routes/_layout+/bookings.$bookingId.overview.tsx
+index 596dbe5c61..bf0582bde2 100644
+--- a/app/routes/_layout+/bookings.$bookingId.overview.tsx
++++ b/app/routes/_layout+/bookings.$bookingId.overview.tsx
+@@ -75,6 +75,7 @@ import {
+   parseData,
+ } from "~/utils/http.server";
+ import { getParamsValues } from "~/utils/list";
++import { wrapLinkForNote, wrapUserLinkForNote } from "~/utils/markdoc-wrappers";
+ import {
+   PermissionAction,
+   PermissionEntity,
+@@ -674,10 +675,17 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+           userId: user.id,
+         });
+ 
++        const actor = wrapUserLinkForNote({
++          id: userId,
++          firstName: user?.firstName,
++          lastName: user?.lastName,
++        });
++        const bookingLink = wrapLinkForNote(
++          `/bookings/${booking.id}`,
++          booking.name
++        );
+         await createNotes({
+-          content: `**${user?.firstName?.trim()} ${user?.lastName?.trim()}** checked out asset with **[${
+-            booking.name
+-          }](/bookings/${booking.id})**.`,
++          content: `${actor} checked out assets with ${bookingLink}.`,
+           type: "UPDATE",
+           userId: user.id,
+           assetIds: booking.assets.map((a) => a.id),
+@@ -710,10 +718,17 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+             specificAssetIds.length > 0 ? specificAssetIds : undefined,
+         });
+ 
++        const actor = wrapUserLinkForNote({
++          id: userId,
++          firstName: user?.firstName,
++          lastName: user?.lastName,
++        });
++        const bookingLink = wrapLinkForNote(
++          `/bookings/${booking.id}`,
++          booking.name
++        );
+         await createNotes({
+-          content: `**${user?.firstName?.trim()} ${user?.lastName?.trim()}** checked in asset with **[${
+-            booking.name
+-          }](/bookings/${booking.id})**.`,
++          content: `${actor} checked in assets with ${bookingLink}.`,
+           type: "UPDATE",
+           userId: user.id,
+           assetIds: booking.assets.map((a) => a.id),
+diff --git a/app/routes/_layout+/kits.$kitId.tsx b/app/routes/_layout+/kits.$kitId.tsx
+index 6b001874b9..aad82d22dd 100644
+--- a/app/routes/_layout+/kits.$kitId.tsx
++++ b/app/routes/_layout+/kits.$kitId.tsx
+@@ -47,6 +47,7 @@ import { getDateTimeFormat } from "~/utils/client-hints";
+ import { sendNotification } from "~/utils/emitter/send-notification.server";
+ import { makeShelfError } from "~/utils/error";
+ import { data, error, getParams, parseData } from "~/utils/http.server";
++import { wrapLinkForNote, wrapUserLinkForNote } from "~/utils/markdoc-wrappers";
+ import { userCanViewSpecificCustody } from "~/utils/permissions/custody-and-bookings-permissions.validator.client";
+ import {
+   PermissionAction,
+@@ -300,8 +301,15 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+           });
+         }
+ 
++        const actor = wrapUserLinkForNote({
++          id: userId,
++          firstName: user.firstName,
++          lastName: user.lastName,
++        });
++        const kitLink = wrapLinkForNote(`/kits/${kitId}`, kit.name.trim());
++
+         await createNote({
+-          content: `**${user.firstName?.trim()} ${user.lastName?.trim()}** removed asset from **[${kit.name.trim()}](/kits/${kitId})**`,
++          content: `${actor} removed the asset from ${kitLink}.`,
+           type: "UPDATE",
+           userId,
+           assetId,

@@ -1,0 +1,562 @@
+diff --git a/js/.changeset/chore-ai-sdk-v6-otel-alignment.md b/js/.changeset/chore-ai-sdk-v6-otel-alignment.md
+new file mode 100644
+index 00000000000..292926b74fd
+--- /dev/null
++++ b/js/.changeset/chore-ai-sdk-v6-otel-alignment.md
+@@ -0,0 +1,5 @@
++---
++"@arizeai/phoenix-otel": patch
++---
++
++Align OpenTelemetry dependencies in `@arizeai/phoenix-otel` to a compatible v2 set and update tests to assert observable span processor behavior instead of internal provider fields.
+diff --git a/js/examples/apps/experiments-quickstart/instrumentation.ts b/js/examples/apps/experiments-quickstart/instrumentation.ts
+index ea423f5c030..6038aefac95 100644
+--- a/js/examples/apps/experiments-quickstart/instrumentation.ts
++++ b/js/examples/apps/experiments-quickstart/instrumentation.ts
+@@ -1,36 +1,16 @@
+-import { SEMRESATTRS_PROJECT_NAME } from "@arizeai/openinference-semantic-conventions";
+-import { OpenInferenceSimpleSpanProcessor } from "@arizeai/openinference-vercel";
+-import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
+-import { resourceFromAttributes } from "@opentelemetry/resources";
+-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+-import { ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions";
++import { register } from "@arizeai/phoenix-otel";
+ 
+ const ENDPOINT = process.env.PHOENIX_HOST;
+-const SERVICE_NAME = "experiments-tutorial-ts";
++const PROJECT_NAME = "experiments-tutorial-ts";
+ 
+ if (!ENDPOINT) {
+   // eslint-disable-next-line no-console
+   console.warn("⚠️  PHOENIX_HOST not set, tracing will not be enabled");
+ } else {
+-  const headers: Record<string, string> = {};
+-  if (process.env.PHOENIX_API_KEY) {
+-    headers.Authorization = `Bearer ${process.env.PHOENIX_API_KEY}`;
+-  }
+-
+-  const provider = new NodeTracerProvider({
+-    resource: resourceFromAttributes({
+-      [ATTR_SERVICE_NAME]: SERVICE_NAME,
+-      [SEMRESATTRS_PROJECT_NAME]: SERVICE_NAME,
+-    }),
+-    spanProcessors: [
+-      new OpenInferenceSimpleSpanProcessor({
+-        exporter: new OTLPTraceExporter({
+-          url: `${ENDPOINT}/v1/traces`,
+-          headers,
+-        }),
+-      }),
+-    ],
++  register({
++    url: ENDPOINT,
++    projectName: PROJECT_NAME,
++    apiKey: process.env.PHOENIX_API_KEY,
++    batch: false,
+   });
+-
+-  provider.register();
+ }
+diff --git a/js/examples/apps/experiments-quickstart/package.json b/js/examples/apps/experiments-quickstart/package.json
+index 4303f5012e4..e36b5bfb68d 100644
+--- a/js/examples/apps/experiments-quickstart/package.json
++++ b/js/examples/apps/experiments-quickstart/package.json
+@@ -7,20 +7,22 @@
+     "start": "tsx main.ts"
+   },
+   "dependencies": {
+-    "@ai-sdk/openai": "^2.0.0",
++    "@ai-sdk/openai": "^3.0.29",
+     "@arizeai/openinference-semantic-conventions": "^1.1.0",
+     "@arizeai/openinference-vercel": "^2.5.0",
+     "@arizeai/phoenix-client": "workspace:*",
+     "@arizeai/phoenix-evals": "workspace:*",
++    "@arizeai/phoenix-otel": "workspace:*",
+     "@opentelemetry/api": "^1.9.0",
+     "@opentelemetry/exporter-trace-otlp-proto": "^0.57.2",
+     "@opentelemetry/resources": "^2.0.0",
+     "@opentelemetry/sdk-trace-node": "^1.30.1",
+     "@opentelemetry/semantic-conventions": "^1.37.0",
+-    "ai": "^5.0.0",
++    "ai": "^6.0.90",
+     "dotenv": "^16.0.0"
+   },
+   "devDependencies": {
++    "@types/node": "^24.8.1",
+     "tsx": "^4.0.0",
+     "typescript": "^5.0.0"
+   }
+diff --git a/js/examples/apps/langchain-quickstart/package.json b/js/examples/apps/langchain-quickstart/package.json
+index 6dc3a9ef4ab..a424ca2d9cc 100644
+--- a/js/examples/apps/langchain-quickstart/package.json
++++ b/js/examples/apps/langchain-quickstart/package.json
+@@ -10,7 +10,7 @@
+     "start": "npx tsx src/index.ts"
+   },
+   "dependencies": {
+-    "@ai-sdk/openai": "^2.0.63",
++    "@ai-sdk/openai": "^3.0.29",
+     "@arizeai/openinference-instrumentation-langchain": "^4.0.6",
+     "@arizeai/phoenix-client": "workspace:*",
+     "@arizeai/phoenix-evals": "workspace:*",
+diff --git a/js/examples/apps/mastra-agent/package.json b/js/examples/apps/mastra-agent/package.json
+index d785adff6f2..382c4a9eb8f 100644
+--- a/js/examples/apps/mastra-agent/package.json
++++ b/js/examples/apps/mastra-agent/package.json
+@@ -8,11 +8,12 @@
+     "eval": "tsx src/eval/evals.ts"
+   },
+   "dependencies": {
+-    "@ai-sdk/openai": "^2.0.63",
++    "@ai-sdk/openai": "^3.0.29",
+     "@arizeai/phoenix-client": "workspace:*",
+     "@arizeai/phoenix-evals": "workspace:*",
+     "@mastra/arize": "^1.0.3",
+     "@mastra/core": "^1.5.0",
++    "@mastra/observability": "^1.2.0",
+     "dotenv": "^16.4.7",
+     "zod": "^3.25.76"
+   },
+diff --git a/js/examples/apps/mastra-agent/src/eval/evals.ts b/js/examples/apps/mastra-agent/src/eval/evals.ts
+index f0880651cb9..bcaf65420b8 100644
+--- a/js/examples/apps/mastra-agent/src/eval/evals.ts
++++ b/js/examples/apps/mastra-agent/src/eval/evals.ts
+@@ -85,6 +85,12 @@ interface SpanLike {
+   traceId?: string;
+ }
+ 
++function toStringValue(value: unknown): string | null {
++  if (typeof value === "string") return value;
++  if (value != null) return JSON.stringify(value);
++  return null;
++}
++
+ function extractInputOutputFromSpan(span: SpanLike): {
+   input: string | null;
+   output: string | null;
+@@ -93,33 +99,22 @@ function extractInputOutputFromSpan(span: SpanLike): {
+   let output: string | null = null;
+ 
+   if (span.attributes) {
+-    input = span.attributes["input.value"] || span.attributes["input"] || null;
+-
+-    output =
+-      span.attributes["output.value"] || span.attributes["output"] || null;
+-
+-    if (input && typeof input === "object") {
+-      input = JSON.stringify(input);
+-    }
+-    if (output && typeof output === "object") {
+-      output = JSON.stringify(output);
+-    }
++    input = toStringValue(
++      span.attributes["input.value"] ?? span.attributes["input"]
++    );
++    output = toStringValue(
++      span.attributes["output.value"] ?? span.attributes["output"]
++    );
+   }
+ 
+   if ((!input || !output) && span.events) {
+     for (const event of span.events) {
+       if (event.attributes) {
+-        if (!input && event.attributes["input"]) {
+-          input =
+-            typeof event.attributes["input"] === "string"
+-              ? event.attributes["input"]
+-              : JSON.stringify(event.attributes["input"]);
++        if (!input) {
++          input = toStringValue(event.attributes["input"]);
+         }
+-        if (!output && event.attributes["output"]) {
+-          output =
+-            typeof event.attributes["output"] === "string"
+-              ? event.attributes["output"]
+-              : JSON.stringify(event.attributes["output"]);
++        if (!output) {
++          output = toStringValue(event.attributes["output"]);
+         }
+       }
+     }
+diff --git a/js/examples/apps/mastra-agent/src/mastra/agents/movie-agent.ts b/js/examples/apps/mastra-agent/src/mastra/agents/movie-agent.ts
+index 8669faa2e05..016e964a3d9 100644
+--- a/js/examples/apps/mastra-agent/src/mastra/agents/movie-agent.ts
++++ b/js/examples/apps/mastra-agent/src/mastra/agents/movie-agent.ts
+@@ -6,6 +6,7 @@ import { previewSummarizerTool } from "../tools/preview-summarizer-tool";
+ import { reviewerTool } from "../tools/reviewer-tool";
+ 
+ export const movieAgent = new Agent({
++  id: "movie-agent",
+   name: "Movie Recommendation Assistant",
+   instructions: `You are a helpful movie recommendation assistant with access to three tools:
+     1. MovieSelector: Given a genre, returns a list of recent streaming movies.
+diff --git a/js/examples/apps/mastra-agent/src/mastra/index.ts b/js/examples/apps/mastra-agent/src/mastra/index.ts
+index cf9ce969ba4..12fc39c0452 100644
+--- a/js/examples/apps/mastra-agent/src/mastra/index.ts
++++ b/js/examples/apps/mastra-agent/src/mastra/index.ts
+@@ -1,11 +1,12 @@
+ import { ArizeExporter } from "@mastra/arize";
+-import { Mastra } from "@mastra/core";
++import { Mastra } from "@mastra/core/mastra";
++import { Observability } from "@mastra/observability";
+ 
+ import { movieAgent } from "./agents/movie-agent";
+ 
+ export const mastra = new Mastra({
+   agents: { movieAgent },
+-  observability: {
++  observability: new Observability({
+     configs: {
+       arize: {
+         serviceName: process.env.PHOENIX_PROJECT_NAME || "mastra-project",
+@@ -18,5 +19,5 @@ export const mastra = new Mastra({
+         ],
+       },
+     },
+-  },
++  }),
+ });
+diff --git a/js/examples/apps/mastra-quickstart/package.json b/js/examples/apps/mastra-quickstart/package.json
+index 4e350e21fb6..6aebcfb6b94 100644
+--- a/js/examples/apps/mastra-quickstart/package.json
++++ b/js/examples/apps/mastra-quickstart/package.json
+@@ -17,7 +17,7 @@
+     "test": "echo \"no tests\""
+   },
+   "dependencies": {
+-    "@ai-sdk/openai": "^2.0.0",
++    "@ai-sdk/openai": "^3.0.29",
+     "@arizeai/phoenix-client": "workspace:*",
+     "@arizeai/phoenix-evals": "workspace:*",
+     "@mastra/arize": "^1.0.3",
+diff --git a/js/examples/apps/tracing-tutorial/package.json b/js/examples/apps/tracing-tutorial/package.json
+index a348e1d3854..06c6bc986b2 100644
+--- a/js/examples/apps/tracing-tutorial/package.json
++++ b/js/examples/apps/tracing-tutorial/package.json
+@@ -10,13 +10,13 @@
+     "start": "npx tsx support-agent.ts"
+   },
+   "dependencies": {
+-    "@ai-sdk/openai": "^2.0.80",
++    "@ai-sdk/openai": "^3.0.29",
+     "@arizeai/openinference-core": "^1.0.0",
+     "@arizeai/openinference-semantic-conventions": "^1.0.0",
+     "@arizeai/phoenix-client": "workspace:*",
+     "@arizeai/phoenix-evals": "workspace:*",
+     "@arizeai/phoenix-otel": "workspace:*",
+-    "ai": "^5.0.108",
++    "ai": "^6.0.90",
+     "zod": "^4.0.14"
+   },
+   "devDependencies": {
+diff --git a/js/packages/phoenix-otel/package.json b/js/packages/phoenix-otel/package.json
+index 1e78b78ef5d..419c77be465 100644
+--- a/js/packages/phoenix-otel/package.json
++++ b/js/packages/phoenix-otel/package.json
+@@ -47,11 +47,11 @@
+     "@arizeai/openinference-vercel": "^2.7.0",
+     "@opentelemetry/api": "^1.9.0",
+     "@opentelemetry/core": "^1.25.1",
+-    "@opentelemetry/exporter-trace-otlp-proto": "^0.57.2",
++    "@opentelemetry/exporter-trace-otlp-proto": "^0.205.0",
+     "@opentelemetry/instrumentation": "^0.57.2",
+     "@opentelemetry/resources": "^2.0.0",
+-    "@opentelemetry/sdk-trace-base": "^1.30.1",
+-    "@opentelemetry/sdk-trace-node": "^1.30.1"
++    "@opentelemetry/sdk-trace-base": "^2.5.1",
++    "@opentelemetry/sdk-trace-node": "^2.5.1"
+   },
+   "devDependencies": {
+     "@types/node": "^24.9.1",
+diff --git a/js/packages/phoenix-otel/test/register.test.ts b/js/packages/phoenix-otel/test/register.test.ts
+index 3ff0162495c..46795910f80 100644
+--- a/js/packages/phoenix-otel/test/register.test.ts
++++ b/js/packages/phoenix-otel/test/register.test.ts
+@@ -1,3 +1,5 @@
++import { context } from "@opentelemetry/api";
++import type { Span, SpanProcessor } from "@opentelemetry/sdk-trace-node";
+ import { describe, expect, test } from "vitest";
+ 
+ import { DiagLogLevel } from "../src";
+@@ -5,13 +7,26 @@ import { ensureCollectorEndpoint, register } from "../src/register";
+ 
+ describe("register", () => {
+   test("should register a provider", () => {
++    let onStartCalls = 0;
++    const mockProcessor: SpanProcessor = {
++      onStart: () => {
++        onStartCalls += 1;
++      },
++      onEnd: (_span: Readonly<Span>) => {},
++      forceFlush: async () => {},
++      shutdown: async () => {},
++    };
+     const provider = register({
+       url: "http://localhost:6006/v1/traces",
+       apiKey: "test",
++      spanProcessors: [mockProcessor],
++      global: false,
+     });
+     expect(provider).toBeDefined();
+-    expect(provider["_registeredSpanProcessors"].length).toBe(1);
+-    expect(Object.keys(provider["_registeredSpanProcessors"]).length).toBe(1);
++
++    const tracer = provider.getTracer("register-test");
++    tracer.startSpan("smoke-span", undefined, context.active()).end();
++    expect(onStartCalls).toBe(1);
+   });
+ 
+   test("should accept diag log level from package exports", () => {
+diff --git a/js/pnpm-lock.yaml b/js/pnpm-lock.yaml
+index 6bb5988ee0d..491e09e1b35 100644
+--- a/js/pnpm-lock.yaml
++++ b/js/pnpm-lock.yaml
+@@ -129,8 +129,8 @@ importers:
+   examples/apps/experiments-quickstart:
+     dependencies:
+       '@ai-sdk/openai':
+-        specifier: ^2.0.0
+-        version: 2.0.92(zod@4.3.6)
++        specifier: ^3.0.29
++        version: 3.0.29(zod@4.3.6)
+       '@arizeai/openinference-semantic-conventions':
+         specifier: ^1.1.0
+         version: 1.1.0
+@@ -143,6 +143,9 @@ importers:
+       '@arizeai/phoenix-evals':
+         specifier: workspace:*
+         version: link:../../../packages/phoenix-evals
++      '@arizeai/phoenix-otel':
++        specifier: workspace:*
++        version: link:../../../packages/phoenix-otel
+       '@opentelemetry/api':
+         specifier: ^1.9.0
+         version: 1.9.0
+@@ -159,12 +162,15 @@ importers:
+         specifier: ^1.37.0
+         version: 1.39.0
+       ai:
+-        specifier: ^5.0.0
+-        version: 5.0.137(zod@4.3.6)
++        specifier: ^6.0.90
++        version: 6.0.90(zod@4.3.6)
+       dotenv:
+         specifier: ^16.0.0
+         version: 16.6.1
+     devDependencies:
++      '@types/node':
++        specifier: ^24.8.1
++        version: 24.10.13
+       tsx:
+         specifier: ^4.0.0
+         version: 4.21.0
+@@ -175,8 +181,8 @@ importers:
+   examples/apps/langchain-quickstart:
+     dependencies:
+       '@ai-sdk/openai':
+-        specifier: ^2.0.63
+-        version: 2.0.92(zod@4.3.6)
++        specifier: ^3.0.29
++        version: 3.0.29(zod@4.3.6)
+       '@arizeai/openinference-instrumentation-langchain':
+         specifier: ^4.0.6
+         version: 4.0.6(@langchain/core@1.1.18(@opentelemetry/api@1.9.0)(@opentelemetry/exporter-trace-otlp-proto@0.205.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.5.1(@opentelemetry/api@1.9.0))(openai@6.22.0(ws@8.19.0)(zod@4.3.6)))
+@@ -218,8 +224,8 @@ importers:
+   examples/apps/mastra-agent:
+     dependencies:
+       '@ai-sdk/openai':
+-        specifier: ^2.0.63
+-        version: 2.0.92(zod@3.25.76)
++        specifier: ^3.0.29
++        version: 3.0.29(zod@3.25.76)
+       '@arizeai/phoenix-client':
+         specifier: workspace:*
+         version: link:../../../packages/phoenix-client
+@@ -232,6 +238,9 @@ importers:
+       '@mastra/core':
+         specifier: ^1.5.0
+         version: 1.5.0(@cfworker/json-schema@4.1.1)(@standard-community/standard-json@0.3.5(@standard-schema/spec@1.1.0)(@types/json-schema@7.0.15)(quansync@0.2.11)(zod-to-json-schema@3.25.1(zod@3.25.76))(zod@3.25.76))(@standard-community/standard-openapi@0.2.9(@standard-community/standard-json@0.3.5(@standard-schema/spec@1.1.0)(@types/json-schema@7.0.15)(quansync@0.2.11)(zod-to-json-schema@3.25.1(zod@3.25.76))(zod@3.25.76))(@standard-schema/spec@1.1.0)(openapi-types@12.1.3)(zod@3.25.76))(@types/json-schema@7.0.15)(openapi-types@12.1.3)(zod@3.25.76)
++      '@mastra/observability':
++        specifier: ^1.2.0
++        version: 1.2.0(@mastra/core@1.5.0(@cfworker/json-schema@4.1.1)(@standard-community/standard-json@0.3.5(@standard-schema/spec@1.1.0)(@types/json-schema@7.0.15)(quansync@0.2.11)(zod-to-json-schema@3.25.1(zod@3.25.76))(zod@3.25.76))(@standard-community/standard-openapi@0.2.9(@standard-community/standard-json@0.3.5(@standard-schema/spec@1.1.0)(@types/json-schema@7.0.15)(quansync@0.2.11)(zod-to-json-schema@3.25.1(zod@3.25.76))(zod@3.25.76))(@standard-schema/spec@1.1.0)(openapi-types@12.1.3)(zod@3.25.76))(@types/json-schema@7.0.15)(openapi-types@12.1.3)(zod@3.25.76))
+       dotenv:
+         specifier: ^16.4.7
+         version: 16.6.1
+@@ -255,8 +264,8 @@ importers:
+   examples/apps/mastra-quickstart:
+     dependencies:
+       '@ai-sdk/openai':
+-        specifier: ^2.0.0
+-        version: 2.0.92(zod@4.3.6)
++        specifier: ^3.0.29
++        version: 3.0.29(zod@4.3.6)
+       '@arizeai/phoenix-client':
+         specifier: workspace:*
+         version: link:../../../packages/phoenix-client
+@@ -353,8 +362,8 @@ importers:
+   examples/apps/tracing-tutorial:
+     dependencies:
+       '@ai-sdk/openai':
+-        specifier: ^2.0.80
+-        version: 2.0.92(zod@4.3.6)
++        specifier: ^3.0.29
++        version: 3.0.29(zod@4.3.6)
+       '@arizeai/openinference-core':
+         specifier: ^1.0.0
+         version: 1.0.3
+@@ -371,8 +380,8 @@ importers:
+         specifier: workspace:*
+         version: link:../../../packages/phoenix-otel
+       ai:
+-        specifier: ^5.0.108
+-        version: 5.0.137(zod@4.3.6)
++        specifier: ^6.0.90
++        version: 6.0.90(zod@4.3.6)
+       zod:
+         specifier: ^4.0.14
+         version: 4.3.6
+@@ -587,8 +596,8 @@ importers:
+         specifier: ^1.25.1
+         version: 1.30.1(@opentelemetry/api@1.9.0)
+       '@opentelemetry/exporter-trace-otlp-proto':
+-        specifier: ^0.57.2
+-        version: 0.57.2(@opentelemetry/api@1.9.0)
++        specifier: ^0.205.0
++        version: 0.205.0(@opentelemetry/api@1.9.0)
+       '@opentelemetry/instrumentation':
+         specifier: ^0.57.2
+         version: 0.57.2(@opentelemetry/api@1.9.0)
+@@ -596,11 +605,11 @@ importers:
+         specifier: ^2.0.0
+         version: 2.5.1(@opentelemetry/api@1.9.0)
+       '@opentelemetry/sdk-trace-base':
+-        specifier: ^1.30.1
+-        version: 1.30.1(@opentelemetry/api@1.9.0)
++        specifier: ^2.5.1
++        version: 2.5.1(@opentelemetry/api@1.9.0)
+       '@opentelemetry/sdk-trace-node':
+-        specifier: ^1.30.1
+-        version: 1.30.1(@opentelemetry/api@1.9.0)
++        specifier: ^2.5.1
++        version: 2.5.1(@opentelemetry/api@1.9.0)
+     devDependencies:
+       '@types/node':
+         specifier: ^24.9.1
+@@ -627,12 +636,6 @@ packages:
+     peerDependencies:
+       zod: ^3.25.76 || ^4.1.8
+ 
+-  '@ai-sdk/gateway@2.0.43':
+-    resolution: {integrity: sha512-wVrXKw0ldcU04Y8EY3vR+qPdogZCZEj8pnkpRNRF552jqYPPVY88atPiC9s6XOyE+k6Y1YnusYXqwp6KKaBGAA==}
+-    engines: {node: '>=18'}
+-    peerDependencies:
+-      zod: ^3.25.76 || ^4.1.8
+-
+   '@ai-sdk/gateway@3.0.46':
+     resolution: {integrity: sha512-zH1UbNRjG5woOXXFOrVCZraqZuFTtmPvLardMGcgLkzpxKV0U3tAGoyWKSZ862H+eBJfI/Hf2yj/zzGJcCkycg==}
+     engines: {node: '>=18'}
+@@ -657,12 +660,6 @@ packages:
+     peerDependencies:
+       zod: ^3.25.76 || ^4.1.8
+ 
+-  '@ai-sdk/openai@2.0.92':
+-    resolution: {integrity: sha512-JRNnHVMp3Camj5hjYwnQqCSaUf5GTB0I6LuKEs8RsjuZvKaX5DTa6QN8by1HjgyZMPI6VCQ1s2uIPPlCRpTCPg==}
+-    engines: {node: '>=18'}
+-    peerDependencies:
+-      zod: ^3.25.76 || ^4.1.8
+-
+   '@ai-sdk/openai@3.0.29':
+     resolution: {integrity: sha512-ugVTIVpuSLKTjzSPe1F1DWiblJT/lwrrHx0OZEKjpMk/EYP6j6VD/F7SJqM1dsqOJryeBCJWFbUzLNqc99PrMA==}
+     engines: {node: '>=18'}
+@@ -2982,12 +2979,6 @@ packages:
+     resolution: {integrity: sha512-kja8j7PjmncONqaTsB8fQ+wE2mSU2DJ9D4XKoJ5PFWIdRMa6SLSN1ff4mOr4jCbfRSsxR4keIiySJU0N9T5hIQ==}
+     engines: {node: '>= 8.0.0'}
+ 
+-  ai@5.0.137:
+-    resolution: {integrity: sha512-ZPqvIG5HlTEaTsf91p5CvOMWYoTxsGpHckgc8qk7FNVM9O375A1A5cvLq6CpkCdTWrdyNZMMs3brnfUIlJP20g==}
+-    engines: {node: '>=18'}
+-    peerDependencies:
+-      zod: ^3.25.76 || ^4.1.8
+-
+   ai@6.0.86:
+     resolution: {integrity: sha512-U2W2LBCHA/pr0Ui7vmmsjBiLEzBbZF3yVHNy7Rbzn7IX+SvoQPFM5rN74hhfVzZoE8zBuGD4nLLk+j0elGacvQ==}
+     engines: {node: '>=18'}
+@@ -5439,13 +5430,6 @@ snapshots:
+       '@ai-sdk/provider-utils': 4.0.15(zod@4.3.6)
+       zod: 4.3.6
+ 
+-  '@ai-sdk/gateway@2.0.43(zod@4.3.6)':
+-    dependencies:
+-      '@ai-sdk/provider': 2.0.1
+-      '@ai-sdk/provider-utils': 3.0.21(zod@4.3.6)
+-      '@vercel/oidc': 3.1.0
+-      zod: 4.3.6
+-
+   '@ai-sdk/gateway@3.0.46(zod@4.3.6)':
+     dependencies:
+       '@ai-sdk/provider': 3.0.8
+@@ -5473,18 +5457,12 @@ snapshots:
+       pkce-challenge: 5.0.1
+       zod: 4.3.6
+ 
+-  '@ai-sdk/openai@2.0.92(zod@3.25.76)':
++  '@ai-sdk/openai@3.0.29(zod@3.25.76)':
+     dependencies:
+-      '@ai-sdk/provider': 2.0.1
+-      '@ai-sdk/provider-utils': 3.0.21(zod@3.25.76)
++      '@ai-sdk/provider': 3.0.8
++      '@ai-sdk/provider-utils': 4.0.15(zod@3.25.76)
+       zod: 3.25.76
+ 
+-  '@ai-sdk/openai@2.0.92(zod@4.3.6)':
+-    dependencies:
+-      '@ai-sdk/provider': 2.0.1
+-      '@ai-sdk/provider-utils': 3.0.21(zod@4.3.6)
+-      zod: 4.3.6
+-
+   '@ai-sdk/openai@3.0.29(zod@4.3.6)':
+     dependencies:
+       '@ai-sdk/provider': 3.0.8
+@@ -5519,13 +5497,6 @@ snapshots:
+       eventsource-parser: 3.0.6
+       zod: 4.3.6
+ 
+-  '@ai-sdk/provider-utils@3.0.21(zod@3.25.76)':
+-    dependencies:
+-      '@ai-sdk/provider': 2.0.1
+-      '@standard-schema/spec': 1.1.0
+-      eventsource-parser: 3.0.6
+-      zod: 3.25.76
+-
+   '@ai-sdk/provider-utils@3.0.21(zod@4.3.6)':
+     dependencies:
+       '@ai-sdk/provider': 2.0.1
+@@ -5547,6 +5518,13 @@ snapshots:
+       eventsource-parser: 3.0.6
+       zod: 4.3.6
+ 
++  '@ai-sdk/provider-utils@4.0.15(zod@3.25.76)':
++    dependencies:
++      '@ai-sdk/provider': 3.0.8
++      '@standard-schema/spec': 1.1.0
++      eventsource-parser: 3.0.6
++      zod: 3.25.76
++
+   '@ai-sdk/provider-utils@4.0.15(zod@4.3.6)':
+     dependencies:
+       '@ai-sdk/provider': 3.0.8
+@@ -7998,14 +7976,6 @@ snapshots:
+     dependencies:
+       humanize-ms: 1.2.1
+ 
+-  ai@5.0.137(zod@4.3.6):
+-    dependencies:
+-      '@ai-sdk/gateway': 2.0.43(zod@4.3.6)
+-      '@ai-sdk/provider': 2.0.1
+-      '@ai-sdk/provider-utils': 3.0.21(zod@4.3.6)
+-      '@opentelemetry/api': 1.9.0
+-      zod: 4.3.6
+-
+   ai@6.0.86(zod@4.3.6):
+     dependencies:
+       '@ai-sdk/gateway': 3.0.46(zod@4.3.6)

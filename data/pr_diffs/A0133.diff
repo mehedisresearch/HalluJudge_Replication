@@ -1,0 +1,14 @@
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/search-models.yaml b/zeebe/gateway-protocol/src/main/proto/v2/search-models.yaml
+index 23458ffa27227..2c7fb29daa364 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/search-models.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/search-models.yaml
+@@ -117,8 +117,7 @@ components:
+           format: int64
+         hasMoreTotalItems:
+           description: |
+-            Indicates whether there are more items matching the criteria beyond the returned items.
+-            This is useful for determining if additional requests are needed to retrieve all results.
++            Indicates if more results exist beyond the reported totalItems value. Due to system limitations, the totalItems value can be capped.
+           type: boolean
+         startCursor:
+           description: The cursor value for getting the previous page of results. Use this in the `before` field of an ensuing request.

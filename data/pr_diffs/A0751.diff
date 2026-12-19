@@ -1,0 +1,169 @@
+diff --git a/develop-docs/sdk/telemetry/attributes.mdx b/develop-docs/sdk/foundations/data-model/attributes.mdx
+similarity index 100%
+rename from develop-docs/sdk/telemetry/attributes.mdx
+rename to develop-docs/sdk/foundations/data-model/attributes.mdx
+diff --git a/develop-docs/sdk/foundations/data-model/scopes.mdx b/develop-docs/sdk/foundations/data-model/scopes.mdx
+index cf406767bd4d5..b9684bbb78698 100644
+--- a/develop-docs/sdk/foundations/data-model/scopes.mdx
++++ b/develop-docs/sdk/foundations/data-model/scopes.mdx
+@@ -57,14 +57,14 @@ Data from all three scope types MUST be merged in a specific order before being
+ 
+ ### Setting Attributes
+ 
+-Users MUST be able to attach attributes to any scope using a dedicated method (e.g., `scope.setAttributes()` or `scope.setAttribute()`). These attributes follow the structure defined in the [Attributes](/sdk/telemetry/attributes) documentation.
++Users MUST be able to attach attributes to any scope using a dedicated method (e.g., `scope.setAttributes()` or `scope.setAttribute()`). These attributes follow the structure defined in the [Attributes](/sdk/foundations/data-model/attributes) documentation.
+ 
+ Attributes are key-value pairs where each value is either an attribute value or an object containing:
+ 
+ - `value`: The actual attribute value, which MUST match the specified type
+-- `unit` (optional): The unit of measurement. See [Units](/sdk/telemetry/attributes#units) for the full list of supported units.
++- `unit` (optional): The unit of measurement. See [Units](/sdk/foundations/data-model/attributes#units) for the full list of supported units.
+   - SDKs MAY delay adding support for units for the moment, but MUST be able to do so at a later date without a breaking change.
+-- `type` (optional): The type of the attribute. See [Attributes](/sdk/telemetry/attributes) for the full list. SDKs SHOULD NOT expose this to users if they can reliably infer the type from the value. If not, SDKs MAY allow or require users to set the `type` explicitly.
++- `type` (optional): The type of the attribute. See [Attributes](/sdk/foundations/data-model/attributes) for the full list. SDKs SHOULD NOT expose this to users if they can reliably infer the type from the value. If not, SDKs MAY allow or require users to set the `type` explicitly.
+ 
+ #### Example Usage
+ 
+@@ -105,7 +105,7 @@ The method SHOULD accept a dictionary/map/object where:
+ - The SDK SHOULD keep the attribute format consistent with the user-set format until user-provided processing callbacks like `before_send_log` have been called. This ensures compatibility with already existing callbacks and avoids unexpected changes to the attribute format.
+ - Calling `scope.clear()` MUST remove all attributes from the corresponding scope.
+ 
+-See [Attributes](/sdk/telemetry/attributes) for detailed information about attribute structure, supported types, units, and common attribute keys. Also see [Sentry Conventions](https://github.com/getsentry/sentry-conventions/) for the complete attribute registry.
++See [Attributes](/sdk/foundations/data-model/attributes) for detailed information about attribute structure, supported types, units, and common attribute keys. Also see [Sentry Conventions](https://github.com/getsentry/sentry-conventions/) for the complete attribute registry.
+ 
+ ### Removing Attributes
+ 
+diff --git a/develop-docs/sdk/telemetry/logs.mdx b/develop-docs/sdk/telemetry/logs.mdx
+index a9681a6520e4c..ab22d42362001 100644
+--- a/develop-docs/sdk/telemetry/logs.mdx
++++ b/develop-docs/sdk/telemetry/logs.mdx
+@@ -6,7 +6,7 @@ spec_status: stable
+ spec_depends_on:
+   - id: sdk/foundations/data-model/envelopes
+     version: ">=1.0.0"
+-  - id: sdk/telemetry/attributes
++  - id: sdk/foundations/data-model/attributes
+     version: ">=1.0.0"
+ spec_changelog:
+   - version: 1.15.0
+@@ -72,7 +72,7 @@ There are two wire protocols: the `log` envelope with the Sentry Log protocol (p
+ Related specs:
+ - [Envelopes](/sdk/foundations/data-model/envelopes/) — transport format
+ - [Envelope Items](/sdk/foundations/data-model/envelope-items/) — `log` item type constraints
+-- [Attributes](/sdk/telemetry/attributes) — attribute type system
++- [Attributes](/sdk/foundations/data-model/attributes) — attribute type system
+ - [Tracing without Performance](/sdk/telemetry/traces/tracing-without-performance) — required for trace context
+ - [Trace Origin](/sdk/telemetry/traces/trace-origin/) — origin attribute format
+ 
+@@ -364,7 +364,7 @@ Each log in the `items` array is a JSON object:
+ | `body` | String | **REQUIRED** | 1.0.0 | The log body/message. |
+ | `span_id` | String | **OPTIONAL** | 1.11.0 | Span ID of the active span when the log was collected, as 8 random bytes encoded as a hex string (16 characters). |
+ | `severity_number` | Integer | **OPTIONAL** | 1.0.0 | Severity number per [Severity Levels](#severity-levels). Inferred from `level` unless explicitly set. |
+-| `attributes` | Object | **OPTIONAL** | 1.0.0 | Key-value pairs of arbitrary data. Values **MUST** declare their type. See [Attributes](/sdk/telemetry/attributes). |
++| `attributes` | Object | **OPTIONAL** | 1.0.0 | Key-value pairs of arbitrary data. Values **MUST** declare their type. See [Attributes](/sdk/foundations/data-model/attributes). |
+ 
+ </SpecSection>
+ 
+diff --git a/develop-docs/sdk/telemetry/metrics.mdx b/develop-docs/sdk/telemetry/metrics.mdx
+index 73fc8100a254f..3fb75b1b8667d 100644
+--- a/develop-docs/sdk/telemetry/metrics.mdx
++++ b/develop-docs/sdk/telemetry/metrics.mdx
+@@ -6,7 +6,7 @@ spec_status: stable
+ spec_depends_on:
+   - id: sdk/foundations/data-model/envelopes
+     version: ">=1.0.0"
+-  - id: sdk/telemetry/attributes
++  - id: sdk/foundations/data-model/attributes
+     version: ">=1.0.0"
+ spec_changelog:
+   - version: 2.5.0
+@@ -55,7 +55,7 @@ The envelope item type is named `trace_metric` for internal usage to avoid namin
+ Related specs:
+ - [Envelopes](/sdk/foundations/data-model/envelopes/) — transport format
+ - [Envelope Items](/sdk/foundations/data-model/envelope-items/) — `trace_metric` item type constraints
+-- [Attributes](/sdk/telemetry/attributes/) — attribute types and structure
++- [Attributes](/sdk/foundations/data-model/attributes/) — attribute types and structure
+ - [Tracing without Performance](/sdk/telemetry/traces/tracing-without-performance/) — required before adding metrics support
+ - [Telemetry Processor](/sdk/foundations/processing/telemetry-processor/) — buffer data forwarding scenarios
+ 
+@@ -73,7 +73,7 @@ A metric has a `type` that determines how its values are interpreted:
+ 
+ ### Attributes
+ 
+-Metrics carry typed key-value pairs called **attributes** for dimensional filtering and grouping. Each attribute declares its type (`string`, `boolean`, `integer`, `double`). See [Attributes](/sdk/telemetry/attributes/) for the full type specification.
++Metrics carry typed key-value pairs called **attributes** for dimensional filtering and grouping. Each attribute declares its type (`string`, `boolean`, `integer`, `double`). See [Attributes](/sdk/foundations/data-model/attributes/) for the full type specification.
+ 
+ ### Batching
+ 
+@@ -264,7 +264,7 @@ Each metric in the `items` array is a JSON object with the following fields:
+ | `trace_id` | String | **REQUIRED** | 2.0.0 | 16 random bytes encoded as a hex string (32 characters). Taken from the current propagation context. |
+ | `span_id` | String | **OPTIONAL** | 2.3.0 | 8 random bytes encoded as a hex string (16 characters). The span ID of the span that was active when the metric was emitted. |
+ | `unit` | String | **OPTIONAL** | 2.0.0 | The unit of measurement for the metric value. |
+-| `attributes` | Object | **OPTIONAL** | 2.0.0 | Typed key-value pairs. See [Attributes](/sdk/telemetry/attributes/) for supported types and structure. |
++| `attributes` | Object | **OPTIONAL** | 2.0.0 | Typed key-value pairs. See [Attributes](/sdk/foundations/data-model/attributes/) for supported types and structure. |
+ 
+ </SpecSection>
+ 
+@@ -311,7 +311,7 @@ SDKs **MUST** expose metrics methods in a `metrics` module or namespace. At mini
+ - `name` **String, required** — the name of the metric.
+ - `value` **Number, required** — the value of the metric.
+ - `options` **Object, optional** — containing:
+-  - `unit` **String, optional** — the unit of measurement (only used for `distribution` and `gauge`). SDKs **MUST NOT** restrict what can be sent in (e.g. by using an enum) but **SHOULD** offer constants or similar that help customers send in <Link to="/sdk/telemetry/attributes/#units">units we support</Link> (since 2.4.0).
++  - `unit` **String, optional** — the unit of measurement (only used for `distribution` and `gauge`). SDKs **MUST NOT** restrict what can be sent in (e.g. by using an enum) but **SHOULD** offer constants or similar that help customers send in <Link to="/sdk/foundations/data-model/attributes/#units">units we support</Link> (since 2.4.0).
+   - `attributes` **Object, optional** — a dictionary of attributes (key-value pairs with type information).
+   - `scope` **Scope, optional** — the scope to capture the metric with.
+ 
+diff --git a/platform-includes/metrics/usage/dart.flutter.mdx b/platform-includes/metrics/usage/dart.flutter.mdx
+index aba8588140dff..65e5453d10f23 100644
+--- a/platform-includes/metrics/usage/dart.flutter.mdx
++++ b/platform-includes/metrics/usage/dart.flutter.mdx
+@@ -104,7 +104,7 @@ For `gauge` and `distribution` metrics, specify a unit to help Sentry display va
+ 
+ Common units: `millisecond`, `second`, `byte`, `kilobyte`, `megabyte`.
+ Use `SentryMetricUnit` to conveniently access supported units in Dart.
+-See [supported units](https://develop.sentry.dev/sdk/telemetry/attributes/#units) for the full list.
++See [supported units](https://develop.sentry.dev/sdk/foundations/data-model/attributes/#units) for the full list.
+ 
+ </SplitSectionText>
+ <SplitSectionCode>
+diff --git a/platform-includes/metrics/usage/dart.mdx b/platform-includes/metrics/usage/dart.mdx
+index cc860333f71e5..00daae2e40417 100644
+--- a/platform-includes/metrics/usage/dart.mdx
++++ b/platform-includes/metrics/usage/dart.mdx
+@@ -104,7 +104,7 @@ For `gauge` and `distribution` metrics, specify a unit to help Sentry display va
+ 
+ Common units: `millisecond`, `second`, `byte`, `kilobyte`, `megabyte`.
+ Use `SentryMetricUnit` to conveniently access supported units in Dart.
+-See [supported units](https://develop.sentry.dev/sdk/telemetry/attributes/#units) for the full list.
++See [supported units](https://develop.sentry.dev/sdk/foundations/data-model/attributes/#units) for the full list.
+ 
+ </SplitSectionText>
+ <SplitSectionCode>
+diff --git a/platform-includes/metrics/usage/javascript.mdx b/platform-includes/metrics/usage/javascript.mdx
+index fa2e82d8deb57..1a25e43a7f3ac 100644
+--- a/platform-includes/metrics/usage/javascript.mdx
++++ b/platform-includes/metrics/usage/javascript.mdx
+@@ -104,7 +104,7 @@ Sentry.withScope((scope) => {
+ 
+ For `gauge` and `distribution` metrics, specify a unit to help Sentry display values in a human-readable format.
+ 
+-Common units: `millisecond`, `second`, `byte`, `kilobyte`, `megabyte`. See [supported units](https://develop.sentry.dev/sdk/telemetry/attributes/#units) for the full list.
++Common units: `millisecond`, `second`, `byte`, `kilobyte`, `megabyte`. See [supported units](https://develop.sentry.dev/sdk/foundations/data-model/attributes/#units) for the full list.
+ 
+ </SplitSectionText>
+ <SplitSectionCode>
+diff --git a/redirects.js b/redirects.js
+index 7380b34fd436c..c15289b1964af 100644
+--- a/redirects.js
++++ b/redirects.js
+@@ -110,6 +110,10 @@ const developerDocsRedirects = [
+     source: '/sdk/telemetry/profiles/continuous-profiling-api/',
+     destination: '/sdk/telemetry/profiles/',
+   },
++  {
++    source: '/sdk/telemetry/attributes/',
++    destination: '/sdk/foundations/data-model/attributes/',
++  },
+   {
+     source: '/sdk/telemetry/spans/batch-processor/',
+     destination: '/sdk/foundations/processing/batch-processor/',

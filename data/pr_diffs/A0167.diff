@@ -1,0 +1,68 @@
+diff --git a/internal/kuberhealthy/kuberhealthy.go b/internal/kuberhealthy/kuberhealthy.go
+index f6f38b820..0f0d7ee3b 100644
+--- a/internal/kuberhealthy/kuberhealthy.go
++++ b/internal/kuberhealthy/kuberhealthy.go
+@@ -481,6 +481,12 @@ func (k *Kuberhealthy) setOK(checkName types.NamespacedName, ok bool) error {
+ 	}
+ 
+ 	khCheck.Status.OK = ok
++	if ok {
++		khCheck.Status.RunCountSuccess++
++	}
++	if !ok {
++		khCheck.Status.RunCountFailure++
++	}
+ 
+ 	err = k.CheckClient.Status().Update(k.Context, khCheck)
+ 	if err != nil {
+diff --git a/internal/metrics/exporter.go b/internal/metrics/exporter.go
+index ec760564a..68ec85456 100644
+--- a/internal/metrics/exporter.go
++++ b/internal/metrics/exporter.go
+@@ -55,6 +55,7 @@ func GenerateMetrics(state health.State, config PromMetricsConfig) string {
+ 
+ 	metricCheckState := make(map[string]string)
+ 	metricCheckDuration := make(map[string]string)
++	metricCheckRuns := make(map[string]string)
+ 
+ 	// Parse through all check details and append to metricState
+ 	for c, d := range state.CheckDetails {
+@@ -71,6 +72,11 @@ func GenerateMetrics(state health.State, config PromMetricsConfig) string {
+ 			d.LastRunDuration = time.Duration(0)
+ 		}
+ 		metricCheckDuration[metricDurationName] = fmt.Sprintf("%f", d.LastRunDuration.Seconds())
++
++		metricRunSuccessName := fmt.Sprintf("kuberhealthy_check_runs_total{check=\"%s\",namespace=\"%s\",status=\"success\"}", c, d.Namespace)
++		metricCheckRuns[metricRunSuccessName] = fmt.Sprintf("%d", d.RunCountSuccess)
++		metricRunFailureName := fmt.Sprintf("kuberhealthy_check_runs_total{check=\"%s\",namespace=\"%s\",status=\"failure\"}", c, d.Namespace)
++		metricCheckRuns[metricRunFailureName] = fmt.Sprintf("%d", d.RunCountFailure)
+ 	}
+ 
+ 	// Add each metric format individually. This addresses issue https://github.com/kuberhealthy/kuberhealthy/issues/813.
+@@ -86,6 +92,11 @@ func GenerateMetrics(state health.State, config PromMetricsConfig) string {
+ 	for m, v := range metricCheckDuration {
+ 		metricsOutput += fmt.Sprintf("%s %s\n", m, v)
+ 	}
++	metricsOutput += "# HELP kuberhealthy_check_runs_total Shows the total run counts of a Kuberhealthy check\n"
++	metricsOutput += "# TYPE kuberhealthy_check_runs_total counter\n"
++	for m, v := range metricCheckRuns {
++		metricsOutput += fmt.Sprintf("%s %s\n", m, v)
++	}
+ 
+ 	return metricsOutput
+ }
+diff --git a/pkg/api/kuberhealthycheck_types.go b/pkg/api/kuberhealthycheck_types.go
+index 0fc140fca..164624a2f 100644
+--- a/pkg/api/kuberhealthycheck_types.go
++++ b/pkg/api/kuberhealthycheck_types.go
+@@ -58,6 +58,10 @@ type KuberhealthyCheckStatus struct {
+ 	LastRunUnix int64 `json:"lastRunUnix,omitempty"`
+ 	// AdditionalMetadata is used to store additional metadata bout this check that appears in the JSON status.
+ 	AdditionalMetadata string `json:"additionalMetadata,omitempty"`
++	// RunCountSuccess is the total number of successful runs for this check.
++	RunCountSuccess int `json:"runCountSuccess,omitempty"`
++	// RunCountFailure is the total number of failed runs for this check.
++	RunCountFailure int `json:"runCountFailure,omitempty"`
+ }
+ 
+ // +kubebuilder:object:root=true

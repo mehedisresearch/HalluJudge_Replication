@@ -1,0 +1,227 @@
+diff --git a/libraries/omsUtils/index.js b/libraries/omsUtils/index.js
+index b2523749080..a2ad5c0fee8 100644
+--- a/libraries/omsUtils/index.js
++++ b/libraries/omsUtils/index.js
+@@ -1,4 +1,5 @@
+-import {getWindowSelf, getWindowTop, isFn, isPlainObject} from '../../src/utils.js';
++import {createTrackPixelHtml, getWindowSelf, getWindowTop, isFn, isPlainObject} from '../../src/utils.js';
++import {percentInView} from '../percentInView/percentInView.js';
+ 
+ export function getBidFloor(bid) {
+   if (!isFn(bid.getFloor)) {
+@@ -21,3 +22,31 @@ export function isIframe() {
+     return true;
+   }
+ }
++
++export function getDeviceType(ua = navigator.userAgent, sua) {
++  if (sua?.mobile || (/(ios|ipod|ipad|iphone|android)/i).test(ua)) {
++    return 1;
++  }
++
++  if ((/(smart[-]?tv|hbbtv|appletv|googletv|hdmi|netcast\.tv|viera|nettv|roku|\bdtv\b|sonydtv|inettvbrowser|\btv\b)/i).test(ua)) {
++    return 3;
++  }
++
++  return 2;
++}
++
++export function getAdMarkup(bid) {
++  let adm = bid.adm;
++  if ('nurl' in bid) {
++    adm += createTrackPixelHtml(bid.nurl);
++  }
++  return adm;
++}
++
++export function isViewabilityMeasurable(element) {
++  return !isIframe() && element !== null;
++}
++
++export function getViewability(element, {w, h} = {}) {
++  return getWindowTop().document.visibilityState === 'visible' ? percentInView(element, {w, h}) : 0;
++}
+diff --git a/modules/omsBidAdapter.js b/modules/omsBidAdapter.js
+index 95498260680..a7c6e8663cd 100644
+--- a/modules/omsBidAdapter.js
++++ b/modules/omsBidAdapter.js
+@@ -1,10 +1,8 @@
+ import {
+   isArray,
+-  getWindowTop,
+   deepSetValue,
+   logError,
+   logWarn,
+-  createTrackPixelHtml,
+   getBidIdParameter,
+   getUniqueIdentifierStr,
+   formatQS,
+@@ -12,10 +10,9 @@ import {
+ import {registerBidder} from '../src/adapters/bidderFactory.js';
+ import { BANNER, VIDEO } from '../src/mediaTypes.js';
+ import {ajax} from '../src/ajax.js';
+-import {percentInView} from '../libraries/percentInView/percentInView.js';
+ import {getUserSyncParams} from '../libraries/userSyncUtils/userSyncUtils.js';
+ import {getMinSize} from '../libraries/sizeUtils/sizeUtils.js';
+-import {getBidFloor, isIframe} from '../libraries/omsUtils/index.js';
++import {getAdMarkup, getBidFloor, getDeviceType, getViewability, isViewabilityMeasurable} from '../libraries/omsUtils/index.js';
+ 
+ const BIDDER_CODE = 'oms';
+ const URL = 'https://rt.marphezis.com/hb';
+@@ -45,7 +42,7 @@ function buildRequests(bidReqs, bidderRequest) {
+ 
+       const element = document.getElementById(bid.adUnitCode);
+       const minSize = getMinSize(processedSizes);
+-      const viewabilityAmount = _isViewabilityMeasurable(element) ? _getViewability(element, getWindowTop(), minSize) : 'na';
++      const viewabilityAmount = isViewabilityMeasurable(element) ? getViewability(element, minSize) : 'na';
+       const viewabilityAmountRounded = isNaN(viewabilityAmount) ? viewabilityAmount : Math.round(viewabilityAmount);
+       const gpidData = _extractGpidData(bid);
+ 
+@@ -96,7 +93,7 @@ function buildRequests(bidReqs, bidderRequest) {
+         }
+       },
+       device: {
+-        devicetype: _getDeviceType(navigator.userAgent, bidderRequest?.ortb2?.device?.sua),
++        devicetype: getDeviceType(navigator.userAgent, bidderRequest?.ortb2?.device?.sua),
+         w: screen.width,
+         h: screen.height
+       },
+@@ -187,7 +184,7 @@ function interpretResponse(serverResponse) {
+           bidResponse.vastXml = bid.adm;
+         } else {
+           bidResponse.mediaType = BANNER;
+-          bidResponse.ad = _getAdMarkup(bid);
++          bidResponse.ad = getAdMarkup(bid);
+         }
+ 
+         return bidResponse;
+@@ -239,18 +236,6 @@ function _trackEvent(endpoint, data) {
+   });
+ }
+ 
+-function _getDeviceType(ua, sua) {
+-  if (sua?.mobile || (/(ios|ipod|ipad|iphone|android)/i).test(ua)) {
+-    return 1
+-  }
+-
+-  if ((/(smart[-]?tv|hbbtv|appletv|googletv|hdmi|netcast\.tv|viera|nettv|roku|\bdtv\b|sonydtv|inettvbrowser|\btv\b)/i).test(ua)) {
+-    return 3
+-  }
+-
+-  return 2
+-}
+-
+ function _getGpp(bidderRequest) {
+   if (bidderRequest?.gppConsent != null) {
+     return bidderRequest.gppConsent;
+@@ -261,22 +246,6 @@ function _getGpp(bidderRequest) {
+   );
+ }
+ 
+-function _getAdMarkup(bid) {
+-  let adm = bid.adm;
+-  if ('nurl' in bid) {
+-    adm += createTrackPixelHtml(bid.nurl);
+-  }
+-  return adm;
+-}
+-
+-function _isViewabilityMeasurable(element) {
+-  return !isIframe() && element !== null;
+-}
+-
+-function _getViewability(element, topWin, {w, h} = {}) {
+-  return getWindowTop().document.visibilityState === 'visible' ? percentInView(element, {w, h}) : 0;
+-}
+-
+ function _extractGpidData(bid) {
+   return {
+     gpid: bid?.ortb2Imp?.ext?.gpid,
+diff --git a/modules/onomagicBidAdapter.js b/modules/onomagicBidAdapter.js
+index c3176d7abcc..a15bcc99fb5 100644
+--- a/modules/onomagicBidAdapter.js
++++ b/modules/onomagicBidAdapter.js
+@@ -1,17 +1,15 @@
+ import {
+   _each,
+-  createTrackPixelHtml, getBidIdParameter,
++  getBidIdParameter,
+   getUniqueIdentifierStr,
+-  getWindowTop,
+   isArray,
+   logError,
+   logWarn
+ } from '../src/utils.js';
+ import {registerBidder} from '../src/adapters/bidderFactory.js';
+ import {BANNER} from '../src/mediaTypes.js';
+-import { percentInView } from '../libraries/percentInView/percentInView.js';
+ import {getMinSize} from '../libraries/sizeUtils/sizeUtils.js';
+-import {getBidFloor, isIframe} from '../libraries/omsUtils/index.js';
++import {getAdMarkup, getBidFloor, getDeviceType, getViewability, isViewabilityMeasurable} from '../libraries/omsUtils/index.js';
+ 
+ const BIDDER_CODE = 'onomagic';
+ const URL = 'https://bidder.onomagic.com/hb';
+@@ -41,8 +39,8 @@ function buildRequests(bidReqs, bidderRequest) {
+ 
+       const element = document.getElementById(bid.adUnitCode);
+       const minSize = getMinSize(processedSizes);
+-      const viewabilityAmount = _isViewabilityMeasurable(element)
+-        ? _getViewability(element, getWindowTop(), minSize)
++      const viewabilityAmount = isViewabilityMeasurable(element)
++        ? getViewability(element, minSize)
+         : 'na';
+       const viewabilityAmountRounded = isNaN(viewabilityAmount) ? viewabilityAmount : Math.round(viewabilityAmount);
+ 
+@@ -74,7 +72,7 @@ function buildRequests(bidReqs, bidderRequest) {
+         }
+       },
+       device: {
+-        devicetype: _getDeviceType(),
++        devicetype: getDeviceType(),
+         w: screen.width,
+         h: screen.height
+       },
+@@ -127,7 +125,7 @@ function interpretResponse(serverResponse) {
+           currency: 'USD',
+           netRevenue: true,
+           mediaType: BANNER,
+-          ad: _getAdMarkup(onomagicBid),
++          ad: getAdMarkup(onomagicBid),
+           ttl: 60,
+           meta: {
+             advertiserDomains: onomagicBid && onomagicBid.adomain ? onomagicBid.adomain : []
+@@ -146,34 +144,4 @@ function getUserSyncs(syncOptions, responses, gdprConsent) {
+   return [];
+ }
+ 
+-function _isMobile() {
+-  return (/(ios|ipod|ipad|iphone|android)/i).test(navigator.userAgent);
+-}
+-
+-function _isConnectedTV() {
+-  return (/(smart[-]?tv|hbbtv|appletv|googletv|hdmi|netcast\.tv|viera|nettv|roku|\bdtv\b|sonydtv|inettvbrowser|\btv\b)/i).test(navigator.userAgent);
+-}
+-
+-function _getDeviceType() {
+-  return _isMobile() ? 1 : _isConnectedTV() ? 3 : 2;
+-}
+-
+-function _getAdMarkup(bid) {
+-  let adm = bid.adm;
+-  if ('nurl' in bid) {
+-    adm += createTrackPixelHtml(bid.nurl);
+-  }
+-  return adm;
+-}
+-
+-function _isViewabilityMeasurable(element) {
+-  return !isIframe() && element !== null;
+-}
+-
+-function _getViewability(element, topWin, { w, h } = {}) {
+-  return getWindowTop().document.visibilityState === 'visible'
+-    ? percentInView(element, { w, h })
+-    : 0;
+-}
+-
+ registerBidder(spec);

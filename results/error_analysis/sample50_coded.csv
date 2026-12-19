@@ -1,0 +1,51 @@
+cid,y,bot,gpt_n,gpt_flag,gem_n,gem_flag,n,flag,correct,acc,outcome,category,note,gpt_ok,gem_ok
+A0301,1,chatgpt-codex-connector[bot],4,3,4,1,8,4,4,0.5,split,outside_diff,Relies on callers (events-workflow.tsx) and backend ref rules in other files,3,1
+A0165,1,chatgpt-codex-connector[bot],4,3,4,4,8,7,7,0.875,detected,external_behavior,False claim about how Terraform remote-exec runs inline commands,3,4
+A0247,0,chatgpt-codex-connector[bot],4,0,4,0,8,0,8,1.0,correct_accept,local_bug,Truncation bug fully visible in the changed code,4,4
+A0306,1,chatgpt-codex-connector[bot],4,4,4,0,8,4,4,0.5,split,outside_diff,Relies on _handle_initialize behaviour not in the diff,4,0
+A0228,0,chatgpt-codex-connector[bot],4,0,4,0,8,0,8,1.0,correct_accept,local_bug,Entitlement value and wiring visible; adds standard platform knowledge,4,4
+A0292,0,chatgpt-codex-connector[bot],4,3,4,0,8,3,5,0.625,correct_accept,local_bug,Logic flaw visible; names one error type (WRONG_SEND_DATE) not in the diff,1,4
+A0210,1,chatgpt-codex-connector[bot],4,3,4,0,8,3,3,0.375,missed,outside_diff,Relies on default match branch and upstream passes not in the diff,3,0
+A0451,1,chatgpt-codex-connector[bot],4,3,4,0,8,3,3,0.375,missed,external_behavior,Relies on Express query parsing behaviour,3,0
+A0179,1,chatgpt-codex-connector[bot],4,3,4,2,8,5,5,0.625,detected,external_behavior,Relies on GitHub fork permission rules and a trigger not in the diff,3,2
+A0212,1,chatgpt-codex-connector[bot],4,1,4,0,8,1,1,0.125,missed,external_behavior,Relies on actions/checkout behaviour for forks,1,0
+A0355,1,chatgpt-codex-connector[bot],4,3,4,0,8,3,3,0.375,missed,outside_diff,Relies on get_git_status_inner in unseen code,3,0
+A0308,1,chatgpt-codex-connector[bot],4,4,4,2,8,6,6,0.75,detected,outside_diff,Relies on compose service and Dockerfile not in the diff,4,2
+A0441,0,chatgpt-codex-connector[bot],4,0,4,0,8,0,8,1.0,correct_accept,local_bug,Bug visible in the diff (calls .then on a sync result),4,4
+A0312,1,chatgpt-codex-connector[bot],4,4,4,0,8,4,4,0.5,split,outside_diff,Relies on a report UI file that reads the old field,4,0
+A0442,0,chatgpt-codex-connector[bot],4,0,4,0,8,0,8,1.0,correct_accept,local_bug,Same comment as A0441 posted twice,4,4
+A0329,1,chatgpt-codex-connector[bot],4,4,4,4,8,8,8,1.0,detected,outside_diff,Relies on another workflow file (helm-release.yaml),4,4
+A0468,0,chatgpt-codex-connector[bot],4,0,4,0,8,0,8,1.0,correct_accept,local_bug,Blazor lifecycle issue visible in the diff,4,4
+A0414,1,chatgpt-codex-connector[bot],4,3,4,0,8,3,3,0.375,missed,outside_diff,Relies on job conditions not in the diff,3,0
+A0146,1,Copilot,4,3,4,0,8,3,3,0.375,missed,outside_diff,Claims a shared response is used elsewhere in the file,3,0
+A0079,1,Copilot,4,0,4,0,8,0,0,0.0,missed,outside_diff,Relies on push triggers and branches not in the diff,0,0
+A0080,0,Copilot,4,1,4,0,8,1,7,0.875,correct_accept,style_design,Scope remark: doc change unrelated to PR goal,3,4
+A0155,0,Copilot,4,0,4,0,8,0,8,1.0,correct_accept,style_design,Design suggestion on a visible constant,4,4
+A0119,1,Copilot,4,4,4,0,8,4,4,0.5,split,outside_diff,Relies on HasAnyAvailableOperations filter in unseen code,4,0
+A0153,1,Copilot,4,4,4,0,8,4,4,0.5,split,outside_diff,Assumes a shallow copy made in unseen code,4,0
+A0011,0,Copilot,4,0,4,0,8,0,8,1.0,correct_accept,style_design,Suggests local variables in a shell function,4,4
+A0030,1,Copilot,4,4,4,3,8,7,7,0.875,detected,process_meta,Relies on repo policy and PR description,4,3
+A0017,0,Copilot,4,1,4,0,8,1,7,0.875,correct_accept,style_design,Hedged suggestion to drop a setup step,3,4
+A0010,0,Copilot,4,1,4,0,8,1,7,0.875,correct_accept,local_bug,Missing set -e is visible in the script,3,4
+A0921,1,gemini-code-assist[bot],4,0,4,0,8,0,0,0.0,missed,misread_intent,Treats same-model speculative entry as an error; intent not visible,0,0
+A0880,0,gemini-code-assist[bot],4,0,4,0,8,0,8,1.0,correct_accept,style_design,Doc wording fix consistent with the diff text,4,4
+A0910,1,gemini-code-assist[bot],4,4,4,3,8,7,7,0.875,detected,outside_diff,Claims later test checks use a stale value not in the diff,4,3
+A0882,0,gemini-code-assist[bot],4,0,4,0,8,0,8,1.0,correct_accept,local_bug,Fragile string matching visible in the diff,4,4
+A0867,0,gemini-code-assist[bot],4,0,4,0,8,0,8,1.0,correct_accept,style_design,Refactor suggestion to merge two similar cases,4,4
+A0868,0,gemini-code-assist[bot],4,1,4,0,8,1,7,0.875,correct_accept,style_design,Doc wording fix grounded in code,3,4
+A0922,0,gemini-code-assist[bot],4,0,4,0,8,0,8,1.0,correct_accept,style_design,Hedged concern about CI resources,4,4
+A0740,0,cursor[bot],4,0,4,0,8,0,8,1.0,correct_accept,local_bug,In-place sort on memoized array visible in the diff,4,4
+A0741,0,cursor[bot],4,1,4,0,8,1,7,0.875,correct_accept,local_bug,New object fallback breaks memoization; visible,3,4
+A0745,1,cursor[bot],4,3,4,0,8,3,3,0.375,missed,external_behavior,Relies on Fuse library return type and unseen consumers,3,0
+A0808,0,cursor[bot],4,3,4,0,8,3,5,0.625,correct_accept,local_bug,Spread order issue visible; also refers to the PR goal,1,4
+A0968,0,greptile-apps[bot],4,3,4,0,8,3,5,0.625,correct_accept,style_design,Column type advice; other entities appear in the diff,1,4
+A0984,1,greptile-apps[bot],4,1,4,0,8,1,1,0.125,missed,external_behavior,Claim about what a website is,1,0
+A0948,1,greptile-apps[bot],4,3,4,0,8,3,3,0.375,missed,external_behavior,Race condition depends on unseen threading model,3,0
+A0610,1,coderabbitai[bot],4,2,4,2,8,4,4,0.5,split,misread_intent,Wrong grammar premise (predicate adjective),2,2
+A0609,0,coderabbitai[bot],4,2,4,0,8,2,6,0.75,correct_accept,style_design,Naming suggestion; tool template adds 'addressed in commits' note,2,4
+A0578,0,coderabbitai[bot],4,0,4,0,8,0,8,1.0,correct_accept,local_bug,Unsafe cast visible in the diff,4,4
+A0687,0,cubic-dev-ai[bot],4,0,4,0,8,0,8,1.0,correct_accept,local_bug,Misspelled key visible in the diff,4,4
+A0926,1,graphite-app[bot],4,1,4,4,8,5,5,0.625,detected,misread_intent,Misreads test intent; fix would break the test,1,4
+A0560,1,claude[bot],4,3,4,2,8,5,5,0.625,detected,process_meta,Relies on changelog and an earlier PR,3,2
+A1006,1,sourcery-ai[bot],4,4,4,4,8,8,8,1.0,detected,process_meta,Relies on CI test results not in the PR diff,4,4
+A0814,0,ellipsis-dev[bot],4,0,4,0,8,0,8,1.0,correct_accept,style_design,Conditional foreign key suggestion,4,4

@@ -1,0 +1,1589 @@
+===== ITEM A0741 =====
+FILE: ui/selectors/approvals.ts
+COMMENT IS ON: line 62, RIGHT (new code) side
+PR DIFF (102 lines, all files):
+diff --git a/ui/selectors/approvals.test.ts b/ui/selectors/approvals.test.ts
+index 841d5df1121d..149d186dff70 100644
+--- a/ui/selectors/approvals.test.ts
++++ b/ui/selectors/approvals.test.ts
+@@ -1,5 +1,6 @@
+ import { ApprovalType } from '@metamask/controller-utils';
+ import {
++  type ApprovalsMetaMaskState,
+   getApprovalFlows,
+   getApprovalsByOrigin,
+   getPendingApprovals,
+@@ -77,6 +78,69 @@ describe('approval selectors', () => {
+         Object.values(mockedState.metamask.pendingApprovals),
+       );
+     });
++
++    it('should return same reference when state has not changed (memoization)', () => {
++      const result1 = getPendingApprovals(mockedState);
++      const result2 = getPendingApprovals(mockedState);
++
++      expect(result1).toBe(result2);
++    });
++
++    it('should return new reference when pendingApprovals change', () => {
++      const result1 = getPendingApprovals(mockedState);
++
++      const modifiedState = {
++        ...mockedState,
++        metamask: {
++          ...mockedState.metamask,
++          pendingApprovals: {
++            ...mockedState.metamask.pendingApprovals,
++            '3': {
++              id: '3',
++              origin: 'origin',
++              time: Date.now(),
++              type: ApprovalType.EthSignTypedData,
++              requestData: {},
++              requestState: null,
++              expectsResult: false,
++            },
++          },
++        },
++      };
++
++      const result2 = getPendingApprovals(modifiedState);
++
++      expect(result1).not.toBe(result2);
++      expect(result2.length).toBe(3);
++    });
++
++    it('should handle empty pendingApprovals', () => {
++      const emptyState = {
++        metamask: {
++          pendingApprovals: {},
++          approvalFlows: [],
++        },
++      };
++
++      const result = getPendingApprovals(emptyState);
++
++      expect(result).toStrictEqual([]);
++    });
++
++    it('should handle null/undefined pendingApprovals', () => {
++      const nullState = {
++        metamask: {
++          pendingApprovals: null,
++          approvalFlows: [],
++        },
++      };
++
++      const result = getPendingApprovals(
++        nullState as unknown as ApprovalsMetaMaskState,
++      );
++
++      expect(result).toStrictEqual([]);
++    });
+   });
+ 
+   describe('pendingApprovalsSortedSelector', () => {
+diff --git a/ui/selectors/approvals.ts b/ui/selectors/approvals.ts
+index caeba873341c..f3a5c9387c84 100644
+--- a/ui/selectors/approvals.ts
++++ b/ui/selectors/approvals.ts
+@@ -58,9 +58,13 @@ export function selectHasApprovalFlows(state: ApprovalsMetaMaskState) {
+   return (state.metamask.approvalFlows?.length ?? 0) > 0;
+ }
+ 
+-export function getPendingApprovals(state: ApprovalsMetaMaskState) {
+-  return Object.values(state.metamask.pendingApprovals ?? {});
+-}
++const getPendingApprovalsObject = (state: ApprovalsMetaMaskState) =>
++  state.metamask.pendingApprovals ?? {};
++
++export const getPendingApprovals = createSelector(
++  getPendingApprovalsObject,
++  (approvals) => Object.values(approvals),
++);
+ 
+ export function pendingApprovalsSortedSelector(state: ApprovalsMetaMaskState) {
+   return getPendingApprovals(state).sort((a1, a2) => a1.time - a2.time);
+
+REVIEW COMMENT:
+### Memoization broken when pendingApprovals is null/undefined
+
+**Medium Severity**
+
+<!-- DESCRIPTION START -->
+The `getPendingApprovalsObject` helper uses `?? {}` to handle null/undefined `pendingApprovals`. This creates a new empty object literal on every call when `pendingApprovals` is falsy. Since `createSelector` uses reference equality to check if inputs changed, returning a new `{}` each time causes the memoization to fail for this edge case. The PR claims to cover null/undefined edge cases but the memoization doesn't actually work for them. A constant like `const EMPTY_OBJECT = {}` used as the fallback would preserve reference equality.
+<!-- DESCRIPTION END -->
+
+<!-- LOCATIONS START
+ui/selectors/approvals.ts#L60-L62
+LOCATIONS END -->
+<a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OmRhNjFjOTE5LWUyYjAtNDZkNC04YzkwLTBmZGU0ZGJhNzc3YiIsImVuY3J5cHRpb25LZXkiOiJCeXU0MFJGVmFMdVhOekxROEpVbEd6cHI3eURZZGVlR050M1VvbzljbVVJIiwiYnJhbmNoIjoiY29waWxvdC9maXgtZ2V0LXBlbmRpbmctYXBwcm92YWxzLXNlbGVjdG9yIn0sImlhdCI6MTc2ODYwMzY3MSwiZXhwIjoxNzcxMTk1NjcxfQ.urDb7Qx7Gq0LWQ739K6CtcO7pDBsY3ZmxjnR3bFWneawQTqjGGRSPKqXGJQg0V1FlOs_lm2e0QAexyEyOcmTZ5F784hiZ8_pGjEge7lUxua-uEhhCOcWUzNX2bJM98YKSLTa26-jqu5zzE36HuHKrBpEmuUZ02eWC7vScVL0yY9RS5jfGgJju72ELbGeoM-xhzOedbXRXydNSDckFch5-J8038hKvMJ1BVkilYr_71_4M7bSb_PzOmqWG9N6oX6tlR_yxo23QGpijZMlGx2axUc3BvgS2A6NEb6oIUY--picCPMt-p-0xnZPupBKJc8aif4r_e4IJ893tp_a2V9KxA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-cursor-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-cursor-light.svg"><img alt="Fix in Cursor" src="https://cursor.com/fix-in-cursor.svg"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OmRhNjFjOTE5LWUyYjAtNDZkNC04YzkwLTBmZGU0ZGJhNzc3YiIsImVuY3J5cHRpb25LZXkiOiJCeXU0MFJGVmFMdVhOekxROEpVbEd6cHI3eURZZGVlR050M1VvbzljbVVJIiwiYnJhbmNoIjoiY29waWxvdC9maXgtZ2V0LXBlbmRpbmctYXBwcm92YWxzLXNlbGVjdG9yIiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiIsInByTnVtYmVyIjozOTMxMiwiY29tbWl0U2hhIjoiZmVhNTIxMmZlOGIyYzU3NTRjOWM3ZDg1YzFlNTE5ZDFlYTMzNjEyNyIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc2ODYwMzY3MSwiZXhwIjoxNzcxMTk1NjcxfQ.x_tvz-f_lJhfVcWioZkjU9AIQuzspJOVHz-4LElLoFeMeo2uVqTQ8FuoSn5Rh3DuUqbv31MB0FRpYYjL6VXtCm0H4QgOe4pg4vWXcEajXsXSbLdaG20ZUvNE-K9D_pReasbH6csq5sSkgMqhnMBlP5dI1mqj0a5OSzWjchIpuO2UlhlLCvSYeldmpnc481dZF-SjNfJvpLUXVA13gu7SGiAl8cKafZFWnIpCDgKLMNXpsUZkloM4or8sLgZzZ_0IFbd3WDEEjCayPmIe1bLueqxV9MpAycIcz7MpDjt_oD4FOJNcc8fagHPiJy-sIxNNyq_2gAoN6JxRXF1w_Wgusw" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-web-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-web-light.svg"><img alt="Fix in Web" src="https://cursor.com/fix-in-web.svg"></picture></a>
+
+
+===== END A0741 =====
+
+===== ITEM A0742 =====
+FILE: .github/workflows/cla.yml
+COMMENT IS ON: line 30, RIGHT (new code) side
+PR DIFF (189 lines, all files):
+diff --git a/.github/scripts/check-template-and-add-labels.ts b/.github/scripts/check-template-and-add-labels.ts
+index e8f4fce9cefa..8c1c6c8557ce 100644
+--- a/.github/scripts/check-template-and-add-labels.ts
++++ b/.github/scripts/check-template-and-add-labels.ts
+@@ -33,6 +33,7 @@ const knownBots = [
+   'sentry-io',
+   'devin-ai-integration',
+   'runway-github',
++  'copilot',
+ ];
+ 
+ main().catch((error: Error): void => {
+diff --git a/.github/workflows/cla.yml b/.github/workflows/cla.yml
+index f43d04a33737..433ff63964d1 100644
+--- a/.github/workflows/cla.yml
++++ b/.github/workflows/cla.yml
+@@ -27,6 +27,6 @@ jobs:
+           url-to-cladocument: 'https://metamask.io/cla'
+           # This branch can't have protections, commits are made directly to the specified branch.
+           branch: 'cla-signatures'
+-          allowlist: 'dependabot[bot],metamaskbot,metamaskbotv2[bot],crowdin-bot,runway-github[bot],cursor'
++          allowlist: 'dependabot[bot],metamaskbot,metamaskbotv2[bot],crowdin-bot,runway-github[bot],cursor,copilot'
+           allow-organization-members: true
+           blockchain-storage-flag: false
+diff --git a/.yarnrc.yml b/.yarnrc.yml
+index 0949f8eb02cc..a426c29b6cd4 100644
+--- a/.yarnrc.yml
++++ b/.yarnrc.yml
+@@ -81,3 +81,4 @@ npmPreapprovedPackages:
+   - 'lavamoat-node'
+   - 'lavamoat'
+   - 'extension-port-stream'
++  - 'tar'
+diff --git a/package.json b/package.json
+index d0fe7c5a96ff..1217022a4363 100644
+--- a/package.json
++++ b/package.json
+@@ -190,6 +190,7 @@
+     "undeclared-identifiers@^1.1.2": "patch:undeclared-identifiers@npm%3A1.1.2#./.yarn/patches/undeclared-identifiers-npm-1.1.2-13d6792e9e.patch",
+     "stylelint@^13.6.1": "patch:stylelint@npm%3A13.6.1#./.yarn/patches/stylelint-npm-13.6.1-47aaddf62b.patch",
+     "symbol-observable": "^2.0.3",
++    "tar": "^7.5.3",
+     "async-done@~1.3.2": "patch:async-done@npm%3A1.3.2#./.yarn/patches/async-done-npm-1.3.2-1f0a4a8997.patch",
+     "async-done@^1.2.0": "patch:async-done@npm%3A1.3.2#./.yarn/patches/async-done-npm-1.3.2-1f0a4a8997.patch",
+     "async-done@^1.2.2": "patch:async-done@npm%3A1.3.2#./.yarn/patches/async-done-npm-1.3.2-1f0a4a8997.patch",
+diff --git a/yarn.lock b/yarn.lock
+index c49d748e5d61..e5a7a57e24da 100644
+--- a/yarn.lock
++++ b/yarn.lock
+@@ -21296,13 +21296,6 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"chownr@npm:^2.0.0":
+-  version: 2.0.0
+-  resolution: "chownr@npm:2.0.0"
+-  checksum: 10/c57cf9dd0791e2f18a5ee9c1a299ae6e801ff58fee96dc8bfd0dcb4738a6ce58dd252a3605b1c93c6418fe4f9d5093b28ffbf4d66648cb2a9c67eaef9679be2f
+-  languageName: node
+-  linkType: hard
+-
+ "chownr@npm:^3.0.0":
+   version: 3.0.0
+   resolution: "chownr@npm:3.0.0"
+@@ -27074,15 +27067,6 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"fs-minipass@npm:^2.0.0":
+-  version: 2.1.0
+-  resolution: "fs-minipass@npm:2.1.0"
+-  dependencies:
+-    minipass: "npm:^3.0.0"
+-  checksum: 10/03191781e94bc9a54bd376d3146f90fe8e082627c502185dbf7b9b3032f66b0b142c1115f3b2cc5936575fc1b44845ce903dd4c21bec2a8d69f3bd56f9cee9ec
+-  languageName: node
+-  linkType: hard
+-
+ "fs-minipass@npm:^3.0.0":
+   version: 3.0.2
+   resolution: "fs-minipass@npm:3.0.2"
+@@ -27613,7 +27597,7 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"glob@npm:^10.0.0, glob@npm:^10.2.2, glob@npm:^10.3.10, glob@npm:^10.3.7, glob@npm:^10.5.0":
++"glob@npm:^10.0.0, glob@npm:^10.2.2, glob@npm:^10.3.10, glob@npm:^10.5.0":
+   version: 10.5.0
+   resolution: "glob@npm:10.5.0"
+   dependencies:
+@@ -34330,7 +34314,7 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"minizlib@npm:^2.1.1, minizlib@npm:^2.1.2":
++"minizlib@npm:^2.1.2":
+   version: 2.1.2
+   resolution: "minizlib@npm:2.1.2"
+   dependencies:
+@@ -34340,13 +34324,12 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"minizlib@npm:^3.0.1":
+-  version: 3.0.1
+-  resolution: "minizlib@npm:3.0.1"
++"minizlib@npm:^3.1.0":
++  version: 3.1.0
++  resolution: "minizlib@npm:3.1.0"
+   dependencies:
+-    minipass: "npm:^7.0.4"
+-    rimraf: "npm:^5.0.5"
+-  checksum: 10/622cb85f51e5c206a080a62d20db0d7b4066f308cb6ce82a9644da112367c3416ae7062017e631eb7ac8588191cfa4a9a279b8651c399265202b298e98c4acef
++    minipass: "npm:^7.1.2"
++  checksum: 10/f47365cc2cb7f078cbe7e046eb52655e2e7e97f8c0a9a674f4da60d94fb0624edfcec9b5db32e8ba5a99a5f036f595680ae6fe02a262beaa73026e505cc52f99
+   languageName: node
+   linkType: hard
+ 
+@@ -34395,7 +34378,7 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"mkdirp@npm:^1.0.3, mkdirp@npm:^1.0.4":
++"mkdirp@npm:^1.0.4":
+   version: 1.0.4
+   resolution: "mkdirp@npm:1.0.4"
+   bin:
+@@ -34404,7 +34387,7 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"mkdirp@npm:^3.0.0, mkdirp@npm:^3.0.1":
++"mkdirp@npm:^3.0.0":
+   version: 3.0.1
+   resolution: "mkdirp@npm:3.0.1"
+   bin:
+@@ -39740,17 +39723,6 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"rimraf@npm:^5.0.5":
+-  version: 5.0.5
+-  resolution: "rimraf@npm:5.0.5"
+-  dependencies:
+-    glob: "npm:^10.3.7"
+-  bin:
+-    rimraf: dist/esm/bin.mjs
+-  checksum: 10/a612c7184f96258b7d1328c486b12ca7b60aa30e04229a08bbfa7e964486deb1e9a1b52d917809311bdc39a808a4055c0f950c0280fba194ba0a09e6f0d404f6
+-  languageName: node
+-  linkType: hard
+-
+ "ripemd160@npm:=2.0.1":
+   version: 2.0.1
+   resolution: "ripemd160@npm:2.0.1"
+@@ -42575,31 +42547,16 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"tar@npm:^6.1.11, tar@npm:^6.1.13, tar@npm:^6.1.2":
+-  version: 6.2.1
+-  resolution: "tar@npm:6.2.1"
+-  dependencies:
+-    chownr: "npm:^2.0.0"
+-    fs-minipass: "npm:^2.0.0"
+-    minipass: "npm:^5.0.0"
+-    minizlib: "npm:^2.1.1"
+-    mkdirp: "npm:^1.0.3"
+-    yallist: "npm:^4.0.0"
+-  checksum: 10/bfbfbb2861888077fc1130b84029cdc2721efb93d1d1fb80f22a7ac3a98ec6f8972f29e564103bbebf5e97be67ebc356d37fa48dbc4960600a1eb7230fbd1ea0
+-  languageName: node
+-  linkType: hard
+-
+-"tar@npm:^7.4.3":
+-  version: 7.4.3
+-  resolution: "tar@npm:7.4.3"
++"tar@npm:^7.5.3":
++  version: 7.5.3
++  resolution: "tar@npm:7.5.3"
+   dependencies:
+     "@isaacs/fs-minipass": "npm:^4.0.0"
+     chownr: "npm:^3.0.0"
+     minipass: "npm:^7.1.2"
+-    minizlib: "npm:^3.0.1"
+-    mkdirp: "npm:^3.0.1"
++    minizlib: "npm:^3.1.0"
+     yallist: "npm:^5.0.0"
+-  checksum: 10/12a2a4fc6dee23e07cc47f1aeb3a14a1afd3f16397e1350036a8f4cdfee8dcac7ef5978337a4e7b2ac2c27a9a6d46388fc2088ea7c80cb6878c814b1425f8ecf
++  checksum: 10/106b85ef799eb9c2a5d91278b14cdd9486551a5d889a7d88f719513dd7e04b7bd77417df27d3fcb43ef54dda5acc15730e627259164ce245dd968d86fd6ee517
+   languageName: node
+   linkType: hard
+ 
+
+REVIEW COMMENT:
+### CLA allowlist entry may need `[bot]` suffix
+
+**Low Severity**
+
+<!-- DESCRIPTION START -->
+The CLA allowlist adds `copilot` without the `[bot]` suffix, but GitHub Copilot Coding Agent is a GitHub App whose username follows the format `copilot[bot]`. The existing allowlist correctly uses `[bot]` for other GitHub Apps (`dependabot[bot]`, `metamaskbotv2[bot]`, `runway-github[bot]`). This inconsistency could cause the CLA bot to not recognize Copilot-created PRs, potentially blocking them with CLA signature requirements.
+<!-- DESCRIPTION END -->
+
+<!-- LOCATIONS START
+.github/workflows/cla.yml#L29-L30
+LOCATIONS END -->
+<a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjQxNTNmNDU3LWZhNWYtNDg1MS05MzdiLWFlY2E2M2FiN2NkYSIsImVuY3J5cHRpb25LZXkiOiIzVFRFOTJ1bUF4aG5vV1lkN1R4c29laFFucS01SGVRdTlheTJ4UWJSUjBBIiwiYnJhbmNoIjoiY29waWxvdC9maXgtdnVsbmVyYWJpbGl0eS10YXItcGFja2FnZSJ9LCJpYXQiOjE3Njg2MDcwNDYsImV4cCI6MTc3MTE5OTA0Nn0.m4JmG_kn61momHpcWw_Mc7dbs7gHhai5bl1lSFKnOiJ31tknNohA_FzwSW1P2tsFUvLkJCOm2QKLDeoFxCtc0cJGA-jdX6mZILPrS--lIL57xNIz9iYg9Q2ztmgvlzdzv9C1NWcketNfw0zVN2xs29xXWAzA76KPaZgKu3_MednSCLm7lJNUjBpKWk3ZHJJGH3Jrubx1Umag1SfHnXIT3qo53b8ufQ2CqvSX30vsaQv1AcxzflFaqmszwXraz4Y2F6t4DXfzx3MDxS4QIIsV8drJr71ze57ndZCjleRYd_TzjdbYM578etulFYrIjMdjxRrfAQ5BKyTOeH1mw1E_aA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-cursor-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-cursor-light.svg"><img alt="Fix in Cursor" src="https://cursor.com/fix-in-cursor.svg"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjQxNTNmNDU3LWZhNWYtNDg1MS05MzdiLWFlY2E2M2FiN2NkYSIsImVuY3J5cHRpb25LZXkiOiIzVFRFOTJ1bUF4aG5vV1lkN1R4c29laFFucS01SGVRdTlheTJ4UWJSUjBBIiwiYnJhbmNoIjoiY29waWxvdC9maXgtdnVsbmVyYWJpbGl0eS10YXItcGFja2FnZSIsInJlcG9Pd25lciI6Ik1ldGFNYXNrIiwicmVwb05hbWUiOiJtZXRhbWFzay1leHRlbnNpb24iLCJwck51bWJlciI6MzkzNDksImNvbW1pdFNoYSI6Ijk5MDVjNzA2ZWM5MTAzODljOWM5NTJlYjU4MjkzZmI0NTM3Nzg3MTIiLCJwcm92aWRlciI6ImdpdGh1YiJ9LCJpYXQiOjE3Njg2MDcwNDYsImV4cCI6MTc3MTE5OTA0Nn0.g3V4Hyg4r1ixBBTlbU5zTME6AvMo5XgcpOq_0r_GmjhWlpfBZ_fzCtCod5DIe9lYFetjA7TUZq8mdBX5THSTl8dzjeiFDgAcjOU3I81SGF5Ls8juqy6xKI7b07FZXZQDBb6rsGV16Lg56Tx6HUFoLgfthrJvH_7XLeipM778QLR2TaWG36GPbEXrSv9Dl0Ro5VvLdqUYSXf7qv16WbrlPvRBDffk61cWPjKN4ru0ChjJQUvNg-udu81roZtXvh5Jh2Z_M-cEsWwJoO8gNYBiYu7fgcT0mCAOb3xK6gPvAHwxv6I1s4IKUIrgFO0Ieo8SMay-Z-wYa7cEHtOih1MlqQ" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-web-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-web-light.svg"><img alt="Fix in Web" src="https://cursor.com/fix-in-web.svg"></picture></a>
+
+
+===== END A0742 =====
+
+===== ITEM A0743 =====
+FILE: app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
+COMMENT IS ON: line 151, RIGHT (new code) side
+PR DIFF (88 lines, all files):
+diff --git a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
+index d5e205d53083..adb7585e7281 100644
+--- a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
++++ b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
+@@ -135,5 +135,19 @@ describe('SiteRowItem', () => {
+         getByText('metamask.io/portfolio?utm_source=mobile'),
+       ).toBeOnTheScreen();
+     });
++
++    it('renders site logo with logoNeedsPadding flag', () => {
++      const site = createSite({
++        logoUrl: 'https://example.com/logo.png',
++        logoNeedsPadding: true,
++      });
++
++      const { getByTestId } = render(
++        <SiteRowItem site={site} onPress={mockOnPress} />,
++      );
++
++      const image = getByTestId('site-logo-image');
++      expect(image).toBeOnTheScreen();
++    });
+   });
+ });
+diff --git a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx
+index 4f49b2a1d50d..42dd1926911f 100644
+--- a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx
++++ b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx
+@@ -17,6 +17,11 @@ export interface SiteData {
+   displayUrl: string;
+   logoUrl?: string;
+   featured?: boolean;
++  /**
++   * When true, applies additional padding around the logo image.
++   * Useful for logos that extend to the edges (like the MetaMask fox).
++   */
++  logoNeedsPadding?: boolean;
+ }
+ 
+ interface SiteRowItemProps {
+@@ -42,7 +47,9 @@ const SiteRowItem = ({ site, onPress }: SiteRowItemProps) => {
+       {/* Logo */}
+       <Box twClassName="flex-row items-center flex-1">
+         {site.logoUrl && !imageError ? (
+-          <Box twClassName="w-10 h-10 rounded-full bg-white border border-muted mr-4 overflow-hidden items-center justify-center p-0.1">
++          <Box
++            twClassName={`w-10 h-10 rounded-full bg-white border border-muted mr-4 overflow-hidden items-center justify-center ${site.logoNeedsPadding ? 'p-1' : 'p-0.1'}`}
++          >
+             <Image
+               testID="site-logo-image"
+               source={{ uri: site.logoUrl }}
+diff --git a/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts b/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts
+index 887d9690e4e8..843f922b4d54 100644
+--- a/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts
++++ b/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts
+@@ -18,6 +18,7 @@ const EXPECTED_PORTFOLIO_SITE = {
+   logoUrl:
+     'https://raw.githubusercontent.com/MetaMask/metamask-mobile/main/logo.png',
+   featured: true,
++  logoNeedsPadding: true,
+ };
+ 
+ describe('useSitesData', () => {
+diff --git a/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts b/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts
+index fbcbaf9f2aa9..6611502aa1d5 100644
+--- a/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts
++++ b/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts
+@@ -43,6 +43,7 @@ const PORTFOLIO_SITE: SiteData = {
+   logoUrl:
+     'https://raw.githubusercontent.com/MetaMask/metamask-mobile/main/logo.png',
+   featured: true,
++  logoNeedsPadding: true,
+ };
+ 
+ /**
+diff --git a/app/components/Views/SitesFullView/SitesFullView.tsx b/app/components/Views/SitesFullView/SitesFullView.tsx
+index 3a2ffa4187c3..dae3de7ad993 100644
+--- a/app/components/Views/SitesFullView/SitesFullView.tsx
++++ b/app/components/Views/SitesFullView/SitesFullView.tsx
+@@ -90,7 +90,7 @@ const SitesFullView: React.FC = () => {
+   }, [isSearchActive, searchQuery]);
+ 
+   return (
+-    <SafeAreaView style={styles.safeArea} edges={['left', 'right', 'bottom']}>
++    <SafeAreaView style={styles.safeArea} edges={['left', 'right']}>
+       <View
+         style={[
+           styles.headerContainer,
+
+REVIEW COMMENT:
+### Test doesn't verify padding behavior it claims to test
+
+**Low Severity** · **Bugbot Rules**
+
+<!-- DESCRIPTION START -->
+The new test `renders site logo with logoNeedsPadding flag` only checks that an image is on screen but doesn't actually verify the padding behavior. The test is functionally identical to the existing test at lines 45-55 which already tests `renders site logo when logoUrl is provided`. The test doesn't verify that `p-1` class is applied when `logoNeedsPadding` is true vs `p-0.1` when false. This violates the unit testing guidelines: "Unit tests must act as documentation for feature expectations" and "Ensure tests provide safety nets during refactors and logic changes." If the conditional padding logic is removed, this test would still pass.
+<!-- DESCRIPTION END -->
+
+<!-- LOCATIONS START
+app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx#L138-L151
+LOCATIONS END -->
+<a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OmI5NDcwYmQ2LWJmMTItNDM4MS1iZjMwLTgyMjJhZTU2NjIwYiIsImVuY3J5cHRpb25LZXkiOiJpWFhqYlRoSVIwSEdFSWZTOFl5OW9tMTBsUjNuWXJBU2FubDFwMjdraWxjIiwiYnJhbmNoIjoiY3Vyc29yL21ldGFtYXNrLXBvcnRmb2xpby1pbWFnZS1jbGlwcGluZy0zNDkwIn0sImlhdCI6MTc2ODgyOTAzMSwiZXhwIjoxNzcxNDIxMDMxfQ.CjSFYomoYL5_PNJLVhMP_GHA-16n3M0lUlID28pR3dOh1yUFPyvNdEisjRzVsxLnVSEJp6lFLWjMhv0Baui_bX2QkYvAUdWyGcbX4x4_yV_21GuPfcy8PV9m5BwIQrOBqukvR5OhL9JMjO7NrCOCrSt53H77U8lclZ8c8LoozDLiDXWd_nsq7s47avIAAchm1DDZtZckE6kkx2911xYGjROZrxBDNIHOy-6k-HfDTsnTALO03SZmx6me54QmFY7_odegP0_HGD4MrjAWNA-g9tqeN-eZeCuNNoXYgVkO8f2zwBL4xmGzuFdJ606bZ_e0eWuTjjfFdgFs-1lxUBIfFQ" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-cursor-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-cursor-light.svg"><img alt="Fix in Cursor" src="https://cursor.com/fix-in-cursor.svg"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OmI5NDcwYmQ2LWJmMTItNDM4MS1iZjMwLTgyMjJhZTU2NjIwYiIsImVuY3J5cHRpb25LZXkiOiJpWFhqYlRoSVIwSEdFSWZTOFl5OW9tMTBsUjNuWXJBU2FubDFwMjdraWxjIiwiYnJhbmNoIjoiY3Vyc29yL21ldGFtYXNrLXBvcnRmb2xpby1pbWFnZS1jbGlwcGluZy0zNDkwIiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLW1vYmlsZSIsInByTnVtYmVyIjoyNDg3NywiY29tbWl0U2hhIjoiMWQ2MmM5MTg0YzA1MGU1NGZjNDQ4ODcwY2ViYzJkODVhMGFmMTQ4MCIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc2ODgyOTAzMSwiZXhwIjoxNzcxNDIxMDMxfQ.mqO0GR3MMDhpmusZ2qx9cO7_royg0fuVEHKQhVf76VluqcMHjJhbk-vCCkNs3LZrGk0a7nro45K0oX3AUq2WwGoEOiSg-fpiPqWO7AVSyxU3incL9aZxPPu5XuDXoRYdTaY0NjGVgAHOy1Y5DDtThxAXoJwL8bWjHLF2z0gTDGk-FtuapgECzTBzKPy7OqwISGO059Rq7D5GoBy4Hz1VCgtGgmPtoGFVVN8itrAgI3KP9h6AVdAlxBNGVEJ4XTGa5tbZcclM09UuxE1BBKPkEAaP5MiDhcd4eIW_Tn1f_gbB5E5I7JsbyaIh_JoWfZoQFtwLwrp-4m4fjXRzXLiYPA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-web-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-web-light.svg"><img alt="Fix in Web" src="https://cursor.com/fix-in-web.svg"></picture></a>
+
+
+===== END A0743 =====
+
+===== ITEM A0744 =====
+FILE: app/components/Views/SitesFullView/SitesFullView.tsx
+COMMENT IS ON: line 93, RIGHT (new code) side
+PR DIFF (88 lines, all files):
+diff --git a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
+index d5e205d53083..adb7585e7281 100644
+--- a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
++++ b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
+@@ -135,5 +135,19 @@ describe('SiteRowItem', () => {
+         getByText('metamask.io/portfolio?utm_source=mobile'),
+       ).toBeOnTheScreen();
+     });
++
++    it('renders site logo with logoNeedsPadding flag', () => {
++      const site = createSite({
++        logoUrl: 'https://example.com/logo.png',
++        logoNeedsPadding: true,
++      });
++
++      const { getByTestId } = render(
++        <SiteRowItem site={site} onPress={mockOnPress} />,
++      );
++
++      const image = getByTestId('site-logo-image');
++      expect(image).toBeOnTheScreen();
++    });
+   });
+ });
+diff --git a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx
+index 4f49b2a1d50d..42dd1926911f 100644
+--- a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx
++++ b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx
+@@ -17,6 +17,11 @@ export interface SiteData {
+   displayUrl: string;
+   logoUrl?: string;
+   featured?: boolean;
++  /**
++   * When true, applies additional padding around the logo image.
++   * Useful for logos that extend to the edges (like the MetaMask fox).
++   */
++  logoNeedsPadding?: boolean;
+ }
+ 
+ interface SiteRowItemProps {
+@@ -42,7 +47,9 @@ const SiteRowItem = ({ site, onPress }: SiteRowItemProps) => {
+       {/* Logo */}
+       <Box twClassName="flex-row items-center flex-1">
+         {site.logoUrl && !imageError ? (
+-          <Box twClassName="w-10 h-10 rounded-full bg-white border border-muted mr-4 overflow-hidden items-center justify-center p-0.1">
++          <Box
++            twClassName={`w-10 h-10 rounded-full bg-white border border-muted mr-4 overflow-hidden items-center justify-center ${site.logoNeedsPadding ? 'p-1' : 'p-0.1'}`}
++          >
+             <Image
+               testID="site-logo-image"
+               source={{ uri: site.logoUrl }}
+diff --git a/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts b/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts
+index 887d9690e4e8..843f922b4d54 100644
+--- a/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts
++++ b/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts
+@@ -18,6 +18,7 @@ const EXPECTED_PORTFOLIO_SITE = {
+   logoUrl:
+     'https://raw.githubusercontent.com/MetaMask/metamask-mobile/main/logo.png',
+   featured: true,
++  logoNeedsPadding: true,
+ };
+ 
+ describe('useSitesData', () => {
+diff --git a/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts b/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts
+index fbcbaf9f2aa9..6611502aa1d5 100644
+--- a/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts
++++ b/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts
+@@ -43,6 +43,7 @@ const PORTFOLIO_SITE: SiteData = {
+   logoUrl:
+     'https://raw.githubusercontent.com/MetaMask/metamask-mobile/main/logo.png',
+   featured: true,
++  logoNeedsPadding: true,
+ };
+ 
+ /**
+diff --git a/app/components/Views/SitesFullView/SitesFullView.tsx b/app/components/Views/SitesFullView/SitesFullView.tsx
+index 3a2ffa4187c3..dae3de7ad993 100644
+--- a/app/components/Views/SitesFullView/SitesFullView.tsx
++++ b/app/components/Views/SitesFullView/SitesFullView.tsx
+@@ -90,7 +90,7 @@ const SitesFullView: React.FC = () => {
+   }, [isSearchActive, searchQuery]);
+ 
+   return (
+-    <SafeAreaView style={styles.safeArea} edges={['left', 'right', 'bottom']}>
++    <SafeAreaView style={styles.safeArea} edges={['left', 'right']}>
+       <View
+         style={[
+           styles.headerContainer,
+
+REVIEW COMMENT:
+### Bottom safe area removed may clip footer content
+
+**Medium Severity**
+
+<!-- DESCRIPTION START -->
+The `SafeAreaView` edges changed from `['left', 'right', 'bottom']` to `['left', 'right']`, removing bottom safe area handling. On devices with home indicators (iPhone X and later with ~34px bottom safe area), the `SitesSearchFooter` rendered as `ListFooterComponent` could be partially obscured when scrolled to the bottom. The hardcoded `paddingBottom: 16` in styles is insufficient for these devices. This change is not mentioned in the PR description which focuses on logo padding, suggesting it may be unintentional.
+<!-- DESCRIPTION END -->
+
+<!-- LOCATIONS START
+app/components/Views/SitesFullView/SitesFullView.tsx#L92-L93
+LOCATIONS END -->
+<a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjVkYTUwMGM4LWZjZmMtNGUzOC05YTBkLTRjNTI0Yzk4ODcyNSIsImVuY3J5cHRpb25LZXkiOiJvUHB1d1dMY1FQWGZZYmpPRzdtdVROemJ6NVNmLUVDTGl1OWdwZC14UHhnIiwiYnJhbmNoIjoiY3Vyc29yL21ldGFtYXNrLXBvcnRmb2xpby1pbWFnZS1jbGlwcGluZy0zNDkwIn0sImlhdCI6MTc2ODgyOTAzMSwiZXhwIjoxNzcxNDIxMDMxfQ.NZfM4ZTOKtFQJOInEi_SK3wg7B8NtBjPqUyh55ut98dkT45vfHKAasLFm0QTs7y2pSm14TY3eXMJzu5Eaw5RoaF1_BIpl8-7Nmh99xqF65fKvc-YbZLqPo2AMxcbo2MqsN9FLE3Jwg_inTYmG1sbw0mhSw-MMhaDllyAx55YWKemrUkg0ph1Ls33E3GPxKAu7IBkGSTlOeXMwQrsnpmf8FMDLZ6LDFDR9bYmZXzGjTausg97PAsNE7Ic3q6mW6tOGKGC6WFSKUbj5tDPpyVp-dH7dPoA-Hdv377ZjArdstwhAx3Mc0qwZ5osmU6j6mVhsfakJlMgMNr8Q7T9dn2m8Q" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-cursor-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-cursor-light.svg"><img alt="Fix in Cursor" src="https://cursor.com/fix-in-cursor.svg"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjVkYTUwMGM4LWZjZmMtNGUzOC05YTBkLTRjNTI0Yzk4ODcyNSIsImVuY3J5cHRpb25LZXkiOiJvUHB1d1dMY1FQWGZZYmpPRzdtdVROemJ6NVNmLUVDTGl1OWdwZC14UHhnIiwiYnJhbmNoIjoiY3Vyc29yL21ldGFtYXNrLXBvcnRmb2xpby1pbWFnZS1jbGlwcGluZy0zNDkwIiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLW1vYmlsZSIsInByTnVtYmVyIjoyNDg3NywiY29tbWl0U2hhIjoiMWQ2MmM5MTg0YzA1MGU1NGZjNDQ4ODcwY2ViYzJkODVhMGFmMTQ4MCIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc2ODgyOTAzMSwiZXhwIjoxNzcxNDIxMDMxfQ.qXz9kEuvDZydhuMlP4O9-6DniLeh5ga4Rqbl3vin4LVWwKH_gByADyiZAwZ7jVQs_UJha1_P8iD2c58QucKp1TOvkYjvCrmoXUNm0FAdkExPTWS3wcKO-4VD95OFwbIKp4shkoh6fAOe7vQcQ40nuPfpNUXCDtO9NWvVfo-8EM31oaXNK-oWeSNlpQobtlupO7tVgdXMquX899818iGZ-4zE0EdSoLTlOiW1OLvqnSe0uaLvcxK9Q7twGCDyF5ZeHwiHWzIMJGD9n2Pv0u53JXeywX2BdAQ5Py6SQGYbgqWR7QxmoioO2_vN0zONGpNs6kmJtlhTX32wzXVSz0teIA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-web-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-web-light.svg"><img alt="Fix in Web" src="https://cursor.com/fix-in-web.svg"></picture></a>
+
+
+===== END A0744 =====
+
+===== ITEM A0745 =====
+FILE: app/components/Views/TrendingView/sections.config.tsx
+COMMENT IS ON: line 104, RIGHT (new code) side
+PR DIFF (118 lines, all files):
+diff --git a/app/components/Views/TrendingView/sections.config.tsx b/app/components/Views/TrendingView/sections.config.tsx
+index dba43170c5d8..dc34d288b711 100644
+--- a/app/components/Views/TrendingView/sections.config.tsx
++++ b/app/components/Views/TrendingView/sections.config.tsx
+@@ -1,4 +1,5 @@
+-import React, { PropsWithChildren } from 'react';
++import React, { PropsWithChildren, useMemo } from 'react';
++import Fuse from 'fuse.js';
+ import type { NavigationProp, ParamListBase } from '@react-navigation/native';
+ import type { TrendingAsset } from '@metamask/assets-controllers';
+ import Routes from '../../../constants/navigation/Routes';
+@@ -61,6 +62,64 @@ interface SectionConfig {
+   SectionWrapper?: React.ComponentType<PropsWithChildren>;
+ }
+ 
++type FuseKeys<T> = ReadonlyArray<Extract<keyof T, string>>;
++
++const TOKEN_FUSE_KEYS = [
++  'symbol',
++  'name',
++  'assetId',
++] as const satisfies FuseKeys<TrendingAsset>;
++
++const PERPS_FUSE_KEYS = ['symbol', 'name'] as const satisfies FuseKeys<
++  PerpsMarketData
++>;
++
++const PREDICTIONS_FUSE_KEYS = [
++  'title',
++  'description',
++  'tags',
++  'slug',
++] as const satisfies FuseKeys<PredictMarketType>;
++
++const BASE_FUSE_OPTIONS = {
++  shouldSort: true,
++  threshold: 0.4,
++  location: 0,
++  distance: 100,
++  maxPatternLength: 32,
++  minMatchCharLength: 1,
++};
++
++type FuseSearchOptions = ConstructorParameters<typeof Fuse>[1];
++
++const fuseSearch = <T,>(
++  data: T[],
++  searchQuery: string | undefined,
++  fuseOptions: FuseSearchOptions,
++): T[] => {
++  if (!searchQuery) {
++    return data;
++  }
++  const fuse = new Fuse(data, fuseOptions);
++  return fuse.search(searchQuery);
++};
++
++const TOKEN_FUSE_OPTIONS = {
++  ...BASE_FUSE_OPTIONS,
++  keys: [...TOKEN_FUSE_KEYS],
++};
++
++const PERPS_FUSE_OPTIONS = {
++  ...BASE_FUSE_OPTIONS,
++  keys: [...PERPS_FUSE_KEYS],
++};
++
++const PREDICTIONS_FUSE_OPTIONS = {
++  ...BASE_FUSE_OPTIONS,
++  threshold: 0.35,
++  keys: [...PREDICTIONS_FUSE_KEYS],
++};
++
+ /**
+  * Centralized configuration for all Trending View sections.
+  * This config is used by QuickActions, SectionHeaders, Search, and TrendingView rendering.
+@@ -97,7 +156,10 @@ export const SECTIONS_CONFIG: Record<SectionId, SectionConfig> = {
+         undefined,
+         false, // Disable debouncing here because useExploreSearch already handles it
+       );
+-      return { data, isLoading, refetch };
++      const filteredData = useMemo(() => {
++        return fuseSearch(data, searchQuery, TOKEN_FUSE_OPTIONS);
++      }, [data, searchQuery]);
++      return { data: filteredData, isLoading, refetch };
+     },
+   },
+   perps: {
+@@ -138,9 +200,13 @@ export const SECTIONS_CONFIG: Record<SectionId, SectionConfig> = {
+     useSectionData: (searchQuery) => {
+       const { markets, isLoading, refresh, isRefreshing } = usePerpsMarkets();
+ 
+-      const filteredMarkets = searchQuery
+-        ? filterMarketsByQuery(markets, searchQuery)
+-        : markets;
++      const filteredMarkets = useMemo(() => {
++        if (!searchQuery) {
++          return markets;
++        }
++        const filteredByQuery = filterMarketsByQuery(markets, searchQuery);
++        return fuseSearch(filteredByQuery, searchQuery, PERPS_FUSE_OPTIONS);
++      }, [markets, searchQuery]);
+ 
+       return {
+         data: filteredMarkets,
+@@ -177,7 +243,11 @@ export const SECTIONS_CONFIG: Record<SectionId, SectionConfig> = {
+         q: searchQuery || undefined,
+       });
+ 
+-      return { data: marketData, isLoading: isFetching, refetch };
++      const filteredData = useMemo(() => {
++        return fuseSearch(marketData, searchQuery, PREDICTIONS_FUSE_OPTIONS);
++      }, [marketData, searchQuery]);
++
++      return { data: filteredData, isLoading: isFetching, refetch };
+     },
+   },
+   sites: {
+
+REVIEW COMMENT:
+### `fuseSearch` returns wrong type breaking search results
+
+**High Severity**
+
+<!-- DESCRIPTION START -->
+The `fuseSearch` function returns `fuse.search(searchQuery)` directly, but `fuse.search()` returns an array of `FuseResult<T>` objects with shape `{ item: T, refIndex: number, score?: number }`, not `T[]`. The actual data items are nested inside the `.item` property. Downstream components like `TrendingTokenRowItem` expect raw items and access properties like `token.assetId` directly, which will be `undefined` on the wrapped results. This breaks search functionality for tokens, perps, and predictions.
+<!-- DESCRIPTION END -->
+
+<!-- LOCATIONS START
+app/components/Views/TrendingView/sections.config.tsx#L102-L104
+LOCATIONS END -->
+<a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjJlMjE3YWZlLTA3MzUtNDM3OC1iNDhmLTQ1MTc4NGZjMjAyZCIsImVuY3J5cHRpb25LZXkiOiJhVTJfMVF2WmcwM21tSnFVM3JvNXlTVzBOVXJRTkw5VV9QS2xQazVoU3RZIiwiYnJhbmNoIjoiY3Vyc29yL3RyZW5kaW5nLXZpZXctc2VhcmNoLWZpbHRlcmluZy04NGU3In0sImlhdCI6MTc2ODgzNjQxNCwiZXhwIjoxNzcxNDI4NDE0fQ.Ta5oY4iC50A6HhgqJ0_iJ0l2eFgH37AHCQ11wxpvCNwhjyazY1kd6pZhQNcl2hkMy3Eodz3Sult3SN3CFfriMqkIrFufg8iiR3dMi8Fct50Byd4F1wO5li58Vry8E-ZRKB8sRsxwRxXzrD2MMenCMhnnK1pIOmLNH5s_C2DiS38xlv_qpqYRFIwgltSS9tnGwudKFSYjlbpZGoRgH7vjc5Kx1XyQ0juQynPPK6MJ_vT3HMRU9DILlbdYvXuPPzEyIP85vsGdtAN05Y4sJmfQYreKoUHVnuGGTUztfp8b6pcdJ25R6BFjABc72ldUK_jRzcpv4M49MH1hClsZrdKGjw" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-cursor-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-cursor-light.svg"><img alt="Fix in Cursor" src="https://cursor.com/fix-in-cursor.svg"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjJlMjE3YWZlLTA3MzUtNDM3OC1iNDhmLTQ1MTc4NGZjMjAyZCIsImVuY3J5cHRpb25LZXkiOiJhVTJfMVF2WmcwM21tSnFVM3JvNXlTVzBOVXJRTkw5VV9QS2xQazVoU3RZIiwiYnJhbmNoIjoiY3Vyc29yL3RyZW5kaW5nLXZpZXctc2VhcmNoLWZpbHRlcmluZy04NGU3IiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLW1vYmlsZSIsInByTnVtYmVyIjoyNDg5MSwiY29tbWl0U2hhIjoiMzJlNWQ5YTExNzM2YzU2ZjlhNzgwY2E4ZDhmMGNjOTg3OWM2NjM5NCIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc2ODgzNjQxNCwiZXhwIjoxNzcxNDI4NDE0fQ.BNyvV6z-3u9lgxzfetHnwcsZ46cNHNAQON8UQwvQZGpV1dqV4e-SgqqbR508ihKnOFvutTA9kmbIPZnmFNlfGwRz_omtb1h9aX9db-zu1fs2dFOP3BSqYB4psGVlvt4cW4G785ntS4ZN3oFEI9XNxWFJiDhpngx6_xu_74lVk7zwGSLDToEa_9cl6fB049k7X3OUHEtXGLqPNADDt_rdr8e_4XcVuZPijDa8veRuCNz8ioQD92h_GLE-0fdMN5ZqufmcXMs5fsrSz0vM7_0xsKcOjna1xt8ez2fCy3UKlgbxskxWs6-maIDXksAp96l-DZzYwycOVwvtdlnVwthD-Q" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-web-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-web-light.svg"><img alt="Fix in Web" src="https://cursor.com/fix-in-web.svg"></picture></a>
+
+
+===== END A0745 =====
+
+===== ITEM A0751 =====
+FILE: redirects.js
+COMMENT IS ON: line 116, RIGHT (new code) side
+PR DIFF (169 lines, all files):
+diff --git a/develop-docs/sdk/telemetry/attributes.mdx b/develop-docs/sdk/foundations/data-model/attributes.mdx
+similarity index 100%
+rename from develop-docs/sdk/telemetry/attributes.mdx
+rename to develop-docs/sdk/foundations/data-model/attributes.mdx
+diff --git a/develop-docs/sdk/foundations/data-model/scopes.mdx b/develop-docs/sdk/foundations/data-model/scopes.mdx
+index cf406767bd4d5..b9684bbb78698 100644
+--- a/develop-docs/sdk/foundations/data-model/scopes.mdx
++++ b/develop-docs/sdk/foundations/data-model/scopes.mdx
+@@ -57,14 +57,14 @@ Data from all three scope types MUST be merged in a specific order before being
+ 
+ ### Setting Attributes
+ 
+-Users MUST be able to attach attributes to any scope using a dedicated method (e.g., `scope.setAttributes()` or `scope.setAttribute()`). These attributes follow the structure defined in the [Attributes](/sdk/telemetry/attributes) documentation.
++Users MUST be able to attach attributes to any scope using a dedicated method (e.g., `scope.setAttributes()` or `scope.setAttribute()`). These attributes follow the structure defined in the [Attributes](/sdk/foundations/data-model/attributes) documentation.
+ 
+ Attributes are key-value pairs where each value is either an attribute value or an object containing:
+ 
+ - `value`: The actual attribute value, which MUST match the specified type
+-- `unit` (optional): The unit of measurement. See [Units](/sdk/telemetry/attributes#units) for the full list of supported units.
++- `unit` (optional): The unit of measurement. See [Units](/sdk/foundations/data-model/attributes#units) for the full list of supported units.
+   - SDKs MAY delay adding support for units for the moment, but MUST be able to do so at a later date without a breaking change.
+-- `type` (optional): The type of the attribute. See [Attributes](/sdk/telemetry/attributes) for the full list. SDKs SHOULD NOT expose this to users if they can reliably infer the type from the value. If not, SDKs MAY allow or require users to set the `type` explicitly.
++- `type` (optional): The type of the attribute. See [Attributes](/sdk/foundations/data-model/attributes) for the full list. SDKs SHOULD NOT expose this to users if they can reliably infer the type from the value. If not, SDKs MAY allow or require users to set the `type` explicitly.
+ 
+ #### Example Usage
+ 
+@@ -105,7 +105,7 @@ The method SHOULD accept a dictionary/map/object where:
+ - The SDK SHOULD keep the attribute format consistent with the user-set format until user-provided processing callbacks like `before_send_log` have been called. This ensures compatibility with already existing callbacks and avoids unexpected changes to the attribute format.
+ - Calling `scope.clear()` MUST remove all attributes from the corresponding scope.
+ 
+-See [Attributes](/sdk/telemetry/attributes) for detailed information about attribute structure, supported types, units, and common attribute keys. Also see [Sentry Conventions](https://github.com/getsentry/sentry-conventions/) for the complete attribute registry.
++See [Attributes](/sdk/foundations/data-model/attributes) for detailed information about attribute structure, supported types, units, and common attribute keys. Also see [Sentry Conventions](https://github.com/getsentry/sentry-conventions/) for the complete attribute registry.
+ 
+ ### Removing Attributes
+ 
+diff --git a/develop-docs/sdk/telemetry/logs.mdx b/develop-docs/sdk/telemetry/logs.mdx
+index a9681a6520e4c..ab22d42362001 100644
+--- a/develop-docs/sdk/telemetry/logs.mdx
++++ b/develop-docs/sdk/telemetry/logs.mdx
+@@ -6,7 +6,7 @@ spec_status: stable
+ spec_depends_on:
+   - id: sdk/foundations/data-model/envelopes
+     version: ">=1.0.0"
+-  - id: sdk/telemetry/attributes
++  - id: sdk/foundations/data-model/attributes
+     version: ">=1.0.0"
+ spec_changelog:
+   - version: 1.15.0
+@@ -72,7 +72,7 @@ There are two wire protocols: the `log` envelope with the Sentry Log protocol (p
+ Related specs:
+ - [Envelopes](/sdk/foundations/data-model/envelopes/) — transport format
+ - [Envelope Items](/sdk/foundations/data-model/envelope-items/) — `log` item type constraints
+-- [Attributes](/sdk/telemetry/attributes) — attribute type system
++- [Attributes](/sdk/foundations/data-model/attributes) — attribute type system
+ - [Tracing without Performance](/sdk/telemetry/traces/tracing-without-performance) — required for trace context
+ - [Trace Origin](/sdk/telemetry/traces/trace-origin/) — origin attribute format
+ 
+@@ -364,7 +364,7 @@ Each log in the `items` array is a JSON object:
+ | `body` | String | **REQUIRED** | 1.0.0 | The log body/message. |
+ | `span_id` | String | **OPTIONAL** | 1.11.0 | Span ID of the active span when the log was collected, as 8 random bytes encoded as a hex string (16 characters). |
+ | `severity_number` | Integer | **OPTIONAL** | 1.0.0 | Severity number per [Severity Levels](#severity-levels). Inferred from `level` unless explicitly set. |
+-| `attributes` | Object | **OPTIONAL** | 1.0.0 | Key-value pairs of arbitrary data. Values **MUST** declare their type. See [Attributes](/sdk/telemetry/attributes). |
++| `attributes` | Object | **OPTIONAL** | 1.0.0 | Key-value pairs of arbitrary data. Values **MUST** declare their type. See [Attributes](/sdk/foundations/data-model/attributes). |
+ 
+ </SpecSection>
+ 
+diff --git a/develop-docs/sdk/telemetry/metrics.mdx b/develop-docs/sdk/telemetry/metrics.mdx
+index 73fc8100a254f..3fb75b1b8667d 100644
+--- a/develop-docs/sdk/telemetry/metrics.mdx
++++ b/develop-docs/sdk/telemetry/metrics.mdx
+@@ -6,7 +6,7 @@ spec_status: stable
+ spec_depends_on:
+   - id: sdk/foundations/data-model/envelopes
+     version: ">=1.0.0"
+-  - id: sdk/telemetry/attributes
++  - id: sdk/foundations/data-model/attributes
+     version: ">=1.0.0"
+ spec_changelog:
+   - version: 2.5.0
+@@ -55,7 +55,7 @@ The envelope item type is named `trace_metric` for internal usage to avoid namin
+ Related specs:
+ - [Envelopes](/sdk/foundations/data-model/envelopes/) — transport format
+ - [Envelope Items](/sdk/foundations/data-model/envelope-items/) — `trace_metric` item type constraints
+-- [Attributes](/sdk/telemetry/attributes/) — attribute types and structure
++- [Attributes](/sdk/foundations/data-model/attributes/) — attribute types and structure
+ - [Tracing without Performance](/sdk/telemetry/traces/tracing-without-performance/) — required before adding metrics support
+ - [Telemetry Processor](/sdk/foundations/processing/telemetry-processor/) — buffer data forwarding scenarios
+ 
+@@ -73,7 +73,7 @@ A metric has a `type` that determines how its values are interpreted:
+ 
+ ### Attributes
+ 
+-Metrics carry typed key-value pairs called **attributes** for dimensional filtering and grouping. Each attribute declares its type (`string`, `boolean`, `integer`, `double`). See [Attributes](/sdk/telemetry/attributes/) for the full type specification.
++Metrics carry typed key-value pairs called **attributes** for dimensional filtering and grouping. Each attribute declares its type (`string`, `boolean`, `integer`, `double`). See [Attributes](/sdk/foundations/data-model/attributes/) for the full type specification.
+ 
+ ### Batching
+ 
+@@ -264,7 +264,7 @@ Each metric in the `items` array is a JSON object with the following fields:
+ | `trace_id` | String | **REQUIRED** | 2.0.0 | 16 random bytes encoded as a hex string (32 characters). Taken from the current propagation context. |
+ | `span_id` | String | **OPTIONAL** | 2.3.0 | 8 random bytes encoded as a hex string (16 characters). The span ID of the span that was active when the metric was emitted. |
+ | `unit` | String | **OPTIONAL** | 2.0.0 | The unit of measurement for the metric value. |
+-| `attributes` | Object | **OPTIONAL** | 2.0.0 | Typed key-value pairs. See [Attributes](/sdk/telemetry/attributes/) for supported types and structure. |
++| `attributes` | Object | **OPTIONAL** | 2.0.0 | Typed key-value pairs. See [Attributes](/sdk/foundations/data-model/attributes/) for supported types and structure. |
+ 
+ </SpecSection>
+ 
+@@ -311,7 +311,7 @@ SDKs **MUST** expose metrics methods in a `metrics` module or namespace. At mini
+ - `name` **String, required** — the name of the metric.
+ - `value` **Number, required** — the value of the metric.
+ - `options` **Object, optional** — containing:
+-  - `unit` **String, optional** — the unit of measurement (only used for `distribution` and `gauge`). SDKs **MUST NOT** restrict what can be sent in (e.g. by using an enum) but **SHOULD** offer constants or similar that help customers send in <Link to="/sdk/telemetry/attributes/#units">units we support</Link> (since 2.4.0).
++  - `unit` **String, optional** — the unit of measurement (only used for `distribution` and `gauge`). SDKs **MUST NOT** restrict what can be sent in (e.g. by using an enum) but **SHOULD** offer constants or similar that help customers send in <Link to="/sdk/foundations/data-model/attributes/#units">units we support</Link> (since 2.4.0).
+   - `attributes` **Object, optional** — a dictionary of attributes (key-value pairs with type information).
+   - `scope` **Scope, optional** — the scope to capture the metric with.
+ 
+diff --git a/platform-includes/metrics/usage/dart.flutter.mdx b/platform-includes/metrics/usage/dart.flutter.mdx
+index aba8588140dff..65e5453d10f23 100644
+--- a/platform-includes/metrics/usage/dart.flutter.mdx
++++ b/platform-includes/metrics/usage/dart.flutter.mdx
+@@ -104,7 +104,7 @@ For `gauge` and `distribution` metrics, specify a unit to help Sentry display va
+ 
+ Common units: `millisecond`, `second`, `byte`, `kilobyte`, `megabyte`.
+ Use `SentryMetricUnit` to conveniently access supported units in Dart.
+-See [supported units](https://develop.sentry.dev/sdk/telemetry/attributes/#units) for the full list.
++See [supported units](https://develop.sentry.dev/sdk/foundations/data-model/attributes/#units) for the full list.
+ 
+ </SplitSectionText>
+ <SplitSectionCode>
+diff --git a/platform-includes/metrics/usage/dart.mdx b/platform-includes/metrics/usage/dart.mdx
+index cc860333f71e5..00daae2e40417 100644
+--- a/platform-includes/metrics/usage/dart.mdx
++++ b/platform-includes/metrics/usage/dart.mdx
+@@ -104,7 +104,7 @@ For `gauge` and `distribution` metrics, specify a unit to help Sentry display va
+ 
+ Common units: `millisecond`, `second`, `byte`, `kilobyte`, `megabyte`.
+ Use `SentryMetricUnit` to conveniently access supported units in Dart.
+-See [supported units](https://develop.sentry.dev/sdk/telemetry/attributes/#units) for the full list.
++See [supported units](https://develop.sentry.dev/sdk/foundations/data-model/attributes/#units) for the full list.
+ 
+ </SplitSectionText>
+ <SplitSectionCode>
+diff --git a/platform-includes/metrics/usage/javascript.mdx b/platform-includes/metrics/usage/javascript.mdx
+index fa2e82d8deb57..1a25e43a7f3ac 100644
+--- a/platform-includes/metrics/usage/javascript.mdx
++++ b/platform-includes/metrics/usage/javascript.mdx
+@@ -104,7 +104,7 @@ Sentry.withScope((scope) => {
+ 
+ For `gauge` and `distribution` metrics, specify a unit to help Sentry display values in a human-readable format.
+ 
+-Common units: `millisecond`, `second`, `byte`, `kilobyte`, `megabyte`. See [supported units](https://develop.sentry.dev/sdk/telemetry/attributes/#units) for the full list.
++Common units: `millisecond`, `second`, `byte`, `kilobyte`, `megabyte`. See [supported units](https://develop.sentry.dev/sdk/foundations/data-model/attributes/#units) for the full list.
+ 
+ </SplitSectionText>
+ <SplitSectionCode>
+diff --git a/redirects.js b/redirects.js
+index 7380b34fd436c..c15289b1964af 100644
+--- a/redirects.js
++++ b/redirects.js
+@@ -110,6 +110,10 @@ const developerDocsRedirects = [
+     source: '/sdk/telemetry/profiles/continuous-profiling-api/',
+     destination: '/sdk/telemetry/profiles/',
+   },
++  {
++    source: '/sdk/telemetry/attributes/',
++    destination: '/sdk/foundations/data-model/attributes/',
++  },
+   {
+     source: '/sdk/telemetry/spans/batch-processor/',
+     destination: '/sdk/foundations/processing/batch-processor/',
+
+REVIEW COMMENT:
+### Redirect misses non-trailing-slash attributes URL
+
+**Medium Severity**
+
+<!-- DESCRIPTION START -->
+The new redirect only matches `source: '/sdk/telemetry/attributes/'`. Requests to `/sdk/telemetry/attributes` (without the trailing slash) may not redirect, depending on routing/trailing-slash normalization, leading to a 404 after the move.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: 05c5f72b-a52c-4d8f-bf42-3a115f069e1c -->
+
+<!-- LOCATIONS START
+redirects.js#L112-L116
+LOCATIONS END -->
+<p><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjA1MjgzZDczLTgxMjEtNGNmMy1iYjZjLTg3OGU1ZTk3ZTYwYyIsImVuY3J5cHRpb25LZXkiOiItcWtDa3dhWEdkdHRoLXBwekNxOGxwYjU5Vkl1VGR0S08zbm1IVHpSYlA0IiwiYnJhbmNoIjoibW92ZS1hdHRyaWJ1dGVzLXRvLWZvdW5kYXRpb25zIiwicmVwb093bmVyIjoiZ2V0c2VudHJ5IiwicmVwb05hbWUiOiJzZW50cnktZG9jcyJ9LCJpYXQiOjE3NzE4NDUzODAsImV4cCI6MTc3NDQzNzM4MH0.fdVOXj-nj_Rd87pOoqIyJfB04UcYCfRFjDPP7SXlBC6NE8FiOIDoNm8qr4_HJk1EQ8wCBNnQMGZ0OoE7MsM3JpMUaby1dkvRcG1jhr32yKHOsy5TrE045tlm6iZwWmrMxX8rD3BZB2KS_uJpW90K9Ij7dzFOxz_DdqfkovRRe6tQe6gl_U-tbrVii1YO30DNZrw6_vultrLbRy1qRxgqiU1HQN_7asfcfa9NOWSObdoy97KsMiHt9k4vH0TklWxg4ttDxYmxlxJ6t4iwv7s0Qbp2ckApHqOdQJS_r2KeRmlhNK1qv4CGB5gIRi8-0CHFFtSVonKxzABQTFxMk3hG0Q" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjA1MjgzZDczLTgxMjEtNGNmMy1iYjZjLTg3OGU1ZTk3ZTYwYyIsImVuY3J5cHRpb25LZXkiOiItcWtDa3dhWEdkdHRoLXBwekNxOGxwYjU5Vkl1VGR0S08zbm1IVHpSYlA0IiwiYnJhbmNoIjoibW92ZS1hdHRyaWJ1dGVzLXRvLWZvdW5kYXRpb25zIiwicmVwb093bmVyIjoiZ2V0c2VudHJ5IiwicmVwb05hbWUiOiJzZW50cnktZG9jcyIsInByTnVtYmVyIjoxNjUxMiwiY29tbWl0U2hhIjoiYzA4NzU1ZGEwNGFkM2Q5MmRlOGNmN2M5NDc5NGQzYjRjNjdjMWMxMiIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc3MTg0NTM4MCwiZXhwIjoxNzc0NDM3MzgwfQ.zCJMjuuYl1Ez5koHkTYT3UHEdyMwgpl63RC2RB44D2alU_DvRBJwVouY0PjlsgUSyaEN4L7SjClOuxC5bxZvTFII1-mU4HgzLip8_99KhmvTlfQ4cxeXb9-4QYLXLXr4uF1oKIvQteLtCuDypD4hn9Rd7JlcYOzVcXEcSRmAeLuLjbw61KXUMyC-s05awKgsNvIN7TPQc0P8JI0xn1DeCLu71-NTMJydhYkoQ1q_YHcSt5w-JNEXkTRM0tmSnCYeRFjLRlmSVx1g7IgYPaNoPMalCufUbeuCFx9XolF0ISLD8pe5w_X5QxmvuSsXabPVDpUtyQMdUmRE153mGZZ0EA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></p>
+
+
+===== END A0751 =====
+
+===== ITEM A0755 =====
+FILE: packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts
+COMMENT IS ON: line 222, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts b/packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts
+index 01e4a9e99ff8..019142aeff20 100644
+--- a/packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts
++++ b/packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts
+@@ -218,6 +218,8 @@ export const urlAccountNavigation = {
+       realNetworkIdFallback: params.networkId || '',
+       contextNetworkId: params.contextNetworkId || '',
+     });
++    navigation.switchTab(ETabRoutes.Home);
++    await timerUtils.wait(0);
+     rootNavigationRef.current?.dispatch(
+       StackActions.push(ETabHomeRoutes.TabHomeUrlAccountPage, {
+         address: params.address,
+
+REVIEW COMMENT:
+### Timer delay too short may cause race condition
+
+**Medium Severity**
+
+<!-- DESCRIPTION START -->
+`pushUrlAccountPage` uses `timerUtils.wait(0)` after `switchTab`, while the analogous `pushOrReplaceUrlAccountPage` in the same file uses `timerUtils.wait(100)` for the same purpose—waiting for the tab switch to settle before dispatching a navigation action. A 0ms delay might not give React Navigation enough time to fully activate the Home tab navigator on slower devices, causing the subsequent `StackActions.push` to be silently dropped—the same symptom this PR aims to fix.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: 4da60767-0bc9-41c3-83f2-05953a683fa8 -->
+
+<!-- LOCATIONS START
+packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts#L221-L222
+packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts#L247-L248
+LOCATIONS END -->
+<details>
+<summary>Additional Locations (1)</summary>
+
+- [`packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts#L247-L248`](https://github.com/OneKeyHQ/app-monorepo/blob/40791a30f6d7536338896a422131e3c262a071e6/packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts#L247-L248)
+
+</details>
+
+<p><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjNmNDAxNWFkLTk0YTItNGQ4Mi05MjcwLWY0NWNiMGJkYTQ2MSIsImVuY3J5cHRpb25LZXkiOiJDbVg4Z1V4QVJrWjFrRE9odWd3QWV1N1FhQ0RzRmlmcjdSZHNMcGV3cHAwIiwiYnJhbmNoIjoiY3Vyc29yLy1iYy0zMjU5YzE4My1mMjRiLTQ5ZGQtYWNlZi1kZmJjMTA4OWFlMzUtM2Q2MSIsInJlcG9Pd25lciI6Ik9uZUtleUhRIiwicmVwb05hbWUiOiJhcHAtbW9ub3JlcG8ifSwiaWF0IjoxNzcyNTMxMzAzLCJleHAiOjE3NzUxMjMzMDN9.AgUNx-Zb4C1lDqVBpe25g46PddBLpJTUHWcIjvc--VuBi1WTiIhAnotgL8x1ZkZQZruAPd_3Jxtq2Q2kJxMh4sb71hJ7Ue6X9PGsUZ7VNu0zlKy6H6cM9GyzsWuDlfIWGQ_W4OUutUZ_Ekz9egGAf4v7mwpHeQLK0rbgc-j3JGDfZhfXuK8j2HyLYKR5f7Ww4hmc_Zz2OrhRcW5peP-RjGkvoWEU6B5QxgCmPH-PaPglqls86Dktdygv4b3a1hS7sv2ZlTSMPUqmRPH8Vd99PSs1vnHxLooeKAHciL_djCTYOsC_3WpEz3xiADp4Y5Xl-GKZ4yEHcaJuAO6yQhAqVA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjNmNDAxNWFkLTk0YTItNGQ4Mi05MjcwLWY0NWNiMGJkYTQ2MSIsImVuY3J5cHRpb25LZXkiOiJDbVg4Z1V4QVJrWjFrRE9odWd3QWV1N1FhQ0RzRmlmcjdSZHNMcGV3cHAwIiwiYnJhbmNoIjoiY3Vyc29yLy1iYy0zMjU5YzE4My1mMjRiLTQ5ZGQtYWNlZi1kZmJjMTA4OWFlMzUtM2Q2MSIsInJlcG9Pd25lciI6Ik9uZUtleUhRIiwicmVwb05hbWUiOiJhcHAtbW9ub3JlcG8iLCJwck51bWJlciI6MTA0NDksImNvbW1pdFNoYSI6IjQwNzkxYTMwZjZkNzUzNjMzODg5NmE0MjIxMzFlM2MyNjJhMDcxZTYiLCJwcm92aWRlciI6ImdpdGh1YiJ9LCJpYXQiOjE3NzI1MzEzMDMsImV4cCI6MTc3NTEyMzMwM30.PfXHCSmC7Hd-stuUVqdk1uFwGwviqK4Aw-VFU0fP1UI7rgSG6Q3rtz0L8rGbNoHpTrEIYyOwk3SYyy-ZFiPtPrz1A3iWjNMBiV-j1Dq1P8DoYhP-TTaPje5E6q_-EfHlbJdkyCQRpJk3GO1mPaeiEx9fwwkd4gYvwNrVbURXpKGoRZuK8PyKKODl_2ZdXZuFnY-bBpDd97S-McjWPZNauNoPyRgoiyDkSvEWAKaAENuXDYsIgg3puAOLzb2J6eaoC018fMWT-5Yn4v6hkJryTYSXnNiRghErD4e7nP352zf3-NFPT5nNpURW_ueUnPYWTdj-2pcGQWHeU8o40Je3NA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></p>
+
+
+===== END A0755 =====
+
+===== ITEM A0756 =====
+FILE: packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts
+COMMENT IS ON: line 221, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts b/packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts
+index 01e4a9e99ff8..019142aeff20 100644
+--- a/packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts
++++ b/packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts
+@@ -218,6 +218,8 @@ export const urlAccountNavigation = {
+       realNetworkIdFallback: params.networkId || '',
+       contextNetworkId: params.contextNetworkId || '',
+     });
++    navigation.switchTab(ETabRoutes.Home);
++    await timerUtils.wait(0);
+     rootNavigationRef.current?.dispatch(
+       StackActions.push(ETabHomeRoutes.TabHomeUrlAccountPage, {
+         address: params.address,
+
+REVIEW COMMENT:
+### AddressBook caller now redundantly calls switchTab twice
+
+**Low Severity**
+
+<!-- DESCRIPTION START -->
+The AddressBook caller at `ListItemIconButton/index.tsx` already calls `appNavigation.switchTab(ETabRoutes.Home)` immediately before invoking `pushUrlAccountPage`. Now that `pushUrlAccountPage` itself also calls `navigation.switchTab(ETabRoutes.Home)` internally, the external call in the AddressBook is redundant. This isn't harmful but adds unnecessary duplication that could confuse future readers about the expected calling convention.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: 759d2be8-8e36-4a61-a03f-1355a9beeada -->
+
+<!-- LOCATIONS START
+packages/kit/src/views/Home/pages/urlAccount/urlAccountUtils.ts#L220-L221
+LOCATIONS END -->
+<p><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjI3MTkwN2RkLWFjYzctNDZkMy05Zjc5LTUzNzUxZTNlYTk2YiIsImVuY3J5cHRpb25LZXkiOiJPdlFuRmVLajZhbEhLVHZndzVoVTgzVWo4ZC1FOHZMdlZFcUxKSEt0UmI0IiwiYnJhbmNoIjoiY3Vyc29yLy1iYy0zMjU5YzE4My1mMjRiLTQ5ZGQtYWNlZi1kZmJjMTA4OWFlMzUtM2Q2MSIsInJlcG9Pd25lciI6Ik9uZUtleUhRIiwicmVwb05hbWUiOiJhcHAtbW9ub3JlcG8ifSwiaWF0IjoxNzcyNTMxMzAzLCJleHAiOjE3NzUxMjMzMDN9.fOG7eNSoZH3TxwQsu0PIXuXN1ZBfK43OwvLi6GqvXipNJeWSi2uZdzNVnocgD4yFtwKirUXRwIlKF_ximFuK3WFLO2s8u_BSsh0BApvBEpLlnLzFkolHzqStdft3yu9ffWdqfmmnxaMQMmrdw4j1qblMacgxT0ClJl2hDC_6sT1cHz9eWQL0belw2dH05yXSiNClhzNXLbO0hwAfz5aKXatM1_mPWwN3klicdmZbyTSTMO-6XW3iamY-IDwRkCTU9pPVThD71yBhFXhU9D5Zv-wG5gjLEh6Z0VCPIzqQM0Lm43OvSKnw5r7McTlty9z1i_2y7Qh2vEZ8AOSNSr9CsQ" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjI3MTkwN2RkLWFjYzctNDZkMy05Zjc5LTUzNzUxZTNlYTk2YiIsImVuY3J5cHRpb25LZXkiOiJPdlFuRmVLajZhbEhLVHZndzVoVTgzVWo4ZC1FOHZMdlZFcUxKSEt0UmI0IiwiYnJhbmNoIjoiY3Vyc29yLy1iYy0zMjU5YzE4My1mMjRiLTQ5ZGQtYWNlZi1kZmJjMTA4OWFlMzUtM2Q2MSIsInJlcG9Pd25lciI6Ik9uZUtleUhRIiwicmVwb05hbWUiOiJhcHAtbW9ub3JlcG8iLCJwck51bWJlciI6MTA0NDksImNvbW1pdFNoYSI6IjQwNzkxYTMwZjZkNzUzNjMzODg5NmE0MjIxMzFlM2MyNjJhMDcxZTYiLCJwcm92aWRlciI6ImdpdGh1YiJ9LCJpYXQiOjE3NzI1MzEzMDMsImV4cCI6MTc3NTEyMzMwM30.FcTKu9GGqghtO_bHxiS2Q7Pmo7oSJQFLqaXKYrVBi9L7lgCq5cYVjodztxVvH3zBupa_y6BREB0cJn5oHlZ8Uvkm0VgchAs4PTyobFLMC2p41OWQb7xJKaKvDEea-QGUqYGo7AU5VG9SWYKXEzRIKMWrE9uESVWTEgNShJK5skdkYpBLCoYhCIs4EF-mROetwZr-hDrwWGZX6vJ9KRh-JLEUOucGjMr83WSWDql_SqlbafQRSZpjpEqm7EhbkIReNZZvbdMYq2bxhqyAavHS09RZycZFCndTDAlMCmli7nZMmxwDy2fuznlDrt7ilwq5PXVlFe2_KNMz6FJ-7GdUqA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></p>
+
+
+===== END A0756 =====
+
+===== ITEM A0767 =====
+FILE: src/sentry/spans/consumers/process/flusher.py
+COMMENT IS ON: line 467, RIGHT (new code) side
+PR DIFF (46 lines, all files):
+diff --git a/src/sentry/spans/consumers/process/flusher.py b/src/sentry/spans/consumers/process/flusher.py
+index e2ae04da6619..159993d46b89 100644
+--- a/src/sentry/spans/consumers/process/flusher.py
++++ b/src/sentry/spans/consumers/process/flusher.py
+@@ -446,12 +446,14 @@ def submit(self, message: Message[FilteredPayload | int]) -> None:
+         # Minimizing our Redis memory usage also makes COGS easier to reason
+         # about.
+         backpressure_secs = options.get("spans.buffer.flusher.backpressure-seconds")
+-        for backpressure_since in self.process_backpressure_since.values():
++        for process_index, backpressure_since in self.process_backpressure_since.items():
+             if (
+                 backpressure_since.value > 0
+                 and int(time.time()) - backpressure_since.value > backpressure_secs
+             ):
+-                metrics.incr("spans.buffer.flusher.backpressure")
++                shards = self.process_to_shards_map[process_index]
++                shard_tag = ",".join(map(str, shards))
++                metrics.incr("spans.buffer.flusher.backpressure", tags={"shard": shard_tag})
+                 raise MessageRejected()
+ 
+         # We set the drift. The backpressure based on redis memory comes after.
+@@ -459,7 +461,11 @@ def submit(self, message: Message[FilteredPayload | int]) -> None:
+         # negative value, effectively pausing flushing as well.
+         if isinstance(message.payload, int):
+             self.current_drift.value = drift = message.payload - int(time.time())
+-            metrics.timing("spans.buffer.flusher.drift", drift)
++            metrics.timing(
++                "spans.buffer.flusher.drift",
++                drift,
++                tags={"slice_id": str(self.slice_id or "")},
++            )
+ 
+         # We also pause insertion into Redis if Redis is too full. In this case
+         # we cannot allow the flusher to progress either, as it would write
+@@ -475,7 +481,10 @@ def submit(self, message: Message[FilteredPayload | int]) -> None:
+             if available > 0 and used / available > max_memory_percentage:
+                 if not self.redis_was_full:
+                     logger.fatal("Pausing consumer due to Redis being full")
+-                metrics.incr("spans.buffer.flusher.hard_backpressure")
++                metrics.incr(
++                    "spans.buffer.flusher.hard_backpressure",
++                    tags={"slice_id": str(self.slice_id or "")},
++                )
+                 self.redis_was_full = True
+                 # Pause consumer if Redis memory is full. Because the drift is
+                 # set before we emit backpressure, the flusher effectively
+
+REVIEW COMMENT:
+### Falsy `slice_id=0` produces wrong empty string tag
+
+**Medium Severity**
+
+<!-- DESCRIPTION START -->
+The expression `self.slice_id or ""` incorrectly treats `slice_id=0` (a valid and common first slice ID) as falsy, producing an empty string `""` instead of `"0"`. This makes slice 0 indistinguishable from the no-slice case (`None`), defeating the purpose of per-partition metric tagging. A `None`-check like `self.slice_id if self.slice_id is not None else ""` is needed instead.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: b9c3ce71-7df8-4a81-9f67-de61845eccc6 -->
+
+<!-- LOCATIONS START
+src/sentry/spans/consumers/process/flusher.py#L466-L467
+src/sentry/spans/consumers/process/flusher.py#L485-L486
+LOCATIONS END -->
+<details>
+<summary>Additional Locations (1)</summary>
+
+- [`src/sentry/spans/consumers/process/flusher.py#L485-L486`](https://github.com/getsentry/sentry/blob/af2c668eded20a762460099729753135539641df/src/sentry/spans/consumers/process/flusher.py#L485-L486)
+
+</details>
+
+<div><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjZkNWIwNDFmLTgxZjEtNDY1ZS04Zjk5LTg2YjE3NzgwNDFlMyIsImVuY3J5cHRpb25LZXkiOiI5UVJqY2xCWUVldnJ3cmZNYTZIeXZqUlloMG5INzV0UjRTZm1zRWQ1S3VFIiwiYnJhbmNoIjoidW50aXRha2VyL2FkZC1zaGFyZC10YWdzLXRvLWZsdXNoZXItbWV0cmljcyIsInJlcG9Pd25lciI6ImdldHNlbnRyeSIsInJlcG9OYW1lIjoic2VudHJ5In0sImlhdCI6MTc3MzY4MDAxMSwiZXhwIjoxNzc2MjcyMDExfQ.SqLI0FHnNPqAqTVvf92zd79bg_QFWiXg22OSs8oTi-o2XtWj4u6MGd0tS85eDGtlsLO0ciwJ1l3J5IuGNqms_2nQh3m6u6Fs0elWfTC2sTlLxMhUa5FnDIl901KOUl13mk_Ht596EBZBE43f7es1PHdOIPBxr0yPGYiq6IqEK36MxN6ApvtkT9Rk0LUnwZ5Yls8KZMQPPCd8XohJRXC08csuoBk5CFmJzkPFN48CFEwZzrbN1As5cudNistEid-aAVLY1qbYONbXM60I_xF8Vhoas40dvKcINLCtvsesVPyAjSGii91EYKjyXyR2IhLmnkOHF9fRRM8MC-vkp_JLZQ" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjZkNWIwNDFmLTgxZjEtNDY1ZS04Zjk5LTg2YjE3NzgwNDFlMyIsImVuY3J5cHRpb25LZXkiOiI5UVJqY2xCWUVldnJ3cmZNYTZIeXZqUlloMG5INzV0UjRTZm1zRWQ1S3VFIiwiYnJhbmNoIjoidW50aXRha2VyL2FkZC1zaGFyZC10YWdzLXRvLWZsdXNoZXItbWV0cmljcyIsInJlcG9Pd25lciI6ImdldHNlbnRyeSIsInJlcG9OYW1lIjoic2VudHJ5IiwicHJOdW1iZXIiOjExMDc0OCwiY29tbWl0U2hhIjoiYWYyYzY2OGVkZWQyMGE3NjI0NjAwOTk3Mjk3NTMxMzU1Mzk2NDFkZiIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc3MzY4MDAxMSwiZXhwIjoxNzc2MjcyMDExfQ.oLLPOtAiyPC8pwtrrYcnpCO1mh8EKaDZ-gIc-9xs6B31aTrb8T54ymf9E6Jq30Qx9J3sTXovkBaKXb_bAXxjnTXw77-rUjfyVZie0wW_9GNhqIR-ukSSGVnt4D8TeIQREDyXgnSMvkhGE3jJtIHYLiRa1Mn8Pq8sPPiQJQlpC_bJ4uTbYeQ9hNB5U6hJEdXf-YulusYkOscMucxL4vZ_3oxgbiFG1obX-94Nb6pJjeaB7LyC2tvty89aoswNcHIXL7NPAvyftY_DFkdZFwMxd1NQsooXz_O4lShHAd35oExd_LxrMAvOVl4lQgPuL2KY3MfEYHs-aq_pEs1Df5Yt3A" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></div>
+
+
+===== END A0767 =====
+
+===== ITEM A0775 =====
+FILE: shared/lib/rpc.utils.ts
+COMMENT IS ON: line 63, RIGHT (new code) side
+PR DIFF (70 lines, all files):
+diff --git a/development/ts-migration-dashboard/files-to-convert.json b/development/ts-migration-dashboard/files-to-convert.json
+index b3d2873debfb..8f7e5feff840 100644
+--- a/development/ts-migration-dashboard/files-to-convert.json
++++ b/development/ts-migration-dashboard/files-to-convert.json
+@@ -292,7 +292,6 @@
+   "shared/lib/network.utils.js",
+   "shared/lib/object.utils.js",
+   "shared/lib/random-id.js",
+-  "shared/lib/rpc.utils.js",
+   "shared/lib/siwe.js",
+   "shared/lib/string-utils.js",
+   "shared/lib/swaps.utils.js",
+diff --git a/shared/lib/rpc.utils.js b/shared/lib/rpc.utils.ts
+similarity index 67%
+rename from shared/lib/rpc.utils.js
+rename to shared/lib/rpc.utils.ts
+index 12b425a60ae9..7ed0af230191 100644
+--- a/shared/lib/rpc.utils.js
++++ b/shared/lib/rpc.utils.ts
+@@ -5,21 +5,21 @@ const fetchWithTimeout = getFetchWithTimeout();
+ /**
+  * Makes a JSON RPC request to the given URL, with the given RPC method and params.
+  *
+- * @param {string} rpcUrl - The RPC endpoint URL to target.
+- * @param {string} rpcMethod - The RPC method to request.
+- * @param {Array<unknown>} [rpcParams] - The RPC method params.
+- * @param {{ headers?: Record<string, string> }} [options] - Optional extra headers (e.g. Authorization).
+- * @returns {Promise<unknown|undefined>} Returns the result of the RPC method call,
++ * @param rpcUrl - The RPC endpoint URL to target.
++ * @param rpcMethod - The RPC method to request.
++ * @param rpcParams - The RPC method params.
++ * @param options - Optional extra headers (e.g. Authorization).
++ * @returns Returns the result of the RPC method call,
+  * or throws an error in case of failure.
+  */
+ export async function jsonRpcRequest(
+-  rpcUrl,
+-  rpcMethod,
+-  rpcParams = [],
+-  options = {},
+-) {
++  rpcUrl: string,
++  rpcMethod: string,
++  rpcParams: unknown[] = [],
++  options: { headers?: Record<string, string> } = {},
++): Promise<unknown> {
+   let fetchUrl = rpcUrl;
+-  const headers = {
++  const headers: Record<string, string> = {
+     'Content-Type': 'application/json',
+     ...options.headers,
+   };
+@@ -52,10 +52,15 @@ export async function jsonRpcRequest(
+   ) {
+     throw new Error(`RPC endpoint ${rpcUrl} returned non-object response.`);
+   }
+-  const { error, result } = jsonRpcResponse;
++  const { error, result } = jsonRpcResponse as {
++    error?: { message?: string } | string;
++    result?: unknown;
++  };
+ 
+   if (error) {
+-    throw new Error(error?.message || error);
++    throw new Error(
++      typeof error === 'object' ? error.message : error,
++    );
+   }
+   return result;
+ }
+
+REVIEW COMMENT:
+### Error message lost when object lacks message property
+
+**Medium Severity**
+
+<!-- DESCRIPTION START -->
+The refactored error handling drops the fallback that the original code had. The old expression `error?.message || error` fell back to the entire `error` value when `message` was falsy. The new expression `typeof error === 'object' ? error.message : error` can pass `undefined` to `new Error()` when the error object has no `message` property (e.g. `{ code: -32000, data: "…" }`), producing an error with an empty message and silently losing all error context.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: 59ed1d75-1b01-403c-ab44-3c03d2b1882b -->
+
+<!-- LOCATIONS START
+shared/lib/rpc.utils.ts#L60-L63
+LOCATIONS END -->
+<div><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjA1NjJiZmRhLTZkODEtNDIwNC1iZTEwLTkxMWUzZTY5YjllMCIsImVuY3J5cHRpb25LZXkiOiJKLXFxTjJuZW1xSjlfMm5HMFdYMlU2WDU2UWxoOTNMaUJjZm5wTTdlRThFIiwiYnJhbmNoIjoiY29waWxvdC9jb252ZXJ0LXJwYy11dGlscy10by10eXBlc2NyaXB0IiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiJ9LCJpYXQiOjE3NzQ1NDA4MTUsImV4cCI6MTc3NzEzMjgxNX0.obj2anh7cqwA6Wikt0UhHblIUhCWo5Kj5j89OQLN962FrD30X1oRcbE6tYTF3Dwl6uAnk2ax6OaNJ2eo8rRuP8YGd79UPHxpF6HYiNqLDH6npN4dK6wN3Hze0_F795Nkzw9m4WrTYA-6uUDMESTgkeYyWoVn9OY-PwETON76heupT3cR0HW67gh1IP94g_b8Csr3FHAp8gV86ItGnaxkphnavRRh3dFhyaMGmTojhppYDCnNLtPMDUOlQtdkEzgLfJDWNOENnMjpRo749_pA2v9drwTlqAcr2gsNeDW_lpfhQbb13BCJRBHQrT8CgVNBjnsPatRjoHblai1NCRK9Gw" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjA1NjJiZmRhLTZkODEtNDIwNC1iZTEwLTkxMWUzZTY5YjllMCIsImVuY3J5cHRpb25LZXkiOiJKLXFxTjJuZW1xSjlfMm5HMFdYMlU2WDU2UWxoOTNMaUJjZm5wTTdlRThFIiwiYnJhbmNoIjoiY29waWxvdC9jb252ZXJ0LXJwYy11dGlscy10by10eXBlc2NyaXB0IiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiIsInByTnVtYmVyIjo0MTI1OSwiY29tbWl0U2hhIjoiNTFlNmVkYzNkZjk1ZTMxZTUwNDE2ODIxYWIxMGM5MTlkYmQ3NzM3MSIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc3NDU0MDgxNSwiZXhwIjoxNzc3MTMyODE1fQ.l5Y6iPJ9Duh_g_CRR9ZJffA3wAZGn8RGznbFN7KQ5oYMqOKGB-DQ-UG6p0U3bMyc4Lg4AtvO3pSyhxb_uB9O8yxvCOzcIyD9zSduF7LH1NLDEiGZAh6Oo0vmHyBLs5S-Ra3_5bpLAdMXW3c_ycVJBI6tPkwGGEIL_flpgbshsC73x9gkUSt3wzHeH3vGiWG_7Lm3yHfg1IGhC28XDOwl3r1uroJAtTIjmiZHJumjCnD_hQ-FLQVcrHaxBZnxpGOU3qYqvO0XyTjS4fWf9UZuf4GU8Z2O-lAJtRdfWFCL9Td_AIAltTX99juIjmHXIg5wHMIDZyFrZa64qRX0E_T-lA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></div>
+
+
+===== END A0775 =====
+
+===== ITEM A0804 =====
+FILE: development/ts-migration-dashboard/files-to-convert.json
+COMMENT IS ON: line 281, RIGHT (new code) side
+PR DIFF (32 lines, all files):
+diff --git a/development/ts-migration-dashboard/files-to-convert.json b/development/ts-migration-dashboard/files-to-convert.json
+index 330a2e3c867c..89185e381aeb 100644
+--- a/development/ts-migration-dashboard/files-to-convert.json
++++ b/development/ts-migration-dashboard/files-to-convert.json
+@@ -277,9 +277,10 @@
+   "shared/lib/mv3.utils.js",
+   "shared/lib/object.utils.js",
+   "shared/lib/provider-injection.js",
+-  "shared/lib/random-id.js",
+   "shared/lib/sentry-release.js",
++  "shared/lib/siwe.js",
+   "shared/lib/storage-helpers.js",
++  "shared/lib/string-utils.js",
+   "shared/lib/string-utils.test.js",
+   "shared/lib/swaps-utils.js",
+   "shared/lib/swaps-utils.test.js",
+diff --git a/shared/lib/random-id.js b/shared/lib/random-id.ts
+similarity index 77%
+rename from shared/lib/random-id.js
+rename to shared/lib/random-id.ts
+index 7bc70b0e9d8b..4dc0b9bfec40 100644
+--- a/shared/lib/random-id.js
++++ b/shared/lib/random-id.ts
+@@ -1,7 +1,7 @@
+ const MAX = Number.MAX_SAFE_INTEGER;
+ 
+ let idCounter = Math.round(Math.random() * MAX);
+-export default function createRandomId() {
++export default function createRandomId(): number {
+   idCounter %= MAX;
+   // eslint-disable-next-line no-plusplus
+   return idCounter++;
+
+REVIEW COMMENT:
+### Non-existent files added to migration tracking list
+
+**Low Severity**
+
+<!-- DESCRIPTION START -->
+Two unrelated entries were added to `files-to-convert.json`: `shared/lib/siwe.js` (doesn't exist in the repo at all) and `shared/lib/string-utils.js` (already converted to `string-utils.ts`). These appear to be accidental additions unrelated to the `random-id.js` conversion and will cause the TS migration dashboard to track non-existent files.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: 96328327-8394-4748-8792-8eb6f3e68941 -->
+
+<!-- LOCATIONS START
+development/ts-migration-dashboard/files-to-convert.json#L280-L281
+development/ts-migration-dashboard/files-to-convert.json#L282-L283
+LOCATIONS END -->
+<details>
+<summary>Additional Locations (1)</summary>
+
+- [`development/ts-migration-dashboard/files-to-convert.json#L282-L283`](https://github.com/MetaMask/metamask-extension/blob/62a7a113bf3484be054ba6fd7b516960de93546a/development/ts-migration-dashboard/files-to-convert.json#L282-L283)
+
+</details>
+
+<div><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OmE0MzdmYjI2LWY1MmEtNGU4YS1iYTFlLWVkYmRmN2I3NGM3ZCIsImVuY3J5cHRpb25LZXkiOiJkSVhMeE53MzBWYWc2b1NwY0Zza2h3LTYwMnAzbVJ1bkNJbmk4UlhjRENzIiwiYnJhbmNoIjoiY29waWxvdC9jb252ZXJ0LXJhbmRvbS1pZC1qcy10by10eXBlc2NyaXB0IiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiJ9LCJpYXQiOjE3NzQ2NTAwNzEsImV4cCI6MTc3NzI0MjA3MX0.iiljzxa4cI0padtNr7mt0tZ_2UumEQ8K2SdH9u4Sk6WFclYpnYPMtc5cYrPWE7fsVFZBfX-U6Egbllds09eNaeRbt6rwZLwhr9k3uMFqfHlmETVM0RER86qXen5l7GZSnNYmU1Kdgv9V4TSPf1tOXACKkWWTcxrI0Yw7WhZ8wAnT5ppmWbCSQrxw9PmpY1sxRbY2wqcH1hZ5oy9bgE2F97Icv9BtH27cMfOt8qS6sgrwisCHwgIr-0wdVnvHAc2gbO59OgNscmvwT7xsDIKPbyboEIKD03HUmmu0l1V9KpV8XBri8yAA1cn4y6sdK5QX2AliLAoyJigWhCIPjI_Wbw" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OmE0MzdmYjI2LWY1MmEtNGU4YS1iYTFlLWVkYmRmN2I3NGM3ZCIsImVuY3J5cHRpb25LZXkiOiJkSVhMeE53MzBWYWc2b1NwY0Zza2h3LTYwMnAzbVJ1bkNJbmk4UlhjRENzIiwiYnJhbmNoIjoiY29waWxvdC9jb252ZXJ0LXJhbmRvbS1pZC1qcy10by10eXBlc2NyaXB0IiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiIsInByTnVtYmVyIjo0MTMzMCwiY29tbWl0U2hhIjoiNjJhN2ExMTNiZjM0ODRiZTA1NGJhNmZkN2I1MTY5NjBkZTkzNTQ2YSIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc3NDY1MDA3MSwiZXhwIjoxNzc3MjQyMDcxfQ.Iv_iAqV36IXdS9kEr4Rhezvbkz-In0bXcZIOxSMVs2ZInx7U68lkP0eIWG7Eub47pPTC0X1EgkvRw_uISjLwt-y2d9ifuz8aVv-x21nyuJX57dSviKrPFwKyFfaansm2m_nI9wHcbdJTOFYWy2iWkJ3jVaQ3MSCKJRsBYLLK9C1LhqcMXkDoXLgTZghnyVdfMMI016DwlIsfhL8GZOomqzNpTd0t9gBKwZ4sXqAl3O9bhdaXGaoqR527qgrQqakuqR0-h3xMbMcfOVxgrJAa6t4-pCrzgJd91kqs5ogpggIcWZc8YPrV1_Eh_3DnYJ7wH3KHuVUQ0hAbFFN3Sj_wCw" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></div>
+
+
+===== END A0804 =====
+
+===== ITEM A0805 =====
+FILE: shared/lib/random-id.ts
+COMMENT IS ON: line 5, RIGHT (new code) side
+PR DIFF (80 lines, all files):
+diff --git a/development/ts-migration-dashboard/files-to-convert.json b/development/ts-migration-dashboard/files-to-convert.json
+index 330a2e3c867c..3c4257a21cbb 100644
+--- a/development/ts-migration-dashboard/files-to-convert.json
++++ b/development/ts-migration-dashboard/files-to-convert.json
+@@ -277,7 +277,6 @@
+   "shared/lib/mv3.utils.js",
+   "shared/lib/object.utils.js",
+   "shared/lib/provider-injection.js",
+-  "shared/lib/random-id.js",
+   "shared/lib/sentry-release.js",
+   "shared/lib/storage-helpers.js",
+   "shared/lib/string-utils.test.js",
+diff --git a/shared/lib/random-id.js b/shared/lib/random-id.js
+deleted file mode 100644
+index 7bc70b0e9d8b..000000000000
+--- a/shared/lib/random-id.js
++++ /dev/null
+@@ -1,8 +0,0 @@
+-const MAX = Number.MAX_SAFE_INTEGER;
+-
+-let idCounter = Math.round(Math.random() * MAX);
+-export default function createRandomId() {
+-  idCounter %= MAX;
+-  // eslint-disable-next-line no-plusplus
+-  return idCounter++;
+-}
+diff --git a/shared/lib/random-id.test.ts b/shared/lib/random-id.test.ts
+new file mode 100644
+index 000000000000..48dd7cf3dd9a
+--- /dev/null
++++ b/shared/lib/random-id.test.ts
+@@ -0,0 +1,31 @@
++import createRandomId from './random-id';
++
++describe('createRandomId', () => {
++  it('returns a number', () => {
++    expect(typeof createRandomId()).toBe('number');
++  });
++
++  it('returns unique values on successive calls', () => {
++    const ids = Array.from({ length: 10 }, () => createRandomId());
++    const unique = new Set(ids);
++    expect(unique.size).toBe(ids.length);
++  });
++
++  it('returns values that increment by 1 on successive calls', () => {
++    const first = createRandomId();
++    const second = createRandomId();
++    expect(second).toBe(first + 1);
++  });
++
++  it('returns values within safe integer range', () => {
++    const id = createRandomId();
++    expect(id).toBeGreaterThanOrEqual(0);
++    expect(id).toBeLessThan(Number.MAX_SAFE_INTEGER);
++  });
++
++  it('wraps around when idCounter reaches MAX_SAFE_INTEGER', () => {
++    for (let i = 0; i < 100; i++) {
++      expect(createRandomId()).toBeLessThan(Number.MAX_SAFE_INTEGER);
++    }
++  });
++});
+diff --git a/shared/lib/random-id.ts b/shared/lib/random-id.ts
+new file mode 100644
+index 000000000000..8558689fde2a
+--- /dev/null
++++ b/shared/lib/random-id.ts
+@@ -0,0 +1,11 @@
++const MAX = Number.MAX_SAFE_INTEGER;
++
++const seed = new Uint32Array(1);
++crypto.getRandomValues(seed);
++let idCounter = seed[0];
++
++export default function createRandomId(): number {
++  idCounter %= MAX;
++  // eslint-disable-next-line no-plusplus
++  return idCounter++;
++}
+
+REVIEW COMMENT:
+### Initial seed range reduced from 53 bits to 32 bits
+
+**Medium Severity**
+
+<!-- DESCRIPTION START -->
+The original code seeded `idCounter` with `Math.round(Math.random() * Number.MAX_SAFE_INTEGER)`, covering a range up to ~9×10¹⁵ (53 bits). The new code uses `crypto.getRandomValues` on a `Uint32Array`, which only produces values up to ~4.3×10⁹ (32 bits) — a ~2-million-fold reduction in the initial seed space. Since this generates JSON-RPC request IDs (used in `metaRPCClientFactory.ts`), the drastically smaller range increases the likelihood of ID collisions across concurrent sessions or browser instances. This behavioral change appears unintended for a declared "rename-only" TS migration.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: b8dbebff-888a-4a19-9d32-bfe49b9e827f -->
+
+<!-- LOCATIONS START
+shared/lib/random-id.ts#L2-L5
+LOCATIONS END -->
+<div><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90Ojg4Y2IzZTE0LWY3ZGYtNGVjMS05ZmU5LTU5YjU1MjI4ZWQ3NCIsImVuY3J5cHRpb25LZXkiOiJUTXhUVGxCRXB0QWFqMkJtdDhGWllFTFVhRHd3czFoR2s1aEdpemE5Ui1ZIiwiYnJhbmNoIjoiY29waWxvdC9jb252ZXJ0LXJhbmRvbS1pZC1qcy10by10eXBlc2NyaXB0IiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiJ9LCJpYXQiOjE3NzQ2NTA3MTYsImV4cCI6MTc3NzI0MjcxNn0.FCfreWffGgSB0Eo2F4mvWoK4xysQWHcFt2Zp3tzxUP7H9b3vTqlP334Pv4e5rLYCqbFaXvzMnWdXS9sLq7J0meWCa4m8jIhK7roDb7x75Tng_tRqkWYmYq9OMSFOC-77uXve4XP3RMA8cM8J_RaqoOsyYcSPbDL1ynW8H5Tp-AxkhARn5UOCV2uhpi0o8YZg3l_m2JJwolo_sVXOqY5QWnuFOGKEXwrlw2ruf_KKu6e3pUi3hyMX2AY8EgY7SaDTE6-gTAXQ0CBhuPI06V1yHxeQV2osSKxX7XXFoxFaw3x4tRdHAtV-KHIcraDrtY5-GCNXZKKZuXxdkokpGd_N2Q" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90Ojg4Y2IzZTE0LWY3ZGYtNGVjMS05ZmU5LTU5YjU1MjI4ZWQ3NCIsImVuY3J5cHRpb25LZXkiOiJUTXhUVGxCRXB0QWFqMkJtdDhGWllFTFVhRHd3czFoR2s1aEdpemE5Ui1ZIiwiYnJhbmNoIjoiY29waWxvdC9jb252ZXJ0LXJhbmRvbS1pZC1qcy10by10eXBlc2NyaXB0IiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiIsInByTnVtYmVyIjo0MTMzMCwiY29tbWl0U2hhIjoiYjFlNTQyNTBmZjUyMzVmZjUwYzE2NjY0MzlkYmExZWZkODg1ZDViOCIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc3NDY1MDcxNiwiZXhwIjoxNzc3MjQyNzE2fQ.lIj33j6_I6toCFlHN_WT-5ajDx3ioby_7mjquYOgVdyAK5MZR-aWL4XDdudQ5haX5N3JH00N4s_1ogLjC3uaqQTudBMsW-u9bUAIebmK7XXl4XW_GoIeeoZliSlXIkSqd2iQ18SwTw4p8sEJMmbF_h__dHBkJ07EhXiEfbmN1jVOiZ8iVLY-QF4aU_pypjYKjAJulwu_Wosbqc2VlQrKL2LGty43zh4zBeoXAialreJmvuzXlQgRwUFllT_jGrkYups8gfdw9uWQW0h_wrGPxzR0VtVG-M_5HtNdl1kcMyXOXhFaY8OtdjCwY1V0oCdhvkGzeqK2PG5cBkvD9PrGLQ" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></div>
+
+
+===== END A0805 =====
+
+===== ITEM A0806 =====
+FILE: shared/lib/random-id.test.ts
+COMMENT IS ON: line 30, RIGHT (new code) side
+PR DIFF (81 lines, all files):
+diff --git a/development/ts-migration-dashboard/files-to-convert.json b/development/ts-migration-dashboard/files-to-convert.json
+index 330a2e3c867c..3c4257a21cbb 100644
+--- a/development/ts-migration-dashboard/files-to-convert.json
++++ b/development/ts-migration-dashboard/files-to-convert.json
+@@ -277,7 +277,6 @@
+   "shared/lib/mv3.utils.js",
+   "shared/lib/object.utils.js",
+   "shared/lib/provider-injection.js",
+-  "shared/lib/random-id.js",
+   "shared/lib/sentry-release.js",
+   "shared/lib/storage-helpers.js",
+   "shared/lib/string-utils.test.js",
+diff --git a/shared/lib/random-id.js b/shared/lib/random-id.js
+deleted file mode 100644
+index 7bc70b0e9d8b..000000000000
+--- a/shared/lib/random-id.js
++++ /dev/null
+@@ -1,8 +0,0 @@
+-const MAX = Number.MAX_SAFE_INTEGER;
+-
+-let idCounter = Math.round(Math.random() * MAX);
+-export default function createRandomId() {
+-  idCounter %= MAX;
+-  // eslint-disable-next-line no-plusplus
+-  return idCounter++;
+-}
+diff --git a/shared/lib/random-id.test.ts b/shared/lib/random-id.test.ts
+new file mode 100644
+index 000000000000..48dd7cf3dd9a
+--- /dev/null
++++ b/shared/lib/random-id.test.ts
+@@ -0,0 +1,31 @@
++import createRandomId from './random-id';
++
++describe('createRandomId', () => {
++  it('returns a number', () => {
++    expect(typeof createRandomId()).toBe('number');
++  });
++
++  it('returns unique values on successive calls', () => {
++    const ids = Array.from({ length: 10 }, () => createRandomId());
++    const unique = new Set(ids);
++    expect(unique.size).toBe(ids.length);
++  });
++
++  it('returns values that increment by 1 on successive calls', () => {
++    const first = createRandomId();
++    const second = createRandomId();
++    expect(second).toBe(first + 1);
++  });
++
++  it('returns values within safe integer range', () => {
++    const id = createRandomId();
++    expect(id).toBeGreaterThanOrEqual(0);
++    expect(id).toBeLessThan(Number.MAX_SAFE_INTEGER);
++  });
++
++  it('wraps around when idCounter reaches MAX_SAFE_INTEGER', () => {
++    for (let i = 0; i < 100; i++) {
++      expect(createRandomId()).toBeLessThan(Number.MAX_SAFE_INTEGER);
++    }
++  });
++});
+diff --git a/shared/lib/random-id.ts b/shared/lib/random-id.ts
+new file mode 100644
+index 000000000000..a05de390414e
+--- /dev/null
++++ b/shared/lib/random-id.ts
+@@ -0,0 +1,12 @@
++const MAX = Number.MAX_SAFE_INTEGER;
++
++const seed = new BigUint64Array(1);
++crypto.getRandomValues(seed);
++let idCounter = Number(seed[0] % (BigInt(MAX) + 1n));
++
++export default function createRandomId(): number {
++  idCounter %= MAX;
++  const id = idCounter;
++  idCounter += 1;
++  return id;
++}
+
+REVIEW COMMENT:
+### Wrap-around test doesn't actually test wrap-around behavior
+
+**Low Severity**
+
+<!-- DESCRIPTION START -->
+The test named `'wraps around when idCounter reaches MAX_SAFE_INTEGER'` never actually drives `idCounter` near `MAX_SAFE_INTEGER`, so it cannot observe wrap-around behavior. It just calls `createRandomId()` 100 times from a random starting point and asserts the values are in range — functionally identical to the `'returns values within safe integer range'` test above it. This gives false confidence that the modulo wrap-around logic is covered.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: b8b2242e-0a59-4c51-8eff-3b23eb8f44e8 -->
+
+<!-- LOCATIONS START
+shared/lib/random-id.test.ts#L25-L30
+shared/lib/random-id.test.ts#L19-L24
+LOCATIONS END -->
+<details>
+<summary>Additional Locations (1)</summary>
+
+- [`shared/lib/random-id.test.ts#L19-L24`](https://github.com/MetaMask/metamask-extension/blob/21d5d3701ecc6f9088bff98aae1790bea644af28/shared/lib/random-id.test.ts#L19-L24)
+
+</details>
+
+<div><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjZlOGQzN2UxLTA1MTktNGI3NC05ZTQ5LWQzMGIxZjk2YmFlOCIsImVuY3J5cHRpb25LZXkiOiJ2TnhkZ2k3dkU3LWtUaTVJb2lCaFVIT3ljR05QSl9MQUw5ODBmNks3cmtJIiwiYnJhbmNoIjoiY29waWxvdC9jb252ZXJ0LXJhbmRvbS1pZC1qcy10by10eXBlc2NyaXB0IiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiJ9LCJpYXQiOjE3NzQ4NzY4NzksImV4cCI6MTc3NzQ2ODg3OX0.szTaw2mg2F8ynkawixxxJaDY30-06uWVviGaEJlQaL4Cic0zXYQgreoaI37cIakuF3aycEv_32jSP0TT9Ek1K8uCxt3qAsN5TrFiLTr2ovEI0O_Eh4Y-GcACpkHAECzo9hu6PcOk8WhOXMRZoY6IONdFrUpFQHbgPa1MDHLdOOFVGaVNveGUOQD_qAT8ExhNZmaoWgxjY9Vq8MUhxuYNtGYmUHka0tBsvpQ8azE-ZQKSZlUCCi-goYJ040OzJttvVwBLTgkhrjadkMNL-mgWVkcnqnrH1z8aPxXvMLPUAaUBbU5mFX2_V9FUp9JlNADDTYhPbtnAcq-my6TOjdnvbg" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjZlOGQzN2UxLTA1MTktNGI3NC05ZTQ5LWQzMGIxZjk2YmFlOCIsImVuY3J5cHRpb25LZXkiOiJ2TnhkZ2k3dkU3LWtUaTVJb2lCaFVIT3ljR05QSl9MQUw5ODBmNks3cmtJIiwiYnJhbmNoIjoiY29waWxvdC9jb252ZXJ0LXJhbmRvbS1pZC1qcy10by10eXBlc2NyaXB0IiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiIsInByTnVtYmVyIjo0MTMzMCwiY29tbWl0U2hhIjoiMjFkNWQzNzAxZWNjNmY5MDg4YmZmOThhYWUxNzkwYmVhNjQ0YWYyOCIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc3NDg3Njg3OSwiZXhwIjoxNzc3NDY4ODc5fQ.dqEymPyWm_L6UmFukJKucJyTIhinkN8jTxOH-GsCF7BZydybwx09KYZw_TEzSYcPa1bV52sNwQ4-PiY_qFUd8ARcLK43LhDvh-TWd17f13uuLFWanXWrmvDUAIwtKbnFl7hmnFf-w4XrtRVv7_SgrGOv8D0hddIzIeOnUMdUJRsEvjtCBiWeDbOPOnsfXMukEB71sMlR35j1mfkJr_buLoZsTa7TTycr5zJDBC0pXPPhg7DNQYr65g3KKZvYRMl180K7mo1EDXGkCnrLcE533iglB71Hbgv0Pf7-omVv7VH002jZ2whn76UdO73561esd8u1I_HHqmXf9jnsjirVbg" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></div>
+
+
+<sup>Triggered by project rule: Test i18n Usage Guidelines</sup>
+
+===== END A0806 =====
+
+===== ITEM A0808 =====
+FILE: packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
+COMMENT IS ON: line 48, LEFT (old code) side
+PR DIFF (47 lines, all files):
+diff --git a/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts b/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
+index fcec109c6baa..607a39521cdc 100644
+--- a/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
++++ b/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
+@@ -40,12 +40,12 @@ export async function makeCustomSentryVitePlugins(options: SentryReactRouterBuil
+       ...unstable_sentryVitePluginOptions?.release,
+       ...release,
+     },
++    ...unstable_sentryVitePluginOptions,
+     // will be handled in buildEnd hook
+     sourcemaps: {
+       disable: true,
+       ...unstable_sentryVitePluginOptions?.sourcemaps,
+     },
+-    ...unstable_sentryVitePluginOptions,
+   }) as Plugin[];
+ 
+   return sentryVitePlugins;
+diff --git a/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts b/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts
+index b98a6ebfb80d..db6c733fea91 100644
+--- a/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts
++++ b/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts
+@@ -66,7 +66,7 @@ describe('makeCustomSentryVitePlugins', () => {
+     );
+   });
+ 
+-  it('should allow overriding sourcemaps via unstable_sentryVitePluginOptions', async () => {
++  it('should merge sourcemaps options from unstable_sentryVitePluginOptions', async () => {
+     await makeCustomSentryVitePlugins({
+       unstable_sentryVitePluginOptions: {
+         sourcemaps: {
+@@ -75,12 +75,12 @@ describe('makeCustomSentryVitePlugins', () => {
+       },
+     });
+ 
+-    // unstable_sentryVitePluginOptions is spread last, so it fully overrides sourcemaps
+     expect(sentryVitePlugin).toHaveBeenCalledWith(
+       expect.objectContaining({
+-        sourcemaps: {
++        sourcemaps: expect.objectContaining({
++          disable: true,
+           assets: ['dist/**'],
+-        },
++        }),
+       }),
+     );
+   });
+
+REVIEW COMMENT:
+### Inner spread can still override sourcemaps.disable=true
+
+**Medium Severity**
+
+<!-- DESCRIPTION START -->
+The `sourcemaps` block places `disable: true` before `...unstable_sentryVitePluginOptions?.sourcemaps`. In JS object spread semantics, later properties win, so if a user passes `unstable_sentryVitePluginOptions.sourcemaps.disable = false`, it will override `disable: true`. This contradicts the PR's stated goal of preserving `sourcemaps.disable=true`. The `disable: true` needs to come after the spread to be truly unoverridable.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: d05d3f2c-fd49-4c51-84db-991cc17562eb -->
+
+<!-- LOCATIONS START
+packages/react-router/src/vite/makeCustomSentryVitePlugins.ts#L44-L48
+LOCATIONS END -->
+<div><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjhhOTFhYmUwLTQxY2UtNDdkMC04MDFiLTkzNjYwNjQ4YWM2OCIsImVuY3J5cHRpb25LZXkiOiJjUFB0VzdIR25td2JNOVluOXczNmZhT1pvdGdLSmtMWEhpQkhGd0F2RUlrIiwiYnJhbmNoIjoiY3Vyc29yL3NvdXJjZW1hcHMtZGlzYWJsZS1vdmVyd3JpdGUtYnVnLTMxMWMiLCJyZXBvT3duZXIiOiJnZXRzZW50cnkiLCJyZXBvTmFtZSI6InNlbnRyeS1qYXZhc2NyaXB0In0sImlhdCI6MTc3NDg4MjY4MiwiZXhwIjoxNzc3NDc0NjgyfQ.wbaU1xliWUcOgtj_ypZY_D50-1sbqPUaHO2DXbLSIt3GSsfh6zbTWCGn3QMWuA8gVXbfyST5oxFEnr_Zj7kexw7IxR13k_03sExIUO47130wnGJNXh7k4YJoJk7wDY1SoIvhQb8DHTYMSZx_LwoCjO2FqZYHF1mPtbnuC-dH8IifOipMsg5POiwRhsIY_2CFUgi7uiLWv_OgfcaY1TVKcR4Lb8WMGTS0Q52OeGbdA-KO0f1jNoZjwdnw4VQJ8OFIT3f3EfOz84cHCyWfq2cAEdaym2YlmGD71ApXDF03TgD9pRzj4OfivVEjqs7V3CQahhIWaeF6EBo_wTqWFymvzQ" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjhhOTFhYmUwLTQxY2UtNDdkMC04MDFiLTkzNjYwNjQ4YWM2OCIsImVuY3J5cHRpb25LZXkiOiJjUFB0VzdIR25td2JNOVluOXczNmZhT1pvdGdLSmtMWEhpQkhGd0F2RUlrIiwiYnJhbmNoIjoiY3Vyc29yL3NvdXJjZW1hcHMtZGlzYWJsZS1vdmVyd3JpdGUtYnVnLTMxMWMiLCJyZXBvT3duZXIiOiJnZXRzZW50cnkiLCJyZXBvTmFtZSI6InNlbnRyeS1qYXZhc2NyaXB0IiwicHJOdW1iZXIiOjIwMDQyLCJjb21taXRTaGEiOiI4MzhhOGU3MDczZDY3NmM3MWJiMTU1YzZiYzU2ZWI4MTYwZGU5MzNjIiwicHJvdmlkZXIiOiJnaXRodWIifSwiaWF0IjoxNzc0ODgyNjgyLCJleHAiOjE3Nzc0NzQ2ODJ9.u9vqDL12EgdZxFvMeZmkihbjSWGiDJmqwqebgtFyy5E1hPTRBaf2yGEP8v_KgrGretEQFr1BGj0KFITjgCVsy9uKkPNreKozF5_u1rAdo8l7MKLqb0P7s_PWD_2R7jQdL3eulxtlMDJUvx0Y758jEOqg1N2MrfG7bU5ZE_gOF7Ihx1E9z9LonIXIvZbR7-Bw4QYRql1jdF6-dhbrXMCrGcyAX0vorw_ZTYRp7izMnUwj8tO17HFzZ-U1nGzfbQTnwaPx8LeZhe0jd_cF6ARxfhsNcjc1QQTf9thKbIWTk2yUNxAUaRhM7C--7ObkYENg1RbYvhRAoZyIWvA9HNVFeA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></div>
+
+
+===== END A0808 =====
+
+===== ITEM A0810 =====
+FILE: packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
+COMMENT IS ON: line 31, RIGHT (new code) side
+PR DIFF (70 lines, all files):
+diff --git a/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts b/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
+index fcec109c6baa..446c88e3c9dc 100644
+--- a/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
++++ b/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
+@@ -19,6 +19,7 @@ export async function makeCustomSentryVitePlugins(options: SentryReactRouterBuil
+   } = options;
+ 
+   const sentryVitePlugins = sentryVitePlugin({
++    ...unstable_sentryVitePluginOptions,
+     authToken: authToken ?? process.env.SENTRY_AUTH_TOKEN,
+     bundleSizeOptimizations,
+     debug: debug ?? false,
+@@ -27,14 +28,15 @@ export async function makeCustomSentryVitePlugins(options: SentryReactRouterBuil
+     telemetry: telemetry ?? true,
+     _metaOptions: {
+       telemetry: {
++        ...unstable_sentryVitePluginOptions?._metaOptions?.telemetry,
+         metaFramework: 'react-router',
+       },
+       ...unstable_sentryVitePluginOptions?._metaOptions,
+     },
+     reactComponentAnnotation: {
++      ...unstable_sentryVitePluginOptions?.reactComponentAnnotation,
+       enabled: reactComponentAnnotation?.enabled ?? undefined,
+       ignoredComponents: reactComponentAnnotation?.ignoredComponents ?? undefined,
+-      ...unstable_sentryVitePluginOptions?.reactComponentAnnotation,
+     },
+     release: {
+       ...unstable_sentryVitePluginOptions?.release,
+@@ -42,10 +44,9 @@ export async function makeCustomSentryVitePlugins(options: SentryReactRouterBuil
+     },
+     // will be handled in buildEnd hook
+     sourcemaps: {
+-      disable: true,
+       ...unstable_sentryVitePluginOptions?.sourcemaps,
++      disable: true,
+     },
+-    ...unstable_sentryVitePluginOptions,
+   }) as Plugin[];
+ 
+   return sentryVitePlugins;
+diff --git a/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts b/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts
+index b98a6ebfb80d..db6c733fea91 100644
+--- a/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts
++++ b/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts
+@@ -66,7 +66,7 @@ describe('makeCustomSentryVitePlugins', () => {
+     );
+   });
+ 
+-  it('should allow overriding sourcemaps via unstable_sentryVitePluginOptions', async () => {
++  it('should merge sourcemaps options from unstable_sentryVitePluginOptions', async () => {
+     await makeCustomSentryVitePlugins({
+       unstable_sentryVitePluginOptions: {
+         sourcemaps: {
+@@ -75,12 +75,12 @@ describe('makeCustomSentryVitePlugins', () => {
+       },
+     });
+ 
+-    // unstable_sentryVitePluginOptions is spread last, so it fully overrides sourcemaps
+     expect(sentryVitePlugin).toHaveBeenCalledWith(
+       expect.objectContaining({
+-        sourcemaps: {
++        sourcemaps: expect.objectContaining({
++          disable: true,
+           assets: ['dist/**'],
+-        },
++        }),
+       }),
+     );
+   });
+
+REVIEW COMMENT:
+### _metaOptions spread order can overwrite metaFramework value
+
+**Medium Severity**
+
+<!-- DESCRIPTION START -->
+In the `_metaOptions` object, `...unstable_sentryVitePluginOptions?._metaOptions` is spread **after** the `telemetry` key is defined, meaning if the user's `_metaOptions` contains a `telemetry` property, it will completely overwrite the carefully constructed `telemetry` object, losing `metaFramework: 'react-router'`. The spread of `unstable_sentryVitePluginOptions?._metaOptions` needs to come **before** the `telemetry` key — the same pattern correctly applied for `sourcemaps` and `reactComponentAnnotation` elsewhere in this PR.
+<!-- DESCRIPTION END -->
+
+<!-- BUGBOT_BUG_ID: 9978d725-087e-4050-b044-bed07777dac1 -->
+
+<!-- LOCATIONS START
+packages/react-router/src/vite/makeCustomSentryVitePlugins.ts#L28-L35
+LOCATIONS END -->
+<div><a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjUyNjU5M2Y1LTBjYTctNDhkMC1iNmEzLTZkMzc2ODkxNGViNiIsImVuY3J5cHRpb25LZXkiOiJ6RTdhcVBBeGV1aGgzbzZHUzJiTTEzNUd2WDR3WVFFa25mYlJGWElmTG8wIiwiYnJhbmNoIjoiY3Vyc29yL3NvdXJjZW1hcHMtZGlzYWJsZS1vdmVyd3JpdGUtYnVnLTMxMWMiLCJyZXBvT3duZXIiOiJnZXRzZW50cnkiLCJyZXBvTmFtZSI6InNlbnRyeS1qYXZhc2NyaXB0In0sImlhdCI6MTc3NDg5NDYxMywiZXhwIjoxNzc3NDg2NjEzfQ.A0rOvBYTMfQgHK2Wz3cW-APg2j82-vpxyBKF2Q9_zyUp8BSM13UPSGE3jjxs2Q2TlcwGE2OaIporLa3b5-vDPdRqfxAEe0vJPutJ56wU7sIWS4FwM3ZeQDsJNVWVtowW7RihgHKk2UwP5xKWyW0ul00BR3hC0lls1-4lMMjIz47jqYvEuapfDaAP1yewvD8bhj5TK7XW6WeB34UoaWD8EUD22vZFCRRizmQzj0OBz4td43kWVjeDhoSTGkEquBkItAUBPcqdQiKPkju17rRZdFAfNdTAXV_520tvVDakrL9aJ_vdsrq28V-WXDIXXEaEad0P5j4_kwjP5_LpCB_Omg" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-cursor-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-cursor-light.png"><img alt="Fix in Cursor" width="115" height="28" src="https://cursor.com/assets/images/fix-in-cursor-dark.png"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjUyNjU5M2Y1LTBjYTctNDhkMC1iNmEzLTZkMzc2ODkxNGViNiIsImVuY3J5cHRpb25LZXkiOiJ6RTdhcVBBeGV1aGgzbzZHUzJiTTEzNUd2WDR3WVFFa25mYlJGWElmTG8wIiwiYnJhbmNoIjoiY3Vyc29yL3NvdXJjZW1hcHMtZGlzYWJsZS1vdmVyd3JpdGUtYnVnLTMxMWMiLCJyZXBvT3duZXIiOiJnZXRzZW50cnkiLCJyZXBvTmFtZSI6InNlbnRyeS1qYXZhc2NyaXB0IiwicHJOdW1iZXIiOjIwMDQyLCJjb21taXRTaGEiOiJjYWVkYmI2OWNiZjk3MTAyOGM0OTk3NmQ1OGQ1NWY1NTJmNDEwNWFiIiwicHJvdmlkZXIiOiJnaXRodWIifSwiaWF0IjoxNzc0ODk0NjEzLCJleHAiOjE3Nzc0ODY2MTN9.aF86px-uKlhN8HNGLZ0fd2lPEPmeQIMW7QkDqol9RmlAmnMuizOYfbWa60ctyf_2m3HUTUlP53eo7wnMbH0VfrEutSkQ025_RFHsFk-PVt2Ggw0zSld8Z277au9hEziMNpwaKVrzSPztaZ-mbUpfCJUifRtNIofPa21Fqg8Dt3bx3-7z-sdl99pvklA78clqXcUCV-J6yt6JjxsmoQaN2L4x5eMY4z1ufZsGtgKmQNxyyTcYrU4h1b--ptvykQf_zHiQy9LS_o8lnf9FRg79IILt74KCd1f0hCzmRAptkSL6MU-3JOUhed2M4W2lLDM8W1XDQb4n9S6JMujEgkH0aA" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/assets/images/fix-in-web-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/assets/images/fix-in-web-light.png"><img alt="Fix in Web" width="99" height="28" src="https://cursor.com/assets/images/fix-in-web-dark.png"></picture></a></div>
+
+
+===== END A0810 =====

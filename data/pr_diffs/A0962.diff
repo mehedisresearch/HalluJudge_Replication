@@ -1,0 +1,194 @@
+diff --git a/products/error_tracking/frontend/components/Indicators.tsx b/products/error_tracking/frontend/components/Indicators.tsx
+index 44eb86b303a94..c152e3386b1a0 100644
+--- a/products/error_tracking/frontend/components/Indicators.tsx
++++ b/products/error_tracking/frontend/components/Indicators.tsx
+@@ -1,4 +1,5 @@
+ import clsx from 'clsx'
++import React from 'react'
+ 
+ import { LemonBadge, Tooltip } from '@posthog/lemon-ui'
+ 
+@@ -23,16 +24,19 @@ interface LabelIndicatorProps {
+     className?: string
+ }
+ 
+-export function LabelIndicator({ intent, label, size, tooltip, className }: LabelIndicatorProps): JSX.Element {
++export const LabelIndicator = React.forwardRef<HTMLDivElement, LabelIndicatorProps>(function LabelIndicator(
++    { intent, label, size, tooltip, className },
++    ref
++): JSX.Element {
+     return (
+         <Tooltip title={tooltip} placement="right">
+-            <div className={clsx('flex items-center', className, sizeVariants[size])}>
++            <div ref={ref} className={clsx('flex items-center', className, sizeVariants[size])}>
+                 <LemonBadge status={intent} size="small" />
+                 <div>{label}</div>
+             </div>
+         </Tooltip>
+     )
+-}
++})
+ 
+ const STATUS_LABEL: Record<ErrorTrackingIssue['status'], string> = {
+     active: 'Active',
+@@ -58,8 +62,8 @@ const STATUS_INTENT_LABEL: Record<ErrorTrackingIssue['status'], string> = {
+     resolved: 'Resolve issue',
+ }
+ 
+-const STATUS_TOOLTIP: Record<ErrorTrackingIssue['status'], string | undefined> = {
+-    suppressed: 'Stop capturing this issue',
++export const STATUS_TOOLTIP: Record<ErrorTrackingIssue['status'], string | undefined> = {
++    suppressed: 'New occurrences of this issue are ignored',
+     active: 'Ongoing issue',
+     archived: undefined,
+     resolved: 'Will become active again on next occurrence',
+@@ -74,13 +78,10 @@ interface StatusIndicatorProps {
+     className?: string
+ }
+ 
+-export function StatusIndicator({
+-    status,
+-    size = 'small',
+-    intent = false,
+-    className,
+-    withTooltip,
+-}: StatusIndicatorProps): JSX.Element {
++export const StatusIndicator = React.forwardRef<HTMLDivElement, StatusIndicatorProps>(function StatusIndicator(
++    { status, size = 'small', intent = false, className, withTooltip },
++    ref
++): JSX.Element {
+     return (
+         <LabelIndicator
+             intent={STATUS_INTENT[status]}
+@@ -88,6 +89,7 @@ export function StatusIndicator({
+             label={intent ? STATUS_INTENT_LABEL[status] : STATUS_LABEL[status]}
+             tooltip={withTooltip ? STATUS_TOOLTIP[status] : undefined}
+             className={className}
++            ref={ref}
+         />
+     )
+-}
++})
+diff --git a/products/error_tracking/frontend/scenes/ErrorTrackingIssueScene/ErrorTrackingIssueScene.tsx b/products/error_tracking/frontend/scenes/ErrorTrackingIssueScene/ErrorTrackingIssueScene.tsx
+index ec3e5cd6fbd2e..cc3c865be21d2 100644
+--- a/products/error_tracking/frontend/scenes/ErrorTrackingIssueScene/ErrorTrackingIssueScene.tsx
++++ b/products/error_tracking/frontend/scenes/ErrorTrackingIssueScene/ErrorTrackingIssueScene.tsx
+@@ -6,7 +6,7 @@ import { useEffect } from 'react'
+ import { useRef } from 'react'
+ 
+ import { IconFilter, IconList, IconSearch } from '@posthog/icons'
+-import { LemonDivider } from '@posthog/lemon-ui'
++import { LemonDivider, Tooltip } from '@posthog/lemon-ui'
+ 
+ import { Resizer } from 'lib/components/Resizer/Resizer'
+ import { ResizerLogicProps, resizerLogic } from 'lib/components/Resizer/resizerLogic'
+@@ -28,6 +28,7 @@ import { BreakdownsChart } from '../../components/Breakdowns/BreakdownsChart'
+ import { BreakdownsSearchBar } from '../../components/Breakdowns/BreakdownsSearchBar'
+ import { EventsTable } from '../../components/EventsTable/EventsTable'
+ import { ExceptionCard } from '../../components/ExceptionCard'
++import { STATUS_TOOLTIP, StatusIndicator } from '../../components/Indicators'
+ import { ErrorFilters } from '../../components/IssueFilters'
+ import { issueFiltersLogic } from '../../components/IssueFilters/issueFiltersLogic'
+ import { Metadata } from '../../components/IssueMetadata'
+@@ -81,6 +82,9 @@ export function ErrorTrackingIssueScene(): JSX.Element {
+                                             onChange={updateAssignee}
+                                             disabled={issue.status != 'active'}
+                                         />
++                                        <Tooltip title={STATUS_TOOLTIP[issue.status]}>
++                                            <StatusIndicator status={issue.status} className="ml-1 mr-2" />
++                                        </Tooltip>
+                                         <IssueStatusSelect status={issue.status} onChange={updateStatus} />
+                                     </div>
+                                 }
+diff --git a/products/error_tracking/frontend/scenes/ErrorTrackingIssueScene/ScenePanel/IssueStatusSelect.tsx b/products/error_tracking/frontend/scenes/ErrorTrackingIssueScene/ScenePanel/IssueStatusSelect.tsx
+index 6ee228def670a..933286d1bad50 100644
+--- a/products/error_tracking/frontend/scenes/ErrorTrackingIssueScene/ScenePanel/IssueStatusSelect.tsx
++++ b/products/error_tracking/frontend/scenes/ErrorTrackingIssueScene/ScenePanel/IssueStatusSelect.tsx
+@@ -1,17 +1,7 @@
+-import { ButtonPrimitive } from 'lib/ui/Button/ButtonPrimitives'
+-import {
+-    DropdownMenu,
+-    DropdownMenuContent,
+-    DropdownMenuGroup,
+-    DropdownMenuItem,
+-    DropdownMenuOpenIndicator,
+-    DropdownMenuTrigger,
+-} from 'lib/ui/DropdownMenu/DropdownMenu'
++import { LemonButton, LemonMenuOverlay } from '@posthog/lemon-ui'
+ 
+ import { ErrorTrackingIssue } from '~/queries/schema/schema-general'
+ 
+-import { StatusIndicator } from '../../../components/Indicators'
+-
+ export const IssueStatusSelect = ({
+     status,
+     onChange,
+@@ -20,40 +10,33 @@ export const IssueStatusSelect = ({
+     onChange: (status: ErrorTrackingIssue['status']) => void
+ }): JSX.Element => {
+     return (
+-        <div className="w-34">
+-            <DropdownMenu>
+-                <DropdownMenuTrigger asChild>
+-                    <ButtonPrimitive className="flex justify-between" variant="panel" fullWidth>
+-                        <StatusIndicator status={status} withTooltip={true} />
+-                        <DropdownMenuOpenIndicator />
+-                    </ButtonPrimitive>
+-                </DropdownMenuTrigger>
+-
+-                <DropdownMenuContent loop align="end" side="bottom" matchTriggerWidth>
+-                    <DropdownMenuGroup>
+-                        {status === 'active' ? (
+-                            <>
+-                                <DropdownMenuItem asChild>
+-                                    <ButtonPrimitive menuItem onClick={() => onChange('resolved')}>
+-                                        <StatusIndicator status="resolved" intent />
+-                                    </ButtonPrimitive>
+-                                </DropdownMenuItem>
+-                                <DropdownMenuItem asChild>
+-                                    <ButtonPrimitive menuItem onClick={() => onChange('suppressed')}>
+-                                        <StatusIndicator status="suppressed" intent />
+-                                    </ButtonPrimitive>
+-                                </DropdownMenuItem>
+-                            </>
+-                        ) : (
+-                            <DropdownMenuItem asChild>
+-                                <ButtonPrimitive menuItem onClick={() => onChange('active')}>
+-                                    <StatusIndicator status="active" intent />
+-                                </ButtonPrimitive>
+-                            </DropdownMenuItem>
+-                        )}
+-                    </DropdownMenuGroup>
+-                </DropdownMenuContent>
+-            </DropdownMenu>
+-        </div>
++        <LemonButton
++            type="primary"
++            onClick={() => onChange(status === 'active' ? 'resolved' : 'active')}
++            sideAction={{
++                dropdown: {
++                    closeOnClickInside: false,
++                    placement: 'bottom-end',
++                    overlay: (
++                        <LemonMenuOverlay
++                            items={[
++                                status !== 'suppressed'
++                                    ? {
++                                          label: 'Suppress issue',
++                                          onClick: () => onChange('suppressed'),
++                                      }
++                                    : {
++                                          label: 'Stop suppressing, but keep resolved',
++                                          onClick: () => onChange('resolved'),
++                                      },
++                            ]}
++                        />
++                    ),
++                },
++            }}
++            size="small"
++        >
++            {status === 'active' ? 'Resolve' : 'Reopen'}
++        </LemonButton>
+     )
+ }

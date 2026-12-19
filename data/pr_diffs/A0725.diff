@@ -1,0 +1,844 @@
+diff --git a/be/src/exec/file_scanner.cpp b/be/src/exec/file_scanner.cpp
+index 51d04f77495e2a..b55ddb28cdfa05 100644
+--- a/be/src/exec/file_scanner.cpp
++++ b/be/src/exec/file_scanner.cpp
+@@ -14,6 +14,8 @@
+ 
+ #include "exec/file_scanner.h"
+ 
++#include <algorithm>
++#include <cctype>
+ #include <memory>
+ 
+ #include "column/chunk.h"
+@@ -32,6 +34,7 @@
+ #include "runtime/exec_env.h"
+ #include "runtime/runtime_state.h"
+ #include "runtime/stream_load/load_stream_mgr.h"
++#include "util/compression/compression_utils.h"
+ #include "util/compression/stream_compression.h"
+ #include "util/defer_op.h"
+ 
+@@ -257,8 +260,9 @@ Status FileScanner::create_sequential_file(const TBrokerRangeDesc& range_desc, c
+                                            const TBrokerScanRangeParams& params,
+                                            std::shared_ptr<SequentialFile>* file) {
+     CompressionTypePB compression = CompressionTypePB::DEFAULT_COMPRESSION;
+-    if (range_desc.format_type == TFileFormatType::FORMAT_JSON) {
+-        compression = CompressionTypePB::NO_COMPRESSION;
++    // Prefer explicit compression type if provided by FE
++    if (range_desc.__isset.compression_type) {
++        compression = CompressionUtils::to_compression_pb(range_desc.compression_type);
+     } else if (range_desc.format_type == TFileFormatType::FORMAT_CSV_PLAIN) {
+         compression = CompressionTypePB::NO_COMPRESSION;
+     } else if (range_desc.format_type == TFileFormatType::FORMAT_CSV_GZ) {
+@@ -271,6 +275,26 @@ Status FileScanner::create_sequential_file(const TBrokerRangeDesc& range_desc, c
+         compression = CompressionTypePB::DEFLATE;
+     } else if (range_desc.format_type == TFileFormatType::FORMAT_CSV_ZSTD) {
+         compression = CompressionTypePB::ZSTD;
++    } else if (range_desc.format_type == TFileFormatType::FORMAT_JSON) {
++        // Try to infer compression from file suffix for JSON if not explicitly set
++        // Extract extension after last '.' in the filename part
++        std::string path = range_desc.path;
++        // get filename after last '/'
++        size_t slash = path.find_last_of('/');
++        std::string filename = (slash == std::string::npos) ? path : path.substr(slash + 1);
++        size_t dot = filename.find_last_of('.');
++        if (dot != std::string::npos && dot + 1 < filename.size()) {
++            std::string ext = filename.substr(dot + 1);
++            // normalize to lower case
++            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
++            compression = CompressionUtils::to_compression_pb(ext);
++            if (compression == CompressionTypePB::UNKNOWN_COMPRESSION) {
++                // Treat unknown as no compression
++                compression = CompressionTypePB::NO_COMPRESSION;
++            }
++        } else {
++            compression = CompressionTypePB::NO_COMPRESSION;
++        }
+     } else if (range_desc.format_type == TFileFormatType::FORMAT_AVRO) {
+         compression = CompressionTypePB::NO_COMPRESSION;
+     } else {
+@@ -310,7 +334,7 @@ Status FileScanner::create_sequential_file(const TBrokerRangeDesc& range_desc, c
+         }
+     }
+     }
+-    if (compression == CompressionTypePB::NO_COMPRESSION) {
++    if (compression == CompressionTypePB::NO_COMPRESSION || compression == CompressionTypePB::DEFAULT_COMPRESSION) {
+         *file = src_file;
+         return Status::OK();
+     }
+diff --git a/be/src/exec/json_scanner.cpp b/be/src/exec/json_scanner.cpp
+index edf6ba7f2010ca..ce4b906315e8fa 100644
+--- a/be/src/exec/json_scanner.cpp
++++ b/be/src/exec/json_scanner.cpp
+@@ -18,6 +18,7 @@
+ #include <ryu/ryu.h>
+ 
+ #include <algorithm>
++#include <cstring>
+ #include <memory>
+ #include <sstream>
+ #include <utility>
+@@ -733,16 +734,20 @@ Status JsonReader::_read_file_broker() {
+     ++_counter->file_read_count;
+     SCOPED_RAW_TIMER(&_counter->file_read_ns);
+ 
+-    // TODO: Remove the down_cast, should not rely on the specific implementation.
+-    auto* stream = down_cast<io::SeekableInputStream*>(_file->stream().get());
+-    auto res = stream->get_size();
+-    if (!res.ok()) {
+-        return res.status();
+-    }
+-    auto sz = res.value();
+-    if (sz == 0) {
+-        return Status::EndOfFile("EOF of reading file");
++    // Check if the stream is SeekableInputStream
++    auto* seekable_stream = dynamic_cast<io::SeekableInputStream*>(_file->stream().get());
++
++    if (seekable_stream != nullptr) {
++        return _read_seekable_stream(seekable_stream);
++    } else {
++        return _read_non_seekable_stream();
+     }
++}
++
++Status JsonReader::_read_seekable_stream(io::SeekableInputStream* seekable_stream) {
++    ASSIGN_OR_RETURN(size_t sz, seekable_stream->get_size());
++
++    RETURN_IF(sz == 0, Status::EndOfFile("EOF of reading file"));
+ 
+     if (sz >= _scanner->_params.json_file_size_limit) {
+         return Status::MemoryLimitExceeded(
+@@ -780,6 +785,78 @@ Status JsonReader::_read_file_broker() {
+     return Status::OK();
+ }
+ 
++Status JsonReader::_read_non_seekable_stream() {
++    // Handle non-seekable streams by reading data streamingly
++    // Initialize buffer for streaming read
++    const size_t initial_buffer_size = 1024 * 1024; // 1MB initial buffer
++    const size_t max_buffer_size = _scanner->_params.json_file_size_limit;
++
++    if (_file_broker_buffer_size > 0) {
++        return Status::EndOfFile("EOF of reading file");
++    }
++
++    if (_file_broker_buffer == nullptr || _file_broker_buffer_capacity < initial_buffer_size) {
++        _file_broker_buffer.reset(new char[initial_buffer_size]);
++        _file_broker_buffer_capacity = initial_buffer_size;
++        _file_broker_buffer_size = 0;
++    }
++
++    size_t total_read = 0;
++    size_t buffer_offset = 0;
++
++    // Read data streamingly while checking size limits
++    while (!_state->is_cancelled()) {
++        // Check if we've exceeded the size limit
++        if (total_read >= max_buffer_size) {
++            return Status::MemoryLimitExceeded(fmt::format(
++                    "The stream size exceeds the limit {}, adjust the FE configuration json_file_size_limit "
++                    "if you are sure you want to perform the operation",
++                    total_read, max_buffer_size));
++        }
++
++        // Ensure we have enough space in the buffer
++        if (buffer_offset + 1024 > _file_broker_buffer_capacity) {
++            size_t new_capacity = std::min(_file_broker_buffer_capacity * 2, max_buffer_size);
++            if (new_capacity <= _file_broker_buffer_capacity) {
++                new_capacity = max_buffer_size;
++            }
++
++            auto new_buffer = std::make_unique<char[]>(new_capacity);
++            std::memcpy(new_buffer.get(), _file_broker_buffer.get(), buffer_offset);
++            std::swap(new_buffer, _file_broker_buffer);
++            _file_broker_buffer_capacity = new_capacity;
++        }
++
++        // Read a chunk of data
++        ASSIGN_OR_RETURN(int64_t bytes_read, _file->read(_file_broker_buffer.get() + buffer_offset,
++                                                         _file_broker_buffer_capacity - buffer_offset));
++        if (bytes_read == 0) {
++            // EOF reached
++            break;
++        }
++
++        buffer_offset += bytes_read;
++        total_read += bytes_read;
++        _file_broker_buffer_size = buffer_offset;
++        _state->update_num_bytes_scan_from_source(_file_broker_buffer_size);
++    }
++
++    // Add SIMDJSON padding if needed
++    if (_file_broker_buffer_capacity < _file_broker_buffer_size + simdjson::SIMDJSON_PADDING) {
++        auto new_capacity = _file_broker_buffer_size + simdjson::SIMDJSON_PADDING;
++        auto new_buffer = std::make_unique<char[]>(new_capacity);
++        std::memcpy(new_buffer.get(), _file_broker_buffer.get(), _file_broker_buffer_size);
++        std::swap(new_buffer, _file_broker_buffer);
++        _file_broker_buffer_capacity = new_capacity;
++    }
++
++    _payload = _file_broker_buffer.get();
++    _payload_size = _file_broker_buffer_size;
++    _payload_capacity = _file_broker_buffer_capacity;
++
++    return Status::OK();
++}
++
+ Status JsonReader::_check_ndjson() {
+     // Check the content format according to the first non-space character.
+     // Treat json string started with '{' as ndjson.
+diff --git a/be/src/exec/json_scanner.h b/be/src/exec/json_scanner.h
+index 1b25b2b6457fcf..6a22fe087097d4 100644
+--- a/be/src/exec/json_scanner.h
++++ b/be/src/exec/json_scanner.h
+@@ -118,6 +118,8 @@ class JsonReader {
+     Status _read_and_parse_json();
+     Status _read_file_stream();
+     Status _read_file_broker();
++    Status _read_seekable_stream(io::SeekableInputStream* seekable_stream);
++    Status _read_non_seekable_stream();
+     Status _parse_payload();
+ 
+     Status _construct_row(simdjson::ondemand::object* row, Chunk* chunk);
+diff --git a/be/test/exec/json_scanner_test.cpp b/be/test/exec/json_scanner_test.cpp
+index f4b3de4bc3521d..b3e7a1b5f20a7e 100644
+--- a/be/test/exec/json_scanner_test.cpp
++++ b/be/test/exec/json_scanner_test.cpp
+@@ -15,7 +15,11 @@
+ #include "exec/json_scanner.h"
+ 
+ #include <gtest/gtest.h>
++#include <zlib.h>
+ 
++#include <fstream>
++#include <random>
++#include <sstream>
+ #include <utility>
+ 
+ #include "column/chunk.h"
+@@ -26,9 +30,11 @@
+ #include "runtime/descriptors.h"
+ #include "runtime/exec_env.h"
+ #include "runtime/runtime_state.h"
++#include "runtime/stream_load/stream_load_pipe.h"
+ #include "testutil/assert.h"
+ #include "testutil/parallel_test.h"
+ #include "util/defer_op.h"
++#include "util/uid_util.h"
+ 
+ namespace starrocks {
+ 
+@@ -36,7 +42,8 @@ class JsonScannerTest : public ::testing::Test {
+ protected:
+     std::unique_ptr<JsonScanner> create_json_scanner(const std::vector<TypeDescriptor>& types,
+                                                      const std::vector<TBrokerRangeDesc>& ranges,
+-                                                     const std::vector<std::string>& col_names) {
++                                                     const std::vector<std::string>& col_names,
++                                                     size_t file_size_limit = 1024 * 1024) {
+         /// Init DescriptorTable
+         TDescriptorTableBuilder desc_tbl_builder;
+         TTupleDescriptorBuilder tuple_desc_builder;
+@@ -61,7 +68,7 @@ class JsonScannerTest : public ::testing::Test {
+         params->strict_mode = true;
+         params->dest_tuple_id = 0;
+         params->src_tuple_id = 0;
+-        params->json_file_size_limit = 1024 * 1024;
++        params->json_file_size_limit = file_size_limit;
+         for (int i = 0; i < types.size(); i++) {
+             params->expr_of_dest_slot[i] = TExpr();
+             params->expr_of_dest_slot[i].nodes.emplace_back(TExprNode());
+@@ -155,6 +162,102 @@ class JsonScannerTest : public ::testing::Test {
+         ofs.close();
+     }
+ 
++    // Helper function to create a large JSON array with random data
++    static std::string generate_large_json_array(size_t num_records, size_t target_size_bytes) {
++        std::random_device rd;
++        std::mt19937 gen(rd());
++        std::uniform_int_distribution<> int_dist(1, 1000000);
++        std::uniform_real_distribution<> double_dist(1.0, 1000000.0);
++
++        std::vector<std::string> words = {"apple", "banana", "cherry",   "date", "elderberry",
++                                          "fig",   "grape",  "honeydew", "kiwi", "lemon"};
++        std::uniform_int_distribution<> word_dist(0, words.size() - 1);
++
++        std::ostringstream json_stream;
++        json_stream << "[";
++
++        size_t current_size = 1; // Start with "["
++
++        for (size_t i = 0; i < num_records && current_size < target_size_bytes; ++i) {
++            if (i > 0) json_stream << ",";
++
++            // Create a record with multiple fields to increase size
++            json_stream << "{";
++            json_stream << R"("id":)" << int_dist(gen) << ",";
++            json_stream << R"("name":")" << words[word_dist(gen)] << "_" << int_dist(gen) << R"(",)";
++            json_stream << R"("value":)" << double_dist(gen) << ",";
++            json_stream << R"("timestamp":)" << int_dist(gen) << ",";
++            json_stream << R"("category":")" << words[word_dist(gen)] << R"(",)";
++            json_stream << R"("score":)" << double_dist(gen) << ",";
++            json_stream << R"("active":)" << (int_dist(gen) % 2 ? "true" : "false") << ",";
++            json_stream << R"("tags":[")" << words[word_dist(gen)] << R"(",")" << words[word_dist(gen)] << R"("])";
++            json_stream << "}";
++
++            current_size = json_stream.str().length();
++        }
++
++        json_stream << "]";
++        return json_stream.str();
++    }
++
++    // Helper function to compress data using gzip
++    static std::string compress_gzip(const std::string& data) {
++        z_stream strm;
++        strm.zalloc = Z_NULL;
++        strm.zfree = Z_NULL;
++        strm.opaque = Z_NULL;
++
++        if (deflateInit2(&strm, Z_NO_COMPRESSION, Z_DEFLATED, 31, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
++            return "";
++        }
++
++        strm.avail_in = data.size();
++        strm.next_in = (Bytef*)data.data();
++
++        std::string compressed;
++        char out_buffer[4096];
++
++        do {
++            strm.avail_out = sizeof(out_buffer);
++            strm.next_out = (Bytef*)out_buffer;
++
++            int ret = deflate(&strm, Z_FINISH);
++            if (ret == Z_STREAM_ERROR) {
++                deflateEnd(&strm);
++                return "";
++            }
++
++            compressed.append(out_buffer, sizeof(out_buffer) - strm.avail_out);
++        } while (strm.avail_out == 0);
++
++        deflateEnd(&strm);
++        return compressed;
++    }
++
++    // Helper function to create a temporary large compressed JSON file
++    static std::string create_temp_large_compressed_json(size_t target_size_mb) {
++        size_t target_size_bytes = target_size_mb * 1024 * 1024;
++
++        // Generate large JSON data
++        std::string json_data = generate_large_json_array(1000000, target_size_bytes);
++
++        // Compress the data
++        std::string compressed_data = compress_gzip(json_data);
++
++        // Create temporary file path
++        std::string temp_file = "/tmp/large_test_" + std::to_string(target_size_mb) + "MB.json.gz";
++
++        // Write compressed data to temporary file
++        std::ofstream ofs(temp_file, std::ios::binary);
++        ofs.write(compressed_data.data(), compressed_data.size());
++        ofs.close();
++
++        return temp_file;
++    }
++
++    // Helper function to clean up temporary files
++    static void cleanup_temp_file(const std::string& filepath) { std::remove(filepath.c_str()); }
++
+     void SetUp() override {
+         config::vector_chunk_size = 4096;
+         _profile = _pool.add(new RuntimeProfile("test"));
+@@ -1562,4 +1665,145 @@ TEST_F(JsonScannerTest, test_duplicate_key) {
+     EXPECT_EQ("[2, 2]", chunk->debug_row(1));
+ }
+ 
++TEST_F(JsonScannerTest, test_gzip_compressed_json_with_compression_type) {
++    std::vector<TypeDescriptor> types;
++    types.emplace_back(TypeDescriptor::create_varchar_type(20));
++    types.emplace_back(TypeDescriptor::create_varchar_type(20));
++    types.emplace_back(TypeDescriptor::create_varchar_type(20));
++    types.emplace_back(TYPE_DOUBLE);
++
++    std::vector<TBrokerRangeDesc> ranges;
++    TBrokerRangeDesc range;
++    range.format_type = TFileFormatType::FORMAT_JSON;
++    range.file_type = TFileType::FILE_LOCAL;
++    range.strip_outer_array = true;
++    range.__isset.strip_outer_array = true;
++    range.__isset.jsonpaths = false;
++    range.__isset.json_root = false;
++    range.__isset.compression_type = true;
++    range.compression_type = TCompressionType::GZIP;
++    range.__set_path("./be/test/exec/test_data/json_scanner/books.json.gz");
++    ranges.emplace_back(range);
++
++    auto scanner = create_json_scanner(types, ranges, {"category", "author", "title", "price"});
++    Status st = scanner->open();
++    ASSERT_OK(st);
++    ChunkPtr chunk = scanner->get_next().value();
++    EXPECT_EQ(4, chunk->num_columns());
++    EXPECT_GT(chunk->num_rows(), 0);
++}
++
++TEST_F(JsonScannerTest, test_gzip_compressed_json_with_suffix_inference) {
++    std::vector<TypeDescriptor> types;
++    types.emplace_back(TypeDescriptor::create_varchar_type(20));
++    types.emplace_back(TypeDescriptor::create_varchar_type(20));
++    types.emplace_back(TypeDescriptor::create_varchar_type(20));
++    types.emplace_back(TYPE_DOUBLE);
++
++    std::vector<TBrokerRangeDesc> ranges;
++    TBrokerRangeDesc range;
++    range.format_type = TFileFormatType::FORMAT_JSON;
++    range.file_type = TFileType::FILE_LOCAL;
++    range.strip_outer_array = true;
++    range.__isset.strip_outer_array = true;
++    range.__isset.jsonpaths = false;
++    range.__isset.json_root = false;
++    range.__set_path("./be/test/exec/test_data/json_scanner/books.json.gz");
++    ranges.emplace_back(range);
++
++    auto scanner = create_json_scanner(types, ranges, {"category", "author", "title", "price"});
++    Status st = scanner->open();
++    ASSERT_OK(st);
++    ChunkPtr chunk = scanner->get_next().value();
++    EXPECT_EQ(4, chunk->num_columns());
++    EXPECT_GT(chunk->num_rows(), 0);
++}
++
++TEST_F(JsonScannerTest, test_large_compressed_json_large) {
++    // Create a temporary large compressed JSON file (>1MB)
++    std::string temp_file = create_temp_large_compressed_json(3); // 3MB target
++    std::vector<std::string> column_names{"id", "name", "value", "timestamp", "category", "score", "active", "tags"};
++
++    // Ensure cleanup happens even if test fails
++    // auto cleanup = [temp_file]() { cleanup_temp_file(temp_file); };
++    // DeferOp defer_cleanup(cleanup);
++
++    // Verify file was created and has reasonable size
++    std::ifstream file_check(temp_file, std::ios::binary | std::ios::ate);
++    ASSERT_TRUE(file_check.is_open());
++    size_t file_size = file_check.tellg();
++    file_check.close();
++
++    // File should be at least 1MB (since we're targeting 3MB)
++    EXPECT_GE(file_size, 1 * 1024 * 1024);
++
++    std::vector<TypeDescriptor> types;
++    types.emplace_back(TypeDescriptor::create_varchar_type(100)); // id
++    types.emplace_back(TypeDescriptor::create_varchar_type(100)); // name
++    types.emplace_back(TYPE_DOUBLE);                              // value
++    types.emplace_back(TYPE_BIGINT);                              // timestamp
++    types.emplace_back(TypeDescriptor::create_varchar_type(50));  // category
++    types.emplace_back(TYPE_DOUBLE);                              // score
++    types.emplace_back(TYPE_BOOLEAN);                             // active
++    types.emplace_back(TypeDescriptor::create_json_type());       // tags
++
++    std::vector<TBrokerRangeDesc> ranges;
++    TBrokerRangeDesc range;
++    range.format_type = TFileFormatType::FORMAT_JSON;
++    range.file_type = TFileType::FILE_LOCAL;
++    range.strip_outer_array = true;
++    range.__isset.strip_outer_array = true;
++    range.__isset.jsonpaths = false;
++    range.__isset.json_root = false;
++    range.__set_compression_type(TCompressionType::GZIP);
++    range.__set_path(temp_file);
++    ranges.emplace_back(range);
++
++    // small size limit
++    {
++        size_t file_size_limit = 1024 * 1024;
++        auto scanner = create_json_scanner(types, ranges, column_names, file_size_limit);
++        Status st = scanner->open();
++        ASSERT_OK(st);
++        DeferOp close_scanner([&]() { scanner->close(); });
++        auto res = scanner->get_next();
++        EXPECT_TRUE(res.status().is_mem_limit_exceeded()) << res.status();
++    }
++
++    size_t file_size_limit = 10 * 1024 * 1024;
++    auto scanner = create_json_scanner(types, ranges, column_names, file_size_limit);
++    Status st = scanner->open();
++    ASSERT_OK(st);
++    DeferOp close_scanner([&]() { scanner->close(); });
++
++    // Test that we can read multiple chunks from the large file
++    int total_rows = 0;
++    int chunk_count = 0;
++    const int max_chunks = 10; // Limit to avoid excessive memory usage in tests
++
++    while (chunk_count < max_chunks) {
++        auto res = scanner->get_next();
++        if (!res.ok()) {
++            EXPECT_TRUE(res.status().is_end_of_file()) << res.status();
++            break; // End of file or error
++        }
++
++        ChunkPtr chunk = std::move(res.value());
++        if (chunk->num_rows() == 0) {
++            break; // End of file
++        }
++
++        total_rows += chunk->num_rows();
++        chunk_count++;
++
++        // Verify chunk structure
++        EXPECT_EQ(8, chunk->num_columns());
++        EXPECT_GT(chunk->num_rows(), 0);
++    }
++
++    // Should have read some data
++    EXPECT_GT(total_rows, 0);
++    EXPECT_GT(chunk_count, 0);
++}
++
+ } // namespace starrocks
+diff --git a/be/test/exec/test_data/json_scanner/books.json b/be/test/exec/test_data/json_scanner/books.json
+new file mode 100644
+index 00000000000000..9e4f24fcc7481a
+--- /dev/null
++++ b/be/test/exec/test_data/json_scanner/books.json
+@@ -0,0 +1,62 @@
++[
++  {
++    "category": "Fiction",
++    "author": "J.K. Rowling",
++    "title": "Harry Potter and the Philosopher's Stone",
++    "price": 29.99
++  },
++  {
++    "category": "Science Fiction",
++    "author": "Frank Herbert",
++    "title": "Dune",
++    "price": 34.95
++  },
++  {
++    "category": "Mystery",
++    "author": "Agatha Christie",
++    "title": "Murder on the Orient Express",
++    "price": 19.99
++  },
++  {
++    "category": "Fantasy",
++    "author": "J.R.R. Tolkien",
++    "title": "The Lord of the Rings",
++    "price": 49.99
++  },
++  {
++    "category": "Romance",
++    "author": "Jane Austen",
++    "title": "Pride and Prejudice",
++    "price": 15.99
++  },
++  {
++    "category": "Thriller",
++    "author": "Dan Brown",
++    "title": "The Da Vinci Code",
++    "price": 24.99
++  },
++  {
++    "category": "Biography",
++    "author": "Walter Isaacson",
++    "title": "Steve Jobs",
++    "price": 39.99
++  },
++  {
++    "category": "History",
++    "author": "Yuval Noah Harari",
++    "title": "Sapiens: A Brief History of Humankind",
++    "price": 27.99
++  },
++  {
++    "category": "Self-Help",
++    "author": "Dale Carnegie",
++    "title": "How to Win Friends and Influence People",
++    "price": 18.99
++  },
++  {
++    "category": "Technology",
++    "author": "Andrew Hunt",
++    "title": "The Pragmatic Programmer",
++    "price": 44.99
++  }
++]
+diff --git a/be/test/exec/test_data/json_scanner/books.json.gz b/be/test/exec/test_data/json_scanner/books.json.gz
+new file mode 100644
+index 00000000000000..c83d0d6582c3cb
+Binary files /dev/null and b/be/test/exec/test_data/json_scanner/books.json.gz differ
+diff --git a/be/test/exec/test_data/json_scanner/create_gzip.sh b/be/test/exec/test_data/json_scanner/create_gzip.sh
+new file mode 100644
+index 00000000000000..f9a0e7af6306d9
+--- /dev/null
++++ b/be/test/exec/test_data/json_scanner/create_gzip.sh
+@@ -0,0 +1,28 @@
++#!/bin/bash
++
++# Script to create gzip compressed test file
++# This script should be run from the StarRocks root directory
++
++echo "Creating gzip compressed test file..."
++
++# Check if gzip is available
++if ! command -v gzip &> /dev/null; then
++    echo "Error: gzip command not found. Please install gzip first."
++    exit 1
++fi
++
++# Navigate to test data directory
++cd be/test/exec/test_data/json_scanner/
++
++# Compress the JSON file
++if [ -f "books.json" ]; then
++    echo "Compressing books.json to books.json.gz..."
++    gzip -c books.json > books.json.gz
++    echo "Successfully created books.json.gz"
++    echo "File size: $(du -h books.json.gz | cut -f1)"
++else
++    echo "Error: books.json not found in current directory"
++    exit 1
++fi
++
++echo "Done!"
+diff --git a/fe/fe-core/src/main/java/com/starrocks/planner/FileScanNode.java b/fe/fe-core/src/main/java/com/starrocks/planner/FileScanNode.java
+index 8c00c5d9b97a11..64d5cdeb78b21e 100644
+--- a/fe/fe-core/src/main/java/com/starrocks/planner/FileScanNode.java
++++ b/fe/fe-core/src/main/java/com/starrocks/planner/FileScanNode.java
+@@ -79,6 +79,7 @@
+ import com.starrocks.thrift.TBrokerRangeDesc;
+ import com.starrocks.thrift.TBrokerScanRange;
+ import com.starrocks.thrift.TBrokerScanRangeParams;
++import com.starrocks.thrift.TCompressionType;
+ import com.starrocks.thrift.TExplainLevel;
+ import com.starrocks.thrift.TFileFormatType;
+ import com.starrocks.thrift.TFileScanNode;
+@@ -92,6 +93,7 @@
+ import com.starrocks.thrift.TScanRangeLocation;
+ import com.starrocks.thrift.TScanRangeLocations;
+ import com.starrocks.warehouse.cngroup.ComputeResource;
++import org.apache.commons.lang3.StringUtils;
+ import org.apache.logging.log4j.LogManager;
+ import org.apache.logging.log4j.Logger;
+ 
+@@ -632,9 +634,34 @@ private TBrokerRangeDesc createBrokerRangeDesc(long curFileOffset, TBrokerFileSt
+         rangeDesc.setFile_size(fileStatus.size);
+         rangeDesc.setNum_of_columns_from_file(numberOfColumnsFromFile);
+         rangeDesc.setColumns_from_path(columnsFromPath);
++        // Infer compression for JSON by suffix so BE can decompress
++        if (formatType == TFileFormatType.FORMAT_JSON) {
++            rangeDesc.setCompression_type(inferCompressionByName(fileStatus.getPath()));
++        }
+         return rangeDesc;
+     }
+ 
++    public static TCompressionType inferCompressionByName(String fileName) {
++        if (StringUtils.isEmpty(fileName)) {
++            return null;
++        }
++        String lower = fileName.toLowerCase();
++        if (lower.endsWith(".gz") || lower.endsWith(".gzip")) {
++            return TCompressionType.GZIP;
++        } else if (lower.endsWith(".bz2")) {
++            return TCompressionType.BZIP2;
++        } else if (lower.endsWith(".zst") || lower.endsWith(".zstd")) {
++            return TCompressionType.ZSTD;
++        } else if (lower.endsWith(".lz4")) {
++            return TCompressionType.LZ4_FRAME;
++        } else if (lower.endsWith(".deflate")) {
++            return TCompressionType.DEFLATE;
++        } else if (lower.endsWith(".snappy")) {
++            return TCompressionType.SNAPPY;
++        }
++        return null;
++    }
++
+     private void createScanRangeLocations(ParamCreateContext context, List<TBrokerFileStatus> fileStatuses)
+             throws StarRocksException {
+         Preconditions.checkState(locationsHeap.isEmpty(), "Locations heap is not empty");
+diff --git a/fe/fe-core/src/test/java/com/starrocks/planner/FileScanNodeTest.java b/fe/fe-core/src/test/java/com/starrocks/planner/FileScanNodeTest.java
+index 1cf6a97e35c5a8..e38a3188f60c91 100644
+--- a/fe/fe-core/src/test/java/com/starrocks/planner/FileScanNodeTest.java
++++ b/fe/fe-core/src/test/java/com/starrocks/planner/FileScanNodeTest.java
+@@ -39,6 +39,7 @@
+ import com.starrocks.system.SystemInfoService;
+ import com.starrocks.thrift.TBrokerFileStatus;
+ import com.starrocks.thrift.TBrokerRangeDesc;
++import com.starrocks.thrift.TCompressionType;
+ import com.starrocks.thrift.TFileFormatType;
+ import com.starrocks.thrift.TScanRangeLocations;
+ import com.starrocks.thrift.TUniqueId;
+@@ -610,4 +611,69 @@ public RunMode getCurrentRunMode() {
+                 "The valid bytes length for 'row delimiter' is [1, 50]",
+                 () -> scanNode.init(descTable));
+     }
++
++    @Test
++    public void testInferCompressionByName() {
++        // Test GZIP compression
++        Assertions.assertEquals(TCompressionType.GZIP,
++                FileScanNode.inferCompressionByName("file.json.gz"));
++        Assertions.assertEquals(TCompressionType.GZIP,
++                FileScanNode.inferCompressionByName("file.json.gzip"));
++        Assertions.assertEquals(TCompressionType.GZIP,
++                FileScanNode.inferCompressionByName("FILE.JSON.GZ"));
++        Assertions.assertEquals(TCompressionType.GZIP,
++                FileScanNode.inferCompressionByName("FILE.JSON.GZIP"));
++
++        // Test BZIP2 compression
++        Assertions.assertEquals(TCompressionType.BZIP2,
++                FileScanNode.inferCompressionByName("file.json.bz2"));
++        Assertions.assertEquals(TCompressionType.BZIP2,
++                FileScanNode.inferCompressionByName("FILE.JSON.BZ2"));
++
++        // Test ZSTD compression
++        Assertions.assertEquals(TCompressionType.ZSTD,
++                FileScanNode.inferCompressionByName("file.json.zst"));
++        Assertions.assertEquals(TCompressionType.ZSTD,
++                FileScanNode.inferCompressionByName("file.json.zstd"));
++        Assertions.assertEquals(TCompressionType.ZSTD,
++                FileScanNode.inferCompressionByName("FILE.JSON.ZST"));
++        Assertions.assertEquals(TCompressionType.ZSTD,
++                FileScanNode.inferCompressionByName("FILE.JSON.ZSTD"));
++
++        // Test LZ4 compression
++        Assertions.assertEquals(TCompressionType.LZ4_FRAME,
++                FileScanNode.inferCompressionByName("file.json.lz4"));
++        Assertions.assertEquals(TCompressionType.LZ4_FRAME,
++                FileScanNode.inferCompressionByName("FILE.JSON.LZ4"));
++
++        // Test DEFLATE compression
++        Assertions.assertEquals(TCompressionType.DEFLATE,
++                FileScanNode.inferCompressionByName("file.json.deflate"));
++        Assertions.assertEquals(TCompressionType.DEFLATE,
++                FileScanNode.inferCompressionByName("FILE.JSON.DEFLATE"));
++
++        // Test SNAPPY compression
++        Assertions.assertEquals(TCompressionType.SNAPPY,
++                FileScanNode.inferCompressionByName("file.json.snappy"));
++        Assertions.assertEquals(TCompressionType.SNAPPY,
++                FileScanNode.inferCompressionByName("FILE.JSON.SNAPPY"));
++
++        // Test files with no compression (should return null)
++        Assertions.assertNull(FileScanNode.inferCompressionByName("file.json"));
++        Assertions.assertNull(FileScanNode.inferCompressionByName("file.txt"));
++        Assertions.assertNull(FileScanNode.inferCompressionByName("file.parquet"));
++        Assertions.assertNull(FileScanNode.inferCompressionByName(""));
++        Assertions.assertNull(FileScanNode.inferCompressionByName(null));
++
++        // Test files with unsupported compression extensions
++        Assertions.assertNull(FileScanNode.inferCompressionByName("file.json.xz"));
++        Assertions.assertNull(FileScanNode.inferCompressionByName("file.json.lzo"));
++        Assertions.assertNull(FileScanNode.inferCompressionByName("file.json.brotli"));
++
++        // Test edge cases
++        Assertions.assertNull(FileScanNode.inferCompressionByName("gz"));
++        Assertions.assertNull(FileScanNode.inferCompressionByName("file.gz.txt"));
++        Assertions.assertNull(FileScanNode.inferCompressionByName("file.gz.json"));
++    }
++
+ }
+diff --git a/test/sql/test_broker_load/R/test_broker_load_json_compressed b/test/sql/test_broker_load/R/test_broker_load_json_compressed
+new file mode 100644
+index 00000000000000..4b39a75defc2a4
+--- /dev/null
++++ b/test/sql/test_broker_load/R/test_broker_load_json_compressed
+@@ -0,0 +1,57 @@
++-- name: test_broker_load_json_gzip
++create database db_${uuid0};
++-- result:
++-- !result
++use db_${uuid0};
++-- result:
++-- !result
++create table t1 (id int) duplicate key(id);
++-- result:
++-- !result
++shell: gzip -c ./sql/test_broker_load/data/row-4k-id.json > ./sql/test_broker_load/data/row-4k-id.json.gz
++-- result:
++0
++
++-- !result
++shell: ossutil64 cp ./sql/test_broker_load/data/row-4k-id.json.gz oss://${oss_bucket}/test_broker_load/test_json_gzip/${uuid0}/row-4k-0.json.gz >/dev/null
++-- result:
++0
++
++-- !result
++LOAD LABEL label0_${uuid1} (
++    DATA INFILE("oss://${oss_bucket}/test_broker_load/test_json_gzip/${uuid0}/*.json.gz") 
++    INTO TABLE t1 FORMAT AS "json" (id)
++) WITH BROKER (
++    "aws.s3.access_key" = "${oss_ak}",
++    "aws.s3.secret_key" = "${oss_sk}",
++    "aws.s3.endpoint" = "${oss_endpoint}"
++)
++PROPERTIES
++(
++    "timeout" = "3600",
++    "jsonpaths" ="[\"$.id\"]"
++);
++-- result:
++-- !result
++function: wait_load_finish("label0_${uuid1}")
++-- result:
++None
++-- !result
++select error_msg from information_schema.loads where label="label0_${uuid1}";
++-- result:
++None
++-- !result
++select count(*) from t1;
++-- result:
++4096
++-- !result
++shell: ossutil64 rm -rf oss://${oss_bucket}/test_broker_load/test_json_gzip/${uuid0} >/dev/null || echo "exit 0" >/dev/null
++-- result:
++0
++
++-- !result
++shell: rm -f ./sql/test_broker_load/data/row-4k-id.json.gz >/dev/null || echo "exit 0" >/dev/null
++-- result:
++0
++
++-- !result
+\ No newline at end of file
+diff --git a/test/sql/test_broker_load/T/test_broker_load_json_compressed b/test/sql/test_broker_load/T/test_broker_load_json_compressed
+new file mode 100644
+index 00000000000000..24b1e413501b20
+--- /dev/null
++++ b/test/sql/test_broker_load/T/test_broker_load_json_compressed
+@@ -0,0 +1,31 @@
++-- name: test_broker_load_json_gzip
++create database db_${uuid0};
++use db_${uuid0};
++
++create table t1 (id int) duplicate key(id);
++
++-- prepare gzip-compressed json file
++shell: gzip -c ./sql/test_broker_load/data/row-4k-id.json > ./sql/test_broker_load/data/row-4k-id.json.gz
++
++shell: ossutil64 cp ./sql/test_broker_load/data/row-4k-id.json.gz oss://${oss_bucket}/test_broker_load/test_json_gzip/${uuid0}/row-4k-0.json.gz >/dev/null
++
++LOAD LABEL label0_${uuid1} (
++    DATA INFILE("oss://${oss_bucket}/test_broker_load/test_json_gzip/${uuid0}/*.json.gz") 
++    INTO TABLE t1 FORMAT AS "json" (id)
++) WITH BROKER (
++    "aws.s3.access_key" = "${oss_ak}",
++    "aws.s3.secret_key" = "${oss_sk}",
++    "aws.s3.endpoint" = "${oss_endpoint}"
++)
++PROPERTIES
++(
++    "timeout" = "3600",
++    "jsonpaths" ="[\"$.id\"]"
++);
++
++function: wait_load_finish("label0_${uuid1}")
++select error_msg from information_schema.loads where label="label0_${uuid1}";
++select count(*) from t1;
++
++shell: ossutil64 rm -rf oss://${oss_bucket}/test_broker_load/test_json_gzip/${uuid0} >/dev/null || echo "exit 0" >/dev/null
++shell: rm -f ./sql/test_broker_load/data/row-4k-id.json.gz >/dev/null || echo "exit 0" >/dev/null
+\ No newline at end of file

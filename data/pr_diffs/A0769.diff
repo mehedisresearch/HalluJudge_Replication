@@ -1,0 +1,512 @@
+diff --git a/.changeset/fresh-hounds-encode.md b/.changeset/fresh-hounds-encode.md
+new file mode 100644
+index 00000000000..1163aefb9b7
+--- /dev/null
++++ b/.changeset/fresh-hounds-encode.md
+@@ -0,0 +1,7 @@
++---
++'@scalar/api-client': patch
++'@scalar/oas-utils': patch
++'@scalar/workspace-store': patch
++---
++
++fix allowReserved query parameter support so reserved characters like colons stay unescaped and parameter typings include allowReserved
+diff --git a/packages/api-client/src/v2/blocks/operation-block/helpers/apply-allow-reserved-to-url.test.ts b/packages/api-client/src/v2/blocks/operation-block/helpers/apply-allow-reserved-to-url.test.ts
+new file mode 100644
+index 00000000000..06714a81c6e
+--- /dev/null
++++ b/packages/api-client/src/v2/blocks/operation-block/helpers/apply-allow-reserved-to-url.test.ts
+@@ -0,0 +1,33 @@
++import { describe, expect, it } from 'vitest'
++
++import { applyAllowReservedToUrl } from './apply-allow-reserved-to-url'
++
++describe('applyAllowReservedToUrl', () => {
++  it('returns URL unchanged when no allowReserved keys are provided', () => {
++    const url = 'https://api.example.com/users?sort=name%3Aasc'
++    const result = applyAllowReservedToUrl(url, new Set())
++
++    expect(result).toBe(url)
++  })
++
++  it('decodes reserved characters for matching query keys only', () => {
++    const url = 'https://api.example.com/users?sort=name%3Aasc&filter=status%3Aactive'
++    const result = applyAllowReservedToUrl(url, new Set(['sort']))
++
++    expect(result).toBe('https://api.example.com/users?sort=name:asc&filter=status%3Aactive')
++  })
++
++  it('keeps non-reserved encodings unchanged for allowReserved keys', () => {
++    const url = 'https://api.example.com/users?sort=name%3Aasc%20latest%25'
++    const result = applyAllowReservedToUrl(url, new Set(['sort']))
++
++    expect(result).toBe('https://api.example.com/users?sort=name:asc%20latest%25')
++  })
++
++  it('supports encoded query keys such as deepObject notation', () => {
++    const url = 'https://api.example.com/users?filter%5Bsort%5D=name%3Aasc'
++    const result = applyAllowReservedToUrl(url, new Set(['filter[sort]']))
++
++    expect(result).toBe('https://api.example.com/users?filter%5Bsort%5D=name:asc')
++  })
++})
+diff --git a/packages/api-client/src/v2/blocks/operation-block/helpers/apply-allow-reserved-to-url.ts b/packages/api-client/src/v2/blocks/operation-block/helpers/apply-allow-reserved-to-url.ts
+new file mode 100644
+index 00000000000..eaac88e044b
+--- /dev/null
++++ b/packages/api-client/src/v2/blocks/operation-block/helpers/apply-allow-reserved-to-url.ts
+@@ -0,0 +1,85 @@
++/**
++ * RFC3986's reserved character set
++ *
++ * @see https://datatracker.ietf.org/doc/html/rfc3986#section-2.2
++ */
++const RESERVED_CHARACTERS_BY_PERCENT_ENCODING: Record<string, string> = {
++  '21': '!',
++  '23': '#',
++  '24': '$',
++  '26': '&',
++  '27': "'",
++  '28': '(',
++  '29': ')',
++  '2A': '*',
++  '2B': '+',
++  '2C': ',',
++  '2F': '/',
++  '3A': ':',
++  '3B': ';',
++  '3D': '=',
++  '3F': '?',
++  '40': '@',
++  '5B': '[',
++  '5D': ']',
++}
++
++const decodeReservedCharacters = (value: string): string =>
++  value.replace(
++    /%([0-9A-Fa-f]{2})/g,
++    (match, code: string) => RESERVED_CHARACTERS_BY_PERCENT_ENCODING[code.toUpperCase()] ?? match,
++  )
++
++const decodeQueryKey = (key: string): string => {
++  try {
++    return decodeURIComponent(key.replaceAll('+', '%20'))
++  } catch {
++    return key
++  }
++}
++
++/**
++ * Decodes reserved character percent-encodings only for query keys marked with
++ * OpenAPI's `allowReserved: true`.
++ */
++export const applyAllowReservedToUrl = (url: string, allowReservedQueryParameters: Set<string>): string => {
++  if (allowReservedQueryParameters.size === 0) {
++    return url
++  }
++
++  const queryStart = url.indexOf('?')
++  if (queryStart === -1) {
++    return url
++  }
++
++  const hashStart = url.indexOf('#', queryStart)
++  const urlPrefix = url.slice(0, queryStart + 1)
++  const query = hashStart === -1 ? url.slice(queryStart + 1) : url.slice(queryStart + 1, hashStart)
++  const hash = hashStart === -1 ? '' : url.slice(hashStart)
++
++  if (!query) {
++    return url
++  }
++
++  const decodedQuery = query
++    .split('&')
++    .map((segment) => {
++      if (!segment) {
++        return segment
++      }
++
++      const equalsIndex = segment.indexOf('=')
++      const rawKey = equalsIndex === -1 ? segment : segment.slice(0, equalsIndex)
++      const key = decodeQueryKey(rawKey)
++
++      if (!allowReservedQueryParameters.has(key) || equalsIndex === -1) {
++        return segment
++      }
++
++      const rawValue = segment.slice(equalsIndex + 1)
++      return `${rawKey}=${decodeReservedCharacters(rawValue)}`
++    })
++    .join('&')
++
++  return `${urlPrefix}${decodedQuery}${hash}`
++}
+diff --git a/packages/api-client/src/v2/blocks/operation-block/helpers/build-request-parameters.test.ts b/packages/api-client/src/v2/blocks/operation-block/helpers/build-request-parameters.test.ts
+index 73c56986ab4..cf78598a724 100644
+--- a/packages/api-client/src/v2/blocks/operation-block/helpers/build-request-parameters.test.ts
++++ b/packages/api-client/src/v2/blocks/operation-block/helpers/build-request-parameters.test.ts
+@@ -284,6 +284,66 @@ describe('buildRequestParameters', () => {
+       expect(result.urlParams.get('filter')).toBe('name=John&age=30')
+     })
+ 
++    describe('allowReservedQueryParameters', () => {
++      it('adds param to set when allowReserved is on the parameter', () => {
++        const params: ParameterObject[] = [
++          {
++            name: 'sort',
++            in: 'query',
++            required: true,
++            allowReserved: true,
++            schema: { type: 'string' },
++            examples: {
++              default: { value: 'name:asc', 'x-disabled': false },
++            },
++          },
++        ]
++
++        const result = buildRequestParameters(params)
++
++        expect(result.allowReservedQueryParameters.has('sort')).toBe(true)
++        expect(result.urlParams.get('sort')).toBe('name:asc')
++      })
++
++      it('adds param to set when allowReserved is on the schema only', () => {
++        const params: ParameterObject[] = [
++          {
++            name: 'sort',
++            in: 'query',
++            required: true,
++            schema: { type: 'string', allowReserved: true },
++            examples: {
++              default: { value: 'run_time:desc', 'x-disabled': false },
++            },
++          },
++        ]
++
++        const result = buildRequestParameters(params)
++
++        expect(result.allowReservedQueryParameters.has('sort')).toBe(true)
++        expect(result.urlParams.get('sort')).toBe('run_time:desc')
++      })
++
++      it('does not add param to set when allowReserved is neither on param nor schema', () => {
++        const params: ParameterObject[] = [
++          {
++            name: 'sort',
++            in: 'query',
++            required: true,
++            schema: { type: 'string' },
++            examples: {
++              default: { value: 'name:asc', 'x-disabled': false },
++            },
++          },
++        ]
++
++        const result = buildRequestParameters(params)
++
++        expect(result.allowReservedQueryParameters.has('sort')).toBe(false)
++        expect(result.urlParams.get('sort')).toBe('name:asc')
++      })
++    })
++
+     it('handles query parameter with object value', () => {
+       const params: ParameterObject[] = [
+         {
+diff --git a/packages/api-client/src/v2/blocks/operation-block/helpers/build-request-parameters.ts b/packages/api-client/src/v2/blocks/operation-block/helpers/build-request-parameters.ts
+index 1c8242fbba4..944bbb06b63 100644
+--- a/packages/api-client/src/v2/blocks/operation-block/helpers/build-request-parameters.ts
++++ b/packages/api-client/src/v2/blocks/operation-block/helpers/build-request-parameters.ts
+@@ -49,12 +49,14 @@ export const buildRequestParameters = (
+   cookies: XScalarCookie[]
+   headers: Record<string, string>
+   pathVariables: Record<string, string>
++  allowReservedQueryParameters: Set<string>
+   urlParams: URLSearchParams
+ } => {
+   const result = {
+     cookies: [] as XScalarCookie[],
+     headers: {} as Record<string, string>,
+     pathVariables: {} as Record<string, string>,
++    allowReservedQueryParameters: new Set<string>(),
+     urlParams: new URLSearchParams(),
+   }
+ 
+@@ -118,7 +120,13 @@ export const buildRequestParameters = (
+       }
+ 
+       case 'query': {
+-        processQueryParameter(param, paramName, deSerializedValue, result.urlParams)
++        processQueryParameter(
++          param,
++          paramName,
++          deSerializedValue,
++          result.urlParams,
++          result.allowReservedQueryParameters,
++        )
+         break
+       }
+ 
+@@ -149,6 +157,30 @@ const getStyle = (param: ParameterObject, replacedValue: unknown): string => {
+   return param.style
+ }
+ 
++/** Whether the parameter allows reserved characters (from param or schema). */
++const isAllowReserved = (param: ParameterObject): boolean => {
++  if ('allowReserved' in param && param.allowReserved === true) {
++    return true
++  }
++  if ('schema' in param && param.schema && typeof param.schema === 'object' && 'allowReserved' in param.schema) {
++    return (param.schema as { allowReserved?: boolean }).allowReserved === true
++  }
++  return false
++}
++
++/** When allowReserved is true, add keys to the set so reserved chars stay unescaped in the URL. */
++const trackReservedKeys = (
++  allowReservedQueryParameters: Set<string>,
++  allowReserved: boolean,
++  ...keys: string[]
++): void => {
++  if (allowReserved) {
++    for (const key of keys) {
++      allowReservedQueryParameters.add(key)
++    }
++  }
++}
++
+ /**
+  * Helper function to process query parameters.
+  * Extracted to reduce complexity in main function.
+@@ -158,9 +190,11 @@ const processQueryParameter = (
+   paramName: string,
+   replacedValue: unknown,
+   urlParams: URLSearchParams,
++  allowReservedQueryParameters: Set<string>,
+ ): void => {
+   /** If the parameter should be exploded, defaults to true for form style */
+   const explodeParam = 'explode' in param && param.explode !== undefined ? param.explode : true
++  const allowReserved = isAllowReserved(param)
+ 
+   /** Style of the parameter, defaults to form */
+   const style = getStyle(param, replacedValue)
+@@ -171,6 +205,7 @@ const processQueryParameter = (
+     const paramContentType = Object.keys(param.content)[0] ?? 'application/json'
+     const serializedValue = serializeContentValue(replacedValue, paramContentType)
+     urlParams.set(paramName, serializedValue)
++    trackReservedKeys(allowReservedQueryParameters, allowReserved, paramName)
+     return
+   }
+ 
+@@ -179,6 +214,7 @@ const processQueryParameter = (
+     const entries = serializeDeepObjectStyle(paramName, replacedValue)
+     for (const entry of entries) {
+       urlParams.append(entry.key, entry.value)
++      trackReservedKeys(allowReservedQueryParameters, allowReserved, entry.key)
+     }
+     return
+   }
+@@ -188,6 +224,7 @@ const processQueryParameter = (
+     const serialized = serializeSpaceDelimitedStyle(replacedValue)
+     const existingValue = urlParams.get(paramName)
+     urlParams.set(paramName, existingValue ? `${existingValue} ${serialized}` : serialized)
++    trackReservedKeys(allowReservedQueryParameters, allowReserved, paramName)
+     return
+   }
+ 
+@@ -196,6 +233,7 @@ const processQueryParameter = (
+     const serialized = serializePipeDelimitedStyle(replacedValue)
+     const existingValue = urlParams.get(paramName)
+     urlParams.set(paramName, existingValue ? `${existingValue}|${serialized}` : serialized)
++    trackReservedKeys(allowReservedQueryParameters, allowReserved, paramName)
+     return
+   }
+ 
+@@ -208,10 +246,12 @@ const processQueryParameter = (
+       // If key is empty, use paramName (for arrays)
+       const key = entry.key || paramName
+       urlParams.append(key, String(entry.value))
++      trackReservedKeys(allowReservedQueryParameters, allowReserved, key)
+     }
+   } else {
+     // Otherwise, convert to string for URLSearchParams
+     urlParams.append(paramName, String(serialized))
++    trackReservedKeys(allowReservedQueryParameters, allowReserved, paramName)
+   }
+ }
+ 
+diff --git a/packages/api-client/src/v2/blocks/operation-block/helpers/build-request.test.ts b/packages/api-client/src/v2/blocks/operation-block/helpers/build-request.test.ts
+index cf61ce4de65..952d9880e88 100644
+--- a/packages/api-client/src/v2/blocks/operation-block/helpers/build-request.test.ts
++++ b/packages/api-client/src/v2/blocks/operation-block/helpers/build-request.test.ts
+@@ -451,6 +451,70 @@ describe('buildRequest', () => {
+     expect(result?.request.url).toBe('https://api.example.com/search?foo=bar')
+   })
+ 
++  it('keeps reserved characters in query values when allowReserved is true', () => {
++    const [error, result] = buildRequest({
++      environment: mockEnvironment,
++      exampleKey: 'default',
++      globalCookies: [],
++      method: 'get',
++      operation: {
++        parameters: [
++          {
++            in: 'query',
++            name: 'sort',
++            allowReserved: true,
++            schema: { type: 'string' },
++            examples: {
++              default: {
++                value: 'name:asc',
++                'x-disabled': false,
++              },
++            },
++          } as any,
++        ],
++      },
++      path: '/search',
++      proxyUrl: '',
++      selectedSecuritySchemes: [],
++      server: mockServer,
++    })
++
++    expect(error).toBe(null)
++    expect(result?.request.url).toBe('https://api.example.com/search?sort=name:asc')
++  })
++
++  it('encodes reserved characters in query values when allowReserved is false', () => {
++    const [error, result] = buildRequest({
++      environment: mockEnvironment,
++      exampleKey: 'default',
++      globalCookies: [],
++      method: 'get',
++      operation: {
++        parameters: [
++          {
++            in: 'query',
++            name: 'sort',
++            allowReserved: false,
++            schema: { type: 'string' },
++            examples: {
++              default: {
++                value: 'name:asc',
++                'x-disabled': false,
++              },
++            },
++          } as any,
++        ],
++      },
++      path: '/search',
++      proxyUrl: '',
++      selectedSecuritySchemes: [],
++      server: mockServer,
++    })
++
++    expect(error).toBe(null)
++    expect(result?.request.url).toBe('https://api.example.com/search?sort=name%3Aasc')
++  })
++
+   it('sends query parameters as arrays', () => {
+     const [error, result] = buildRequest({
+       environment: mockEnvironment,
+diff --git a/packages/api-client/src/v2/blocks/operation-block/helpers/build-request.ts b/packages/api-client/src/v2/blocks/operation-block/helpers/build-request.ts
+index 50032fb8f1b..63964ca3d1e 100644
+--- a/packages/api-client/src/v2/blocks/operation-block/helpers/build-request.ts
++++ b/packages/api-client/src/v2/blocks/operation-block/helpers/build-request.ts
+@@ -96,7 +96,14 @@ export const buildRequest = ({
+     }
+ 
+     /** Combine the server url, path and url params into a single url */
+-    const url = getResolvedUrl({ environment, server, path, pathVariables: params.pathVariables, urlParams })
++    const url = getResolvedUrl({
++      environment,
++      server,
++      path,
++      pathVariables: params.pathVariables,
++      allowReservedQueryParameters: params.allowReservedQueryParameters,
++      urlParams,
++    })
+ 
+     // Throw for no server or path
+     if (!url) {
+diff --git a/packages/api-client/src/v2/blocks/operation-block/helpers/get-resolved-url.ts b/packages/api-client/src/v2/blocks/operation-block/helpers/get-resolved-url.ts
+index 151a590a1ff..c2ab7438a93 100644
+--- a/packages/api-client/src/v2/blocks/operation-block/helpers/get-resolved-url.ts
++++ b/packages/api-client/src/v2/blocks/operation-block/helpers/get-resolved-url.ts
+@@ -3,6 +3,7 @@ import { mergeUrls } from '@scalar/helpers/url/merge-urls'
+ import type { XScalarEnvironment } from '@scalar/workspace-store/schemas/extensions/document/x-scalar-environments'
+ import type { ServerObject } from '@scalar/workspace-store/schemas/v3.1/strict/server'
+ 
++import { applyAllowReservedToUrl } from '@/v2/blocks/operation-block/helpers/apply-allow-reserved-to-url'
+ import { getEnvironmentVariables } from '@/v2/blocks/operation-block/helpers/get-environment-variables'
+ import { getServerUrl } from '@/v2/blocks/operation-block/helpers/get-server-url'
+ 
+@@ -26,16 +27,19 @@ export const getResolvedUrl = ({
+   server,
+   path,
+   pathVariables,
++  allowReservedQueryParameters,
+   urlParams,
+ }: {
+   environment: XScalarEnvironment
+   server: ServerObject | null
+   path: string
+   pathVariables: Record<string, string>
++  allowReservedQueryParameters?: Set<string>
+   urlParams?: URLSearchParams
+ }) => {
+   const environmentVariables = getEnvironmentVariables(environment)
+   const serverUrl = getServerUrl(server, environmentVariables)
+   const pathWithVariables = replaceVariables(path, { ...environmentVariables, ...pathVariables })
+-  return mergeUrls(serverUrl, pathWithVariables, urlParams)
++  const mergedUrl = mergeUrls(serverUrl, pathWithVariables, urlParams)
++  return applyAllowReservedToUrl(mergedUrl, allowReservedQueryParameters ?? new Set())
+ }
+diff --git a/packages/workspace-store/src/schemas/v3.1/strict/parameter.test.ts b/packages/workspace-store/src/schemas/v3.1/strict/parameter.test.ts
+index 15826e9e1f0..7aa68559880 100644
+--- a/packages/workspace-store/src/schemas/v3.1/strict/parameter.test.ts
++++ b/packages/workspace-store/src/schemas/v3.1/strict/parameter.test.ts
+@@ -86,6 +86,21 @@ describe('parameter', () => {
+       expect(result).toEqual(validInput)
+     })
+ 
++    it('parses query parameters with allowReserved', () => {
++      const validInput = {
++        name: 'sort',
++        in: 'query',
++        allowReserved: true,
++        schema: {
++          type: 'string',
++        },
++      }
++
++      const result = coerceValue(ParameterObjectSchema, validInput)
++
++      expect(result).toEqual(validInput)
++    })
++
+     it('fails when given non-object input', () => {
+       const invalidInput = 'not an object'
+ 
+diff --git a/packages/workspace-store/src/schemas/v3.1/strict/parameter.ts b/packages/workspace-store/src/schemas/v3.1/strict/parameter.ts
+index c4bcb8e8e94..e5e4aaefb48 100644
+--- a/packages/workspace-store/src/schemas/v3.1/strict/parameter.ts
++++ b/packages/workspace-store/src/schemas/v3.1/strict/parameter.ts
+@@ -27,6 +27,8 @@ const ParameterObjectBaseSchema = compose(
+     deprecated: Type.Optional(Type.Boolean()),
+     /** If true, clients MAY pass a zero-length string value in place of parameters that would otherwise be omitted entirely, which the server SHOULD interpret as the parameter being unused. Default value is false. If style is used, and if behavior is n/a (cannot be serialized), the value of allowEmptyValue SHALL be ignored. Interactions between this field and the parameter's Schema Object are implementation-defined. This field is valid only for query parameters. Use of this field is NOT RECOMMENDED, and it is likely to be removed in a later revision. */
+     allowEmptyValue: Type.Optional(Type.Boolean()),
++    /** When this is true, parameter values are serialized using reserved expansion, as defined by RFC6570, which allows RFC3986's reserved character set, as well as percent-encoded triples, to pass through unchanged, while still percent-encoding all other disallowed characters (including % outside of percent-encoded triples). Applications are still responsible for percent-encoding reserved characters that are not allowed in the query string ([, ], #), or have a special meaning in application/x-www-form-urlencoded (-, &, +); see Appendices C and E for details. This field only applies to parameters with an in value of query. The default value is false. */
++    allowReserved: Type.Optional(Type.Boolean()),
+   }),
+   XGlobal,
+   XInternalSchema,
+@@ -49,6 +51,8 @@ type ParameterObjectBase = {
+   deprecated?: boolean
+   /** If true, clients MAY pass a zero-length string value in place of parameters that would otherwise be omitted entirely, which the server SHOULD interpret as the parameter being unused. Default value is false. If style is used, and if behavior is n/a (cannot be serialized), the value of allowEmptyValue SHALL be ignored. Interactions between this field and the parameter's Schema Object are implementation-defined. This field is valid only for query parameters. Use of this field is NOT RECOMMENDED, and it is likely to be removed in a later revision. */
+   allowEmptyValue?: boolean
++  /** Determines whether the parameter value SHOULD allow reserved characters without percent-encoding. This field is valid only for query parameters. Default value is false. */
++  allowReserved?: boolean
+   /**
+    * OpenAPI extension used by the api-client application to determine if a parameter is considered global in scope
+    * for the entire workspace. When set, this parameter will be injected into every request automatically.

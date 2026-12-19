@@ -1,0 +1,505 @@
+diff --git a/docs/package.json b/docs/package.json
+index f4588ad4c2..7ba82be12e 100644
+--- a/docs/package.json
++++ b/docs/package.json
+@@ -96,6 +96,6 @@
+     ]
+   },
+   "engines": {
+-    "node": ">=16.14"
++    "node": ">=16.14.0"
+   }
+-}
++}
+\ No newline at end of file
+diff --git a/examples/blank/package.json b/examples/blank/package.json
+index 7d2df6f457..78141f2f04 100644
+--- a/examples/blank/package.json
++++ b/examples/blank/package.json
+@@ -15,6 +15,6 @@
+     "@botonic/dx": "^0.40.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0"
++    "node": ">=22.19.0"
+   }
+ }
+diff --git a/examples/booking-platform/package.json b/examples/booking-platform/package.json
+index ba92309a3a..72e9a038f8 100644
+--- a/examples/booking-platform/package.json
++++ b/examples/booking-platform/package.json
+@@ -23,6 +23,6 @@
+     "@botonic/dx": "^0.40.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0"
++    "node": ">=22.19.0"
+   }
+ }
+diff --git a/examples/childs/package.json b/examples/childs/package.json
+index e27a0fe014..0f63704f1e 100644
+--- a/examples/childs/package.json
++++ b/examples/childs/package.json
+@@ -15,6 +15,6 @@
+     "@botonic/dx": "^0.40.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0"
++    "node": ">=22.19.0"
+   }
+ }
+diff --git a/examples/custom-webchat/package.json b/examples/custom-webchat/package.json
+index d27d937f6a..a0ca44bce8 100644
+--- a/examples/custom-webchat/package.json
++++ b/examples/custom-webchat/package.json
+@@ -18,6 +18,6 @@
+     "@botonic/dx": "^0.40.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0"
++    "node": ">=22.19.0"
+   }
+ }
+diff --git a/examples/dynamic-carousel/package.json b/examples/dynamic-carousel/package.json
+index ddcbfa6342..a9bfffbc14 100644
+--- a/examples/dynamic-carousel/package.json
++++ b/examples/dynamic-carousel/package.json
+@@ -16,6 +16,6 @@
+     "@botonic/dx": "^0.40.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0"
++    "node": ">=22.19.0"
+   }
+ }
+diff --git a/examples/dynamodb/package.json b/examples/dynamodb/package.json
+index 2b15dd4328..488ec5d435 100644
+--- a/examples/dynamodb/package.json
++++ b/examples/dynamodb/package.json
+@@ -16,6 +16,6 @@
+     "@botonic/dx": "^0.40.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0"
++    "node": ">=22.19.0"
+   }
+ }
+diff --git a/examples/flow-builder-typescript/package.json b/examples/flow-builder-typescript/package.json
+index 4d851f9c00..0876c2dac3 100644
+--- a/examples/flow-builder-typescript/package.json
++++ b/examples/flow-builder-typescript/package.json
+@@ -20,7 +20,7 @@
+     "@botonic/plugin-knowledge-bases": "^0.40.0",
+     "@botonic/react": "^0.40.0",
+     "@reduxjs/toolkit": "1.9.7",
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "dotenv": "^17.2.0",
+     "he": "^1.2.0",
+     "react": "^18.3.1",
+@@ -43,7 +43,7 @@
+     "unorm": "^1.6.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   }
+ }
+diff --git a/examples/handoff/package.json b/examples/handoff/package.json
+index 5f48729ed1..5ad2a996b9 100644
+--- a/examples/handoff/package.json
++++ b/examples/handoff/package.json
+@@ -15,6 +15,6 @@
+     "@botonic/dx": "^0.40.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0"
++    "node": ">=22.19.0"
+   }
+ }
+diff --git a/examples/tutorial/package.json b/examples/tutorial/package.json
+index 7e791ec757..7a230af0fe 100644
+--- a/examples/tutorial/package.json
++++ b/examples/tutorial/package.json
+@@ -18,6 +18,6 @@
+     "@botonic/dx": "^0.40.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0"
++    "node": ">=22.19.0"
+   }
+ }
+diff --git a/package.json b/package.json
+index fdb0dfe8cd..c7a8c655d3 100644
+--- a/package.json
++++ b/package.json
+@@ -6,7 +6,7 @@
+     "clean": "rimraf packages/**/lib"
+   },
+   "dependencies": {
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "react": "^18.3.1",
+     "react-dom": "^18.3.1"
+   },
+@@ -59,11 +59,11 @@
+     }
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "license": "MIT",
+   "workspaces": [
+     "packages/*"
+   ]
+-}
+\ No newline at end of file
++}
+diff --git a/packages/botonic-cli/package.json b/packages/botonic-cli/package.json
+index 5ca6c2de5f..c1d44e0718 100644
+--- a/packages/botonic-cli/package.json
++++ b/packages/botonic-cli/package.json
+@@ -25,7 +25,7 @@
+     "@oclif/config": "^1.18.17",
+     "@oclif/plugin-help": "^3.3.1",
+     "analytics-node": "^3.5.0",
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "colors": "^1.4.0",
+     "concurrently": "^6.5.1",
+     "fetch-repo-dir": "^1.0.6",
+@@ -54,7 +54,7 @@
+     "globby": "^11.1.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "bugs": "https://github.com/hubtype/botonic/issues",
+diff --git a/packages/botonic-core/package.json b/packages/botonic-core/package.json
+index ea8470ba53..89220ee0a3 100644
+--- a/packages/botonic-core/package.json
++++ b/packages/botonic-core/package.json
+@@ -30,7 +30,7 @@
+   ],
+   "dependencies": {
+     "@babel/plugin-transform-runtime": "^7.25.9",
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "pako": "^2.1.0",
+     "process": "^0.11.10",
+     "pusher-js": "^5.1.1"
+@@ -41,7 +41,7 @@
+   },
+   "homepage": "https://github.com/hubtype/botonic#readme",
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "keywords": [
+diff --git a/packages/botonic-dx-bundler-rspack/package.json b/packages/botonic-dx-bundler-rspack/package.json
+index 1da943c07f..577c4e02a1 100644
+--- a/packages/botonic-dx-bundler-rspack/package.json
++++ b/packages/botonic-dx-bundler-rspack/package.json
+@@ -40,7 +40,7 @@
+     "typescript"
+   ],
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/packages/botonic-dx-bundler-webpack/package.json b/packages/botonic-dx-bundler-webpack/package.json
+index 866d5658c8..4f539225a0 100644
+--- a/packages/botonic-dx-bundler-webpack/package.json
++++ b/packages/botonic-dx-bundler-webpack/package.json
+@@ -36,7 +36,7 @@
+     "webpackbar": "^5.0.2"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "files": [
+@@ -48,4 +48,4 @@
+     "javascript",
+     "typescript"
+   ]
+-}
+\ No newline at end of file
++}
+diff --git a/packages/botonic-dx/package.json b/packages/botonic-dx/package.json
+index 59e48d0b45..950f23c5d7 100644
+--- a/packages/botonic-dx/package.json
++++ b/packages/botonic-dx/package.json
+@@ -42,7 +42,7 @@
+     "typescript": "^4.9.5"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "files": [
+@@ -51,4 +51,4 @@
+     "sample-config/*",
+     "botonic-app-config/*"
+   ]
+-}
+\ No newline at end of file
++}
+diff --git a/packages/botonic-dx/sample-config/package.json b/packages/botonic-dx/sample-config/package.json
+index e023ce3781..436d2abd84 100644
+--- a/packages/botonic-dx/sample-config/package.json
++++ b/packages/botonic-dx/sample-config/package.json
+@@ -3,18 +3,15 @@
+     "##########  BUILD": "",
+     "build": "tsc",
+     "build-ci": "tsc -b tsconfig.tests.json",
+-
+     "##########  LINT": "",
+     "lint": "npm run lint-core -- --fix && npm run prettier",
+     "lint-ci": "npm run lint-core -- -c .eslintrc-ci.js && npm run prettier",
+     "lint-core": "eslint_d --cache --quiet '{src,tests}/**/*.[t]{s,sx}'",
+     "prettier": "prettier --no-error-on-unmatched-pattern --write '**/*.md' '**/*.css' '.*.js' '*.js{,on}'",
+-
+     "########## DEBUG": "",
+     "test": "jest",
+     "test-ci": "jest --coverage",
+     "ts-node": "ts-node -O '{ \"noUnusedLocals\":false}'",
+-
+     "########## PUBLISH": "",
+     "prepublishOnly": "npm run build && npm run lint-ci && npm test",
+     "preversion": "npm run lint-ci",
+@@ -23,14 +20,14 @@
+     "postversion": "git push && git push --tags"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+-  "########## files": [
++  "##########  files": [
+     "bin/**",
+     "doc/**",
+     "lib/**",
+     "src/**",
+     "README.md"
+   ]
+-}
++}
+\ No newline at end of file
+diff --git a/packages/botonic-plugin-ai-agents/package.json b/packages/botonic-plugin-ai-agents/package.json
+index ab11be0941..aa9a54d56a 100644
+--- a/packages/botonic-plugin-ai-agents/package.json
++++ b/packages/botonic-plugin-ai-agents/package.json
+@@ -15,7 +15,7 @@
+   "dependencies": {
+     "@botonic/core": "^0.40.0",
+     "@openai/agents": "^0.0.10",
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "openai": "^5.8.3",
+     "uuid": "^10.0.0",
+     "zod": "3.25.67"
+@@ -29,7 +29,7 @@
+     "README.md"
+   ],
+   "engines": {
+-    "node": ">=22.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "repository": {
+@@ -45,4 +45,4 @@
+     "javascript"
+   ],
+   "author": ""
+-}
+\ No newline at end of file
++}
+diff --git a/packages/botonic-plugin-contentful/package.json b/packages/botonic-plugin-contentful/package.json
+index b3448a8402..f3b4f05ddc 100644
+--- a/packages/botonic-plugin-contentful/package.json
++++ b/packages/botonic-plugin-contentful/package.json
+@@ -72,7 +72,7 @@
+     "identity-obj-proxy": "^3.0.0"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "keywords": [
+diff --git a/packages/botonic-plugin-dashbot/package.json b/packages/botonic-plugin-dashbot/package.json
+index 91df3a8b7c..8d76f467d1 100644
+--- a/packages/botonic-plugin-dashbot/package.json
++++ b/packages/botonic-plugin-dashbot/package.json
+@@ -12,7 +12,7 @@
+     "prepublishOnly": "npm i && npm run build"
+   },
+   "dependencies": {
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "dashbot": "^11.2.5"
+   },
+   "devDependencies": {},
+diff --git a/packages/botonic-plugin-dynamodb/package.json b/packages/botonic-plugin-dynamodb/package.json
+index 993b7816b1..14c15088c5 100644
+--- a/packages/botonic-plugin-dynamodb/package.json
++++ b/packages/botonic-plugin-dynamodb/package.json
+@@ -27,7 +27,7 @@
+   },
+   "author": "",
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "files": [
+diff --git a/packages/botonic-plugin-flow-builder/package.json b/packages/botonic-plugin-flow-builder/package.json
+index 350d64396e..1bc1b3b571 100644
+--- a/packages/botonic-plugin-flow-builder/package.json
++++ b/packages/botonic-plugin-flow-builder/package.json
+@@ -15,7 +15,7 @@
+   },
+   "dependencies": {
+     "@botonic/react": "^0.40.0",
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "uuid": "^10.0.0"
+   },
+   "repository": {
+@@ -32,7 +32,7 @@
+     "README.md"
+   ],
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "keywords": [
+diff --git a/packages/botonic-plugin-google-analytics/package.json b/packages/botonic-plugin-google-analytics/package.json
+index 1cb7743e3d..463c9e6077 100644
+--- a/packages/botonic-plugin-google-analytics/package.json
++++ b/packages/botonic-plugin-google-analytics/package.json
+@@ -15,10 +15,10 @@
+   },
+   "dependencies": {
+     "@botonic/core": "^0.40.0",
+-    "axios": "^1.10.0"
++    "axios": "^1.12.2"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "keywords": [
+diff --git a/packages/botonic-plugin-google-translation/package.json b/packages/botonic-plugin-google-translation/package.json
+index a71658e98c..cd844175ad 100644
+--- a/packages/botonic-plugin-google-translation/package.json
++++ b/packages/botonic-plugin-google-translation/package.json
+@@ -16,14 +16,14 @@
+   "dependencies": {
+     "@babel/runtime": "^7.26.0",
+     "@botonic/core": "^0.40.0",
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "jsrsasign": "^10.9.0"
+   },
+   "resolutions": {
+     "@types/webgl2": "0.0.6"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "keywords": [
+diff --git a/packages/botonic-plugin-hubtype-analytics/package.json b/packages/botonic-plugin-hubtype-analytics/package.json
+index 01627781e8..0fa614283a 100644
+--- a/packages/botonic-plugin-hubtype-analytics/package.json
++++ b/packages/botonic-plugin-hubtype-analytics/package.json
+@@ -15,14 +15,14 @@
+   "dependencies": {
+     "@babel/runtime": "^7.26.0",
+     "@botonic/core": "^0.40.0",
+-    "axios": "^1.10.0"
++    "axios": "^1.12.2"
+   },
+   "devDependencies": {
+     "@types/node": "^20.11.17",
+     "typescript": "^4.9.5"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "files": [
+diff --git a/packages/botonic-plugin-knowledge-bases/package.json b/packages/botonic-plugin-knowledge-bases/package.json
+index da68963cc8..ebbc65a89e 100644
+--- a/packages/botonic-plugin-knowledge-bases/package.json
++++ b/packages/botonic-plugin-knowledge-bases/package.json
+@@ -16,13 +16,13 @@
+   "dependencies": {
+     "@babel/runtime": "^7.26.0",
+     "@botonic/core": "^0.40.0",
+-    "axios": "^1.10.0"
++    "axios": "^1.12.2"
+   },
+   "devDependencies": {
+     "@types/node": "^20.11.16"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "repository": {
+diff --git a/packages/botonic-plugin-segment/package.json b/packages/botonic-plugin-segment/package.json
+index 6d732f7e7c..03e4e84f32 100644
+--- a/packages/botonic-plugin-segment/package.json
++++ b/packages/botonic-plugin-segment/package.json
+@@ -12,7 +12,7 @@
+     "lint_core": "../../node_modules/.bin/eslint_d --cache --quiet 'src/**/*.js'"
+   },
+   "dependencies": {
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "btoa": "^1.2.1"
+   },
+   "devDependencies": {},
+diff --git a/packages/botonic-react/package.json b/packages/botonic-react/package.json
+index 55b227ffb8..08963631b8 100644
+--- a/packages/botonic-react/package.json
++++ b/packages/botonic-react/package.json
+@@ -22,7 +22,7 @@
+   },
+   "dependencies": {
+     "@botonic/core": "^0.40.0",
+-    "axios": "^1.10.0",
++    "axios": "^1.12.2",
+     "emoji-picker-react": "^4.12.0",
+     "lodash.merge": "^4.6.2",
+     "markdown-it": "^12.3.2",
+@@ -57,7 +57,7 @@
+     "typescript": "5.0.4"
+   },
+   "engines": {
+-    "node": ">=20.0.0",
++    "node": ">=22.19.0",
+     "npm": ">=10.0.0"
+   },
+   "sideEffects": [

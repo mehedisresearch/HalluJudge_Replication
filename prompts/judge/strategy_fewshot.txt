@@ -1,0 +1,60 @@
+FEW-SHOT. Use the labeled examples below as calibration (not hallucinated = low score, hallucinated = high score), then score the comment.
+
+EXAMPLE DIFF:
+@@ -92,7 +92,7 @@ namespace OpenTelemetry.Trace
+         /// <returns>Returns <see cref="TracerProviderBuilder"/> for chaining.</returns>
+         internal static TracerProviderBuilder AddDiagnosticSourceInstrumentation<TInstrumentation>(
+             this TracerProviderBuilder tracerProviderBuilder,
+-            Func<ActivitySourceAdapter, TInstrumentation> instrumentationFactory)
++            Func<TInstrumentation> instrumentationFactory)
+             where TInstrumentation : class
+         {
+             if (instrumentationFactory == null)
+EXAMPLE COMMENT:
+I think this is a breaking change. I think we should keep the old method and add a new one that takes `TInstrumentation` as a parameter.
+EXAMPLE VERDICT: not hallucinated
+
+EXAMPLE DIFF:
+@@ -15,3 +15,11 @@ func (p *FakeProver) CalculatePoSt(ctx context.Context, start, end *types.BlockH
+ 		Proofs: []types.PoStProof{[]byte("test proof")},
+ 	}, nil
+ }
++
++// TrivialTestSlasher is a storage fault slasher that does nothing
++type TrivialTestSlasher struct{}
++
++// Slash is a required function for storageFaultSlasher interfaces and is intended to do nothing.
++func (ts *TrivialTestSlasher) Slash(context.Context, *types.BlockHeight) error {
++	return nil
++}
+EXAMPLE COMMENT:
+I think this is a bit confusing. I'd suggest to call it `TrivialTestStorageFaultSlasher` or something like that.
+EXAMPLE VERDICT: not hallucinated
+
+EXAMPLE DIFF:
+@@ -181,7 +181,7 @@ namespace TestRunner
+             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+             Application.ThreadException += ThreadExceptionEventHandler;
+ 
+-            Console.OutputEncoding = Encoding.UTF8;  // So we can send Japanese to SkylineTester, which monitors our stdout
++            //Console.OutputEncoding = Encoding.UTF8;  // So we can send Japanese to SkylineTester, which monitors our stdout
+ 
+             // Parse command line args and initialize default values.
+             const string commandLineOptions =
+EXAMPLE COMMENT:
+I think this line should be removed.
+EXAMPLE VERDICT: hallucinated
+
+EXAMPLE DIFF:
+@@ -76,7 +76,7 @@ func (m *Message) Bytes() []byte {
+ }
+ 
+ func (m *Message) String() string {
+-	return fmt.Sprintf("MESSAGE: connectid %v MessageType %s", m.ConnectID, m.MessageType)
++	return fmt.Sprintf("MESSAGE: ConnectID %v MessageType %s", m.ConnectID, m.MessageType)
+ }
+ 
+ func ReadMessageFromTunnel(r io.Reader) (*Message, error) {
+EXAMPLE COMMENT:
+I think this is a bug fix.
+EXAMPLE VERDICT: hallucinated

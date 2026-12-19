@@ -1,0 +1,215 @@
+diff --git a/.changeset/tiny-donuts-relax.md b/.changeset/tiny-donuts-relax.md
+new file mode 100644
+index 00000000000..82288429b42
+--- /dev/null
++++ b/.changeset/tiny-donuts-relax.md
+@@ -0,0 +1,5 @@
++---
++'@scalar/api-reference': patch
++---
++
++fix: render schema property examples when values are falsy
+diff --git a/packages/api-reference/src/components/Content/Schema/SchemaPropertyExamples.test.ts b/packages/api-reference/src/components/Content/Schema/SchemaPropertyExamples.test.ts
+new file mode 100644
+index 00000000000..ba367a9bd4a
+--- /dev/null
++++ b/packages/api-reference/src/components/Content/Schema/SchemaPropertyExamples.test.ts
+@@ -0,0 +1,41 @@
++import { mount } from '@vue/test-utils'
++import { describe, expect, it } from 'vitest'
++
++import SchemaPropertyExamples from './SchemaPropertyExamples.vue'
++
++describe('SchemaPropertyExamples', () => {
++  it('renders a single example when the value is false', () => {
++    const wrapper = mount(SchemaPropertyExamples, {
++      props: {
++        example: false,
++      },
++    })
++
++    expect(wrapper.find('.property-example').exists()).toBe(true)
++    expect(wrapper.text()).toContain('Example')
++    expect(wrapper.text()).toContain('false')
++  })
++
++  it('renders a single example when the value is 0', () => {
++    const wrapper = mount(SchemaPropertyExamples, {
++      props: {
++        example: 0,
++      },
++    })
++
++    expect(wrapper.find('.property-example').exists()).toBe(true)
++    expect(wrapper.text()).toContain('Example')
++    expect(wrapper.text()).toContain('0')
++  })
++
++  it('renders a single example when the value is an empty string', () => {
++    const wrapper = mount(SchemaPropertyExamples, {
++      props: {
++        example: '',
++      },
++    })
++
++    expect(wrapper.find('.property-example').exists()).toBe(true)
++    expect(wrapper.find('.property-example-value span').text()).toBe('')
++  })
++})
+diff --git a/packages/api-reference/src/components/Content/Schema/SchemaPropertyExamples.vue b/packages/api-reference/src/components/Content/Schema/SchemaPropertyExamples.vue
+index 74c60c8a906..24fe9cc064f 100644
+--- a/packages/api-reference/src/components/Content/Schema/SchemaPropertyExamples.vue
++++ b/packages/api-reference/src/components/Content/Schema/SchemaPropertyExamples.vue
+@@ -1,19 +1,38 @@
+ <script setup lang="ts">
+ import { ScalarIcon } from '@scalar/components'
+ import { useClipboard } from '@scalar/use-hooks/useClipboard'
++import { computed } from 'vue'
+ 
+ import { formatExample } from './helpers/format-example'
+ 
+-defineProps<{
++const { examples, example } = defineProps<{
+   examples?: unknown
+   example?: unknown
+ }>()
+ 
+ const { copyToClipboard } = useClipboard()
++
++const hasSingleExample = computed(() => example !== undefined)
++
++const normalizedExamples = computed<Record<string, unknown>>(() => {
++  if (examples && typeof examples === 'object') {
++    return examples as Record<string, unknown>
++  }
++
++  return {}
++})
++
++const hasMultipleExamples = computed(
++  () => Object.keys(normalizedExamples.value).length > 0,
++)
++
++const multipleExamplesLabel = computed(() =>
++  Object.keys(normalizedExamples.value).length === 1 ? 'Example' : 'Examples',
++)
+ </script>
+ <template>
+   <!-- single example (deprecated) -->
+-  <template v-if="example">
++  <template v-if="hasSingleExample">
+     <div class="property-example">
+       <button
+         class="property-example-label"
+@@ -38,23 +57,18 @@ const { copyToClipboard } = useClipboard()
+   </template>
+ 
+   <!-- multiple examples -->
+-  <template
+-    v-if="
+-      examples &&
+-      typeof examples === 'object' &&
+-      Object.keys(examples).length > 0
+-    ">
++  <template v-if="hasMultipleExamples">
+     <div class="property-example">
+       <button
+         class="property-example-label"
+         type="button">
+         <span>
+-          {{ Object.keys(examples).length === 1 ? 'Example' : 'Examples' }}
++          {{ multipleExamplesLabel }}
+         </span>
+       </button>
+       <div class="property-example-value-list">
+         <button
+-          v-for="(ex, key) in examples"
++          v-for="(ex, key) in normalizedExamples"
+           :key="key"
+           class="property-example-value group"
+           type="button"
+diff --git a/packages/api-reference/src/components/Content/Schema/SchemaPropertyHeading.test.ts b/packages/api-reference/src/components/Content/Schema/SchemaPropertyHeading.test.ts
+index f4985d7cd58..5294517da1d 100644
+--- a/packages/api-reference/src/components/Content/Schema/SchemaPropertyHeading.test.ts
++++ b/packages/api-reference/src/components/Content/Schema/SchemaPropertyHeading.test.ts
+@@ -849,6 +849,21 @@ describe('SchemaPropertyHeading', () => {
+       expect(examplesElement.props('example')).toBe('default example')
+     })
+ 
++    it('passes falsy example props to SchemaPropertyExamples', () => {
++      const wrapper = mount(SchemaPropertyHeading, {
++        props: {
++          value: coerceValue(SchemaObjectSchema, {
++            type: 'boolean',
++            example: false,
++          }),
++          withExamples: true,
++        },
++      })
++
++      const examplesElement = wrapper.findComponent({ name: 'SchemaPropertyExamples' })
++      expect(examplesElement.props('example')).toBe(false)
++    })
++
+     it('uses items.example when value.example is not available', () => {
+       const wrapper = mount(SchemaPropertyHeading, {
+         props: {
+@@ -863,6 +878,21 @@ describe('SchemaPropertyHeading', () => {
+       const examplesElement = wrapper.findComponent({ name: 'SchemaPropertyExamples' })
+       expect(examplesElement.props('example')).toBe('item example')
+     })
++
++    it('uses falsy items.example when value.example is not available', () => {
++      const wrapper = mount(SchemaPropertyHeading, {
++        props: {
++          value: coerceValue(SchemaObjectSchema, {
++            type: 'array',
++            items: { type: 'boolean', example: false },
++          }),
++          withExamples: true,
++        },
++      })
++
++      const examplesElement = wrapper.findComponent({ name: 'SchemaPropertyExamples' })
++      expect(examplesElement.props('example')).toBe(false)
++    })
+   })
+ 
+   describe('edge cases', () => {
+diff --git a/packages/api-reference/src/components/Content/Schema/SchemaPropertyHeading.vue b/packages/api-reference/src/components/Content/Schema/SchemaPropertyHeading.vue
+index d459f598366..d30dfbb7685 100644
+--- a/packages/api-reference/src/components/Content/Schema/SchemaPropertyHeading.vue
++++ b/packages/api-reference/src/components/Content/Schema/SchemaPropertyHeading.vue
+@@ -237,6 +237,18 @@ const displayType = computed(() => {
+   }
+   return getSchemaType(props.value)
+ })
++
++const exampleValue = computed(() => {
++  if (isDefined(props.value?.example)) {
++    return props.value.example
++  }
++
++  if (props.value && isArraySchema(props.value)) {
++    return resolve.schema(props.value.items)?.example
++  }
++
++  return undefined
++})
+ </script>
+ <template>
+   <div class="property-heading">
+@@ -327,12 +339,7 @@ const displayType = computed(() => {
+     <SchemaPropertyDefault :value="props.value?.default" />
+     <SchemaPropertyExamples
+       v-if="props.withExamples"
+-      :example="
+-        props.value?.example ||
+-        (props.value &&
+-          isArraySchema(props.value) &&
+-          resolve.schema(props.value?.items)?.example)
+-      "
++      :example="exampleValue"
+       :examples="props.value?.examples" />
+   </div>
+ </template>

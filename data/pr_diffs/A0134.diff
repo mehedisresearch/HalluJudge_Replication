@@ -1,0 +1,659 @@
+diff --git a/crates/oxc_language_server/src/backend.rs b/crates/oxc_language_server/src/backend.rs
+index 416e251ff8f7f1..f870919477c792 100644
+--- a/crates/oxc_language_server/src/backend.rs
++++ b/crates/oxc_language_server/src/backend.rs
+@@ -1,4 +1,10 @@
+-use std::{borrow::Cow, sync::Arc};
++use std::{
++    borrow::Cow,
++    sync::{
++        Arc,
++        atomic::{AtomicBool, Ordering},
++    },
++};
+ 
+ use futures::future::join_all;
+ use rustc_hash::FxBuildHasher;
+@@ -70,6 +76,10 @@ pub struct Backend {
+     // The client will send the content of in-memory files on `textDocument/didOpen` and `textDocument/didChange`.
+     // This is only needed when the client supports `textDocument/formatting` request.
+     file_system: Arc<RwLock<LSPFileSystem>>,
++    // Whether the server is in single file mode (no workspace folders or root URI were provided during initialize).
++    // In this mode, workspace workers are created dynamically when files are opened
++    // using the file's parent directory as the workspace root.
++    single_file_mode: AtomicBool,
+ }
+ 
+ impl LanguageServer for Backend {
+@@ -143,8 +153,10 @@ impl LanguageServer for Backend {
+                 Arc::clone(&self.tool_builders),
+                 capabilities.diagnostic_mode.clone(),
+             )]
+-        // client is in single file mode, create no workers
++        // client is in single file mode, create no workers initially.
++        // Workers will be created dynamically in did_open.
+         } else {
++            self.single_file_mode.store(true, Ordering::Relaxed);
+             vec![]
+         };
+ 
+@@ -504,71 +516,84 @@ impl LanguageServer for Backend {
+     /// - clearing diagnostics
+     /// - unregistering file watchers
+     ///
++    /// When workspace folders are added while the server is in single-file mode, the server
++    /// exits single-file mode and shuts down any dynamically-created single-file workers.
++    /// When all workspace folders are removed, the server enters single-file mode so that
++    /// subsequent file opens will again create workers dynamically.
++    ///
+     /// See: <https://microsoft.github.io/language-server-protocol/specifications/specification-current/#workspace_didChangeWorkspaceFolders>
+     async fn did_change_workspace_folders(&self, params: DidChangeWorkspaceFoldersParams) {
+-        let mut workers = self.workspace_workers.write().await;
++        let capabilities = self.capabilities.get();
++        let diagnostic_mode = capabilities.map(|c| c.diagnostic_mode.clone()).unwrap_or_default();
++
++        // === Phase 1: Update worker state (brief write lock, no async I/O) ===
++        // Extract workers that need to be shut down and update the mode flags.
++        let mut workers_to_shutdown: Vec<WorkspaceWorker> = vec![];
++        {
++            let mut workers = self.workspace_workers.write().await;
++
++            // When workspace folders are added while we are in single-file mode, exit that mode
++            // and collect all dynamically-created single-file workers for shutdown.
++            if !params.event.added.is_empty() && self.single_file_mode.load(Ordering::Relaxed) {
++                self.single_file_mode.store(false, Ordering::Relaxed);
++                workers_to_shutdown.extend(workers.drain(..));
++            }
++
++            for folder in &params.event.removed {
++                if let Some(idx) = workers.iter().position(|w| w.get_root_uri() == &folder.uri) {
++                    workers_to_shutdown.push(workers.swap_remove(idx));
++                }
++            }
++
++            // If all workspace folders have been removed, enter single-file mode so that
++            // subsequent file opens will create workers dynamically.
++            if workers.is_empty() && params.event.added.is_empty() {
++                self.single_file_mode.store(true, Ordering::Relaxed);
++            }
++        } // write lock released here
++
++        // === Phase 2: Shut down removed workers (no lock held) ===
+         let mut cleared_diagnostics = vec![];
+-        let mut added_registrations = vec![];
+         let mut removed_registrations = vec![];
+-
+-        for folder in params.event.removed {
+-            let Some((index, worker)) =
+-                workers.iter().enumerate().find(|(_, worker)| worker.get_root_uri() == &folder.uri)
+-            else {
+-                continue;
+-            };
++        for worker in workers_to_shutdown {
+             let (uris, unregistrations) = worker.shutdown().await;
+             cleared_diagnostics.extend(uris);
+             removed_registrations.extend(unregistrations);
+-            workers.remove(index);
+         }
+ 
+-        let diagnostic_mode =
+-            self.capabilities.get().map(|cap| cap.diagnostic_mode.clone()).unwrap_or_default();
++        // === Phase 3: Request configuration and start new workers (no lock held) ===
++        let configurations = if capabilities.is_some_and(|c| c.workspace_configuration) {
++            self.request_workspace_configuration(
++                params.event.added.iter().map(|w| &w.uri).collect(),
++            )
++            .await
++        } else {
++            vec![]
++        };
+ 
+-        if diagnostic_mode == DiagnosticMode::Push && !cleared_diagnostics.is_empty() {
+-            self.clear_diagnostics(cleared_diagnostics).await;
++        let mut new_workers = vec![];
++        let mut added_registrations = vec![];
++        for (index, folder) in params.event.added.into_iter().enumerate() {
++            let worker = WorkspaceWorker::new(
++                folder.uri,
++                Arc::clone(&self.tool_builders),
++                diagnostic_mode.clone(),
++            );
++            let options = configurations.get(index).unwrap_or(&serde_json::Value::Null);
++            worker.start_worker(options.clone()).await;
++            added_registrations.extend(worker.init_watchers().await);
++            new_workers.push(worker);
+         }
+ 
+-        // client support `workspace/configuration` request
+-        if self.capabilities.get().is_some_and(|capabilities| capabilities.workspace_configuration)
+-        {
+-            let configurations = self
+-                .request_workspace_configuration(
+-                    params.event.added.iter().map(|w| &w.uri).collect(),
+-                )
+-                .await;
+-
+-            for (index, folder) in params.event.added.into_iter().enumerate() {
+-                let worker = WorkspaceWorker::new(
+-                    folder.uri,
+-                    Arc::clone(&self.tool_builders),
+-                    diagnostic_mode.clone(),
+-                );
+-                // get the configuration from the response and init the linter
+-                let options = configurations.get(index).unwrap_or(&serde_json::Value::Null);
+-                worker.start_worker(options.clone()).await;
++        // === Phase 4: Insert new workers (brief write lock, no async I/O) ===
++        self.workspace_workers.write().await.extend(new_workers);
+ 
+-                added_registrations.extend(worker.init_watchers().await);
+-                workers.push(worker);
+-            }
+-        // client does not support the request
+-        } else {
+-            for folder in params.event.added {
+-                let worker = WorkspaceWorker::new(
+-                    folder.uri,
+-                    Arc::clone(&self.tool_builders),
+-                    diagnostic_mode.clone(),
+-                );
+-                // use default options
+-                worker.start_worker(serde_json::Value::Null).await;
+-                added_registrations.extend(worker.init_watchers().await);
+-                workers.push(worker);
+-            }
++        // === Phase 5: Clear diagnostics and update client watchers (no lock held) ===
++        if diagnostic_mode == DiagnosticMode::Push && !cleared_diagnostics.is_empty() {
++            self.clear_diagnostics(cleared_diagnostics).await;
+         }
+ 
+-        // tell client to stop / start watching for files
+-        if self.capabilities.get().is_some_and(|capabilities| capabilities.dynamic_watchers) {
++        if capabilities.is_some_and(|c| c.dynamic_watchers) {
+             if !added_registrations.is_empty()
+                 && let Err(err) = self.client.register_capability(added_registrations).await
+             {
+@@ -656,9 +681,19 @@ impl LanguageServer for Backend {
+     /// It will add the in-memory file content if the client supports dynamic formatting.
+     /// It will lint the file and send diagnostics, if necessary.
+     ///
++    /// In single file mode (no workspace was configured during initialize), a new
++    /// [WorkspaceWorker] is created dynamically using the file's parent directory as
++    /// the workspace root if no existing worker covers the URI.
++    ///
+     /// See: <https://microsoft.github.io/language-server-protocol/specifications/specification-current/#textDocument_didOpen>
+     async fn did_open(&self, params: DidOpenTextDocumentParams) {
+         let uri = params.text_document.uri;
++
++        // In single file mode, dynamically create a workspace worker for file:// URIs.
++        if self.single_file_mode.load(Ordering::Relaxed) && uri.scheme().as_str() == "file" {
++            self.ensure_worker_for_file_uri(&uri).await;
++        }
++
+         let workers = self.workspace_workers.read().await;
+         let Some(worker) = Self::find_worker_for_uri(&workers, &uri) else {
+             return;
+@@ -694,6 +729,9 @@ impl LanguageServer for Backend {
+     /// It will remove the in-memory file content if the client supports dynamic formatting.
+     /// It will clear the diagnostics (internally) for the closed file.
+     ///
++    /// In single file mode, if no other open files are associated with the worker's
++    /// workspace after this close, the workspace worker is shut down and removed.
++    ///
+     /// See: <https://microsoft.github.io/language-server-protocol/specifications/specification-current/#textDocument_didClose>
+     async fn did_close(&self, params: DidCloseTextDocumentParams) {
+         let uri = &params.text_document.uri;
+@@ -702,8 +740,23 @@ impl LanguageServer for Backend {
+             return;
+         };
+ 
++        // Clone the root URI now so we can use it after dropping the read lock.
++        let worker_root_uri = if self.single_file_mode.load(Ordering::Relaxed) {
++            Some(worker.get_root_uri().clone())
++        } else {
++            None
++        };
++
+         self.file_system.write().await.remove(uri);
+         worker.remove_uri_cache(&params.text_document.uri).await;
++
++        // Drop the read lock before potentially acquiring the write lock in
++        // try_shutdown_empty_workspace.
++        drop(workers);
++
++        if let Some(root_uri) = worker_root_uri {
++            self.try_shutdown_empty_workspace(&root_uri).await;
++        }
+     }
+ 
+     /// It will return code actions or commands for the given range.
+@@ -865,6 +918,7 @@ impl Backend {
+             workspace_workers: Arc::new(RwLock::new(vec![])),
+             capabilities: OnceCell::new(),
+             file_system: Arc::new(RwLock::new(LSPFileSystem::default())),
++            single_file_mode: AtomicBool::new(false),
+         }
+     }
+ 
+@@ -967,6 +1021,105 @@ impl Backend {
+             .max_by_key(|(_, len)| *len)
+             .map(|(worker, _)| worker)
+     }
++
++    /// Get the URI for the parent directory of a `file://` URI.
++    /// Returns `None` if the URI has no parent or the path cannot be determined.
++    fn get_parent_dir_uri(file_uri: &Uri) -> Option<Uri> {
++        let file_path = file_uri.to_file_path()?;
++        let parent = file_path.parent()?;
++        Uri::from_file_path(parent)
++    }
++
++    /// In single file mode, ensures a [WorkspaceWorker] exists for the parent directory
++    /// of the given `file://` URI.  If no worker currently covers the URI, a new one is
++    /// created, started, and (if the client supports dynamic watchers) its file-system
++    /// watchers are registered with the client.
++    ///
++    /// The method is a no-op when a suitable worker already exists.
++    async fn ensure_worker_for_file_uri(&self, uri: &Uri) {
++        let Some(parent_uri) = Self::get_parent_dir_uri(uri) else {
++            return;
++        };
++
++        // Fast path: check with a read lock first to avoid taking a write lock when not needed.
++        {
++            let workers = self.workspace_workers.read().await;
++            if Self::find_worker_for_uri(&workers, uri).is_some() {
++                return;
++            }
++        }
++        let capabilities = self.capabilities.get();
++        let diagnostic_mode = capabilities.map(|c| c.diagnostic_mode.clone()).unwrap_or_default();
++
++        // Create and initialize the worker before acquiring the write lock to minimize
++        debug!("single file mode: creating workspace worker for {}", parent_uri.as_str());
++        let worker =
++            WorkspaceWorker::new(parent_uri, Arc::clone(&self.tool_builders), diagnostic_mode);
++        worker.start_worker(Value::Null).await;
++        let registrations = if capabilities.is_some_and(|c| c.dynamic_watchers) {
++            worker.init_watchers().await
++        } else {
++            vec![]
++        };
++
++        // Acquire the write lock to insert the worker.
++        {
++            let mut workers = self.workspace_workers.write().await;
++            workers.push(worker);
++        }
++
++        if !registrations.is_empty()
++            && let Err(err) = self.client.register_capability(registrations).await
++        {
++            warn!("registering file watchers for single-file workspace failed: {err}");
++        }
++    }
++
++    /// In single file mode, shuts down and removes the [WorkspaceWorker] whose root URI
++    /// matches `worker_root_uri` when no open files remain associated with that workspace.
++    async fn try_shutdown_empty_workspace(&self, worker_root_uri: &Uri) {
++        // Check open files and extract the worker to shut down — all under the write lock
++        // but without performing any async I/O while the lock is held.
++        let worker = {
++            let mut workers = self.workspace_workers.write().await;
++
++            // Check whether any currently open file is still served by this worker.
++            let open_uris = self.file_system.read().await.keys();
++            let has_open_files = open_uris.iter().any(|open_uri| {
++                Self::find_worker_for_uri(&workers, open_uri)
++                    .is_some_and(|w| w.get_root_uri() == worker_root_uri)
++            });
++
++            if has_open_files {
++                return;
++            }
++
++            let Some(idx) = workers.iter().position(|w| w.get_root_uri() == worker_root_uri) else {
++                return;
++            };
++
++            debug!("single file mode: shutting down empty workspace {}", worker_root_uri.as_str());
++
++            workers.swap_remove(idx)
++        }; // write lock released here
++
++        // Shut down the worker without holding the write lock.
++        let (uris, unregistrations) = worker.shutdown().await;
++
++        let diagnostic_mode =
++            self.capabilities.get().map(|cap| cap.diagnostic_mode.clone()).unwrap_or_default();
++
++        if diagnostic_mode == DiagnosticMode::Push && !uris.is_empty() {
++            self.clear_diagnostics(uris).await;
++        }
++
++        if self.capabilities.get().is_some_and(|cap| cap.dynamic_watchers)
++            && !unregistrations.is_empty()
++            && let Err(err) = self.client.unregister_capability(unregistrations).await
++        {
++            warn!("unregistering file watchers for single-file workspace failed: {err}");
++        }
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -1156,4 +1309,23 @@ mod tests {
+         assert!(worker.is_some());
+         assert_eq!(worker.unwrap().get_root_uri().as_str(), "file:///path/to/workspace/deeper");
+     }
++
++    #[test]
++    fn test_get_parent_dir_uri() {
++        // Typical file URI
++        let file: Uri = "file:///path/to/dir/file.js".parse().unwrap();
++        let parent = Backend::get_parent_dir_uri(&file).unwrap();
++        assert_eq!(parent.as_str(), "file:///path/to/dir");
++
++        // File directly under root
++        let root_file: Uri = "file:///file.js".parse().unwrap();
++        let parent = Backend::get_parent_dir_uri(&root_file).unwrap();
++        // Parent of /file.js is /
++        assert_eq!(parent.to_file_path().unwrap().to_string_lossy(), "/");
++
++        // Non-file URI (should still work, we only skip calling this for non-file URIs at the call site)
++        let no_path_file: Uri = "file:///".parse().unwrap();
++        // Path is "/", parent is None
++        assert!(Backend::get_parent_dir_uri(&no_path_file).is_none());
++    }
+ }
+diff --git a/crates/oxc_language_server/src/tests.rs b/crates/oxc_language_server/src/tests.rs
+index d5133a234ff124..287a5f02dc9b32 100644
+--- a/crates/oxc_language_server/src/tests.rs
++++ b/crates/oxc_language_server/src/tests.rs
+@@ -1703,4 +1703,288 @@ mod test_suite {
+ 
+         server.shutdown(4).await;
+     }
++
++    // ── Single-file mode (no workspace folders / root URI on initialize) ──────
++
++    /// Helper: build an initialize request that puts the server into single-file mode.
++    fn single_file_mode_initialize() -> crate::tests::InitializeRequestOptions {
++        // workspace_folders = None, root_uri = None → single file mode
++        InitializeRequestOptions::default()
++    }
++
++    /// When all workspace folders are removed and the server had explicit workspace folders,
++    /// it should enter single-file mode so subsequent file opens create workers dynamically.
++    #[tokio::test]
++    async fn test_entering_single_file_mode_when_all_workspaces_removed() {
++        let mut server = TestServer::new_initialized(
++            |client| Backend::new(client, server_info(), vec![]),
++            initialize_request(InitializeRequestOptions::default()),
++        )
++        .await;
++
++        // Confirm there is initially one workspace worker.
++        server.send_request(test_configuration_request(2)).await;
++        let response = server.recv_response().await;
++        assert_eq!(response.result().unwrap().as_array().unwrap().len(), 1);
++
++        // Remove the only workspace folder.
++        server
++            .send_request(workspace_folders_changed(
++                vec![],
++                vec![WorkspaceFolder {
++                    uri: WORKSPACE.parse().unwrap(),
++                    name: "workspace".to_string(),
++                }],
++            ))
++            .await;
++
++        // No workers remain; the server should be in single-file mode.
++        server.send_request(test_configuration_request(3)).await;
++        let response = server.recv_response().await;
++        assert_eq!(*response.result().unwrap(), json!([]));
++
++        // Opening a file should now dynamically create a worker (single-file mode).
++        let file = "file:///path/to/some/file.js";
++        server.send_request(did_open(file, "content")).await;
++
++        server.send_request(test_configuration_request(4)).await;
++        let response = server.recv_response().await;
++        assert_eq!(response.result().unwrap().as_array().unwrap().len(), 1);
++
++        server.shutdown(5).await;
++    }
++
++    /// When workspace folders are added while the server is in single-file mode,
++    /// it should exit single-file mode and shut down existing single-file workers.
++    #[tokio::test]
++    async fn test_exiting_single_file_mode_when_workspace_added() {
++        let mut server = TestServer::new_initialized(
++            |client| Backend::new(client, server_info(), vec![]),
++            initialize_request_workspace_folders(single_file_mode_initialize()),
++        )
++        .await;
++
++        // Open a file to create a single-file worker.
++        let file = "file:///path/to/some/file.js";
++        server.send_request(did_open(file, "content")).await;
++
++        // Confirm the dynamically-created worker exists.
++        server.send_request(test_configuration_request(2)).await;
++        let response = server.recv_response().await;
++        assert_eq!(response.result().unwrap().as_array().unwrap().len(), 1);
++
++        // Add a workspace folder — this should exit single-file mode and remove the
++        // dynamically-created worker, replacing it with the new explicit workspace worker.
++        server
++            .send_request(workspace_folders_changed(
++                vec![WorkspaceFolder {
++                    uri: WORKSPACE.parse().unwrap(),
++                    name: "workspace".to_string(),
++                }],
++                vec![],
++            ))
++            .await;
++
++        // Now there should be exactly one worker: the explicitly added workspace.
++        server.send_request(test_configuration_request(3)).await;
++        let response = server.recv_response().await;
++        assert!(response.is_ok());
++        let workers = response.result().unwrap().as_array().unwrap();
++        assert_eq!(workers.len(), 1);
++
++        server.shutdown(4).await;
++    }
++
++    #[tokio::test]
++    async fn test_single_file_mode_creates_worker_on_open() {
++        let mut server = TestServer::new_initialized(
++            |client| Backend::new(client, server_info(), vec![]),
++            initialize_request_workspace_folders(single_file_mode_initialize()),
++        )
++        .await;
++
++        // Before any file is opened there should be no workers.
++        server.send_request(test_configuration_request(2)).await;
++        let response = server.recv_response().await;
++        assert!(response.is_ok());
++        assert_eq!(*response.result().unwrap(), json!([]));
++
++        // Open a file – this should cause a workspace worker to be created for its parent directory.
++        let file = "file:///path/to/some/file.js";
++        server.send_request(did_open(file, "content")).await;
++
++        // After opening the file there should be exactly one worker.
++        server.send_request(test_configuration_request(3)).await;
++        let response = server.recv_response().await;
++        assert!(response.is_ok());
++        assert_eq!(response.id(), &Id::Number(3));
++        let workers = response.result().unwrap().as_array().unwrap().len();
++        assert_eq!(workers, 1);
++
++        server.shutdown(4).await;
++    }
++
++    #[tokio::test]
++    async fn test_single_file_mode_removes_worker_on_last_close() {
++        let mut server = TestServer::new_initialized(
++            |client| Backend::new(client, server_info(), vec![]),
++            initialize_request_workspace_folders(single_file_mode_initialize()),
++        )
++        .await;
++
++        let file = "file:///path/to/some/file.js";
++        server.send_request(did_open(file, "content")).await;
++
++        // Confirm the worker was created.
++        server.send_request(test_configuration_request(2)).await;
++        let response = server.recv_response().await;
++        assert_eq!(response.result().unwrap().as_array().unwrap().len(), 1);
++
++        // Close the only open file – the workspace worker should be removed.
++        server.send_request(did_close(file)).await;
++
++        server.send_request(test_configuration_request(3)).await;
++        let response = server.recv_response().await;
++        assert!(response.is_ok());
++        assert_eq!(response.id(), &Id::Number(3));
++        assert_eq!(*response.result().unwrap(), json!([]));
++
++        server.shutdown(4).await;
++    }
++
++    #[tokio::test]
++    async fn test_single_file_mode_keeps_worker_when_sibling_still_open() {
++        let mut server = TestServer::new_initialized(
++            |client| Backend::new(client, server_info(), vec![]),
++            initialize_request_workspace_folders(single_file_mode_initialize()),
++        )
++        .await;
++
++        let file_a = "file:///path/to/some/a.js";
++        let file_b = "file:///path/to/some/b.js";
++
++        // Open two files in the same directory – both should share one worker.
++        server.send_request(did_open(file_a, "a")).await;
++        server.send_request(did_open(file_b, "b")).await;
++
++        server.send_request(test_configuration_request(2)).await;
++        let response = server.recv_response().await;
++        assert_eq!(response.result().unwrap().as_array().unwrap().len(), 1);
++
++        // Close one of them – the worker must remain because the sibling is still open.
++        server.send_request(did_close(file_a)).await;
++
++        server.send_request(test_configuration_request(3)).await;
++        let response = server.recv_response().await;
++        assert!(response.is_ok());
++        assert_eq!(response.id(), &Id::Number(3));
++        assert_eq!(response.result().unwrap().as_array().unwrap().len(), 1);
++
++        server.shutdown(4).await;
++    }
++
++    #[tokio::test]
++    async fn test_single_file_mode_separate_workers_for_different_dirs() {
++        let mut server = TestServer::new_initialized(
++            |client| Backend::new(client, server_info(), vec![]),
++            initialize_request_workspace_folders(single_file_mode_initialize()),
++        )
++        .await;
++
++        let file_a = "file:///path/to/dir_a/file.js";
++        let file_b = "file:///path/to/dir_b/file.js";
++
++        // Open files from two different directories – each should get its own worker.
++        server.send_request(did_open(file_a, "a")).await;
++        server.send_request(did_open(file_b, "b")).await;
++
++        server.send_request(test_configuration_request(2)).await;
++        let response = server.recv_response().await;
++        assert!(response.is_ok());
++        assert_eq!(response.result().unwrap().as_array().unwrap().len(), 2);
++
++        server.shutdown(4).await;
++    }
++
++    #[tokio::test]
++    async fn test_single_file_mode_non_file_uri_skipped() {
++        let mut server = TestServer::new_initialized(
++            |client| Backend::new(client, server_info(), vec![]),
++            initialize_request_workspace_folders(single_file_mode_initialize()),
++        )
++        .await;
++
++        // Non-file:// URIs (e.g. untitled) must not cause worker creation in single-file mode.
++        server.send_request(did_open("untitled:///Untitled-1", "content")).await;
++
++        server.send_request(test_configuration_request(2)).await;
++        let response = server.recv_response().await;
++        assert!(response.is_ok());
++        assert_eq!(*response.result().unwrap(), json!([]));
++
++        server.shutdown(3).await;
++    }
++
++    #[tokio::test]
++    async fn test_single_file_mode_push_diagnostics() {
++        let mut server = TestServer::new_initialized(
++            |client| {
++                Backend::new(
++                    client,
++                    server_info(),
++                    vec![Box::new(FakeToolBuilder::new(DiagnosticMode::Push))],
++                )
++            },
++            initialize_request_workspace_folders(single_file_mode_initialize()),
++        )
++        .await;
++
++        // Opening a diagnostic file should trigger push diagnostics even in single-file mode.
++        let file = "file:///path/to/some/diagnostics.config";
++        server.send_request(did_open(file, "content")).await;
++
++        let notification = server.recv_notification().await;
++        assert_eq!(notification.method(), "textDocument/publishDiagnostics");
++        let params: PublishDiagnosticsParams =
++            serde_json::from_value(notification.params().unwrap().clone()).unwrap();
++        assert_eq!(params.uri, file.parse().unwrap());
++        assert_eq!(params.diagnostics.len(), 1);
++
++        // Closing the file shuts down the dynamic workspace and clears the pushed diagnostics.
++        server.send_request(did_close(file)).await;
++        let clear_notification = server.recv_notification().await;
++        assert_eq!(clear_notification.method(), "textDocument/publishDiagnostics");
++        let clear_params: PublishDiagnosticsParams =
++            serde_json::from_value(clear_notification.params().unwrap().clone()).unwrap();
++        assert_eq!(clear_params.uri, file.parse().unwrap());
++        assert!(clear_params.diagnostics.is_empty(), "diagnostics should be cleared on close");
++
++        server.shutdown(2).await;
++    }
++
++    #[tokio::test]
++    async fn test_single_file_mode_close_all_removes_all_workers() {
++        let mut server = TestServer::new_initialized(
++            |client| Backend::new(client, server_info(), vec![]),
++            initialize_request_workspace_folders(single_file_mode_initialize()),
++        )
++        .await;
++
++        let file_a = "file:///path/to/dir_a/file.js";
++        let file_b = "file:///path/to/dir_b/file.js";
++
++        server.send_request(did_open(file_a, "a")).await;
++        server.send_request(did_open(file_b, "b")).await;
++
++        // Close both files – both dynamically created workspace workers should be removed.
++        server.send_request(did_close(file_a)).await;
++        server.send_request(did_close(file_b)).await;
++
++        server.send_request(test_configuration_request(2)).await;
++        let response = server.recv_response().await;
++        assert!(response.is_ok());
++        assert_eq!(*response.result().unwrap(), json!([]));
++
++        server.shutdown(3).await;
++    }
+ }

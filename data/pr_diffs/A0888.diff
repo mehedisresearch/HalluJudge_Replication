@@ -1,0 +1,126 @@
+diff --git a/pkg/provider/bitbucketcloud/bitbucket.go b/pkg/provider/bitbucketcloud/bitbucket.go
+index 99dcbb993a..a0fcdff568 100644
+--- a/pkg/provider/bitbucketcloud/bitbucket.go
++++ b/pkg/provider/bitbucketcloud/bitbucket.go
+@@ -109,7 +109,7 @@ func (v *Provider) CreateStatus(_ context.Context, event *info.Event, statusopts
+ 	}
+ 
+ 	cso := &bitbucket.CommitStatusOptions{
+-		Key:         v.pacInfo.ApplicationName,
++		Key:         provider.GetCheckName(statusopts, v.pacInfo),
+ 		Url:         detailsURL,
+ 		State:       statusopts.Conclusion,
+ 		Description: statusopts.Title,
+diff --git a/pkg/provider/bitbucketcloud/bitbucket_test.go b/pkg/provider/bitbucketcloud/bitbucket_test.go
+index 4aedddb414..04a884d218 100644
+--- a/pkg/provider/bitbucketcloud/bitbucket_test.go
++++ b/pkg/provider/bitbucketcloud/bitbucket_test.go
+@@ -273,6 +273,7 @@ func TestGetCommitInfo(t *testing.T) {
+ }
+ 
+ func TestCreateStatus(t *testing.T) {
++	originalPipelineRunName := "hello-af9ch"
+ 	tests := []struct {
+ 		name                  string
+ 		wantErr               bool
+@@ -283,23 +284,26 @@ func TestCreateStatus(t *testing.T) {
+ 		{
+ 			name: "skipped",
+ 			status: provider.StatusOpts{
+-				Conclusion: "skipped",
++				Conclusion:              "skipped",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "Skipping",
+ 		},
+ 		{
+ 			name: "neutral",
+ 			status: provider.StatusOpts{
+-				Conclusion: "neutral",
++				Conclusion:              "neutral",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "stopped",
+ 		},
+ 		{
+ 			name: "completed with comment",
+ 			status: provider.StatusOpts{
+-				Conclusion: "success",
+-				Status:     "completed",
+-				Text:       "Happy as a bunny",
++				Conclusion:              "success",
++				Status:                  "completed",
++				OriginalPipelineRunName: originalPipelineRunName,
++				Text:                    "Happy as a bunny",
+ 			},
+ 			expectedDescSubstr:    "validated",
+ 			expectedCommentSubstr: "Happy as a bunny",
+@@ -307,36 +311,41 @@ func TestCreateStatus(t *testing.T) {
+ 		{
+ 			name: "failed",
+ 			status: provider.StatusOpts{
+-				Conclusion: "failure",
++				Conclusion:              "failure",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "Failed",
+ 		},
+ 		{
+ 			name: "details url",
+ 			status: provider.StatusOpts{
+-				Conclusion: "failure",
+-				DetailsURL: "http://fail.com",
++				Conclusion:              "failure",
++				DetailsURL:              "http://fail.com",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "Failed",
+ 		},
+ 		{
+ 			name: "pending",
+ 			status: provider.StatusOpts{
+-				Conclusion: "pending",
++				Conclusion:              "pending",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "started",
+ 		},
+ 		{
+ 			name: "success",
+ 			status: provider.StatusOpts{
+-				Conclusion: "success",
++				Conclusion:              "success",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "validated",
+ 		},
+ 		{
+ 			name: "completed",
+ 			status: provider.StatusOpts{
+-				Conclusion: "completed",
++				Conclusion:              "completed",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "Completed",
+ 		},
+diff --git a/pkg/provider/bitbucketcloud/test/bbcloudtest.go b/pkg/provider/bitbucketcloud/test/bbcloudtest.go
+index 81b2b17dcd..0dc425f489 100644
+--- a/pkg/provider/bitbucketcloud/test/bbcloudtest.go
++++ b/pkg/provider/bitbucketcloud/test/bbcloudtest.go
+@@ -13,6 +13,7 @@ import (
+ 
+ 	"github.com/ktrysmt/go-bitbucket"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/info"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/settings"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider/bitbucketcloud/types"
+ 	"gotest.tools/v3/assert"
+@@ -153,6 +154,8 @@ func MuxCreateCommitstatus(t *testing.T, mux *http.ServeMux, event *info.Event,
+ 		bit, _ := io.ReadAll(r.Body)
+ 		err := json.Unmarshal(bit, cso)
+ 		assert.NilError(t, err)
++		pacOpts := &info.PacOpts{Settings: settings.Settings{ApplicationName: settings.PACApplicationNameDefaultValue}}
++		assert.Equal(t, provider.GetCheckName(expStatus, pacOpts), cso.Key)
+ 
+ 		if expStatus.DetailsURL != "" {
+ 			assert.Equal(t, expStatus.DetailsURL, cso.Url)

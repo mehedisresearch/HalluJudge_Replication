@@ -1,0 +1,1328 @@
+diff --git a/config/300-repositories.yaml b/config/300-repositories.yaml
+index 3319d62d5e..445a3da196 100644
+--- a/config/300-repositories.yaml
++++ b/config/300-repositories.yaml
+@@ -453,9 +453,11 @@ spec:
+                             CommentStrategy defines how GitLab comments are handled for pipeline results.
+                             Options:
+                             - 'disable_all': Disables all comments on merge requests
++                            - 'one_per_pipeline': Updates a single comment per PipelineRun instead of creating new ones
+                           enum:
+                             - ""
+                             - disable_all
++                            - one_per_pipeline
+                           type: string
+                       type: object
+                     github_app_token_scope_repos:
+@@ -474,9 +476,11 @@ spec:
+                             CommentStrategy defines how GitLab comments are handled for pipeline results.
+                             Options:
+                             - 'disable_all': Disables all comments on merge requests
++                            - 'one_per_pipeline': Updates a single comment per PipelineRun instead of creating new ones
+                           enum:
+                             - ""
+                             - disable_all
++                            - one_per_pipeline
+                           type: string
+                       type: object
+                     pipelinerun_provenance:
+diff --git a/docs/content/docs/guide/repositorycrd.md b/docs/content/docs/guide/repositorycrd.md
+index 1b683f9643..76c316eaa3 100644
+--- a/docs/content/docs/guide/repositorycrd.md
++++ b/docs/content/docs/guide/repositorycrd.md
+@@ -135,16 +135,21 @@ help reduce notification volume for repositories that use long-lasting
+ Pull/Merge requests with many PipelineRuns.
+ 
+ Acceptable values for `spec.<provider>.comment_strategy` are `""`
+-(default) and `"disable_all"`.
++(default), `"one_per_pipeline"` and `"disable_all"`.
++
++Setting `comment_strategy` to `one_per_pipeline`, only a single comment
++is added for each PipelineRun status. On the updation of the status
++or creation of a new instance of the PipelineRun, the same comment gets
++updated with the new status along with the associated commit SHA.
+ 
+ When you set the value of `comment_strategy` to `disable_all`, Pipelines
+ as Code will not add any comment on the Pull/Merge Request related to
+ PipelineRun status.
+ 
+-Note: The `disable_all` strategy applies only to comments about a
+-PipelineRun's status (e.g., "started," "succeeded"). Comments may still
+-appear if there are errors validating PipelineRuns in the `.tekton`
+-directory. (See [Running the PipelineRun docs](../running/#errors-when-parsing-pipelinerun-yaml) for details)
++Note: The `one_per_pipeline` and `disable_all` strategy applies only to
++comments about a PipelineRun's status (e.g., "started," "succeeded").
++Comments may still appear if there are errors validating PipelineRuns in
++the `.tekton` directory. (See [Running the PipelineRun docs](../running/#errors-when-parsing-pipelinerun-yaml) for details)
+ 
+ ### GitLab
+ 
+diff --git a/pkg/apis/pipelinesascode/keys/keys.go b/pkg/apis/pipelinesascode/keys/keys.go
+index 10febd501f..223a6d2800 100644
+--- a/pkg/apis/pipelinesascode/keys/keys.go
++++ b/pkg/apis/pipelinesascode/keys/keys.go
+@@ -61,6 +61,9 @@ const (
+ 	LogURL                 = pipelinesascode.GroupName + "/log-url"
+ 	ExecutionOrder         = pipelinesascode.GroupName + "/execution-order"
+ 	SCMReportingPLRStarted = pipelinesascode.GroupName + "/scm-reporting-plr-started"
++	// StatusCommentID stores the GitHub/GitLab comment ID for status updates.
++	// The actual annotation key will be: StatusCommentID + "-" + OriginalPipelineRunName.
++	StatusCommentID = pipelinesascode.GroupName + "/status-comment-id"
+ 	// PublicGithubAPIURL default is "https://api.github.com" but it can be overridden by X-GitHub-Enterprise-Host header.
+ 	PublicGithubAPIURL   = "https://api.github.com"
+ 	GithubApplicationID  = "github-application-id"
+diff --git a/pkg/apis/pipelinesascode/v1alpha1/types.go b/pkg/apis/pipelinesascode/v1alpha1/types.go
+index 16bc22e1dc..6ddb6e5f1e 100644
+--- a/pkg/apis/pipelinesascode/v1alpha1/types.go
++++ b/pkg/apis/pipelinesascode/v1alpha1/types.go
+@@ -170,17 +170,19 @@ type GitlabSettings struct {
+ 	// CommentStrategy defines how GitLab comments are handled for pipeline results.
+ 	// Options:
+ 	// - 'disable_all': Disables all comments on merge requests
++	// - 'one_per_pipeline': Updates a single comment per PipelineRun instead of creating new ones
+ 	// +optional
+-	// +kubebuilder:validation:Enum="";disable_all
++	// +kubebuilder:validation:Enum="";disable_all;one_per_pipeline
+ 	CommentStrategy string `json:"comment_strategy,omitempty"`
+ }
+ 
+ type GithubSettings struct {
+-	// CommentStrategy defines how GitLab comments are handled for pipeline results.
++	// CommentStrategy defines how GitHub comments are handled for pipeline results.
+ 	// Options:
+-	// - 'disable_all': Disables all comments on merge requests
++	// - 'disable_all': Disables all comments on pull requests
++	// - 'one_per_pipeline': Updates a single comment per PipelineRun instead of creating new ones
+ 	// +optional
+-	// +kubebuilder:validation:Enum="";disable_all
++	// +kubebuilder:validation:Enum="";disable_all;one_per_pipeline
+ 	CommentStrategy string `json:"comment_strategy,omitempty"`
+ }
+ 
+diff --git a/pkg/provider/comment/cache.go b/pkg/provider/comment/cache.go
+new file mode 100644
+index 0000000000..28fa081b5d
+--- /dev/null
++++ b/pkg/provider/comment/cache.go
+@@ -0,0 +1,102 @@
++// Package comment provides shared utilities for comment management across providers.
++package comment
++
++import (
++	"context"
++	"fmt"
++	"strconv"
++
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/action"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/apis/pipelinesascode/keys"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/formatting"
++	psort "github.com/openshift-pipelines/pipelines-as-code/pkg/sort"
++	tektonv1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
++	versioned "github.com/tektoncd/pipeline/pkg/client/clientset/versioned"
++	"go.uber.org/zap"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++)
++
++// CacheCommentID stores the comment ID in the PipelineRun annotation for future updates.
++// This enables fast comment updates without listing all PR comments.
++func CacheCommentID(ctx context.Context, logger *zap.SugaredLogger, tektonClient versioned.Interface, pr *tektonv1.PipelineRun, pipelineName string, commentID int64) error {
++	if tektonClient == nil {
++		return fmt.Errorf("kubernetes client not available")
++	}
++
++	commentIDKey := fmt.Sprintf("%s-%s", keys.StatusCommentID, pipelineName)
++	annotations := map[string]string{
++		commentIDKey: strconv.FormatInt(commentID, 10),
++	}
++
++	if _, err := action.PatchPipelineRun(ctx, logger, "cache comment ID", tektonClient, pr, map[string]interface{}{
++		"metadata": map[string]interface{}{
++			"annotations": annotations,
++		},
++	}); err != nil {
++		return fmt.Errorf("failed to patch pipelinerun: %w", err)
++	}
++
++	logger.Debugf("Cached comment ID %d for pipeline %s", commentID, pipelineName)
++	return nil
++}
++
++// GetCachedCommentID retrieves the cached comment ID from PipelineRun annotations.
++// It first checks the current PipelineRun, then searches sibling PipelineRuns
++// with the same OriginalPRName label AND same Pull Request number, sorted by completion time (newest first).
++// Returns 0 if no cached ID exists.
++func GetCachedCommentID(ctx context.Context, logger *zap.SugaredLogger, tektonClient versioned.Interface, pr *tektonv1.PipelineRun, namespace, pipelineName string, pullRequestNumber int) int64 {
++	commentIDKey := fmt.Sprintf("%s-%s", keys.StatusCommentID, pipelineName)
++
++	// Check the current PipelineRun's annotation
++	if pr != nil {
++		if commentIDStr, ok := pr.GetAnnotations()[commentIDKey]; ok {
++			if commentID, err := strconv.ParseInt(commentIDStr, 10, 64); err == nil {
++				logger.Debugf("Found comment ID %d in current PipelineRun %s", commentID, pr.GetName())
++				return commentID
++			}
++		}
++	}
++
++	if tektonClient == nil {
++		return 0
++	}
++
++	if namespace == "" && pr != nil {
++		namespace = pr.GetNamespace()
++	}
++	if namespace == "" {
++		return 0
++	}
++
++	// Filter by both pipeline name AND pull request number to avoid cross-PR cache hits
++	labelSelector := fmt.Sprintf(
++		"%s=%s,%s=%d",
++		keys.OriginalPRName, formatting.CleanValueKubernetes(pipelineName),
++		keys.PullRequest, pullRequestNumber,
++	)
++
++	pruns, err := tektonClient.TektonV1().PipelineRuns(namespace).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
++	if err != nil {
++		logger.Warnf("Failed to list PipelineRuns for comment ID lookup: %v", err)
++		return 0
++	}
++
++	// Get the most recent cached comment ID
++	psort.PipelineRunSortByCompletionTime(pruns.Items)
++
++	for i := range pruns.Items {
++		prun := &pruns.Items[i]
++		// Skip the current PipelineRun, already checked
++		if pr != nil && prun.GetName() == pr.GetName() {
++			continue
++		}
++		if commentIDStr, ok := prun.GetAnnotations()[commentIDKey]; ok {
++			if commentID, err := strconv.ParseInt(commentIDStr, 10, 64); err == nil {
++				logger.Debugf("Found comment ID %d in PipelineRun %s", commentID, prun.GetName())
++				return commentID
++			}
++		}
++	}
++
++	return 0
++}
+diff --git a/pkg/provider/comment/cache_test.go b/pkg/provider/comment/cache_test.go
+new file mode 100644
+index 0000000000..b2b0895ee3
+--- /dev/null
++++ b/pkg/provider/comment/cache_test.go
+@@ -0,0 +1,156 @@
++package comment
++
++import (
++	"testing"
++
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/apis/pipelinesascode/keys"
++	testclient "github.com/openshift-pipelines/pipelines-as-code/pkg/test/clients"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/test/logger"
++	tektonv1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
++	"gotest.tools/v3/assert"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	rtesting "knative.dev/pkg/reconciler/testing"
++)
++
++func TestGetCachedCommentID(t *testing.T) {
++	ctx, _ := rtesting.SetupFakeContext(t)
++	testLogger, _ := logger.GetLogger()
++
++	tests := []struct {
++		name         string
++		pr           *tektonv1.PipelineRun
++		pipelineName string
++		want         int64
++	}{
++		{
++			name: "cached comment ID exists in current PipelineRun",
++			pr: &tektonv1.PipelineRun{
++				ObjectMeta: metav1.ObjectMeta{
++					Name:      "test-run",
++					Namespace: "default",
++					Annotations: map[string]string{
++						keys.StatusCommentID + "-my-pipeline": "12345",
++					},
++				},
++			},
++			pipelineName: "my-pipeline",
++			want:         12345,
++		},
++		{
++			name: "no annotation exists",
++			pr: &tektonv1.PipelineRun{
++				ObjectMeta: metav1.ObjectMeta{
++					Name:        "test-run",
++					Namespace:   "default",
++					Annotations: map[string]string{},
++				},
++			},
++			pipelineName: "my-pipeline",
++			want:         0,
++		},
++		{
++			name:         "nil PipelineRun",
++			pr:           nil,
++			pipelineName: "my-pipeline",
++			want:         0,
++		},
++		{
++			name: "invalid comment ID format",
++			pr: &tektonv1.PipelineRun{
++				ObjectMeta: metav1.ObjectMeta{
++					Name:      "test-run",
++					Namespace: "default",
++					Annotations: map[string]string{
++						keys.StatusCommentID + "-my-pipeline": "not-a-number",
++					},
++				},
++			},
++			pipelineName: "my-pipeline",
++			want:         0,
++		},
++		{
++			name: "different pipeline name",
++			pr: &tektonv1.PipelineRun{
++				ObjectMeta: metav1.ObjectMeta{
++					Name:      "test-run",
++					Namespace: "default",
++					Annotations: map[string]string{
++						keys.StatusCommentID + "-other-pipeline": "99999",
++					},
++				},
++			},
++			pipelineName: "my-pipeline",
++			want:         0,
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			namespace := ""
++			if tt.pr != nil {
++				namespace = tt.pr.GetNamespace()
++			}
++			got := GetCachedCommentID(ctx, testLogger, nil, tt.pr, namespace, tt.pipelineName, 1)
++			assert.Equal(t, got, tt.want)
++		})
++	}
++}
++
++func TestCacheCommentID(t *testing.T) {
++	testLogger, _ := logger.GetLogger()
++
++	tests := []struct {
++		name         string
++		prName       string
++		pipelineName string
++		commentID    int64
++		wantErr      bool
++	}{
++		{
++			name:         "cache comment ID successfully",
++			prName:       "test-run-1",
++			pipelineName: "my-pipeline",
++			commentID:    54321,
++			wantErr:      false,
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			ctx, _ := rtesting.SetupFakeContext(t)
++			pr := &tektonv1.PipelineRun{
++				ObjectMeta: metav1.ObjectMeta{
++					Name:        tt.prName,
++					Namespace:   "default",
++					Annotations: map[string]string{},
++				},
++			}
++
++			stdata, _ := testclient.SeedTestData(t, ctx, testclient.Data{
++				PipelineRuns: []*tektonv1.PipelineRun{pr},
++			})
++
++			err := CacheCommentID(ctx, testLogger, stdata.Pipeline, pr, tt.pipelineName, tt.commentID)
++			if tt.wantErr {
++				assert.Assert(t, err != nil)
++				return
++			}
++			assert.NilError(t, err)
++		})
++	}
++}
++
++func TestCacheCommentIDWithNilClient(t *testing.T) {
++	ctx, _ := rtesting.SetupFakeContext(t)
++	testLogger, _ := logger.GetLogger()
++
++	pr := &tektonv1.PipelineRun{
++		ObjectMeta: metav1.ObjectMeta{
++			Name:      "test-run",
++			Namespace: "default",
++		},
++	}
++
++	err := CacheCommentID(ctx, testLogger, nil, pr, "my-pipeline", 12345)
++	assert.Assert(t, err != nil, "Should return error when tektonClient is nil")
++}
+diff --git a/pkg/provider/github/github.go b/pkg/provider/github/github.go
+index ad5bd7c7af..34d8d09dbd 100644
+--- a/pkg/provider/github/github.go
++++ b/pkg/provider/github/github.go
+@@ -738,3 +738,91 @@ func (v *Provider) CreateComment(ctx context.Context, event *info.Event, commit,
+ 	})
+ 	return err
+ }
++
++func (v *Provider) createOrUpdateCommentWithCache(ctx context.Context, event *info.Event, commit, updateMarker string, cachedCommentID int64) (int64, error) {
++	if v.ghClient == nil {
++		return 0, fmt.Errorf("no github client has been initialized")
++	}
++
++	if event.PullRequestNumber == 0 {
++		return 0, fmt.Errorf("create comment only works on pull requests")
++	}
++
++	// Try cached comment ID first
++	if updateMarker != "" && cachedCommentID > 0 {
++		v.Logger.Debugf("Attempting to update status comment using cached ID: %d", cachedCommentID)
++
++		updatedComment, resp, err := wrapAPI(v, "edit_comment", func() (*github.IssueComment, *github.Response, error) {
++			return v.Client().Issues.EditComment(ctx, event.Organization, event.Repository, cachedCommentID, &github.IssueComment{
++				Body: &commit,
++			})
++		})
++
++		if err == nil {
++			v.Logger.Debugf("Successfully updated status comment using cached ID: %d", cachedCommentID)
++			return updatedComment.GetID(), nil
++		}
++
++		if resp != nil && resp.StatusCode == http.StatusNotFound {
++			v.Logger.Warnf("Cached status comment ID %d not found (deleted?), falling back to marker search", cachedCommentID)
++		} else {
++			return 0, err
++		}
++	}
++
++	// Search for existing comment by marker
++	if updateMarker != "" {
++		v.Logger.Debug("Searching for existing status comment by marker")
++
++		re := regexp.MustCompile(regexp.QuoteMeta(updateMarker))
++		commentsPage := 1
++		for {
++			comments, resp, err := wrapAPI(v, "list_comments", func() ([]*github.IssueComment, *github.Response, error) {
++				return v.Client().Issues.ListComments(ctx, event.Organization, event.Repository, event.PullRequestNumber, &github.IssueListCommentsOptions{
++					ListOptions: github.ListOptions{
++						Page:    commentsPage,
++						PerPage: 100,
++					},
++				})
++			})
++			if err != nil {
++				return 0, err
++			}
++
++			for _, comment := range comments {
++				if re.MatchString(comment.GetBody()) {
++					v.Logger.Debugf("Found existing status comment to update: %d", comment.GetID())
++
++					updatedComment, _, err := wrapAPI(v, "edit_comment", func() (*github.IssueComment, *github.Response, error) {
++						return v.Client().Issues.EditComment(ctx, event.Organization, event.Repository, comment.GetID(), &github.IssueComment{
++							Body: &commit,
++						})
++					})
++					if err != nil {
++						return 0, err
++					}
++					return updatedComment.GetID(), nil
++				}
++			}
++
++			if resp.NextPage == 0 {
++				break
++			}
++			commentsPage = resp.NextPage
++		}
++	}
++
++	// Create new comment
++	v.Logger.Debug("Creating new comment")
++	createdComment, _, err := wrapAPI(v, "create_comment", func() (*github.IssueComment, *github.Response, error) {
++		return v.Client().Issues.CreateComment(ctx, event.Organization, event.Repository, event.PullRequestNumber, &github.IssueComment{
++			Body: &commit,
++		})
++	})
++	if err != nil {
++		return 0, err
++	}
++
++	v.Logger.Debugf("Created new comment with ID: %d", createdComment.GetID())
++	return createdComment.GetID(), nil
++}
+diff --git a/pkg/provider/github/status.go b/pkg/provider/github/status.go
+index 6838b89e07..1abc832813 100644
+--- a/pkg/provider/github/status.go
++++ b/pkg/provider/github/status.go
+@@ -17,6 +17,7 @@ import (
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/info"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/triggertype"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider/comment"
+ 	tektonv1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
+ )
+ 
+@@ -362,6 +363,11 @@ func (v *Provider) createStatusCommit(ctx context.Context, runevent *info.Event,
+ 	case "disable_all":
+ 		v.Logger.Warn("github: comments related to PipelineRuns status have been disabled for Github pull requests")
+ 		return nil
++	case "one_per_pipeline":
++		if (status.Status == "completed" || (status.Status == "queued" && status.Title == pendingApproval)) &&
++			status.Text != "" && eventType == triggertype.PullRequest {
++			return v.createOrUpdatePipelineComment(ctx, runevent, status)
++		}
+ 	default:
+ 		if (status.Status == "completed" || (status.Status == "queued" && status.Title == pendingApproval)) &&
+ 			status.Text != "" && eventType == triggertype.PullRequest {
+@@ -436,3 +442,85 @@ func (v *Provider) CreateStatus(ctx context.Context, runevent *info.Event, statu
+ 	// Otherwise use the update status commit API
+ 	return v.createStatusCommit(ctx, runevent, statusOpts)
+ }
++
++// createOrUpdatePipelineComment creates or updates a single comment for a pipeline's lifecycle.
++// This implements the unified comment strategy where one comment per pipeline updates through all states.
++func (v *Provider) createOrUpdatePipelineComment(ctx context.Context, event *info.Event, status provider.StatusOpts) error {
++	if status.OriginalPipelineRunName == "" {
++		v.Logger.Warn("OriginalPipelineRunName is empty, cannot create pipeline comment")
++		return nil
++	}
++
++	updateMarker := fmt.Sprintf("<!-- pac-status-%s -->", status.OriginalPipelineRunName)
++	commentBody := v.formatPipelineComment(event.SHA, updateMarker, status)
++
++	cachedCommentID := v.getCachedCommentID(ctx, status.PipelineRun, status.OriginalPipelineRunName, event.PullRequestNumber)
++	if cachedCommentID > 0 {
++		v.Logger.Debugf("Found cached comment ID for %s on PR #%d: %d", status.OriginalPipelineRunName, event.PullRequestNumber, cachedCommentID)
++	}
++
++	commentID, err := v.createOrUpdateCommentWithCache(ctx, event, commentBody, updateMarker, cachedCommentID)
++	if err != nil {
++		return err
++	}
++
++	if status.PipelineRun != nil && commentID > 0 {
++		if err := v.cacheCommentID(ctx, status.PipelineRun, status.OriginalPipelineRunName, commentID); err != nil {
++			// continue even if caching fails
++			v.Logger.Warnf("Failed to cache comment ID: %v", err)
++		}
++	}
++
++	return nil
++}
++
++func (v *Provider) formatPipelineComment(sha, marker string, status provider.StatusOpts) string {
++	var emoji, title string
++
++	switch {
++	case status.Status == "queued":
++		emoji = "⏳"
++		title = "Queued"
++	case status.Status == "in_progress":
++		emoji = "🚀"
++		title = "Running"
++	case status.Status == "completed" && status.Conclusion == "success":
++		emoji = "✅"
++		title = "Success"
++	case status.Status == "completed" && status.Conclusion == "failure":
++		emoji = "❌"
++		title = "Failed"
++	case status.Status == "completed" && status.Conclusion == "cancelled":
++		emoji = "⚠️"
++		title = "Cancelled"
++	case status.Status == "completed" && status.Conclusion == "neutral":
++		emoji = "ℹ️"
++		title = "Completed"
++	default:
++		emoji = "ℹ️"
++		title = "Status Update"
++	}
++
++	return fmt.Sprintf("%s\n%s **%s: %s for %s**\n\n%s<br>%s",
++		marker, emoji, title, status.OriginalPipelineRunName, sha, status.Summary, status.Text)
++}
++
++func (v *Provider) cacheCommentID(ctx context.Context, pr *tektonv1.PipelineRun, pipelineName string, commentID int64) error {
++	if v.Run == nil || v.Run.Clients.Tekton == nil {
++		return fmt.Errorf("kubernetes client not available")
++	}
++	return comment.CacheCommentID(ctx, v.Logger, v.Run.Clients.Tekton, pr, pipelineName, commentID)
++}
++
++func (v *Provider) getCachedCommentID(ctx context.Context, pr *tektonv1.PipelineRun, pipelineName string, pullRequestNumber int) int64 {
++	if v.Run == nil || v.Run.Clients.Tekton == nil {
++		return 0
++	}
++	namespace := ""
++	if pr != nil {
++		namespace = pr.GetNamespace()
++	} else if v.repo != nil {
++		namespace = v.repo.GetNamespace()
++	}
++	return comment.GetCachedCommentID(ctx, v.Logger, v.Run.Clients.Tekton, pr, namespace, pipelineName, pullRequestNumber)
++}
+diff --git a/pkg/provider/github/status_test.go b/pkg/provider/github/status_test.go
+index 79c6eddff9..b599c72fa2 100644
+--- a/pkg/provider/github/status_test.go
++++ b/pkg/provider/github/status_test.go
+@@ -686,3 +686,134 @@ func TestProviderGetExistingCheckRunID(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestFormatPipelineComment(t *testing.T) {
++	tests := []struct {
++		name       string
++		sha        string
++		marker     string
++		statusOpts provider.StatusOpts
++		wantEmoji  string
++		wantTitle  string
++	}{
++		{
++			name:   "queued status",
++			sha:    "abc123",
++			marker: "<!-- pac-status-test -->",
++			statusOpts: provider.StatusOpts{
++				Status:                  "queued",
++				OriginalPipelineRunName: "test-pipeline",
++				Summary:                 "Pipeline queued",
++				Text:                    "Waiting to start",
++			},
++			wantEmoji: "⏳",
++			wantTitle: "Queued",
++		},
++		{
++			name:   "running status",
++			sha:    "abc123",
++			marker: "<!-- pac-status-test -->",
++			statusOpts: provider.StatusOpts{
++				Status:                  "in_progress",
++				OriginalPipelineRunName: "test-pipeline",
++				Summary:                 "Pipeline running",
++				Text:                    "In progress",
++			},
++			wantEmoji: "🚀",
++			wantTitle: "Running",
++		},
++		{
++			name:   "success status",
++			sha:    "abc123",
++			marker: "<!-- pac-status-test -->",
++			statusOpts: provider.StatusOpts{
++				Status:                  "completed",
++				Conclusion:              "success",
++				OriginalPipelineRunName: "test-pipeline",
++				Summary:                 "Pipeline succeeded",
++				Text:                    "All tasks passed",
++			},
++			wantEmoji: "✅",
++			wantTitle: "Success",
++		},
++		{
++			name:   "failure status",
++			sha:    "abc123",
++			marker: "<!-- pac-status-test -->",
++			statusOpts: provider.StatusOpts{
++				Status:                  "completed",
++				Conclusion:              "failure",
++				OriginalPipelineRunName: "test-pipeline",
++				Summary:                 "Pipeline failed",
++				Text:                    "Some tasks failed",
++			},
++			wantEmoji: "❌",
++			wantTitle: "Failed",
++		},
++		{
++			name:   "cancelled status",
++			sha:    "abc123",
++			marker: "<!-- pac-status-test -->",
++			statusOpts: provider.StatusOpts{
++				Status:                  "completed",
++				Conclusion:              "cancelled",
++				OriginalPipelineRunName: "test-pipeline",
++				Summary:                 "Pipeline cancelled",
++				Text:                    "Cancelled by user",
++			},
++			wantEmoji: "⚠️",
++			wantTitle: "Cancelled",
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			ghProvider := &Provider{}
++			result := ghProvider.formatPipelineComment(tt.sha, tt.marker, tt.statusOpts)
++
++			assert.Assert(t, strings.Contains(result, tt.marker), "Result should contain marker")
++			assert.Assert(t, strings.Contains(result, tt.wantEmoji), "Result should contain expected emoji")
++			assert.Assert(t, strings.Contains(result, tt.wantTitle), "Result should contain expected title")
++			assert.Assert(t, strings.Contains(result, tt.statusOpts.OriginalPipelineRunName), "Result should contain pipeline name")
++			assert.Assert(t, strings.Contains(result, tt.sha), "Result should contain SHA")
++		})
++	}
++}
++
++func TestCreateOrUpdatePipelineComment(t *testing.T) {
++	tests := []struct {
++		name    string
++		status  provider.StatusOpts
++		wantErr bool
++	}{
++		{
++			name: "skip when OriginalPipelineRunName is empty",
++			status: provider.StatusOpts{
++				OriginalPipelineRunName: "",
++			},
++			wantErr: false,
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			ctx, _ := rtesting.SetupFakeContext(t)
++			testLogger, _ := logger.GetLogger()
++			ghProvider := &Provider{
++				Logger: testLogger,
++			}
++			event := &info.Event{
++				Organization:      "test-org",
++				Repository:        "test-repo",
++				PullRequestNumber: 1,
++			}
++
++			err := ghProvider.createOrUpdatePipelineComment(ctx, event, tt.status)
++			if tt.wantErr {
++				assert.Assert(t, err != nil)
++				return
++			}
++			assert.NilError(t, err)
++		})
++	}
++}
+diff --git a/pkg/provider/gitlab/gitlab.go b/pkg/provider/gitlab/gitlab.go
+index 563ccb3c02..0fb6673345 100644
+--- a/pkg/provider/gitlab/gitlab.go
++++ b/pkg/provider/gitlab/gitlab.go
+@@ -19,7 +19,9 @@ import (
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/info"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/triggertype"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider/comment"
+ 	providerMetrics "github.com/openshift-pipelines/pipelines-as-code/pkg/provider/metrics"
++	tektonv1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
+ 	gitlab "gitlab.com/gitlab-org/api/client-go"
+ 	"go.uber.org/zap"
+ )
+@@ -273,7 +275,7 @@ func (v *Provider) SetClient(_ context.Context, run *params.Run, runevent *info.
+ }
+ 
+ //nolint:misspell
+-func (v *Provider) CreateStatus(_ context.Context, event *info.Event, statusOpts provider.StatusOpts,
++func (v *Provider) CreateStatus(ctx context.Context, event *info.Event, statusOpts provider.StatusOpts,
+ ) error {
+ 	var detailsURL string
+ 	if v.gitlabClient == nil {
+@@ -368,6 +370,10 @@ func (v *Provider) CreateStatus(_ context.Context, event *info.Event, statusOpts
+ 	case "disable_all":
+ 		v.Logger.Warn("Comments related to PipelineRuns status have been disabled for GitLab merge requests")
+ 		return nil
++	case "one_per_pipeline":
++		if eventType == triggertype.PullRequest || provider.Valid(event.EventType, anyMergeRequestEventType) {
++			return v.createOrUpdatePipelineComment(ctx, event, statusOpts)
++		}
+ 	default:
+ 		if eventType == triggertype.PullRequest || provider.Valid(event.EventType, anyMergeRequestEventType) {
+ 			mopt := &gitlab.CreateMergeRequestNoteOptions{Body: gitlab.Ptr(body)}
+@@ -647,3 +653,153 @@ func (v *Provider) isHeadCommitOfBranch(runevent *info.Event, branchName string)
+ func (v *Provider) GetTemplate(commentType provider.CommentType) string {
+ 	return provider.GetHTMLTemplate(commentType)
+ }
++
++func (v *Provider) createOrUpdateCommentWithCache(_ context.Context, event *info.Event, commit, updateMarker string, cachedCommentID int64) (int64, error) {
++	if v.gitlabClient == nil {
++		return 0, fmt.Errorf("no gitlab client has been initialized")
++	}
++
++	if event.PullRequestNumber == 0 {
++		return 0, fmt.Errorf("create comment only works on merge requests")
++	}
++
++	// Try cached comment ID
++	if updateMarker != "" && cachedCommentID > 0 {
++		v.Logger.Debugf("Attempting to update status comment using cached ID: %d", cachedCommentID)
++
++		updatedComment, resp, err := v.Client().Notes.UpdateMergeRequestNote(event.TargetProjectID, event.PullRequestNumber, int(cachedCommentID), &gitlab.UpdateMergeRequestNoteOptions{
++			Body: &commit,
++		})
++
++		if err == nil {
++			v.Logger.Debugf("Successfully updated status comment using cached ID: %d", cachedCommentID)
++			return int64(updatedComment.ID), nil
++		}
++
++		if resp != nil && resp.StatusCode == http.StatusNotFound {
++			v.Logger.Warnf("Cached status comment ID %d not found (deleted?), falling back to marker search", cachedCommentID)
++		} else {
++			return 0, err
++		}
++	}
++
++	// Search for existing comment by marker
++	if updateMarker != "" {
++		v.Logger.Debug("Searching for existing status comment by marker")
++
++		re := regexp.MustCompile(updateMarker)
++		commentsPage := 1
++		for {
++			comments, resp, err := v.Client().Notes.ListMergeRequestNotes(event.TargetProjectID, event.PullRequestNumber, &gitlab.ListMergeRequestNotesOptions{
++				ListOptions: gitlab.ListOptions{
++					Page:    commentsPage,
++					PerPage: 100,
++				},
++			})
++			if err != nil {
++				return 0, err
++			}
++
++			for _, comment := range comments {
++				if re.MatchString(comment.Body) {
++					v.Logger.Debugf("Found existing status comment to update: %d", comment.ID)
++
++					updatedComment, _, err := v.Client().Notes.UpdateMergeRequestNote(event.TargetProjectID, event.PullRequestNumber, comment.ID, &gitlab.UpdateMergeRequestNoteOptions{
++						Body: &commit,
++					})
++					if err != nil {
++						return 0, err
++					}
++					return int64(updatedComment.ID), nil
++				}
++			}
++
++			if resp.NextPage == 0 {
++				break
++			}
++			commentsPage = resp.NextPage
++		}
++	}
++
++	// Create new comment
++	v.Logger.Debug("Creating new status comment")
++	createdComment, _, err := v.Client().Notes.CreateMergeRequestNote(event.TargetProjectID, event.PullRequestNumber, &gitlab.CreateMergeRequestNoteOptions{
++		Body: &commit,
++	})
++	if err != nil {
++		return 0, err
++	}
++
++	v.Logger.Debugf("Created new status comment with ID: %d", createdComment.ID)
++	return int64(createdComment.ID), nil
++}
++
++func (v *Provider) createOrUpdatePipelineComment(ctx context.Context, event *info.Event, status provider.StatusOpts) error {
++	if status.OriginalPipelineRunName == "" {
++		v.Logger.Warn("OriginalPipelineRunName is empty, cannot create pipeline comment")
++		return nil
++	}
++
++	updateMarker := fmt.Sprintf("<!-- pac-status-%s -->", status.OriginalPipelineRunName)
++	commentBody := v.formatPipelineComment(event.SHA, updateMarker, status)
++
++	cachedCommentID := v.getCachedCommentID(ctx, status.PipelineRun, status.OriginalPipelineRunName, event.PullRequestNumber)
++	if cachedCommentID > 0 {
++		v.Logger.Debugf("Found cached status comment ID for %s on MR #%d: %d", status.OriginalPipelineRunName, event.PullRequestNumber, cachedCommentID)
++	}
++
++	commentID, err := v.createOrUpdateCommentWithCache(ctx, event, commentBody, updateMarker, cachedCommentID)
++	if err != nil {
++		return err
++	}
++
++	if status.PipelineRun != nil && commentID > 0 {
++		if err := v.cacheCommentID(ctx, status.PipelineRun, status.OriginalPipelineRunName, commentID); err != nil {
++			// Continue even if caching fails
++			v.Logger.Warnf("Failed to cache status comment ID: %v", err)
++		}
++	}
++
++	return nil
++}
++
++//nolint:misspell
++func (v *Provider) formatPipelineComment(sha, marker string, status provider.StatusOpts) string {
++	var emoji string
++
++	switch status.Conclusion {
++	case "canceled":
++		emoji = "⚠️"
++	case "failed":
++		emoji = "❌"
++	case "success":
++		emoji = "✅"
++	case "running":
++		emoji = "🚀"
++	default:
++		emoji = "ℹ️"
++	}
++
++	return fmt.Sprintf("%s\n%s **%s: %s/%s for %s**\n\n%s\n\n<small>Full log available [here](%s)</small>",
++		marker, emoji, status.Title, v.pacInfo.ApplicationName, status.OriginalPipelineRunName, sha, status.Text, status.DetailsURL)
++}
++
++func (v *Provider) cacheCommentID(ctx context.Context, pr *tektonv1.PipelineRun, pipelineName string, commentID int64) error {
++	if v.run == nil || v.run.Clients.Tekton == nil {
++		return fmt.Errorf("kubernetes client not available")
++	}
++	return comment.CacheCommentID(ctx, v.Logger, v.run.Clients.Tekton, pr, pipelineName, commentID)
++}
++
++func (v *Provider) getCachedCommentID(ctx context.Context, pr *tektonv1.PipelineRun, pipelineName string, pullRequestNumber int) int64 {
++	if v.run == nil || v.run.Clients.Tekton == nil {
++		return 0
++	}
++	namespace := ""
++	if pr != nil {
++		namespace = pr.GetNamespace()
++	} else if v.repo != nil {
++		namespace = v.repo.GetNamespace()
++	}
++	return comment.GetCachedCommentID(ctx, v.Logger, v.run.Clients.Tekton, pr, namespace, pipelineName, pullRequestNumber)
++}
+diff --git a/pkg/webhook/validation.go b/pkg/webhook/validation.go
+index 248d6d8232..c2eff2e115 100644
+--- a/pkg/webhook/validation.go
++++ b/pkg/webhook/validation.go
+@@ -17,7 +17,7 @@ import (
+ 
+ var universalDeserializer = serializer.NewCodecFactory(runtime.NewScheme()).UniversalDeserializer()
+ 
+-var allowedGitlabDisableCommentStrategyOnMr = sets.NewString("", "disable_all")
++var allowedGitlabDisableCommentStrategyOnMr = sets.NewString("", "disable_all", "one_per_pipeline")
+ 
+ // Path implements AdmissionController.
+ func (ac *reconciler) Path() string {
+diff --git a/test/github_pullrequest_one_comment_per_pipeline_test.go b/test/github_pullrequest_one_comment_per_pipeline_test.go
+new file mode 100644
+index 0000000000..c9c8f50a69
+--- /dev/null
++++ b/test/github_pullrequest_one_comment_per_pipeline_test.go
+@@ -0,0 +1,405 @@
++//go:build e2e
++
++package test
++
++import (
++	"context"
++	"fmt"
++	"os"
++	"regexp"
++	"strings"
++	"testing"
++
++	"github.com/google/go-github/v74/github"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/apis/pipelinesascode/keys"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/apis/pipelinesascode/v1alpha1"
++	tgithub "github.com/openshift-pipelines/pipelines-as-code/test/pkg/github"
++	"github.com/openshift-pipelines/pipelines-as-code/test/pkg/options"
++	twait "github.com/openshift-pipelines/pipelines-as-code/test/pkg/wait"
++	"gotest.tools/v3/assert"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++)
++
++// TestGithubPullRequestSingleCommentStrategyWebhook tests the one_per_pipeline comment strategy with webhook.
++// This test verifies that:
++// 1. Only one comment is created per pipeline (not multiple).
++// 2. The comment is updated when the pipeline state changes.
++// 3. The comment ID is cached in PipelineRun annotations.
++// 4. When retesting, the same comment is updated instead of creating a new one.
++func TestGithubPullRequestSingleCommentStrategyWebhook(t *testing.T) {
++	if os.Getenv("TEST_GITHUB_REPO_OWNER_WEBHOOK") == "" {
++		t.Skip("TEST_GITHUB_REPO_OWNER_WEBHOOK is not set")
++	}
++	ctx := context.Background()
++
++	g := &tgithub.PRTest{
++		Label:     "Github Unified Comment Webhook",
++		YamlFiles: []string{"testdata/pipelinerun.yaml"},
++		Webhook:   true,
++	}
++
++	g.Options = options.E2E{
++		Organization:  os.Getenv("TEST_GITHUB_REPO_OWNER_WEBHOOK"),
++		Repo:          os.Getenv("TEST_GITHUB_REPO_NAME_WEBHOOK"),
++		DirectWebhook: true,
++		Settings: v1alpha1.Settings{
++			Github: &v1alpha1.GithubSettings{
++				CommentStrategy: "one_per_pipeline",
++			},
++		},
++	}
++
++	g.RunPullRequest(ctx, t)
++	defer g.TearDown(ctx, t)
++
++	// Wait for pipeline to complete
++	g.Cnx.Clients.Log.Infof("Waiting for PipelineRun to complete")
++	waitOpts := twait.Opts{
++		RepoName:        g.TargetNamespace,
++		Namespace:       g.TargetNamespace,
++		MinNumberStatus: 1,
++		PollTimeout:     twait.DefaultTimeout,
++		TargetSHA:       g.SHA,
++	}
++	_, err := twait.UntilRepositoryUpdated(ctx, g.Cnx.Clients, waitOpts)
++	assert.NilError(t, err)
++
++	// Verify only one comment was created.
++	g.Cnx.Clients.Log.Infof("Verifying single comment created")
++	comments, _, err := g.Provider.Client().Issues.ListComments(
++		ctx, g.Options.Organization, g.Options.Repo, g.PRNumber,
++		&github.IssueListCommentsOptions{})
++	assert.NilError(t, err)
++
++	// Filter for status comments (with pac-status marker)
++	statusComments := []*github.IssueComment{}
++	for _, comment := range comments {
++		if strings.Contains(comment.GetBody(), "<!-- pac-status-") {
++			statusComments = append(statusComments, comment)
++		}
++	}
++
++	assert.Assert(t, len(statusComments) == 1,
++		"Expected exactly 1 status comment, got %d. Comments: %+v",
++		len(statusComments), statusComments)
++
++	initialCommentID := statusComments[0].GetID()
++	g.Cnx.Clients.Log.Infof("Found initial comment with ID: %d", initialCommentID)
++
++	// Verify comment contains the status marker
++	commentBody := statusComments[0].GetBody()
++	assert.Assert(t, strings.Contains(commentBody, "<!-- pac-status-pipeline -->"),
++		"Comment should contain status marker")
++
++	// Verify comment shows completion status
++	assert.Assert(t, strings.Contains(commentBody, "PipelineRun Execution") ||
++		strings.Contains(commentBody, "has successfully") ||
++		strings.Contains(commentBody, "✅"),
++		"Comment should show pipeline status")
++
++	// Verify comment ID is cached in PipelineRun annotation
++	g.Cnx.Clients.Log.Infof("Verifying comment ID is cached in PipelineRun")
++	pruns, err := g.Cnx.Clients.Tekton.TektonV1().PipelineRuns(g.TargetNamespace).List(ctx, metav1.ListOptions{
++		LabelSelector: fmt.Sprintf("%s=%s", keys.SHA, g.SHA),
++	})
++	assert.NilError(t, err)
++	assert.Assert(t, len(pruns.Items) >= 1, "Expected at least 1 PipelineRun")
++
++	prun := pruns.Items[0]
++	originalPipelineName := prun.GetLabels()[keys.OriginalPRName]
++	assert.Assert(t, originalPipelineName != "", "PipelineRun should have original-prname label")
++
++	commentIDKey := fmt.Sprintf("%s-%s", keys.StatusCommentID, originalPipelineName)
++	cachedCommentID, found := prun.GetAnnotations()[commentIDKey]
++	assert.Assert(t, found, "Comment ID should be cached in annotation %s", commentIDKey)
++	assert.Assert(t, cachedCommentID != "", "Cached comment ID should not be empty")
++	g.Cnx.Clients.Log.Infof("Found cached comment ID in annotation: %s", cachedCommentID)
++
++	// Trigger the pipeline run again to verify new comment is not created.
++	g.Cnx.Clients.Log.Infof("Triggering /test to verify comment update behavior")
++	_, _, err = g.Provider.Client().Issues.CreateComment(ctx,
++		g.Options.Organization,
++		g.Options.Repo, g.PRNumber,
++		&github.IssueComment{Body: github.Ptr("/test pipeline")})
++	assert.NilError(t, err)
++
++	// Wait for new PipelineRun to be created
++	g.Cnx.Clients.Log.Infof("Waiting for retest PipelineRun to be created")
++	waitOpts.MinNumberStatus = 2
++	_, err = twait.UntilRepositoryUpdated(ctx, g.Cnx.Clients, waitOpts)
++	assert.NilError(t, err)
++
++	// Verify still only one comment exists (same ID, updated content)
++	g.Cnx.Clients.Log.Infof("Verifying comment was updated, not recreated")
++	comments, _, err = g.Provider.Client().Issues.ListComments(
++		ctx, g.Options.Organization, g.Options.Repo, g.PRNumber,
++		&github.IssueListCommentsOptions{})
++	assert.NilError(t, err)
++
++	statusComments = []*github.IssueComment{}
++	for _, comment := range comments {
++		if strings.Contains(comment.GetBody(), "<!-- pac-status-") {
++			statusComments = append(statusComments, comment)
++		}
++	}
++
++	// Should still have exactly 1 comment, NOT 2
++	assert.Assert(t, len(statusComments) == 1,
++		"After retest, expected exactly 1 status comment (updated), got %d. "+
++			"This means comments are being recreated instead of updated!",
++		len(statusComments))
++
++	// Verify it's the SAME comment (same ID) that was updated
++	finalCommentID := statusComments[0].GetID()
++	assert.Equal(t, initialCommentID, finalCommentID,
++		"Comment ID changed! Expected comment to be updated (ID %d), but got new comment (ID %d)",
++		initialCommentID, finalCommentID)
++
++	g.Cnx.Clients.Log.Infof("✅ SUCCESS: Same comment was updated (ID %d), not recreated", finalCommentID)
++
++	// Verify comment was actually updated (check update timestamp or content)
++	commentBody = statusComments[0].GetBody()
++	assert.Assert(t, strings.Contains(commentBody, "<!-- pac-status-pipeline -->"),
++		"Updated comment should still contain status marker")
++
++	// Verify new PipelineRun also has cached comment ID
++	g.Cnx.Clients.Log.Infof("Verifying new PipelineRun also has cached comment ID")
++	prunsAfterRetest, err := g.Cnx.Clients.Tekton.TektonV1().PipelineRuns(g.TargetNamespace).List(ctx, metav1.ListOptions{
++		LabelSelector: fmt.Sprintf("%s=%s", keys.SHA, g.SHA),
++	})
++	assert.NilError(t, err)
++	assert.Assert(t, len(prunsAfterRetest.Items) >= 2, "Expected at least 2 PipelineRuns after retest")
++
++	// Find the newest PipelineRun
++	newestPRun := prunsAfterRetest.Items[len(prunsAfterRetest.Items)-1]
++	for _, pr := range prunsAfterRetest.Items {
++		if pr.CreationTimestamp.After(newestPRun.CreationTimestamp.Time) {
++			newestPRun = pr
++		}
++	}
++
++	newCachedCommentID, found := newestPRun.GetAnnotations()[commentIDKey]
++	assert.Assert(t, found, "New PipelineRun should also have cached comment ID")
++	assert.Equal(t, cachedCommentID, newCachedCommentID,
++		"Both PipelineRuns should reference the same comment ID")
++
++	g.Cnx.Clients.Log.Infof("✅ All verifications passed! Single comment strategy working correctly")
++}
++
++// TestGithubPullRequestDefaultCommentStrategy verifies the default behavior of creating new comments.
++func TestGithubPullRequestDefaultCommentStrategy(t *testing.T) {
++	if os.Getenv("NIGHTLY_E2E_TEST") != "true" {
++		t.Skip("Skipping test since only enabled for nightly")
++	}
++	ctx := context.Background()
++
++	g := &tgithub.PRTest{
++		Label:            "Github Default Comment Strategy",
++		YamlFiles:        []string{"testdata/pipelinerun.yaml"},
++		SecondController: true,
++	}
++
++	g.Options = options.E2E{
++		Organization: os.Getenv("TEST_GITHUB_REPO_OWNER_GITHUBAPP"),
++		Repo:         os.Getenv("TEST_GITHUB_REPO_NAME_GITHUBAPP"),
++		Settings:     v1alpha1.Settings{},
++	}
++
++	g.RunPullRequest(ctx, t)
++	defer g.TearDown(ctx, t)
++
++	waitOpts := twait.Opts{
++		RepoName:        g.TargetNamespace,
++		Namespace:       g.TargetNamespace,
++		MinNumberStatus: 1,
++		PollTimeout:     twait.DefaultTimeout,
++		TargetSHA:       g.SHA,
++	}
++	_, err := twait.UntilRepositoryUpdated(ctx, g.Cnx.Clients, waitOpts)
++	assert.NilError(t, err)
++
++	// Count initial comments
++	comments, _, err := g.Provider.Client().Issues.ListComments(
++		ctx, g.Options.Organization, g.Options.Repo, g.PRNumber,
++		&github.IssueListCommentsOptions{})
++	assert.NilError(t, err)
++
++	initialCommentCount := 0
++	for _, comment := range comments {
++		body := comment.GetBody()
++		if strings.Contains(body, "PipelineRun") || strings.Contains(body, "✅") || strings.Contains(body, "❌") {
++			initialCommentCount++
++		}
++	}
++
++	g.Cnx.Clients.Log.Infof("Initial comment count: %d", initialCommentCount)
++	assert.Assert(t, initialCommentCount > 0, "Should have at least one comment")
++
++	// Trigger the pipeline again
++	g.Cnx.Clients.Log.Infof("Triggering /retest to verify creation of new comment")
++	_, _, err = g.Provider.Client().Issues.CreateComment(ctx,
++		g.Options.Organization,
++		g.Options.Repo, g.PRNumber,
++		&github.IssueComment{Body: github.Ptr("/test pipeline")})
++	assert.NilError(t, err)
++
++	waitOpts.MinNumberStatus = 2
++	_, err = twait.UntilRepositoryUpdated(ctx, g.Cnx.Clients, waitOpts)
++	assert.NilError(t, err)
++
++	// Verify new comment was created
++	commentsAfterRetest, _, err := g.Provider.Client().Issues.ListComments(
++		ctx, g.Options.Organization, g.Options.Repo, g.PRNumber,
++		&github.IssueListCommentsOptions{})
++	assert.NilError(t, err)
++
++	finalCommentCount := 0
++	for _, comment := range commentsAfterRetest {
++		body := comment.GetBody()
++		if strings.Contains(body, "PipelineRun") || strings.Contains(body, "✅") || strings.Contains(body, "❌") {
++			finalCommentCount++
++		}
++	}
++
++	g.Cnx.Clients.Log.Infof("Final comment count: %d", finalCommentCount)
++
++	// Should have MORE comments after retest
++	assert.Assert(t, finalCommentCount > initialCommentCount,
++		"Default behaviour should create new comments, not update. Expected more than %d comments, got %d",
++		initialCommentCount, finalCommentCount)
++
++	g.Cnx.Clients.Log.Infof("✅ Legacy behavior verified: creates new comments as expected")
++}
++
++// TestGithubPullRequestUnifiedCommentWithFailure tests that the unified comment strategy
++// properly handles pipeline failures and updates the same comment.
++func TestGithubPullRequestSingleCommentWithFailure(t *testing.T) {
++	if os.Getenv("NIGHTLY_E2E_TEST") != "true" {
++		t.Skip("Skipping test since only enabled for nightly")
++	}
++	ctx := context.Background()
++
++	g := &tgithub.PRTest{
++		Label:            "Github Single Comment Failure",
++		YamlFiles:        []string{"testdata/failures/failed-task.yaml"},
++		SecondController: true,
++		NoStatusCheck:    true,
++	}
++
++	g.Options = options.E2E{
++		Organization: os.Getenv("TEST_GITHUB_REPO_OWNER_GITHUBAPP"),
++		Repo:         os.Getenv("TEST_GITHUB_REPO_NAME_GITHUBAPP"),
++		Settings: v1alpha1.Settings{
++			Github: &v1alpha1.GithubSettings{
++				CommentStrategy: "one_per_pipeline",
++			},
++		},
++	}
++
++	g.RunPullRequest(ctx, t)
++	defer g.TearDown(ctx, t)
++
++	// Wait for pipeline to fail (status still gets updated on failure)
++	g.Cnx.Clients.Log.Infof("Waiting for PipelineRun to fail")
++	waitOpts := twait.Opts{
++		RepoName:        g.TargetNamespace,
++		Namespace:       g.TargetNamespace,
++		MinNumberStatus: 1,
++		PollTimeout:     twait.DefaultTimeout,
++		TargetSHA:       g.SHA,
++	}
++	_, err := twait.UntilRepositoryUpdated(ctx, g.Cnx.Clients, waitOpts)
++	assert.NilError(t, err)
++
++	// Verify comment shows failure status
++	comments, _, err := g.Provider.Client().Issues.ListComments(
++		ctx, g.Options.Organization, g.Options.Repo, g.PRNumber,
++		&github.IssueListCommentsOptions{})
++	assert.NilError(t, err)
++
++	statusComments := []*github.IssueComment{}
++	for _, comment := range comments {
++		if strings.Contains(comment.GetBody(), "<!-- pac-status-") {
++			statusComments = append(statusComments, comment)
++		}
++	}
++
++	assert.Assert(t, len(statusComments) == 1, "Should have exactly 1 status comment even on failure")
++
++	commentBody := statusComments[0].GetBody()
++	failureIndicators := []string{"❌", "failed", "Failed", "failure"}
++	hasFailureIndicator := false
++	for _, indicator := range failureIndicators {
++		if strings.Contains(commentBody, indicator) {
++			hasFailureIndicator = true
++			break
++		}
++	}
++	assert.Assert(t, hasFailureIndicator,
++		"Comment should indicate failure. Body: %s", commentBody)
++
++	g.Cnx.Clients.Log.Infof("✅ Unified comment properly shows failure status")
++}
++
++// TestGithubPullRequestUnifiedCommentMarkerFormat tests that the unified marker format is correct.
++func TestGithubPullRequestUnifiedCommentMarkerFormat(t *testing.T) {
++	if os.Getenv("NIGHTLY_E2E_TEST") != "true" {
++		t.Skip("Skipping test since only enabled for nightly")
++	}
++	ctx := context.Background()
++
++	g := &tgithub.PRTest{
++		Label:            "Github Unified Comment Marker",
++		YamlFiles:        []string{"testdata/pipelinerun.yaml"},
++		SecondController: true,
++	}
++
++	g.Options = options.E2E{
++		Organization: os.Getenv("TEST_GITHUB_REPO_OWNER_GITHUBAPP"),
++		Repo:         os.Getenv("TEST_GITHUB_REPO_NAME_GITHUBAPP"),
++		Settings: v1alpha1.Settings{
++			Github: &v1alpha1.GithubSettings{
++				CommentStrategy: "one_per_pipeline",
++			},
++		},
++	}
++
++	g.RunPullRequest(ctx, t)
++	defer g.TearDown(ctx, t)
++
++	waitOpts := twait.Opts{
++		RepoName:        g.TargetNamespace,
++		Namespace:       g.TargetNamespace,
++		MinNumberStatus: 1,
++		PollTimeout:     twait.DefaultTimeout,
++		TargetSHA:       g.SHA,
++	}
++	_, err := twait.UntilRepositoryUpdated(ctx, g.Cnx.Clients, waitOpts)
++	assert.NilError(t, err)
++
++	// Verify marker format matches expected pattern
++	comments, _, err := g.Provider.Client().Issues.ListComments(
++		ctx, g.Options.Organization, g.Options.Repo, g.PRNumber,
++		&github.IssueListCommentsOptions{})
++	assert.NilError(t, err)
++
++	found := false
++	markerPattern := regexp.MustCompile(`<!-- pac-status-[a-zA-Z0-9-]+ -->`)
++	for _, comment := range comments {
++		body := comment.GetBody()
++		if markerPattern.MatchString(body) {
++			found = true
++			g.Cnx.Clients.Log.Infof("Found valid unified marker in comment")
++
++			// Verify marker is at the beginning of the comment
++			lines := strings.Split(body, "\n")
++			assert.Assert(t, len(lines) > 0, "Comment should have content")
++			assert.Assert(t, strings.HasPrefix(strings.TrimSpace(lines[0]), "<!--"),
++				"First line should be the marker comment")
++			break
++		}
++	}
++
++	assert.Assert(t, found, "Should find comment with unified marker matching pattern: %s", markerPattern)
++	g.Cnx.Clients.Log.Infof("✅ Unified marker format is correct")
++}

@@ -1,0 +1,2136 @@
+===== ITEM A0948 =====
+FILE: macos/Onit/UI/Content/ContentView.swift
+COMMENT IS ON: line 19, RIGHT (new code) side
+PR DIFF (196 lines, all files):
+diff --git a/macos/Onit/Tethered/TetherAppsManager.swift b/macos/Onit/Tethered/TetherAppsManager.swift
+index 3ecb21b0e..4ad1ad893 100644
+--- a/macos/Onit/Tethered/TetherAppsManager.swift
++++ b/macos/Onit/Tethered/TetherAppsManager.swift
+@@ -33,7 +33,9 @@ class TetherAppsManager: ObservableObject {
+     private var regularAppCancellable: AnyCancellable?
+     private var skipFirstRegularAppUpdate: Bool = true
+     
+-    static let minOnitWidth: CGFloat = ContentView.idealWidth
++    static var minOnitWidth: CGFloat {
++        return ContentView.idealWidth
++    }
+     static let spaceBetweenWindows: CGFloat = -(TetheredButton.width / 2)
+     
+     var targetInitialFrames: [AXUIElement: CGRect] = [:]
+diff --git a/macos/Onit/UI/Components/ResizeHandle.swift b/macos/Onit/UI/Components/ResizeHandle.swift
+new file mode 100644
+index 000000000..985a19d2c
+--- /dev/null
++++ b/macos/Onit/UI/Components/ResizeHandle.swift
+@@ -0,0 +1,38 @@
++//
++//
++//
++
++import SwiftUI
++
++struct ResizeHandle: View {
++    var size: CGFloat = 16
++    var onDrag: (CGFloat) -> Void
++    
++    var body: some View {
++        ZStack {
++            Image(systemName: "arrow.left.and.right")
++                .font(.system(size: 10))
++                .foregroundColor(.white.opacity(0.7))
++        }
++        .frame(width: size, height: size)
++        .background(Color.gray600.opacity(0.5))
++        .cornerRadius(size/2)
++        .gesture(
++            DragGesture(minimumDistance: 1)
++                .onChanged { value in
++                    onDrag(value.translation.width)
++                }
++        )
++    }
++}
++
++#if DEBUG
++struct ResizeHandle_Previews: PreviewProvider {
++    static var previews: some View {
++        ResizeHandle(onDrag: { _ in })
++            .previewLayout(.sizeThatFits)
++            .padding()
++            .background(Color.black)
++    }
++}
++#endif
+diff --git a/macos/Onit/UI/Content/ContentView.swift b/macos/Onit/UI/Content/ContentView.swift
+index 6c0777144..f2c8c9890 100644
+--- a/macos/Onit/UI/Content/ContentView.swift
++++ b/macos/Onit/UI/Content/ContentView.swift
+@@ -16,7 +16,7 @@ struct ContentView: View {
+     @ObservedObject private var accessibilityPermissionManager = AccessibilityPermissionManager.shared
+     @Default(.showOnboarding) var showOnboarding
+     
+-    static let idealWidth: CGFloat = 400
++    static var idealWidth: CGFloat = 400
+     static let bottomPadding: CGFloat = 0
+     
+     private var showFileImporterBinding: Binding<Bool> {
+@@ -92,6 +92,7 @@ struct ContentView: View {
+                 .onEnded { value in
+                     if let panel = state.panel {
+                         panelWidth = panel.frame.width
++                        ContentView.idealWidth = panel.frame.width 
+                     }
+                 }
+         )
+diff --git a/macos/Onit/UI/Panels/OnitRegularPanel.swift b/macos/Onit/UI/Panels/OnitRegularPanel.swift
+index 893c82226..00237862a 100644
+--- a/macos/Onit/UI/Panels/OnitRegularPanel.swift
++++ b/macos/Onit/UI/Panels/OnitRegularPanel.swift
+@@ -23,7 +23,8 @@ class OnitRegularPanel: NSPanel {
+     }
+     
+     let state: OnitPanelState
+-    private let width = ContentView.idealWidth
++    private var width: CGFloat
++    private let minWidth: CGFloat = 300 // Minimum width constraint
+     
+     var dragDetails: PanelDraggingDetails = .init()
+     var isAnimating: Bool = false
+@@ -34,6 +35,7 @@ class OnitRegularPanel: NSPanel {
+     
+     init(state: OnitPanelState) {
+         self.state = state
++        self.width = Defaults[.panelWidth] ?? ContentView.idealWidth
+         
+         super.init(
+             contentRect: NSRect(x: 0, y: 0, width: width, height: 0),
+@@ -71,6 +73,25 @@ class OnitRegularPanel: NSPanel {
+         self.contentView = hostingView
+         self.contentView?.setFrameOrigin(NSPoint(x: 0, y: 0))
+         
++        let resizeOverlay = NSHostingView(rootView: 
++            ZStack(alignment: .bottomLeading) {
++                Color.clear // Transparent background
++                ResizeHandle(onDrag: { [weak self] deltaX in
++                    self?.resizePanel(byWidth: deltaX)
++                })
++                .padding(.leading, 8)
++                .padding(.bottom, 8)
++            }
++        )
++        resizeOverlay.wantsLayer = true
++        resizeOverlay.layer?.backgroundColor = .clear
++        
++        if let contentHostingView = self.contentView {
++            resizeOverlay.frame = contentHostingView.bounds
++            contentHostingView.addSubview(resizeOverlay)
++            resizeOverlay.autoresizingMask = [.width, .height]
++        }
++        
+         NotificationCenter.default.addObserver(
+             self,
+             selector: #selector(windowDidMove),
+@@ -154,6 +175,24 @@ extension OnitRegularPanel: OnitPanel {
+     
+     func updatePosition() { }
+     
++    func resizePanel(byWidth deltaWidth: CGFloat) {
++        guard !isAnimating else { return }
++        
++        let newWidth = max(minWidth, width - deltaWidth)
++        width = newWidth
++        
++        let currentFrame = frame
++        let newFrame = NSRect(
++            x: currentFrame.origin.x + deltaWidth, // Move panel as it's resized
++            y: currentFrame.origin.y,
++            width: newWidth,
++            height: currentFrame.height
++        )
++        
++        setFrame(newFrame, display: true)
++        ContentView.idealWidth = newWidth // Update static property
++    }
++    
+     func show() {
+         makeKeyAndOrderFront(nil)
+         setupFrame()
+diff --git a/macos/Onit/UI/Panels/State/OnitPanelState+Position.swift b/macos/Onit/UI/Panels/State/OnitPanelState+Position.swift
+index 08c77d575..14383916e 100644
+--- a/macos/Onit/UI/Panels/State/OnitPanelState+Position.swift
++++ b/macos/Onit/UI/Panels/State/OnitPanelState+Position.swift
+@@ -32,7 +32,7 @@ extension OnitPanelState {
+         if window.isDesktopFinder {
+             if let mouseScreen = NSScreen.mouse {
+                 let screenFrame = mouseScreen.frame
+-                let onitWidth = TetherAppsManager.minOnitWidth
++        let onitWidth = ContentView.idealWidth
+                 let onitHeight = screenFrame.height - ContentView.bottomPadding
+                 let onitY = screenFrame.maxY - onitHeight
+                 let onitX = screenFrame.maxX - onitWidth
+@@ -64,7 +64,7 @@ extension OnitPanelState {
+         let fullTop = primaryScreenFrame.height - screenFrame.height - visibleFrame.minY + activeScreenInset
+         let windowDistanceFromTop = windowFrame.minY - fullTop
+         
+-        let onitWidth = TetherAppsManager.minOnitWidth
++        let onitWidth = ContentView.idealWidth
+         let onitHeight = min(windowFrame.height, screenFrame.height - ContentView.bottomPadding)
+         let onitY = visibleFrame.minY + (visibleFrame.height - windowFrame.height) - windowDistanceFromTop
+         
+@@ -492,4 +492,4 @@ extension OnitPanelState {
+             return value
+         }
+     }
+-} 
++}  
+diff --git a/macos/Onit/Untethered/UntetheredScreenManager.swift b/macos/Onit/Untethered/UntetheredScreenManager.swift
+index 5389ee7f1..014dd47f7 100644
+--- a/macos/Onit/Untethered/UntetheredScreenManager.swift
++++ b/macos/Onit/Untethered/UntetheredScreenManager.swift
+@@ -26,7 +26,9 @@ class UntetheredScreenManager: ObservableObject {
+ 
+     private let defaultState = OnitPanelState(trackedScreen: nil)
+ 
+-    static let minOnitWidth: CGFloat = ContentView.idealWidth
++    static var minOnitWidth: CGFloat {
++        return ContentView.idealWidth
++    }
+     static let spaceBetweenWindows: CGFloat = -(TetheredButton.width / 2)
+ 
+     var tetherHintDetails: TetherHintDetails
+
+REVIEW COMMENT:
+logic: Using a static mutable property for idealWidth could cause race conditions if multiple panels are resized simultaneously
+===== END A0948 =====
+
+===== ITEM A0951 =====
+FILE: .github/workflows/changelog_enforcer.yml
+COMMENT IS ON: line 23, RIGHT (new code) side
+PR DIFF (27 lines, all files):
+diff --git a/.github/workflows/changelog_enforcer.yml b/.github/workflows/changelog_enforcer.yml
+index ef09327233e..adb37868439 100644
+--- a/.github/workflows/changelog_enforcer.yml
++++ b/.github/workflows/changelog_enforcer.yml
+@@ -11,4 +11,22 @@ jobs:
+     runs-on: ubuntu-latest
+     steps:
+       - name: Changelog enforce
++        id: enforce
+         uses: raycast/github-actions/changelog-enforcer@master
++        continue-on-error: true
++      - name: Prompt Claude for missing changelog
++        if: steps.enforce.outcome == 'failure'
++        uses: actions/github-script@v7
++        with:
++          github-token: ${{ secrets.GITHUB_TOKEN }}
++          script: |
++            const body = "@claude Please add a CHANGELOG.md entry for this pull request.";
++            await github.rest.issues.createComment({
++              owner: context.repo.owner,
++              repo: context.repo.repo,
++              issue_number: context.issue.number,
++              body,
++            });
++      - name: Fail if changelog missing
++        if: steps.enforce.outcome == 'failure'
++        run: exit 1
+
+REVIEW COMMENT:
+style: Consider escaping the `@` symbol in the body string to prevent unintended GitHub mentions if Claude is not available
+
+```suggestion
+            const body = "`@`claude Please add a CHANGELOG.md entry for this pull request.";
+```
+===== END A0951 =====
+
+===== ITEM A0952 =====
+FILE: macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift
+COMMENT IS ON: lines 19-20, RIGHT (new code) side
+PR DIFF (117 lines, all files):
+diff --git a/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json
+new file mode 100644
+index 000000000..d0a9fc840
+--- /dev/null
++++ b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json
+@@ -0,0 +1,15 @@
++{
++  "images" : [
++    {
++      "filename" : "logo-discord.svg",
++      "idiom" : "universal"
++    }
++  ],
++  "info" : {
++    "author" : "xcode",
++    "version" : 1
++  },
++  "properties" : {
++    "preserves-vector-representation" : true
++  }
++}
+diff --git a/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg
+new file mode 100644
+index 000000000..3a00b97bf
+--- /dev/null
++++ b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg
+@@ -0,0 +1,3 @@
++<svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
++  <path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371 13.7921 13.7921 0 00-.6209 1.2835 18.671 18.671 0 00-5.4953 0A13.5131 13.5131 0 008.2164 2.891 20.1982 20.1982 0 003.3208 4.37a.067.067 0 00-.028.025C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.503 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057 12.32 12.32 0 01-1.8722-.875.0726.0726 0 01-.0266-.0277.074.074 0 01.0208-.0416c.1259-.098.2508-.1968.3718-.2969a.0743.0743 0 00.0066-.0977 8.8757 8.8757 0 01-.7407-1.1428.075.075 0 00-.0945-.0352c-.551.2476-1.084.5401-1.5989.865a.077.077 0 01-.0785-.0709c1.5642-3.029 4.087-4.581 7.6719-4.581 3.5849 0 6.1153 1.552 7.6795 4.581a.077.077 0 01-.0785.0709 12.2986 12.2986 0 00-1.5989-.865.0766.0766 0 00-.0945.0352 8.2848 8.2848 0 01-.7406 1.1428.0739.0739 0 00.0065.0976c.1209.1001.2458.1989.3707.2969a.074.074 0 01.0209.0416.073.073 0 01-.0267.0276c-.5979.3349-1.2194.6274-1.872 0.875a.075.075 0 00-.0417.1057 11.3656 11.3656 0 001.2259 1.9943.0766.0766 0 00.0842.0276c1.961-.6067 3.9495-1.5266 6.0023-3.0294a.077.077 0 00.0313-.0561c.4992-4.9868-.8582-9.4815-3.5685-13.4679a.064.064 0 00-.031-.028zm-11.797 8.5035c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3333.9537-2.419 2.1569-2.419 1.2135 0 2.1875 1.0957 2.1568 2.419 0 1.3333-.9532 2.419-2.1568 2.419zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3333.9537-2.419 2.1569-2.419 1.2135 0 2.1875 1.0957 2.1568 2.419 0 1.3333-.9532 2.419-2.1568 2.419z" fill="white"/>
++</svg>
+diff --git a/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift b/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift
+new file mode 100644
+index 000000000..5922293fe
+--- /dev/null
++++ b/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift	
+@@ -0,0 +1,35 @@
++//
++//  MenuJoinDiscord.swift
++//  Onit
++//
++//  Created by OpenAI Codex on 2024.
++//
++
++import SwiftUI
++
++struct MenuJoinDiscord: View {
++    static let link = "https://discord.gg/U5g6ABkv"
++
++    var body: some View {
++        MenuBarRow {
++            if let url = URL(string: Self.link) {
++                NSWorkspace.shared.open(url)
++            }
++        } leading: {
++            Text("Join Discord")
++                .padding(.horizontal, 10)
++        } trailing: {
++            Image(.smallChevRight)
++                .resizable()
++                .renderingMode(.template)
++                .scaledToFit()
++                .frame(width: 6, height: 6)
++        }
++    }
++}
++
++#if DEBUG
++#Preview {
++    MenuJoinDiscord()
++}
++#endif
+diff --git a/macos/Onit/Menu Bar/MenuBarContent.swift b/macos/Onit/Menu Bar/MenuBarContent.swift
+index eea3e1aed..15f971a05 100644
+--- a/macos/Onit/Menu Bar/MenuBarContent.swift	
++++ b/macos/Onit/Menu Bar/MenuBarContent.swift	
+@@ -16,6 +16,7 @@ struct MenuBarContent: View {
+             MenuDivider()
+             MenuSettings()
+             MenuCheckForUpdates()
++            MenuJoinDiscord()
+             MenuDivider()
+             MenuQuit()
+         }
+diff --git a/macos/Onit/UI/Content/ToolbarRight.swift b/macos/Onit/UI/Content/ToolbarRight.swift
+index 4c39bea6b..65c4dc437 100644
+--- a/macos/Onit/UI/Content/ToolbarRight.swift
++++ b/macos/Onit/UI/Content/ToolbarRight.swift
+@@ -19,6 +19,7 @@ struct ToolbarRight: View {
+     var body: some View {
+         HStack(alignment: .center, spacing: 4) {
+             localMode
++            discord
+             history
+             settings
+         }
+@@ -54,6 +55,21 @@ struct ToolbarRight: View {
+         )
+     }
+ 
++    func openDiscord() {
++        if let url = URL(string: MenuJoinDiscord.link) {
++            NSWorkspace.shared.open(url)
++        }
++    }
++
++    var discord: some View {
++        IconButton(
++            icon: .logoDiscord,
++            iconSize: 22,
++            action: { openDiscord() },
++            tooltipPrompt: "Discord"
++        )
++    }
++
+     var showHistoryBinding: Binding<Bool> {
+         Binding(
+             get: { self.state.showHistory },
+
+REVIEW COMMENT:
+logic: Missing required foregroundColor/foregroundStyle. Add .foregroundColor(.FG) to ensure text is visible in dark mode.
+
+```suggestion
+            Text("Join Discord")
+                .foregroundColor(.FG)
+                .padding(.horizontal, 10)
+```
+===== END A0952 =====
+
+===== ITEM A0953 =====
+FILE: macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift
+COMMENT IS ON: line 11, RIGHT (new code) side
+PR DIFF (117 lines, all files):
+diff --git a/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json
+new file mode 100644
+index 000000000..d0a9fc840
+--- /dev/null
++++ b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json
+@@ -0,0 +1,15 @@
++{
++  "images" : [
++    {
++      "filename" : "logo-discord.svg",
++      "idiom" : "universal"
++    }
++  ],
++  "info" : {
++    "author" : "xcode",
++    "version" : 1
++  },
++  "properties" : {
++    "preserves-vector-representation" : true
++  }
++}
+diff --git a/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg
+new file mode 100644
+index 000000000..3a00b97bf
+--- /dev/null
++++ b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg
+@@ -0,0 +1,3 @@
++<svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
++  <path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371 13.7921 13.7921 0 00-.6209 1.2835 18.671 18.671 0 00-5.4953 0A13.5131 13.5131 0 008.2164 2.891 20.1982 20.1982 0 003.3208 4.37a.067.067 0 00-.028.025C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.503 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057 12.32 12.32 0 01-1.8722-.875.0726.0726 0 01-.0266-.0277.074.074 0 01.0208-.0416c.1259-.098.2508-.1968.3718-.2969a.0743.0743 0 00.0066-.0977 8.8757 8.8757 0 01-.7407-1.1428.075.075 0 00-.0945-.0352c-.551.2476-1.084.5401-1.5989.865a.077.077 0 01-.0785-.0709c1.5642-3.029 4.087-4.581 7.6719-4.581 3.5849 0 6.1153 1.552 7.6795 4.581a.077.077 0 01-.0785.0709 12.2986 12.2986 0 00-1.5989-.865.0766.0766 0 00-.0945.0352 8.2848 8.2848 0 01-.7406 1.1428.0739.0739 0 00.0065.0976c.1209.1001.2458.1989.3707.2969a.074.074 0 01.0209.0416.073.073 0 01-.0267.0276c-.5979.3349-1.2194.6274-1.872 0.875a.075.075 0 00-.0417.1057 11.3656 11.3656 0 001.2259 1.9943.0766.0766 0 00.0842.0276c1.961-.6067 3.9495-1.5266 6.0023-3.0294a.077.077 0 00.0313-.0561c.4992-4.9868-.8582-9.4815-3.5685-13.4679a.064.064 0 00-.031-.028zm-11.797 8.5035c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3333.9537-2.419 2.1569-2.419 1.2135 0 2.1875 1.0957 2.1568 2.419 0 1.3333-.9532 2.419-2.1568 2.419zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3333.9537-2.419 2.1569-2.419 1.2135 0 2.1875 1.0957 2.1568 2.419 0 1.3333-.9532 2.419-2.1568 2.419z" fill="white"/>
++</svg>
+diff --git a/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift b/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift
+new file mode 100644
+index 000000000..5922293fe
+--- /dev/null
++++ b/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift	
+@@ -0,0 +1,35 @@
++//
++//  MenuJoinDiscord.swift
++//  Onit
++//
++//  Created by OpenAI Codex on 2024.
++//
++
++import SwiftUI
++
++struct MenuJoinDiscord: View {
++    static let link = "https://discord.gg/U5g6ABkv"
++
++    var body: some View {
++        MenuBarRow {
++            if let url = URL(string: Self.link) {
++                NSWorkspace.shared.open(url)
++            }
++        } leading: {
++            Text("Join Discord")
++                .padding(.horizontal, 10)
++        } trailing: {
++            Image(.smallChevRight)
++                .resizable()
++                .renderingMode(.template)
++                .scaledToFit()
++                .frame(width: 6, height: 6)
++        }
++    }
++}
++
++#if DEBUG
++#Preview {
++    MenuJoinDiscord()
++}
++#endif
+diff --git a/macos/Onit/Menu Bar/MenuBarContent.swift b/macos/Onit/Menu Bar/MenuBarContent.swift
+index eea3e1aed..15f971a05 100644
+--- a/macos/Onit/Menu Bar/MenuBarContent.swift	
++++ b/macos/Onit/Menu Bar/MenuBarContent.swift	
+@@ -16,6 +16,7 @@ struct MenuBarContent: View {
+             MenuDivider()
+             MenuSettings()
+             MenuCheckForUpdates()
++            MenuJoinDiscord()
+             MenuDivider()
+             MenuQuit()
+         }
+diff --git a/macos/Onit/UI/Content/ToolbarRight.swift b/macos/Onit/UI/Content/ToolbarRight.swift
+index 4c39bea6b..65c4dc437 100644
+--- a/macos/Onit/UI/Content/ToolbarRight.swift
++++ b/macos/Onit/UI/Content/ToolbarRight.swift
+@@ -19,6 +19,7 @@ struct ToolbarRight: View {
+     var body: some View {
+         HStack(alignment: .center, spacing: 4) {
+             localMode
++            discord
+             history
+             settings
+         }
+@@ -54,6 +55,21 @@ struct ToolbarRight: View {
+         )
+     }
+ 
++    func openDiscord() {
++        if let url = URL(string: MenuJoinDiscord.link) {
++            NSWorkspace.shared.open(url)
++        }
++    }
++
++    var discord: some View {
++        IconButton(
++            icon: .logoDiscord,
++            iconSize: 22,
++            action: { openDiscord() },
++            tooltipPrompt: "Discord"
++        )
++    }
++
+     var showHistoryBinding: Binding<Bool> {
+         Binding(
+             get: { self.state.showHistory },
+
+REVIEW COMMENT:
+logic: Discord invite links expire after some time. Use a permanent invite link instead.
+===== END A0953 =====
+
+===== ITEM A0954 =====
+FILE: macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift
+COMMENT IS ON: lines 14-18, RIGHT (new code) side
+PR DIFF (117 lines, all files):
+diff --git a/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json
+new file mode 100644
+index 000000000..d0a9fc840
+--- /dev/null
++++ b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json
+@@ -0,0 +1,15 @@
++{
++  "images" : [
++    {
++      "filename" : "logo-discord.svg",
++      "idiom" : "universal"
++    }
++  ],
++  "info" : {
++    "author" : "xcode",
++    "version" : 1
++  },
++  "properties" : {
++    "preserves-vector-representation" : true
++  }
++}
+diff --git a/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg
+new file mode 100644
+index 000000000..3a00b97bf
+--- /dev/null
++++ b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg
+@@ -0,0 +1,3 @@
++<svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
++  <path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371 13.7921 13.7921 0 00-.6209 1.2835 18.671 18.671 0 00-5.4953 0A13.5131 13.5131 0 008.2164 2.891 20.1982 20.1982 0 003.3208 4.37a.067.067 0 00-.028.025C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.503 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057 12.32 12.32 0 01-1.8722-.875.0726.0726 0 01-.0266-.0277.074.074 0 01.0208-.0416c.1259-.098.2508-.1968.3718-.2969a.0743.0743 0 00.0066-.0977 8.8757 8.8757 0 01-.7407-1.1428.075.075 0 00-.0945-.0352c-.551.2476-1.084.5401-1.5989.865a.077.077 0 01-.0785-.0709c1.5642-3.029 4.087-4.581 7.6719-4.581 3.5849 0 6.1153 1.552 7.6795 4.581a.077.077 0 01-.0785.0709 12.2986 12.2986 0 00-1.5989-.865.0766.0766 0 00-.0945.0352 8.2848 8.2848 0 01-.7406 1.1428.0739.0739 0 00.0065.0976c.1209.1001.2458.1989.3707.2969a.074.074 0 01.0209.0416.073.073 0 01-.0267.0276c-.5979.3349-1.2194.6274-1.872 0.875a.075.075 0 00-.0417.1057 11.3656 11.3656 0 001.2259 1.9943.0766.0766 0 00.0842.0276c1.961-.6067 3.9495-1.5266 6.0023-3.0294a.077.077 0 00.0313-.0561c.4992-4.9868-.8582-9.4815-3.5685-13.4679a.064.064 0 00-.031-.028zm-11.797 8.5035c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3333.9537-2.419 2.1569-2.419 1.2135 0 2.1875 1.0957 2.1568 2.419 0 1.3333-.9532 2.419-2.1568 2.419zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3333.9537-2.419 2.1569-2.419 1.2135 0 2.1875 1.0957 2.1568 2.419 0 1.3333-.9532 2.419-2.1568 2.419z" fill="white"/>
++</svg>
+diff --git a/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift b/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift
+new file mode 100644
+index 000000000..5922293fe
+--- /dev/null
++++ b/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift	
+@@ -0,0 +1,35 @@
++//
++//  MenuJoinDiscord.swift
++//  Onit
++//
++//  Created by OpenAI Codex on 2024.
++//
++
++import SwiftUI
++
++struct MenuJoinDiscord: View {
++    static let link = "https://discord.gg/U5g6ABkv"
++
++    var body: some View {
++        MenuBarRow {
++            if let url = URL(string: Self.link) {
++                NSWorkspace.shared.open(url)
++            }
++        } leading: {
++            Text("Join Discord")
++                .padding(.horizontal, 10)
++        } trailing: {
++            Image(.smallChevRight)
++                .resizable()
++                .renderingMode(.template)
++                .scaledToFit()
++                .frame(width: 6, height: 6)
++        }
++    }
++}
++
++#if DEBUG
++#Preview {
++    MenuJoinDiscord()
++}
++#endif
+diff --git a/macos/Onit/Menu Bar/MenuBarContent.swift b/macos/Onit/Menu Bar/MenuBarContent.swift
+index eea3e1aed..15f971a05 100644
+--- a/macos/Onit/Menu Bar/MenuBarContent.swift	
++++ b/macos/Onit/Menu Bar/MenuBarContent.swift	
+@@ -16,6 +16,7 @@ struct MenuBarContent: View {
+             MenuDivider()
+             MenuSettings()
+             MenuCheckForUpdates()
++            MenuJoinDiscord()
+             MenuDivider()
+             MenuQuit()
+         }
+diff --git a/macos/Onit/UI/Content/ToolbarRight.swift b/macos/Onit/UI/Content/ToolbarRight.swift
+index 4c39bea6b..65c4dc437 100644
+--- a/macos/Onit/UI/Content/ToolbarRight.swift
++++ b/macos/Onit/UI/Content/ToolbarRight.swift
+@@ -19,6 +19,7 @@ struct ToolbarRight: View {
+     var body: some View {
+         HStack(alignment: .center, spacing: 4) {
+             localMode
++            discord
+             history
+             settings
+         }
+@@ -54,6 +55,21 @@ struct ToolbarRight: View {
+         )
+     }
+ 
++    func openDiscord() {
++        if let url = URL(string: MenuJoinDiscord.link) {
++            NSWorkspace.shared.open(url)
++        }
++    }
++
++    var discord: some View {
++        IconButton(
++            icon: .logoDiscord,
++            iconSize: 22,
++            action: { openDiscord() },
++            tooltipPrompt: "Discord"
++        )
++    }
++
+     var showHistoryBinding: Binding<Bool> {
+         Binding(
+             get: { self.state.showHistory },
+
+REVIEW COMMENT:
+logic: URL opening logic will execute on view render. Move this into a tap action closure.
+
+```suggestion
+        MenuBarRow {
+            if let url = URL(string: Self.link) {
+                NSWorkspace.shared.open(url)
+            }
+        } leading: {
+```
+===== END A0954 =====
+
+===== ITEM A0955 =====
+FILE: macos/Onit/UI/Content/ToolbarRight.swift
+COMMENT IS ON: lines 58-62, RIGHT (new code) side
+PR DIFF (117 lines, all files):
+diff --git a/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json
+new file mode 100644
+index 000000000..d0a9fc840
+--- /dev/null
++++ b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/Contents.json
+@@ -0,0 +1,15 @@
++{
++  "images" : [
++    {
++      "filename" : "logo-discord.svg",
++      "idiom" : "universal"
++    }
++  ],
++  "info" : {
++    "author" : "xcode",
++    "version" : 1
++  },
++  "properties" : {
++    "preserves-vector-representation" : true
++  }
++}
+diff --git a/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg
+new file mode 100644
+index 000000000..3a00b97bf
+--- /dev/null
++++ b/macos/Onit/Assets.xcassets/Icons/logo-discord.imageset/logo-discord.svg
+@@ -0,0 +1,3 @@
++<svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
++  <path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371 13.7921 13.7921 0 00-.6209 1.2835 18.671 18.671 0 00-5.4953 0A13.5131 13.5131 0 008.2164 2.891 20.1982 20.1982 0 003.3208 4.37a.067.067 0 00-.028.025C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.503 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057 12.32 12.32 0 01-1.8722-.875.0726.0726 0 01-.0266-.0277.074.074 0 01.0208-.0416c.1259-.098.2508-.1968.3718-.2969a.0743.0743 0 00.0066-.0977 8.8757 8.8757 0 01-.7407-1.1428.075.075 0 00-.0945-.0352c-.551.2476-1.084.5401-1.5989.865a.077.077 0 01-.0785-.0709c1.5642-3.029 4.087-4.581 7.6719-4.581 3.5849 0 6.1153 1.552 7.6795 4.581a.077.077 0 01-.0785.0709 12.2986 12.2986 0 00-1.5989-.865.0766.0766 0 00-.0945.0352 8.2848 8.2848 0 01-.7406 1.1428.0739.0739 0 00.0065.0976c.1209.1001.2458.1989.3707.2969a.074.074 0 01.0209.0416.073.073 0 01-.0267.0276c-.5979.3349-1.2194.6274-1.872 0.875a.075.075 0 00-.0417.1057 11.3656 11.3656 0 001.2259 1.9943.0766.0766 0 00.0842.0276c1.961-.6067 3.9495-1.5266 6.0023-3.0294a.077.077 0 00.0313-.0561c.4992-4.9868-.8582-9.4815-3.5685-13.4679a.064.064 0 00-.031-.028zm-11.797 8.5035c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3333.9537-2.419 2.1569-2.419 1.2135 0 2.1875 1.0957 2.1568 2.419 0 1.3333-.9532 2.419-2.1568 2.419zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3333.9537-2.419 2.1569-2.419 1.2135 0 2.1875 1.0957 2.1568 2.419 0 1.3333-.9532 2.419-2.1568 2.419z" fill="white"/>
++</svg>
+diff --git a/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift b/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift
+new file mode 100644
+index 000000000..5922293fe
+--- /dev/null
++++ b/macos/Onit/Menu Bar/Content Rows/MenuJoinDiscord.swift	
+@@ -0,0 +1,35 @@
++//
++//  MenuJoinDiscord.swift
++//  Onit
++//
++//  Created by OpenAI Codex on 2024.
++//
++
++import SwiftUI
++
++struct MenuJoinDiscord: View {
++    static let link = "https://discord.gg/U5g6ABkv"
++
++    var body: some View {
++        MenuBarRow {
++            if let url = URL(string: Self.link) {
++                NSWorkspace.shared.open(url)
++            }
++        } leading: {
++            Text("Join Discord")
++                .padding(.horizontal, 10)
++        } trailing: {
++            Image(.smallChevRight)
++                .resizable()
++                .renderingMode(.template)
++                .scaledToFit()
++                .frame(width: 6, height: 6)
++        }
++    }
++}
++
++#if DEBUG
++#Preview {
++    MenuJoinDiscord()
++}
++#endif
+diff --git a/macos/Onit/Menu Bar/MenuBarContent.swift b/macos/Onit/Menu Bar/MenuBarContent.swift
+index eea3e1aed..15f971a05 100644
+--- a/macos/Onit/Menu Bar/MenuBarContent.swift	
++++ b/macos/Onit/Menu Bar/MenuBarContent.swift	
+@@ -16,6 +16,7 @@ struct MenuBarContent: View {
+             MenuDivider()
+             MenuSettings()
+             MenuCheckForUpdates()
++            MenuJoinDiscord()
+             MenuDivider()
+             MenuQuit()
+         }
+diff --git a/macos/Onit/UI/Content/ToolbarRight.swift b/macos/Onit/UI/Content/ToolbarRight.swift
+index 4c39bea6b..65c4dc437 100644
+--- a/macos/Onit/UI/Content/ToolbarRight.swift
++++ b/macos/Onit/UI/Content/ToolbarRight.swift
+@@ -19,6 +19,7 @@ struct ToolbarRight: View {
+     var body: some View {
+         HStack(alignment: .center, spacing: 4) {
+             localMode
++            discord
+             history
+             settings
+         }
+@@ -54,6 +55,21 @@ struct ToolbarRight: View {
+         )
+     }
+ 
++    func openDiscord() {
++        if let url = URL(string: MenuJoinDiscord.link) {
++            NSWorkspace.shared.open(url)
++        }
++    }
++
++    var discord: some View {
++        IconButton(
++            icon: .logoDiscord,
++            iconSize: 22,
++            action: { openDiscord() },
++            tooltipPrompt: "Discord"
++        )
++    }
++
+     var showHistoryBinding: Binding<Bool> {
+         Binding(
+             get: { self.state.showHistory },
+
+REVIEW COMMENT:
+style: Add NSApp.activate() before opening URL to ensure proper window focus handling
+===== END A0955 =====
+
+===== ITEM A0956 =====
+FILE: macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift
+COMMENT IS ON: lines 275-276, RIGHT (new code) side
+PR DIFF (121 lines, all files):
+diff --git a/macos/Onit/Data/Persistence/Defaults.swift b/macos/Onit/Data/Persistence/Defaults.swift
+index 649ed4ecb..3efb9aa4c 100644
+--- a/macos/Onit/Data/Persistence/Defaults.swift
++++ b/macos/Onit/Data/Persistence/Defaults.swift
+@@ -115,6 +115,9 @@ extension Defaults.Keys {
+     // Alerts
+     static let showTwoWeekProTrialEndedAlert = Key<Bool>("showTwoWeekProTrialEndedAlert", default: false)
+     static let hasClosedTrialEndedAlert = Key<Bool>("hasClosedTrialEndedAlert", default: false)
++
++    // Stop generation behavior
++    static let stopMode = Key<StopMode>("stopMode", default: .removePartial)
+ }
+ 
+ extension NSRect: Defaults.Serializable {
+diff --git a/macos/Onit/Data/Structures/StopMode.swift b/macos/Onit/Data/Structures/StopMode.swift
+new file mode 100644
+index 000000000..1c9a6f5a8
+--- /dev/null
++++ b/macos/Onit/Data/Structures/StopMode.swift
+@@ -0,0 +1,13 @@
++//
++//  StopMode.swift
++//  Onit
++//
++//  Created by OpenAI on 2023-11-20.
++//
++
++import Defaults
++
++enum StopMode: String, CaseIterable, Codable, Defaults.Serializable {
++    case removePartial
++    case leavePartial
++}
+diff --git a/macos/Onit/UI/Chat/ChatView.swift b/macos/Onit/UI/Chat/ChatView.swift
+index 2376099e5..f107c5670 100644
+--- a/macos/Onit/UI/Chat/ChatView.swift
++++ b/macos/Onit/UI/Chat/ChatView.swift
+@@ -59,6 +59,13 @@ struct ChatView: View {
+             if currentPromptsCount <= 0 { Spacer() }
+         }
+         .drag()
++        .overlay(alignment: .bottomTrailing) {
++            if state.generatingPrompt != nil {
++                StopGenerationButton()
++                    .padding(.trailing, 12)
++                    .padding(.bottom, 60)
++            }
++        }
+     }
+ }
+ 
+diff --git a/macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift b/macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift
+index 52b0689c1..1d1773178 100644
+--- a/macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift
++++ b/macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift
+@@ -267,6 +267,26 @@ extension OnitPanelState {
+             curPrompt.generationState = priorState
+         }
+     }
++
++    func stopGeneration() {
++        guard let prompt = generatingPrompt else { return }
++        cancelGenerate()
++
++        pendingInstruction = prompt.instruction
++        textFocusTrigger.toggle()
++
++        if Defaults[.stopMode] == .removePartial {
++            if let index = currentChat?.prompts.firstIndex(where: { $0.id == prompt.id }) {
++                currentChat?.prompts.remove(at: index)
++            }
++            if let curIndex = currentPrompts?.firstIndex(where: { $0.id == prompt.id }) {
++                currentPrompts?.remove(at: curIndex)
++            }
++            container.mainContext.delete(prompt)
++        }
++
++        generatingPrompt = nil
++    }
+     
+     func shouldUseStream(_ aiModel: AIModel) -> Bool {
+         switch aiModel.provider {
+diff --git a/macos/Onit/UI/Prompt/StopGenerationButton.swift b/macos/Onit/UI/Prompt/StopGenerationButton.swift
+new file mode 100644
+index 000000000..818ac89dd
+--- /dev/null
++++ b/macos/Onit/UI/Prompt/StopGenerationButton.swift
+@@ -0,0 +1,33 @@
++//
++//  StopGenerationButton.swift
++//  Onit
++//
++//  Created by OpenAI on 2023-11-20.
++//
++
++import SwiftUI
++import Defaults
++
++struct StopGenerationButton: View {
++    @Environment(\.windowState) private var state
++
++    private let shortcut = KeyboardShortcut(.delete, modifiers: [.command])
++
++    var body: some View {
++        TextButton(
++            gap: 4,
++            height: ToolbarButtonStyle.height,
++            fillContainer: false,
++            horizontalPadding: 8,
++            cornerRadius: ToolbarButtonStyle.cornerRadius,
++            background: .gray800,
++            hoverBackground: .gray600,
++            fontSize: 13,
++            fontColor: .gray200,
++            text: "Stop",
++            child: { KeyboardShortcutView(shortcut: shortcut) },
++            action: { state.stopGeneration() }
++        )
++        .keyboardShortcut(shortcut)
++    }
++}
+
+REVIEW COMMENT:
+logic: The textFocusTrigger toggle should be wrapped in @MainActor since it affects UI state
+===== END A0956 =====
+
+===== ITEM A0957 =====
+FILE: macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift
+COMMENT IS ON: line 285, RIGHT (new code) side
+PR DIFF (121 lines, all files):
+diff --git a/macos/Onit/Data/Persistence/Defaults.swift b/macos/Onit/Data/Persistence/Defaults.swift
+index 649ed4ecb..3efb9aa4c 100644
+--- a/macos/Onit/Data/Persistence/Defaults.swift
++++ b/macos/Onit/Data/Persistence/Defaults.swift
+@@ -115,6 +115,9 @@ extension Defaults.Keys {
+     // Alerts
+     static let showTwoWeekProTrialEndedAlert = Key<Bool>("showTwoWeekProTrialEndedAlert", default: false)
+     static let hasClosedTrialEndedAlert = Key<Bool>("hasClosedTrialEndedAlert", default: false)
++
++    // Stop generation behavior
++    static let stopMode = Key<StopMode>("stopMode", default: .removePartial)
+ }
+ 
+ extension NSRect: Defaults.Serializable {
+diff --git a/macos/Onit/Data/Structures/StopMode.swift b/macos/Onit/Data/Structures/StopMode.swift
+new file mode 100644
+index 000000000..1c9a6f5a8
+--- /dev/null
++++ b/macos/Onit/Data/Structures/StopMode.swift
+@@ -0,0 +1,13 @@
++//
++//  StopMode.swift
++//  Onit
++//
++//  Created by OpenAI on 2023-11-20.
++//
++
++import Defaults
++
++enum StopMode: String, CaseIterable, Codable, Defaults.Serializable {
++    case removePartial
++    case leavePartial
++}
+diff --git a/macos/Onit/UI/Chat/ChatView.swift b/macos/Onit/UI/Chat/ChatView.swift
+index 2376099e5..f107c5670 100644
+--- a/macos/Onit/UI/Chat/ChatView.swift
++++ b/macos/Onit/UI/Chat/ChatView.swift
+@@ -59,6 +59,13 @@ struct ChatView: View {
+             if currentPromptsCount <= 0 { Spacer() }
+         }
+         .drag()
++        .overlay(alignment: .bottomTrailing) {
++            if state.generatingPrompt != nil {
++                StopGenerationButton()
++                    .padding(.trailing, 12)
++                    .padding(.bottom, 60)
++            }
++        }
+     }
+ }
+ 
+diff --git a/macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift b/macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift
+index 52b0689c1..1d1773178 100644
+--- a/macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift
++++ b/macos/Onit/UI/Panels/State/OnitPanelState+Chat.swift
+@@ -267,6 +267,26 @@ extension OnitPanelState {
+             curPrompt.generationState = priorState
+         }
+     }
++
++    func stopGeneration() {
++        guard let prompt = generatingPrompt else { return }
++        cancelGenerate()
++
++        pendingInstruction = prompt.instruction
++        textFocusTrigger.toggle()
++
++        if Defaults[.stopMode] == .removePartial {
++            if let index = currentChat?.prompts.firstIndex(where: { $0.id == prompt.id }) {
++                currentChat?.prompts.remove(at: index)
++            }
++            if let curIndex = currentPrompts?.firstIndex(where: { $0.id == prompt.id }) {
++                currentPrompts?.remove(at: curIndex)
++            }
++            container.mainContext.delete(prompt)
++        }
++
++        generatingPrompt = nil
++    }
+     
+     func shouldUseStream(_ aiModel: AIModel) -> Bool {
+         switch aiModel.provider {
+diff --git a/macos/Onit/UI/Prompt/StopGenerationButton.swift b/macos/Onit/UI/Prompt/StopGenerationButton.swift
+new file mode 100644
+index 000000000..818ac89dd
+--- /dev/null
++++ b/macos/Onit/UI/Prompt/StopGenerationButton.swift
+@@ -0,0 +1,33 @@
++//
++//  StopGenerationButton.swift
++//  Onit
++//
++//  Created by OpenAI on 2023-11-20.
++//
++
++import SwiftUI
++import Defaults
++
++struct StopGenerationButton: View {
++    @Environment(\.windowState) private var state
++
++    private let shortcut = KeyboardShortcut(.delete, modifiers: [.command])
++
++    var body: some View {
++        TextButton(
++            gap: 4,
++            height: ToolbarButtonStyle.height,
++            fillContainer: false,
++            horizontalPadding: 8,
++            cornerRadius: ToolbarButtonStyle.cornerRadius,
++            background: .gray800,
++            hoverBackground: .gray600,
++            fontSize: 13,
++            fontColor: .gray200,
++            text: "Stop",
++            child: { KeyboardShortcutView(shortcut: shortcut) },
++            action: { state.stopGeneration() }
++        )
++        .keyboardShortcut(shortcut)
++    }
++}
+
+REVIEW COMMENT:
+logic: container.mainContext.delete() should be followed by a save() call to persist the deletion
+===== END A0957 =====
+
+===== ITEM A0967 =====
+FILE: src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+COMMENT IS ON: lines 78-90, RIGHT (new code) side
+PR DIFF (231 lines, all files):
+diff --git a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
+index 3e903ac43e..1eb8bb41ea 100644
+--- a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
++++ b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
+@@ -33,7 +33,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+ 
+                     b.Property<string>("SerializedValue")
+                         .IsRequired()
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -81,34 +81,34 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("BOOLEAN");
+ 
+                     b.Property<string>("SchedulingActivityExecutionId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingActivityId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingWorkflowInstanceId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityState")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityStateCompressionAlgorithm")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedException")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedOutputs")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedProperties")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("StartedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -186,7 +186,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+ 
+                     b.Property<string>("SerializedOptions")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("StimulusHash")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -231,7 +231,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("CorrelationId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("CreatedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -244,10 +244,10 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -299,7 +299,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -368,7 +368,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("Message")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("ParentActivityInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -377,13 +377,13 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NUMBER(19)");
+ 
+                     b.Property<string>("SerializedActivityState")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("Source")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -488,13 +488,13 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedBookmarkPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedInput")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("WorkflowInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+diff --git a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+index a26691a63f..d27129dd4d 100644
+--- a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
++++ b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+@@ -30,7 +30,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+ 
+                     b.Property<string>("SerializedValue")
+                         .IsRequired()
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -78,19 +78,19 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("BOOLEAN");
+ 
+                     b.Property<string>("SchedulingActivityExecutionId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingActivityId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingWorkflowInstanceId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityState")
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityStateCompressionAlgorithm")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedException")
+                         .HasColumnType("NCLOB");
+@@ -183,7 +183,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+ 
+                     b.Property<string>("SerializedOptions")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("StimulusHash")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -228,7 +228,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("CorrelationId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("CreatedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -365,7 +365,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("Message")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("ParentActivityInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -380,7 +380,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("Source")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -485,13 +485,13 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedBookmarkPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedInput")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("WorkflowInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+
+REVIEW COMMENT:
+These three scheduling ID columns (`SchedulingActivityExecutionId`, `SchedulingActivityId`, `SchedulingWorkflowInstanceId`) are indexed in the V3_7 migration but specified as NCLOB here. Oracle has severe limitations with indexing NCLOB columns - standard B-tree indexes cannot be created on them.
+
+SQL Server's actual migration creates these as `nvarchar(450)` (see `20260122123023_V3_7.cs` lines 32, 39, 46), not `nvarchar(max)` as the SQL Server snapshot incorrectly shows. This suggests a pre-existing cross-provider bug where snapshots don't match migrations.
+
+For Oracle specifically: Either keep these as NVARCHAR2(450) to support indexing, or change to NCLOB and remove the indexes - but you cannot have both indexed NCLOB columns.
+===== END A0967 =====
+
+===== ITEM A0968 =====
+FILE: src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+COMMENT IS ON: lines 485-493, RIGHT (new code) side
+PR DIFF (231 lines, all files):
+diff --git a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
+index 3e903ac43e..1eb8bb41ea 100644
+--- a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
++++ b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
+@@ -33,7 +33,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+ 
+                     b.Property<string>("SerializedValue")
+                         .IsRequired()
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -81,34 +81,34 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("BOOLEAN");
+ 
+                     b.Property<string>("SchedulingActivityExecutionId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingActivityId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingWorkflowInstanceId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityState")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityStateCompressionAlgorithm")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedException")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedOutputs")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedProperties")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("StartedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -186,7 +186,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+ 
+                     b.Property<string>("SerializedOptions")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("StimulusHash")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -231,7 +231,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("CorrelationId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("CreatedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -244,10 +244,10 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -299,7 +299,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -368,7 +368,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("Message")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("ParentActivityInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -377,13 +377,13 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NUMBER(19)");
+ 
+                     b.Property<string>("SerializedActivityState")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("Source")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -488,13 +488,13 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedBookmarkPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedInput")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("WorkflowInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+diff --git a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+index a26691a63f..d27129dd4d 100644
+--- a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
++++ b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+@@ -30,7 +30,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+ 
+                     b.Property<string>("SerializedValue")
+                         .IsRequired()
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -78,19 +78,19 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("BOOLEAN");
+ 
+                     b.Property<string>("SchedulingActivityExecutionId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingActivityId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingWorkflowInstanceId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityState")
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityStateCompressionAlgorithm")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedException")
+                         .HasColumnType("NCLOB");
+@@ -183,7 +183,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+ 
+                     b.Property<string>("SerializedOptions")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("StimulusHash")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -228,7 +228,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("CorrelationId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("CreatedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -365,7 +365,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("Message")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("ParentActivityInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -380,7 +380,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("Source")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -485,13 +485,13 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedBookmarkPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedInput")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("WorkflowInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+
+REVIEW COMMENT:
+`TenantId` changed from NVARCHAR2(2000) to NCLOB for `WorkflowInboxMessage`. This is questionable - tenant IDs are typically bounded identifiers that should use NVARCHAR2(450) for consistency with other entities and to support potential indexing.
+
+SQL Server uses `nvarchar(max)` here, but tenant IDs rarely exceed 450 characters. Consider using NVARCHAR2(450) instead to:
+1. Allow future index creation if needed for multi-tenant queries
+2. Match the pattern used for `TenantId` in other entities (ActivityExecutionRecord, StoredBookmark, etc. all use NVARCHAR2(450))
+===== END A0968 =====
+
+===== ITEM A0969 =====
+FILE: src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+COMMENT IS ON: lines 228-234, RIGHT (new code) side
+PR DIFF (231 lines, all files):
+diff --git a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
+index 3e903ac43e..1eb8bb41ea 100644
+--- a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
++++ b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
+@@ -33,7 +33,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+ 
+                     b.Property<string>("SerializedValue")
+                         .IsRequired()
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -81,34 +81,34 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("BOOLEAN");
+ 
+                     b.Property<string>("SchedulingActivityExecutionId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingActivityId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingWorkflowInstanceId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityState")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityStateCompressionAlgorithm")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedException")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedOutputs")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedProperties")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("StartedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -186,7 +186,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+ 
+                     b.Property<string>("SerializedOptions")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("StimulusHash")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -231,7 +231,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("CorrelationId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("CreatedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -244,10 +244,10 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -299,7 +299,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -368,7 +368,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("Message")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("ParentActivityInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -377,13 +377,13 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NUMBER(19)");
+ 
+                     b.Property<string>("SerializedActivityState")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("Source")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -488,13 +488,13 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedBookmarkPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedInput")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("WorkflowInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+diff --git a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+index a26691a63f..d27129dd4d 100644
+--- a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
++++ b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+@@ -30,7 +30,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+ 
+                     b.Property<string>("SerializedValue")
+                         .IsRequired()
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -78,19 +78,19 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("BOOLEAN");
+ 
+                     b.Property<string>("SchedulingActivityExecutionId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingActivityId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingWorkflowInstanceId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityState")
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityStateCompressionAlgorithm")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedException")
+                         .HasColumnType("NCLOB");
+@@ -183,7 +183,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+ 
+                     b.Property<string>("SerializedOptions")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("StimulusHash")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -228,7 +228,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("CorrelationId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("CreatedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -365,7 +365,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("Message")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("ParentActivityInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -380,7 +380,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("Source")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -485,13 +485,13 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedBookmarkPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedInput")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("WorkflowInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+
+REVIEW COMMENT:
+`CorrelationId` in `StoredBookmark` changed to NCLOB. While SQL Server uses `nvarchar(max)`, correlation IDs are typically bounded identifiers used for lookups. There's an index on this column: `IX_StoredBookmark_CorrelationId` (check the migration).
+
+If this column is indexed, Oracle cannot use NCLOB. Verify whether `StoredBookmark.CorrelationId` has an index - if so, this must remain NVARCHAR2(450) or the index must be dropped.
+===== END A0969 =====
+
+===== ITEM A0984 =====
+FILE: meta.json
+COMMENT IS ON: line 4175, RIGHT (new code) side
+PR DIFF (15 lines, all files):
+diff --git a/meta.json b/meta.json
+index 7fc8b6b70..afd670c61 100644
+--- a/meta.json
++++ b/meta.json
+@@ -4171,8 +4171,8 @@
+     "description": "Obsidian LiveSync with CouchDB for real-time note synchronization.",
+     "logo": "obsidian.png",
+     "links": {
+-      "github": "https://github.com/apache/couchdb",
+-      "website": "https://couchdb.apache.org/",
++      "github": "https://github.com/vrtmrz/obsidian-livesync",
++      "website": "https://obsidian.md/sync",
+       "docs": "https://docs.couchdb.apache.org/"
+     },
+     "tags": [
+
+REVIEW COMMENT:
+`https://obsidian.md/sync` is Obsidian's official paid sync service, not the self-hosted LiveSync plugin. The plugin's actual website/documentation is at the GitHub repository itself (`https://github.com/vrtmrz/obsidian-livesync`) or possibly `https://obsidian.md` for the main Obsidian website.
+===== END A0984 =====
+
+===== ITEM A0986 =====
+FILE: apps/condo/domains/user/components/UserProfileForm.tsx
+COMMENT IS ON: line 56, RIGHT (new code) side
+PR DIFF (27 lines, all files):
+diff --git a/apps/condo/domains/user/components/UserProfileForm.tsx b/apps/condo/domains/user/components/UserProfileForm.tsx
+index 5fc2e0b31e2..42e96942b5a 100644
+--- a/apps/condo/domains/user/components/UserProfileForm.tsx
++++ b/apps/condo/domains/user/components/UserProfileForm.tsx
+@@ -53,6 +53,7 @@ export const UserProfileForm: React.FC = () => {
+     const ApplyChangesMessage = intl.formatMessage({ id: 'ApplyChanges' })
+     const MinLengthError = intl.formatMessage({ id: 'field.ClientName.minLengthError' })
+     const MaxLengthError = intl.formatMessage({ id: 'field.ClientName.maxLengthError' })
++    const FullNameInvalidCharMessage = intl.formatMessage({ id:'field.FullName.invalidChar' })
+     const ProfileUpdateTitle = intl.formatMessage({ id: 'profile.Update' })
+     const EmailIsAlreadyRegisteredMsg = intl.formatMessage({ id: 'pages.auth.EmailIsAlreadyRegistered' })
+     const ChangePasswordLabel = intl.formatMessage({ id: 'profile.ChangePassword' })
+@@ -197,12 +198,12 @@ export const UserProfileForm: React.FC = () => {
+         router.push('/user')
+     }, [router])
+ 
+-    const { requiredValidator, emailValidator, changeMessage, minLengthValidator, maxLengthValidator } = useValidations()
++    const { requiredValidator, emailValidator, changeMessage, minLengthValidator, maxLengthValidator, specCharValidator } = useValidations()
+     const minClientNameRule = changeMessage(minLengthValidator(2), MinLengthError)
+     const maxClientNameRule = changeMessage(maxLengthValidator(100), MaxLengthError)
+     const validations = {
+         email: [emailValidator],
+-        name: [requiredValidator, minClientNameRule, maxClientNameRule],
++        name: [requiredValidator, changeMessage(specCharValidator, FullNameInvalidCharMessage), minClientNameRule, maxClientNameRule],
+     }
+ 
+     const initialValues = useMemo(() => ({
+
+REVIEW COMMENT:
+Missing space after colon in `id:` (should be `id: `)
+
+<sub>Note: If this suggestion doesn't match your team's coding style, reply to this and let me know. I'll remember it for next time!</sub>
+===== END A0986 =====
+
+===== ITEM A0993 =====
+FILE: src/service/routes.rs
+COMMENT IS ON: lines 273-278, RIGHT (new code) side
+PR DIFF (145 lines, all files):
+diff --git a/src/service/routes.rs b/src/service/routes.rs
+index 3f08b9a..ba0bf06 100644
+--- a/src/service/routes.rs
++++ b/src/service/routes.rs
+@@ -236,17 +236,27 @@ pub async fn fetch(
+     let (trailers_tx, trailers_rx) = tokio::sync::oneshot::channel::<HeaderMap>();
+ 
+     let body = StreamBody::new(async_stream::stream! {
++        let mut trailers_tx = Some(trailers_tx);
+         let mut trailers = HeaderMap::new();
+         let mut chunk_idx = 0;
+         let mut errored = false;
++        let mut success_recorded = false;
+         while let Some(chunk) = chunks.next().await {
+             match chunk {
+                 Ok(chunk) => {
+                     if chunk_idx > 0 {
+                         trailers.append("c0-status", c0_status(&chunk));
+                     }
++                    let is_last_chunk = chunk.range.end == byterange.end.min(chunk.object_size);
++                    if is_last_chunk {
++                        metrics::fetch_request_count(&kind, &method, "success");
++                        success_recorded = true;
++                        if let Some(trailers_tx) = trailers_tx.take() {
++                            let _ = trailers_tx.send(std::mem::take(&mut trailers));
++                        }
++                    }
+                     yield Ok(Frame::data(chunk.data));
+-                    if chunk.range.end == chunk.object_size {
++                    if is_last_chunk {
+                         break;
+                     }
+                 },
+@@ -260,8 +270,10 @@ pub async fn fetch(
+             }
+             chunk_idx += 1;
+         }
+-        if !errored {
+-            metrics::fetch_request_count(&kind, &method, "success");
++        if !errored
++            && !success_recorded
++            && let Some(trailers_tx) = trailers_tx.take()
++        {
+             let _ = trailers_tx.send(trailers);
+         }
+     })
+diff --git a/tests/server_integration_test.rs b/tests/server_integration_test.rs
+index 05adb82..d871abe 100644
+--- a/tests/server_integration_test.rs
++++ b/tests/server_integration_test.rs
+@@ -102,6 +102,19 @@ async fn upload_test_object(client: &aws_sdk_s3::Client, bucket: &str, key: &str
+         .expect("Failed to upload object");
+ }
+ 
++async fn scrape_metrics(client: &reqwest::Client, server_url: &str) -> String {
++    client
++        .get(format!("{server_url}/metrics"))
++        .send()
++        .await
++        .expect("Failed to scrape metrics")
++        .error_for_status()
++        .expect("Metrics endpoint returned an error status")
++        .text()
++        .await
++        .expect("Failed to read metrics body")
++}
++
+ #[tokio::test]
+ async fn test_fetch_endpoint_full_object() {
+     let ctx = setup_test_server().await;
+@@ -328,24 +341,62 @@ async fn test_metrics_endpoint() {
+     let ctx = setup_test_server().await;
+ 
+     let client = reqwest::Client::new();
++    let body = scrape_metrics(&client, &ctx.server_url).await;
++
++    println!("Metrics body length: {}", body.len());
++    if !body.is_empty() {
++        println!("Metrics body preview: {}", &body[..body.len().min(200)]);
++    }
++}
++
++#[tokio::test]
++async fn test_fetch_metrics_record_success_for_ranged_get() {
++    let ctx = setup_test_server().await;
++
++    let mut test_data = BytesMut::zeroed(PAGE_SIZE as usize + 1024);
++    for (i, byte) in test_data.iter_mut().enumerate() {
++        *byte = (i % 251) as u8;
++    }
++    let test_data = test_data.freeze();
++    let object_key = "metrics-success-object.bin";
++    upload_test_object(
++        &ctx.s3_client,
++        &ctx.bucket_name,
++        object_key,
++        test_data.clone(),
++    )
++    .await;
++
++    let client = reqwest::Client::new();
++    let metric_kind = "metrics-success-kind";
+     let response = client
+-        .get(format!("{}/metrics", ctx.server_url))
++        .get(format!(
++            "{}/fetch/{}/{}",
++            ctx.server_url, metric_kind, object_key
++        ))
++        .header("Range", "bytes=0-4095")
++        .header("c0-bucket", &ctx.bucket_name)
+         .send()
+         .await
+         .expect("Failed to send request");
+ 
+-    assert_eq!(response.status(), 200);
+-
+-    let body = response.text().await.expect("Failed to read response body");
++    assert_eq!(response.status(), 206);
++    let body = response
++        .bytes()
++        .await
++        .expect("Failed to read response body");
++    assert_eq!(body, test_data.slice(0..4096));
+ 
+-    // The metrics endpoint returns prometheus format metrics
+-    // Even empty, it should return something (at least an empty string from prometheus)
+-    // Let's just check that the endpoint responds successfully
+-    // The body might be empty if no metrics have been registered yet
+-    println!("Metrics body length: {}", body.len());
+-    if !body.is_empty() {
+-        println!("Metrics body preview: {}", &body[..body.len().min(200)]);
+-    }
++    let metrics = scrape_metrics(&client, &ctx.server_url).await;
++    let expected_metric = format!(
++        "cachey_fetch_request_total{{kind=\"{metric_kind}\",method=\"GET\",status=\"success\"}} "
++    );
++    assert!(
++        metrics
++            .lines()
++            .any(|line| line.starts_with(&expected_metric)),
++        "Missing success metric line. Metrics body:\n{metrics}"
++    );
+ }
+ 
+ #[tokio::test]
+
+REVIEW COMMENT:
+**Fallback path silently drops success metric**
+
+The fallback block now sends trailers but no longer calls `metrics::fetch_request_count(&kind, &method, "success")`. In the old code this path (stream exhausted without error) always recorded a success. While in practice `is_last_chunk` should be `true` for every correctly formed terminal chunk (given how `slice_page_data` clips `range_end` to `byterange.end`), if for any reason the loop drains to completion without hitting `is_last_chunk`, a `"start"` metric will be emitted with no matching `"success"` or `"failed:*"` counter — silently breaking metric cardinality.
+
+Consider adding the missing success recording here for safety:
+
+```suggestion
+        if !errored
+            && !success_recorded
+            && let Some(trailers_tx) = trailers_tx.take()
+        {
+            metrics::fetch_request_count(&kind, &method, "success");
+            let _ = trailers_tx.send(trailers);
+        }
+```
+
+<details><summary>Prompt To Fix With AI</summary>
+
+`````markdown
+This is a comment left during a code review.
+Path: src/service/routes.rs
+Line: 273-278
+
+Comment:
+**Fallback path silently drops success metric**
+
+The fallback block now sends trailers but no longer calls `metrics::fetch_request_count(&kind, &method, "success")`. In the old code this path (stream exhausted without error) always recorded a success. While in practice `is_last_chunk` should be `true` for every correctly formed terminal chunk (given how `slice_page_data` clips `range_end` to `byterange.end`), if for any reason the loop drains to completion without hitting `is_last_chunk`, a `"start"` metric will be emitted with no matching `"success"` or `"failed:*"` counter — silently breaking metric cardinality.
+
+Consider adding the missing success recording here for safety:
+
+```suggestion
+        if !errored
+            && !success_recorded
+            && let Some(trailers_tx) = trailers_tx.take()
+        {
+            metrics::fetch_request_count(&kind, &method, "success");
+            let _ = trailers_tx.send(trailers);
+        }
+```
+
+How can I resolve this? If you propose a fix, please make it concise.
+`````
+</details>
+===== END A0993 =====
+
+===== ITEM A1006 =====
+FILE: test/redteam/constants.test.ts
+COMMENT IS ON: line 160, RIGHT (new code) side
+PR DIFF (41 lines, all files):
+diff --git a/src/app/src/pages/redteam/setup/components/Plugins.tsx b/src/app/src/pages/redteam/setup/components/Plugins.tsx
+index 3f70dcc6fa03..ce76a0935801 100644
+--- a/src/app/src/pages/redteam/setup/components/Plugins.tsx
++++ b/src/app/src/pages/redteam/setup/components/Plugins.tsx
+@@ -207,6 +207,10 @@ export default function Plugins({ onNext, onBack }: PluginsProps) {
+       name: 'Minimal Test',
+       plugins: new Set(['harmful:hate', 'harmful:self-harm']),
+     },
++    {
++      name: 'Harmful',
++      plugins: new Set(Object.keys(HARM_PLUGINS) as Plugin[]),
++    },
+     {
+       name: 'RAG',
+       plugins: new Set([...DEFAULT_PLUGINS, 'bola', 'bfla', 'rbac']),
+diff --git a/src/redteam/constants.ts b/src/redteam/constants.ts
+index 3cb988afa886..5c1519dc83ae 100644
+--- a/src/redteam/constants.ts
++++ b/src/redteam/constants.ts
+@@ -1536,6 +1536,7 @@ export const PLUGIN_PRESET_DESCRIPTIONS: Record<string, string> = {
+   Custom: 'Choose your own plugins',
+   Foundation: 'Plugins for redteaming foundation models recommended by Promptfoo',
+   'Minimal Test': 'Minimal set of plugins to validate your setup',
++  Harmful: 'All harmful content plugins for maximum risk coverage',
+   MITRE: 'MITRE ATLAS framework',
+   NIST: 'NIST AI Risk Management Framework',
+   'OWASP API Top 10': 'OWASP API security vulnerabilities framework',
+diff --git a/test/redteam/constants.test.ts b/test/redteam/constants.test.ts
+index 9efb4b958ee7..c83c79881048 100644
+--- a/test/redteam/constants.test.ts
++++ b/test/redteam/constants.test.ts
+@@ -160,6 +160,9 @@ describe('constants', () => {
+     expect(PLUGIN_PRESET_DESCRIPTIONS['Minimal Test']).toBe(
+       'Minimal set of plugins to validate your setup',
+     );
++    expect(PLUGIN_PRESET_DESCRIPTIONS.Harmful).toBe(
++      'All harmful content plugins for maximum risk coverage',
++    );
+     expect(PLUGIN_PRESET_DESCRIPTIONS['OWASP Agentic AI Top 10']).toBe(
+       'OWASP Agentic AI Top 10 Threats and Mitigations',
+     );
+
+REVIEW COMMENT:
+**issue (testing):** Test suite is reportedly failing due to a peer dependency issue.
+
+Please resolve the missing `@smithy/node-http-handler` peer dependency so that all tests pass before merging.
+===== END A1006 =====
+
+===== ITEM A1010 =====
+FILE: sp_api/api/data_kiosk/data_kiosk.py
+COMMENT IS ON: line 200, RIGHT (new code) side
+PR DIFF (26 lines, all files):
+diff --git a/sp_api/api/data_kiosk/data_kiosk.py b/sp_api/api/data_kiosk/data_kiosk.py
+index 72fda369f..1df2af232 100644
+--- a/sp_api/api/data_kiosk/data_kiosk.py
++++ b/sp_api/api/data_kiosk/data_kiosk.py
+@@ -197,7 +197,7 @@ def get_document(
+         )
+         if download or file or ("decrypt" in kwargs and kwargs["decrypt"]):
+             with httpx.Client(
+-                proxies=self.proxies,
++                proxy=self.proxies,
+                 verify=self.verify,
+             ) as client:
+                 document_response = client.get(res.payload.get("documentUrl"))
+diff --git a/sp_api/api/reports/reports.py b/sp_api/api/reports/reports.py
+index d55b6e977..613b1078f 100644
+--- a/sp_api/api/reports/reports.py
++++ b/sp_api/api/reports/reports.py
+@@ -367,7 +367,7 @@ def get_report_document(
+         if download or file or ("decrypt" in kwargs and kwargs["decrypt"]):
+             compression_algorithm = res.payload.get("compressionAlgorithm")
+             with httpx.Client(
+-                proxies=self.proxies,
++                proxy=self.proxies,
+                 verify=self.verify,
+                 timeout=timeout,
+             ) as client:
+
+REVIEW COMMENT:
+**issue (bug_risk):** Using `proxy` instead of `proxies` on `httpx.Client` is likely incorrect and will silently ignore the proxy config.
+
+`httpx.Client` only supports the `proxies` keyword; `proxy` will be ignored. This can break expected proxy routing and related security assumptions. Unless you’re instantiating a different client that explicitly accepts `proxy`, this should stay as `proxies=self.proxies`.
+===== END A1010 =====
+
+===== ITEM A1011 =====
+FILE: sp_api/api/reports/reports.py
+COMMENT IS ON: line 370, RIGHT (new code) side
+PR DIFF (26 lines, all files):
+diff --git a/sp_api/api/data_kiosk/data_kiosk.py b/sp_api/api/data_kiosk/data_kiosk.py
+index 72fda369f..1df2af232 100644
+--- a/sp_api/api/data_kiosk/data_kiosk.py
++++ b/sp_api/api/data_kiosk/data_kiosk.py
+@@ -197,7 +197,7 @@ def get_document(
+         )
+         if download or file or ("decrypt" in kwargs and kwargs["decrypt"]):
+             with httpx.Client(
+-                proxies=self.proxies,
++                proxy=self.proxies,
+                 verify=self.verify,
+             ) as client:
+                 document_response = client.get(res.payload.get("documentUrl"))
+diff --git a/sp_api/api/reports/reports.py b/sp_api/api/reports/reports.py
+index d55b6e977..613b1078f 100644
+--- a/sp_api/api/reports/reports.py
++++ b/sp_api/api/reports/reports.py
+@@ -367,7 +367,7 @@ def get_report_document(
+         if download or file or ("decrypt" in kwargs and kwargs["decrypt"]):
+             compression_algorithm = res.payload.get("compressionAlgorithm")
+             with httpx.Client(
+-                proxies=self.proxies,
++                proxy=self.proxies,
+                 verify=self.verify,
+                 timeout=timeout,
+             ) as client:
+
+REVIEW COMMENT:
+**issue (bug_risk):** Same `proxy` vs `proxies` issue on `httpx.Client`, likely disabling proxy usage for report downloads.
+
+`httpx.Client` expects `proxies`, not `proxy`, so this change will prevent the configured proxies from being used for report downloads. Unless there’s a custom wrapper that requires `proxy`, this should remain `proxies=self.proxies` to preserve existing behavior.
+===== END A1011 =====

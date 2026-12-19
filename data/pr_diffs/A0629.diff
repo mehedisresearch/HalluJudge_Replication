@@ -1,0 +1,961 @@
+diff --git a/packages/main/src/plugin/color-builder.spec.ts b/packages/main/src/plugin/color-builder.spec.ts
+new file mode 100644
+index 0000000000000..f021260eb6c89
+--- /dev/null
++++ b/packages/main/src/plugin/color-builder.spec.ts
+@@ -0,0 +1,206 @@
++/**********************************************************************
++ * Copyright (C) 2024-2025 Red Hat, Inc.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ ***********************************************************************/
++
++import { describe, expect, test } from 'vitest';
++
++import { colorDefinition, ColorDefinitionBuilder } from './color-builder.js';
++import { colorPalette, ColorPaletteHelper } from './color-palette-helper.js';
++
++describe('ColorPaletteHelper', () => {
++  test('should create with default alpha of 1', () => {
++    const helper = new ColorPaletteHelper('#ff0000');
++
++    expect(helper.color).toBe('#ff0000');
++    expect(helper.alpha).toBe(1);
++  });
++
++  test('should set alpha with withAlpha()', () => {
++    const helper = new ColorPaletteHelper('#ff0000').withAlpha(0.5);
++
++    expect(helper.color).toBe('#ff0000');
++    expect(helper.alpha).toBe(0.5);
++  });
++
++  test('should support method chaining', () => {
++    const helper = new ColorPaletteHelper('#00ff00');
++    const result = helper.withAlpha(0.3);
++
++    expect(result).toBe(helper);
++  });
++
++  test('should handle alpha value of 0', () => {
++    const helper = new ColorPaletteHelper('#0000ff').withAlpha(0);
++
++    expect(helper.alpha).toBe(0);
++  });
++
++  test('should handle alpha value of 1', () => {
++    const helper = new ColorPaletteHelper('#0000ff').withAlpha(1);
++
++    expect(helper.alpha).toBe(1);
++  });
++
++  test('should throw error for alpha value below 0', () => {
++    const helper = new ColorPaletteHelper('#0000ff');
++
++    expect(() => helper.withAlpha(-0.1)).toThrow('Alpha value must be between 0 and 1, got -0.1');
++  });
++
++  test('should throw error for alpha value above 1', () => {
++    const helper = new ColorPaletteHelper('#0000ff');
++
++    expect(() => helper.withAlpha(1.5)).toThrow('Alpha value must be between 0 and 1, got 1.5');
++  });
++});
++
++describe('colorPalette', () => {
++  test('should create ColorPaletteHelper instance', () => {
++    const helper = colorPalette('#ff0000');
++
++    expect(helper).toBeInstanceOf(ColorPaletteHelper);
++    expect(helper.color).toBe('#ff0000');
++    expect(helper.alpha).toBe(1);
++  });
++
++  test('should support chaining with withAlpha()', () => {
++    const helper = colorPalette('#ff0000').withAlpha(0.7);
++
++    expect(helper.color).toBe('#ff0000');
++    expect(helper.alpha).toBe(0.7);
++  });
++});
++
++describe('ColorDefinitionBuilder', () => {
++  test('should create with id', () => {
++    const builder = new ColorDefinitionBuilder('my-color');
++
++    expect(builder).toBeInstanceOf(ColorDefinitionBuilder);
++  });
++
++  test('should build color definition with ColorPaletteHelper', () => {
++    const result = new ColorDefinitionBuilder('test-color')
++      .withLight(colorPalette('#ffffff'))
++      .withDark(colorPalette('#000000'))
++      .build();
++
++    expect(result.id).toBe('test-color');
++    expect(result.light).toBeDefined();
++    expect(result.dark).toBeDefined();
++  });
++
++  test('should build color definition with ColorPaletteHelper and alpha', () => {
++    const result = new ColorDefinitionBuilder('transparent-color')
++      .withLight(colorPalette('#ffffff').withAlpha(0.5))
++      .withDark(colorPalette('#000000').withAlpha(0.8))
++      .build();
++
++    expect(result.id).toBe('transparent-color');
++    expect(result.light).toBeDefined();
++    expect(result.dark).toBeDefined();
++    // Check that alpha is applied (culori uses color(srgb ... / alpha) format)
++    expect(result.light).toMatch(/\/ 0\.5\)?$/);
++    expect(result.dark).toMatch(/\/ 0\.8\)?$/);
++  });
++
++  test('should throw error when light color is missing', () => {
++    const builder = new ColorDefinitionBuilder('incomplete-color').withDark(colorPalette('#000000'));
++
++    expect(() => builder.build()).toThrow('Color definition for incomplete-color is incomplete.');
++  });
++
++  test('should throw error when dark color is missing', () => {
++    const builder = new ColorDefinitionBuilder('incomplete-color').withLight(colorPalette('#ffffff'));
++
++    expect(() => builder.build()).toThrow('Color definition for incomplete-color is incomplete.');
++  });
++
++  test('should throw error when both colors are missing', () => {
++    const builder = new ColorDefinitionBuilder('empty-color');
++
++    expect(() => builder.build()).toThrow('Color definition for empty-color is incomplete.');
++  });
++
++  test('should throw error for invalid color string with alpha', () => {
++    const builder = new ColorDefinitionBuilder('invalid-color')
++      .withLight(colorPalette('not-a-color').withAlpha(0.5))
++      .withDark(colorPalette('#000000'));
++
++    expect(() => builder.build()).toThrow('Failed to parse color not-a-color');
++  });
++
++  test('should support method chaining', () => {
++    const builder = new ColorDefinitionBuilder('chain-test');
++    const afterLight = builder.withLight(colorPalette('#fff'));
++    const afterDark = afterLight.withDark(colorPalette('#000'));
++
++    expect(afterLight).toBe(builder);
++    expect(afterDark).toBe(builder);
++  });
++
++  test('should handle hex colors correctly', () => {
++    const result = new ColorDefinitionBuilder('hex-color')
++      .withLight(colorPalette('#f9fafb'))
++      .withDark(colorPalette('#0f0f11'))
++      .build();
++
++    expect(result.id).toBe('hex-color');
++    expect(result.light).toBeDefined();
++    expect(result.dark).toBeDefined();
++  });
++
++  test('should handle rgb colors correctly', () => {
++    const result = new ColorDefinitionBuilder('rgb-color')
++      .withLight(colorPalette('rgb(255, 255, 255)'))
++      .withDark(colorPalette('rgb(0, 0, 0)'))
++      .build();
++
++    expect(result.id).toBe('rgb-color');
++    expect(result.light).toBeDefined();
++    expect(result.dark).toBeDefined();
++  });
++});
++
++describe('colorDefinition', () => {
++  test('should create ColorDefinitionBuilder instance', () => {
++    const builder = colorDefinition('my-color');
++
++    expect(builder).toBeInstanceOf(ColorDefinitionBuilder);
++  });
++
++  test('should support full fluent API', () => {
++    const result = colorDefinition('fluent-color')
++      .withLight(colorPalette('#ffffff'))
++      .withDark(colorPalette('#000000'))
++      .build();
++
++    expect(result.id).toBe('fluent-color');
++    expect(result.light).toBeDefined();
++    expect(result.dark).toBeDefined();
++  });
++
++  test('should work with colorPalette for alpha colors', () => {
++    const result = colorDefinition('alpha-color')
++      .withLight(colorPalette('#fff').withAlpha(0.4))
++      .withDark(colorPalette('#000').withAlpha(0.6))
++      .build();
++
++    expect(result.id).toBe('alpha-color');
++    expect(result.light).toBeDefined();
++    expect(result.dark).toBeDefined();
++  });
++});
+diff --git a/packages/main/src/plugin/color-builder.ts b/packages/main/src/plugin/color-builder.ts
+new file mode 100644
+index 0000000000000..49261762dd5ac
+--- /dev/null
++++ b/packages/main/src/plugin/color-builder.ts
+@@ -0,0 +1,217 @@
++/**********************************************************************
++ * Copyright (C) 2024-2025 Red Hat, Inc.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ ***********************************************************************/
++
++import { formatCss, parse } from 'culori';
++
++import type { ColorDefinition } from '/@api/color-info.js';
++
++import type { ColorPaletteHelper } from './color-palette-helper.js';
++
++/**
++ * Builder class for creating color definitions with light and dark theme variants.
++ * Accepts ColorPaletteHelper instances for colors (with optional alpha).
++ * Does not register colors directly - call build() to get the color definition object.
++ *
++ * @example
++ * const def = colorDefinition('my-color')
++ *   .withLight(colorPalette('#ffffff'))
++ *   .withDark(colorPalette('#000000'))
++ *   .build();
++ *
++ * @example
++ * const def = colorDefinition('my-transparent-color')
++ *   .withLight(colorPalette(white).withAlpha(0.5))
++ *   .withDark(colorPalette(black).withAlpha(0.8))
++ *   .build();
++ */
++export class ColorDefinitionBuilder {
++  #id: string;
++  #lightColor?: ColorPaletteHelper;
++  #darkColor?: ColorPaletteHelper;
++
++  constructor(id: string) {
++    this.#id = id;
++  }
++
++  /**
++   * Set the light theme color.
++   * @param color - The ColorPaletteHelper instance
++   * @returns This builder for method chaining
++   */
++  withLight(color: ColorPaletteHelper): this {
++    this.#lightColor = color;
++
++    return this;
++  }
++
++  /**
++   * Set the dark theme color.
++   * @param color - The ColorPaletteHelper instance
++   * @returns This builder for method chaining
++   */
++  withDark(color: ColorPaletteHelper): this {
++    this.#darkColor = color;
++
++    return this;
++  }
++
++  /**
++   * Build the color definition.
++   * @returns The color definition with id
++   */
++  build(): ColorDefinition & { id: string } {
++    if (!this.#lightColor || !this.#darkColor) {
++      throw new Error(`Color definition for ${this.#id} is incomplete.`);
++    }
++
++    const light = this.#lightColor;
++    const dark = this.#darkColor;
++
++    /**
++     * Formats the color with opacity.
++     * @param c - The ColorPaletteHelper instance
++     * @returns The formatted color string
++     * @throws Error if color cannot be parsed or formatted
++     */
++    const formatColor = (c: ColorPaletteHelper): string => {
++      if (c.alpha === 1) {
++        return c.color;
++      }
++
++      const parsed = parse(c.color);
++
++      if (!parsed) throw new Error(`Failed to parse color ${c.color}`);
++
++      parsed.alpha = c.alpha;
++
++      const formatted = formatCss(parsed);
++
++      if (!formatted) throw new Error(`Failed to format color ${c.color}`);
++
++      return formatted;
++    };
++
++    return {
++      id: this.#id,
++      light: formatColor(light),
++      dark: formatColor(dark),
++    };
++  }
++}
++
++/**
++ * Creates a ColorDefinitionBuilder for the given color ID.
++ * @param id - The color ID
++ * @returns A ColorDefinitionBuilder instance
++ */
++export function colorDefinition(id: string): ColorDefinitionBuilder {
++  return new ColorDefinitionBuilder(id);
++}
++
++/**
++ * Apply alpha to a color string and return the formatted CSS color.
++ * @param color - The color string to apply alpha to
++ * @param alphaValue - The alpha value (0-1)
++ * @returns The formatted CSS color string
++ * @throws Error if the color cannot be parsed or formatted
++ */
++export function applyAlpha(color: string, alphaValue: number): string {
++  if (alphaValue === 1) {
++    return color;
++  }
++
++  const parsed = parse(color);
++  if (!parsed) throw new Error(`Failed to parse color ${color}`);
++  parsed.alpha = alphaValue;
++
++  const formatted = formatCss(parsed);
++  if (!formatted) throw new Error(`Failed to format color ${color}`);
++  return formatted;
++}
++
++/**
++ * Builder class for fluent color definition creation.
++ * Does not register colors directly - call build() to get the color definition object,
++ * then pass it to registerColorDefinition().
++ * Supports optional alpha (opacity) values for each theme variant.
++ *
++ * @example
++ * this.registerColorDefinition(
++ *   this.color('my-color').withLight('#ffffff').withDark('#000000').build()
++ * );
++ *
++ * @example
++ * this.registerColorDefinition(
++ *   this.color('my-transparent-color').withLight('#ffffff', 0.5).withDark('#000000', 0.8).build()
++ * );
++ */
++export class ColorBuilder {
++  #colorId: string;
++  #lightColor?: string;
++  #lightAlpha = 1;
++  #darkColor?: string;
++  #darkAlpha = 1;
++
++  constructor(colorId: string) {
++    this.#colorId = colorId;
++  }
++
++  /**
++   * Set the light theme color and optional opacity.
++   * @param color - The color string for light theme
++   * @param alpha - The alpha value (0-1), defaults to 1 (fully opaque)
++   * @returns This builder for method chaining
++   */
++  withLight(color: string, alpha = 1): this {
++    this.#lightColor = color;
++    this.#lightAlpha = alpha;
++
++    return this;
++  }
++
++  /**
++   * Set the dark theme color and optional opacity.
++   * @param color - The color string for dark theme
++   * @param alpha - The alpha value (0-1), defaults to 1 (fully opaque)
++   * @returns This builder for method chaining
++   */
++  withDark(color: string, alpha = 1): this {
++    this.#darkColor = color;
++    this.#darkAlpha = alpha;
++
++    return this;
++  }
++
++  /**
++   * Build the color definition object.
++   * Applies alpha values to colors if specified.
++   * @returns The color definition with id, light, and dark values
++   * @throws Error if light or dark color is not set
++   */
++  build(): ColorDefinition & { id: string } {
++    if (!this.#lightColor || !this.#darkColor) {
++      throw new Error(`Color definition for ${this.#colorId} is incomplete.`);
++    }
++
++    return {
++      id: this.#colorId,
++      light: applyAlpha(this.#lightColor, this.#lightAlpha),
++      dark: applyAlpha(this.#darkColor, this.#darkAlpha),
++    };
++  }
++}
+diff --git a/packages/main/src/plugin/color-palette-helper.ts b/packages/main/src/plugin/color-palette-helper.ts
+new file mode 100644
+index 0000000000000..603cfe22fd19f
+--- /dev/null
++++ b/packages/main/src/plugin/color-palette-helper.ts
+@@ -0,0 +1,80 @@
++/**********************************************************************
++ * Copyright (C) 2024-2025 Red Hat, Inc.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ ***********************************************************************/
++
++/**
++ * Helper class for wrapping a color value with an optional alpha (opacity) value.
++ * Provides a fluent interface for specifying colors with transparency.
++ *
++ * @example
++ * colorPalette('#ff0000').withAlpha(0.5)
++ *
++ * @example
++ * colorDefinition('my-color')
++ *   .withLight(colorPalette(white).withAlpha(0.5))
++ *   .withDark(colorPalette(black).withAlpha(0.8))
++ *   .build()
++ */
++export class ColorPaletteHelper {
++  #color: string;
++  #alpha = 1;
++
++  constructor(color: string) {
++    this.#color = color;
++  }
++
++  /**
++   * Set the alpha value for the color.
++   * @param alpha - The alpha value (0-1), defaults to 1 (fully opaque)
++   * @returns This builder for method chaining
++   * @throws Error if alpha is not between 0 and 1
++   */
++  withAlpha(alpha: number): this {
++    if (alpha < 0 || alpha > 1) {
++      throw new Error(`Alpha value must be between 0 and 1, got ${alpha}`);
++    }
++
++    this.#alpha = alpha;
++
++    return this;
++  }
++
++  /**
++   * Get the color value.
++   * @returns The color value
++   */
++  get color(): string {
++    return this.#color;
++  }
++
++  /**
++   * Get the alpha value.
++   * @returns The alpha value
++   */
++  get alpha(): number {
++    return this.#alpha;
++  }
++}
++
++/**
++ * Creates a ColorPaletteHelper for the given color.
++ * @param color - The color value
++ * @returns A ColorPaletteHelper instance
++ */
++export function colorPalette(color: string): ColorPaletteHelper {
++  return new ColorPaletteHelper(color);
++}
+diff --git a/packages/main/src/plugin/color-registry.spec.ts b/packages/main/src/plugin/color-registry.spec.ts
+index eb9f80d493390..0ff9923b1ad40 100644
+--- a/packages/main/src/plugin/color-registry.spec.ts
++++ b/packages/main/src/plugin/color-registry.spec.ts
+@@ -30,9 +30,12 @@ import type { RawThemeContribution } from '/@api/theme-info.js';
+ 
+ import tailwindColorPalette from '../../../../tailwind-color-palette.json' with { type: 'json' };
+ import * as util from '../util.js';
++import { ColorBuilder } from './color-builder.js';
+ import { ColorRegistry } from './color-registry.js';
+ import type { ConfigurationRegistry } from './configuration-registry.js';
+ 
++type ColorDefinitionWithId = ColorDefinition & { id: string };
++
+ class TestColorRegistry extends ColorRegistry {
+   override notifyUpdate(): void {
+     super.notifyUpdate();
+@@ -53,6 +56,14 @@ class TestColorRegistry extends ColorRegistry {
+     super.registerColor(colorId, definition);
+   }
+ 
++  override registerColorDefinition(definition: ColorDefinitionWithId): void {
++    super.registerColorDefinition(definition);
++  }
++
++  override color(colorId: string): ColorBuilder {
++    return super.color(colorId);
++  }
++
+   override initTitlebar(): void {
+     super.initTitlebar();
+   }
+@@ -674,12 +685,12 @@ describe('badge', () => {
+ });
+ 
+ describe('initCommon', () => {
+-  let spyOnRegisterColor: MockInstance<(colorId: string, definition: ColorDefinition) => void>;
++  let spyOnRegisterColorDefinition: MockInstance<(definition: ColorDefinitionWithId) => void>;
+ 
+   beforeEach(() => {
+-    // mock the registerColor
+-    spyOnRegisterColor = vi.spyOn(colorRegistry, 'registerColor');
+-    spyOnRegisterColor.mockReturnValue(undefined);
++    // mock the registerColorDefinition
++    spyOnRegisterColorDefinition = vi.spyOn(colorRegistry, 'registerColorDefinition');
++    spyOnRegisterColorDefinition.mockReturnValue(undefined);
+ 
+     colorRegistry.initCommon();
+   });
+@@ -688,27 +699,229 @@ describe('initCommon', () => {
+     vi.clearAllMocks();
+   });
+ 
+-  test('registers item-disabled color with correct alpha', () => {
+-    expect(spyOnRegisterColor).toHaveBeenCalledTimes(1);
++  test('registers item-disabled color using registerColorDefinition', () => {
++    expect(spyOnRegisterColorDefinition).toHaveBeenCalledTimes(1);
+ 
+     // check the call
+-    const call = spyOnRegisterColor.mock.calls[0];
+-    expect(call?.[0]).toBe('item-disabled');
+-    expect(call?.[1]).toBeDefined();
+-    expect(call?.[1].dark).toBeDefined();
+-    expect(call?.[1].light).toBeDefined();
++    const call = spyOnRegisterColorDefinition.mock.calls[0];
++    const definition = call?.[0];
++
++    expect(definition?.id).toBe('item-disabled');
++    expect(definition?.dark).toBeDefined();
++    expect(definition?.light).toBeDefined();
+ 
+     // verify both colors are strings (formatted CSS)
+-    expect(typeof call?.[1].dark).toBe('string');
+-    expect(typeof call?.[1].light).toBe('string');
++    expect(typeof definition?.dark).toBe('string');
++    expect(typeof definition?.light).toBe('string');
++
++    // verify the colors contain alpha information (0.4)
++    expect(definition?.dark).toContain('0.4');
++    expect(definition?.light).toContain('0.4');
++  });
++});
++
++describe('registerColorDefinition', () => {
++  test('registers color using definition with id', () => {
++    const spyOnNotifyUpdate = vi.spyOn(colorRegistry, 'notifyUpdate');
++    spyOnNotifyUpdate.mockReturnValue(undefined);
++
++    colorRegistry.registerColorDefinition({
++      id: 'test-def-color',
++      light: '#ffffff',
++      dark: '#000000',
++    });
++
++    // Verify color was registered
++    const lightColors = colorRegistry.listColors('light');
++    const darkColors = colorRegistry.listColors('dark');
++
++    const lightColor = lightColors.find(c => c.id === 'test-def-color');
++    const darkColor = darkColors.find(c => c.id === 'test-def-color');
++
++    expect(lightColor).toBeDefined();
++    expect(lightColor?.value).toBe('#ffffff');
++    expect(darkColor).toBeDefined();
++    expect(darkColor?.value).toBe('#000000');
++  });
++
++  test('calls registerColor internally', () => {
++    const spyOnRegisterColor = vi.spyOn(colorRegistry, 'registerColor');
++    spyOnRegisterColor.mockReturnValue(undefined);
++
++    colorRegistry.registerColorDefinition({
++      id: 'internal-test',
++      light: '#fff',
++      dark: '#000',
++    });
++
++    expect(spyOnRegisterColor).toHaveBeenCalledWith('internal-test', {
++      light: '#fff',
++      dark: '#000',
++    });
++  });
++
++  test('throws error for duplicate color id', () => {
++    const spyOnNotifyUpdate = vi.spyOn(colorRegistry, 'notifyUpdate');
++    spyOnNotifyUpdate.mockReturnValue(undefined);
++
++    colorRegistry.registerColorDefinition({
++      id: 'duplicate-color',
++      light: '#fff',
++      dark: '#000',
++    });
++
++    expect(() =>
++      colorRegistry.registerColorDefinition({
++        id: 'duplicate-color',
++        light: '#aaa',
++        dark: '#bbb',
++      }),
++    ).toThrow('Color duplicate-color already registered');
++  });
++});
++
++describe('color() fluent API', () => {
++  test('returns a ColorBuilder instance', () => {
++    const builder = colorRegistry.color('fluent-test');
++    expect(builder).toBeInstanceOf(ColorBuilder);
++  });
++
++  test('registers color when build() is called and passed to registerColorDefinition', () => {
++    const spyOnNotifyUpdate = vi.spyOn(colorRegistry, 'notifyUpdate');
++    spyOnNotifyUpdate.mockReturnValue(undefined);
++
++    colorRegistry.registerColorDefinition(
++      colorRegistry.color('fluent-color').withLight('#ffffff').withDark('#000000').build(),
++    );
++
++    // Verify color was registered
++    const lightColors = colorRegistry.listColors('light');
++    const darkColors = colorRegistry.listColors('dark');
++
++    const lightColor = lightColors.find(c => c.id === 'fluent-color');
++    const darkColor = darkColors.find(c => c.id === 'fluent-color');
++
++    expect(lightColor).toBeDefined();
++    expect(darkColor).toBeDefined();
++  });
++
++  test('registers color with alpha when opacity is specified', () => {
++    const spyOnNotifyUpdate = vi.spyOn(colorRegistry, 'notifyUpdate');
++    spyOnNotifyUpdate.mockReturnValue(undefined);
++
++    colorRegistry.registerColorDefinition(
++      colorRegistry.color('fluent-alpha-color').withLight('#ffffff', 0.5).withDark('#000000', 0.8).build(),
++    );
++
++    // Verify color was registered with alpha
++    const lightColors = colorRegistry.listColors('light');
++    const darkColors = colorRegistry.listColors('dark');
++
++    const lightColor = lightColors.find(c => c.id === 'fluent-alpha-color');
++    const darkColor = darkColors.find(c => c.id === 'fluent-alpha-color');
++
++    expect(lightColor).toBeDefined();
++    expect(darkColor).toBeDefined();
++    // Verify alpha is embedded in the color value (culori uses color(srgb ... / alpha) format)
++    expect(lightColor?.value).toMatch(/\/ 0\.5\)?$/);
++    expect(darkColor?.value).toMatch(/\/ 0\.8\)?$/);
++  });
++
++  test('does not register until build() is called and passed to registerColorDefinition', () => {
++    const spyOnRegisterColor = vi.spyOn(colorRegistry, 'registerColor');
++
++    // Only set colors but don't call build() or register
++    colorRegistry.color('partial-color').withLight('#ffffff').withDark('#000000');
++
++    // Should not have registered since build() was not called and passed to register
++    expect(spyOnRegisterColor).not.toHaveBeenCalled();
++  });
++
++  test('supports reverse order (dark first, then light)', () => {
++    const spyOnNotifyUpdate = vi.spyOn(colorRegistry, 'notifyUpdate');
++    spyOnNotifyUpdate.mockReturnValue(undefined);
++
++    colorRegistry.registerColorDefinition(
++      colorRegistry.color('reverse-order-color').withDark('#000000').withLight('#ffffff').build(),
++    );
++
++    // Verify color was registered
++    const lightColors = colorRegistry.listColors('light');
++    const lightColor = lightColors.find(c => c.id === 'reverse-order-color');
++
++    expect(lightColor).toBeDefined();
++  });
++});
++
++describe('ColorBuilder', () => {
++  test('withLight returns this for chaining', () => {
++    const builder = colorRegistry.color('chain-test');
++    const result = builder.withLight('#fff');
++    expect(result).toBe(builder);
++  });
++
++  test('withDark returns this for chaining', () => {
++    const builder = colorRegistry.color('chain-test-2');
++    const result = builder.withDark('#000');
++    expect(result).toBe(builder);
++  });
++
++  test('build returns color definition with id when no alpha is specified', () => {
++    const result = colorRegistry.color('no-alpha-color').withLight('#ffffff').withDark('#000000').build();
++
++    expect(result).toEqual({
++      id: 'no-alpha-color',
++      light: '#ffffff',
++      dark: '#000000',
++    });
++  });
++
++  test('build applies alpha when specified for both themes', () => {
++    const result = colorRegistry.color('alpha-color').withLight('#ffffff', 0.5).withDark('#000000', 0.8).build();
++
++    expect(result.id).toBe('alpha-color');
++    // Verify alpha is embedded in the color value (culori uses color(srgb ... / alpha) format)
++    expect(result.light).toMatch(/\/ 0\.5\)?$/);
++    expect(result.dark).toMatch(/\/ 0\.8\)?$/);
++  });
++
++  test('build applies alpha when only light has alpha', () => {
++    const result = colorRegistry.color('light-alpha-only').withLight('#ffffff', 0.5).withDark('#000000').build();
++
++    expect(result.id).toBe('light-alpha-only');
++    expect(result.light).toMatch(/\/ 0\.5\)?$/);
++    expect(result.dark).toBe('#000000');
++  });
++
++  test('build applies alpha when only dark has alpha', () => {
++    const result = colorRegistry.color('dark-alpha-only').withLight('#ffffff').withDark('#000000', 0.8).build();
++
++    expect(result.id).toBe('dark-alpha-only');
++    expect(result.light).toBe('#ffffff');
++    expect(result.dark).toMatch(/\/ 0\.8\)?$/);
++  });
++
++  test('build throws error when light color is missing', () => {
++    const builder = colorRegistry.color('incomplete-color').withDark('#000000');
++
++    expect(() => builder.build()).toThrow('Color definition for incomplete-color is incomplete.');
++  });
++
++  test('build throws error when dark color is missing', () => {
++    const builder = colorRegistry.color('incomplete-color').withLight('#ffffff');
++
++    expect(() => builder.build()).toThrow('Color definition for incomplete-color is incomplete.');
++  });
++
++  test('build throws error when both colors are missing', () => {
++    const builder = colorRegistry.color('empty-color');
++
++    expect(() => builder.build()).toThrow('Color definition for empty-color is incomplete.');
++  });
+ 
+-    // verify the colors contain alpha information (should be rgba or oklch with alpha)
+-    // The colors should be formatted CSS strings with 0.4 alpha
+-    const darkColor = call?.[1].dark as string;
+-    const lightColor = call?.[1].light as string;
++  test('build throws error for invalid color string', () => {
++    const builder = colorRegistry.color('invalid-color').withLight('not-a-color', 0.5).withDark('#000000');
+ 
+-    // Check that alpha is present (either rgba format or oklch with alpha)
+-    expect(darkColor).toMatch(/rgba|oklch.*\/\s*0\.4|40%|alpha/i);
+-    expect(lightColor).toMatch(/rgba|oklch.*\/\s*0\.4|40%|alpha/i);
++    expect(() => builder.build()).toThrow('Failed to parse color not-a-color');
+   });
+ });
+diff --git a/packages/main/src/plugin/color-registry.ts b/packages/main/src/plugin/color-registry.ts
+index c6a7c2a4f9495..0f1679f351a23 100644
+--- a/packages/main/src/plugin/color-registry.ts
++++ b/packages/main/src/plugin/color-registry.ts
+@@ -17,7 +17,6 @@
+  ***********************************************************************/
+ 
+ import type * as extensionApi from '@podman-desktop/api';
+-import { formatCss, parse } from 'culori';
+ 
+ import type { AnalyzedExtension } from '/@/plugin/extension/extension-analyzer.js';
+ import type { ColorDefinition, ColorInfo } from '/@api/color-info.js';
+@@ -27,6 +26,8 @@ import tailwindColorPalette from '../../../../tailwind-color-palette.json' with
+ import { isWindows } from '../util.js';
+ import type { ApiSenderType } from './api.js';
+ import { AppearanceSettings } from './appearance-settings.js';
++import { ColorBuilder, colorDefinition } from './color-builder.js';
++import { colorPalette } from './color-palette-helper.js';
+ import type { ConfigurationRegistry } from './configuration-registry.js';
+ import { Disposable } from './types/disposable.js';
+ 
+@@ -149,6 +150,48 @@ export class ColorRegistry {
+     this.notifyUpdate();
+   }
+ 
++  /**
++   * Register a color using a built color definition that includes the id.
++   * This is a convenience method for use with the colorDefinition() builder.
++   *
++   * @example
++   * this.registerColorDefinition(
++   *   colorDefinition('my-color')
++   *     .withLight(colorPalette('#ffffff').withAlpha(0.5))
++   *     .withDark(colorPalette('#000000').withAlpha(0.8))
++   *     .build()
++   * );
++   *
++   * @param definition - The color definition with id, light, and dark values
++   */
++  protected registerColorDefinition(definition: ColorDefinition & { id: string }): void {
++    this.registerColor(definition.id, {
++      light: definition.light,
++      dark: definition.dark,
++    });
++  }
++
++  /**
++   * Create a ColorBuilder for fluent color definition creation.
++   * Call build() on the result and pass it to registerColorDefinition().
++   *
++   * @example
++   * this.registerColorDefinition(
++   *   this.color('my-color').withLight('#ffffff').withDark('#000000').build()
++   * );
++   *
++   * @example
++   * this.registerColorDefinition(
++   *   this.color('transparent-color').withLight('#ffffff', 0.5).withDark('#000000', 0.8).build()
++   * );
++   *
++   * @param colorId - The unique color identifier
++   * @returns A ColorBuilder instance for method chaining
++   */
++  protected color(colorId: string): ColorBuilder {
++    return new ColorBuilder(colorId);
++  }
++
+   // check if the given theme is dark
+   // if light or dark it's easy
+   // else we check the parent theme
+@@ -918,10 +961,12 @@ export class ColorRegistry {
+       dark: purple[400],
+       light: purple[700],
+     });
+-    this.registerColor(`${link}-hover-bg`, {
+-      dark: white + '2',
+-      light: black + '2',
+-    });
++    this.registerColorDefinition(
++      colorDefinition(`${link}-hover-bg`)
++        .withLight(colorPalette(black).withAlpha(0.13))
++        .withDark(colorPalette(white).withAlpha(0.13))
++        .build(),
++    );
+   }
+ 
+   // button
+@@ -1008,18 +1053,22 @@ export class ColorRegistry {
+       dark: white,
+       light: black,
+     });
+-    this.registerColor(`${button}close-hover-bg`, {
+-      dark: white + '2',
+-      light: black + '2',
+-    });
++    this.registerColorDefinition(
++      colorDefinition(`${button}close-hover-bg`)
++        .withLight(colorPalette(black).withAlpha(0.13))
++        .withDark(colorPalette(white).withAlpha(0.13))
++        .build(),
++    );
+     this.registerColor(`${button}link-text`, {
+       dark: purple[400],
+       light: purple[700],
+     });
+-    this.registerColor(`${button}link-hover-bg`, {
+-      dark: white + '2',
+-      light: black + '2',
+-    });
++    this.registerColorDefinition(
++      colorDefinition(`${button}link-hover-bg`)
++        .withLight(colorPalette(black).withAlpha(0.13))
++        .withDark(colorPalette(white).withAlpha(0.13))
++        .build(),
++    );
+     this.registerColor(`${button}help-link-text`, {
+       dark: gray[100],
+       light: charcoal[900],
+@@ -1553,20 +1602,11 @@ export class ColorRegistry {
+   }
+ 
+   protected initCommon(): void {
+-    const darkParsed = parse(stone[300]);
+-    const lightParsed = parse(stone[600]);
+-
+-    if (!darkParsed || !lightParsed) {
+-      throw new Error('Failed to parse stone palette colors');
+-    }
+-
+-    darkParsed.alpha = 0.4;
+-    lightParsed.alpha = 0.4;
+-
+-    this.registerColor(`item-disabled`, {
+-      dark: formatCss(darkParsed),
+-      light: formatCss(lightParsed),
+-      // TODO: light HC + dark HC
+-    });
++    this.registerColorDefinition(
++      colorDefinition('item-disabled')
++        .withLight(colorPalette(stone[600]).withAlpha(0.4))
++        .withDark(colorPalette(stone[300]).withAlpha(0.4))
++        .build(),
++    );
+   }
+ }

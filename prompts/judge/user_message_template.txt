@@ -1,0 +1,6 @@
+FILE: {path}
+COMMENT IS ON: {location, e.g. 'lines 11-12, RIGHT (new code) side'}
+CODE DIFF (whole pull request diff, all files):
+{whole PR diff from data/pr_diffs/<cid>.diff}
+REVIEW COMMENT:
+{comment}

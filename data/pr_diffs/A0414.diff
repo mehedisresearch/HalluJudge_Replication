@@ -1,0 +1,52 @@
+diff --git a/.github/workflows/issue_comment_claude-code-review.yaml b/.github/workflows/ai_claude-orchestrator.yml
+similarity index 70%
+rename from .github/workflows/issue_comment_claude-code-review.yaml
+rename to .github/workflows/ai_claude-orchestrator.yml
+index aa09ff499648..b7b632697065 100644
+--- a/.github/workflows/issue_comment_claude-code-review.yaml
++++ b/.github/workflows/ai_claude-orchestrator.yml
+@@ -1,4 +1,4 @@
+-name: Claude-Code When Mentioned
++name: Claude AI Orchestrator
+ 
+ # Concurrency control to prevent multiple jobs running for the same PR/issue
+ concurrency:
+@@ -17,6 +17,8 @@ on:
+     types: [created]
+   pull_request_review_comment:
+     types: [created]
++  pull_request:
++    types: [opened, synchronize]
+ 
+ jobs:
+   # Security gate: Check if user is dotCMS organization member
+@@ -77,3 +79,29 @@ jobs:
+       #   your custom condition here
+     secrets:
+       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
++
++  # Automatic PR reviews (no @claude mention)
++  claude-automatic-review:
++    needs: security-check
++    if: |
++      needs.security-check.outputs.authorized == 'true' &&
++      github.event_name == 'pull_request' &&
++      !contains(github.event.pull_request.title, '@claude') &&
++      !contains(github.event.pull_request.title, '@Claude') &&
++      !contains(github.event.pull_request.title, '@CLAUDE') &&
++      !contains(github.event.pull_request.body, '@claude') &&
++      !contains(github.event.pull_request.body, '@Claude') &&
++      !contains(github.event.pull_request.body, '@CLAUDE')
++    uses: dotCMS/ai-workflows/.github/workflows/claude-orchestrator.yml@v1.0.0
++    with:
++      trigger_mode: automatic
++      direct_prompt: |
++        Review this PR. Flag anything that looks wrong, risky, or worth a second look: bad assumptions, missing edge cases, design problems, security issues. Skip praise. If it is clean, say so in one line.
++      allowed_tools: |
++        Bash(git status)
++        Bash(git diff)
++      timeout_minutes: 15
++      runner: ubuntu-latest
++      enable_mention_detection: false
++    secrets:
++      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

@@ -1,0 +1,194 @@
+diff --git a/src/agents/pi-embedded-runner/run/attempt.ts b/src/agents/pi-embedded-runner/run/attempt.ts
+index 25d8528fc48a9..875a084e9a3eb 100644
+--- a/src/agents/pi-embedded-runner/run/attempt.ts
++++ b/src/agents/pi-embedded-runner/run/attempt.ts
+@@ -920,6 +920,9 @@ export async function runEmbeddedAttempt(
+       const subscription = subscribeEmbeddedPiSession({
+         session: activeSession,
+         runId: params.runId,
++        messageProvider: params.messageChannel ?? params.messageProvider,
++        originatingTo: params.messageTo ?? undefined,
++        accountId: params.agentAccountId ?? undefined,
+         hookRunner: getGlobalHookRunner() ?? undefined,
+         verboseLevel: params.verboseLevel,
+         reasoningMode: params.reasoningLevel ?? "off",
+diff --git a/src/agents/pi-embedded-subscribe.handlers.messages.ts b/src/agents/pi-embedded-subscribe.handlers.messages.ts
+index a32c9fdf2195c..9468971e71ba0 100644
+--- a/src/agents/pi-embedded-subscribe.handlers.messages.ts
++++ b/src/agents/pi-embedded-subscribe.handlers.messages.ts
+@@ -1,5 +1,6 @@
+ import type { AgentEvent, AgentMessage } from "@mariozechner/pi-agent-core";
+ import { parseReplyDirectives } from "../auto-reply/reply/reply-directives.js";
++import { shouldSuppressMessagingToolReplies } from "../auto-reply/reply/reply-payloads.js";
+ import { SILENT_REPLY_TOKEN } from "../auto-reply/tokens.js";
+ import { emitAgentEvent } from "../infra/agent-events.js";
+ import { createInlineCodeState } from "../markdown/code-spans.js";
+@@ -358,7 +359,21 @@ export function handleMessageEnd(
+     } else if (text !== ctx.state.lastBlockReplyText) {
+       // Check for duplicates before emitting (same logic as emitBlockChunk).
+       const normalizedText = normalizeTextForComparison(text);
++      const hasRoutingScope =
++        typeof ctx.params.messageProvider === "string" &&
++        ctx.params.messageProvider.trim().length > 0 &&
++        typeof ctx.params.originatingTo === "string" &&
++        ctx.params.originatingTo.trim().length > 0;
++      const shouldSuppressBlockReply = hasRoutingScope
++        ? shouldSuppressMessagingToolReplies({
++            messageProvider: ctx.params.messageProvider,
++            messagingToolSentTargets: ctx.state.messagingToolSentTargets,
++            originatingTo: ctx.params.originatingTo,
++            accountId: ctx.params.accountId,
++          })
++        : true;
+       if (
++        shouldSuppressBlockReply &&
+         isMessagingToolDuplicateNormalized(
+           normalizedText,
+           ctx.state.messagingToolSentTextsNormalized,
+diff --git a/src/agents/pi-embedded-subscribe.subscribe-embedded-pi-session.suppresses-message-end-block-replies-message-tool.test.ts b/src/agents/pi-embedded-subscribe.subscribe-embedded-pi-session.suppresses-message-end-block-replies-message-tool.test.ts
+index 737edc7fda223..ebc1313b2f12f 100644
+--- a/src/agents/pi-embedded-subscribe.subscribe-embedded-pi-session.suppresses-message-end-block-replies-message-tool.test.ts
++++ b/src/agents/pi-embedded-subscribe.subscribe-embedded-pi-session.suppresses-message-end-block-replies-message-tool.test.ts
+@@ -13,6 +13,8 @@ function createBlockReplyHarness(blockReplyBreak: "message_end" | "text_end") {
+   subscribeEmbeddedPiSession({
+     session,
+     runId: "run",
++    messageProvider: "bluebubbles",
++    originatingTo: "+14155592088",
+     onBlockReply,
+     blockReplyBreak,
+   });
+@@ -22,6 +24,7 @@ function createBlockReplyHarness(blockReplyBreak: "message_end" | "text_end") {
+ async function emitMessageToolLifecycle(params: {
+   emit: (evt: unknown) => void;
+   toolCallId: string;
++  to?: string;
+   message: string;
+   result: unknown;
+ }) {
+@@ -29,7 +32,7 @@ async function emitMessageToolLifecycle(params: {
+     type: "tool_execution_start",
+     toolName: "message",
+     toolCallId: params.toolCallId,
+-    args: { action: "send", to: "+1555", message: params.message },
++    args: { action: "send", to: params.to ?? "+1555", message: params.message },
+   });
+   // Wait for async handler to complete.
+   await Promise.resolve();
+@@ -64,6 +67,7 @@ describe("subscribeEmbeddedPiSession", () => {
+     await emitMessageToolLifecycle({
+       emit,
+       toolCallId: "tool-message-1",
++      to: "+14155592088",
+       message: messageText,
+       result: "ok",
+     });
+@@ -78,6 +82,7 @@ describe("subscribeEmbeddedPiSession", () => {
+     await emitMessageToolLifecycle({
+       emit,
+       toolCallId: "tool-message-err",
++      to: "+14155592088",
+       message: messageText,
+       result: { details: { status: "error" } },
+     });
+@@ -85,6 +90,36 @@ describe("subscribeEmbeddedPiSession", () => {
+ 
+     expect(onBlockReply).toHaveBeenCalledTimes(1);
+   });
++  it("does not suppress message_end replies when message tool sent to a different target", async () => {
++    const { emit, onBlockReply } = createBlockReplyHarness("message_end");
++
++    const messageText = "Done - I replied in Juan chat.";
++    await emitMessageToolLifecycle({
++      emit,
++      toolCallId: "tool-message-other-chat",
++      to: "any;+;c9e1c78203f74195b1db32e57529fb6a",
++      message: messageText,
++      result: "ok",
++    });
++    emitAssistantMessageEnd(emit, messageText);
++
++    expect(onBlockReply).toHaveBeenCalledTimes(1);
++  });
++  it("does not suppress text_end block replies when message tool sent to a different target", async () => {
++    const { emit, onBlockReply } = createBlockReplyHarness("text_end");
++
++    const messageText = "Done - I replied in Juan chat.";
++    await emitMessageToolLifecycle({
++      emit,
++      toolCallId: "tool-message-other-chat-text-end",
++      to: "any;+;c9e1c78203f74195b1db32e57529fb6a",
++      message: messageText,
++      result: "ok",
++    });
++    emitAssistantTextEndBlock(emit, messageText);
++
++    expect(onBlockReply).toHaveBeenCalledTimes(1);
++  });
+   it("clears block reply state on message_start", () => {
+     const { emit, onBlockReply } = createBlockReplyHarness("text_end");
+     emitAssistantTextEndBlock(emit, "OK");
+diff --git a/src/agents/pi-embedded-subscribe.ts b/src/agents/pi-embedded-subscribe.ts
+index 7d2195b98cecf..93504d9063e29 100644
+--- a/src/agents/pi-embedded-subscribe.ts
++++ b/src/agents/pi-embedded-subscribe.ts
+@@ -1,5 +1,6 @@
+ import type { AgentMessage } from "@mariozechner/pi-agent-core";
+ import { parseReplyDirectives } from "../auto-reply/reply/reply-directives.js";
++import { shouldSuppressMessagingToolReplies } from "../auto-reply/reply/reply-payloads.js";
+ import { createStreamingDirectiveAccumulator } from "../auto-reply/reply/streaming-directives.js";
+ import { formatToolAggregate } from "../auto-reply/tool-meta.js";
+ import { emitAgentEvent } from "../infra/agent-events.js";
+@@ -199,6 +200,23 @@ export function subscribeEmbeddedPiSession(params: SubscribeEmbeddedPiSessionPar
+   const MAX_MESSAGING_SENT_TEXTS = 200;
+   const MAX_MESSAGING_SENT_TARGETS = 200;
+   const MAX_MESSAGING_SENT_MEDIA_URLS = 200;
++  const shouldSuppressMessagingToolBlockReply = () => {
++    const hasRoutingScope =
++      typeof params.messageProvider === "string" &&
++      params.messageProvider.trim().length > 0 &&
++      typeof params.originatingTo === "string" &&
++      params.originatingTo.trim().length > 0;
++    if (!hasRoutingScope) {
++      // Backward-compatible fallback when upstream caller does not provide routing context.
++      return true;
++    }
++    return shouldSuppressMessagingToolReplies({
++      messageProvider: params.messageProvider,
++      messagingToolSentTargets,
++      originatingTo: params.originatingTo,
++      accountId: params.accountId,
++    });
++  };
+   const trimMessagingToolSent = () => {
+     if (messagingToolSentTexts.length > MAX_MESSAGING_SENT_TEXTS) {
+       const overflow = messagingToolSentTexts.length - MAX_MESSAGING_SENT_TEXTS;
+@@ -479,7 +497,10 @@ export function subscribeEmbeddedPiSession(params: SubscribeEmbeddedPiSessionPar
+     // Only check committed (successful) messaging tool texts - checking pending texts
+     // is risky because if the tool fails after suppression, the user gets no response
+     const normalizedChunk = normalizeTextForComparison(chunk);
+-    if (isMessagingToolDuplicateNormalized(normalizedChunk, messagingToolSentTextsNormalized)) {
++    if (
++      shouldSuppressMessagingToolBlockReply() &&
++      isMessagingToolDuplicateNormalized(normalizedChunk, messagingToolSentTextsNormalized)
++    ) {
+       log.debug(`Skipping block reply - already sent via messaging tool: ${chunk.slice(0, 50)}...`);
+       return;
+     }
+diff --git a/src/agents/pi-embedded-subscribe.types.ts b/src/agents/pi-embedded-subscribe.types.ts
+index afa635d730745..d37337a5cda6a 100644
+--- a/src/agents/pi-embedded-subscribe.types.ts
++++ b/src/agents/pi-embedded-subscribe.types.ts
+@@ -10,6 +10,12 @@ export type ToolResultFormat = "markdown" | "plain";
+ export type SubscribeEmbeddedPiSessionParams = {
+   session: AgentSession;
+   runId: string;
++  /** Originating message channel/provider (e.g. telegram, bluebubbles). */
++  messageProvider?: string;
++  /** Originating delivery target for the current run (chat/user/thread key). */
++  originatingTo?: string;
++  /** Originating account id for provider-scoped sends (optional). */
++  accountId?: string;
+   hookRunner?: HookRunner;
+   verboseLevel?: VerboseLevel;
+   reasoningMode?: ReasoningLevel;

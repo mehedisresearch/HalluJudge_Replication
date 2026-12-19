@@ -1,0 +1,1277 @@
+diff --git a/app/Gemfile.lock b/app/Gemfile.lock
+index 906e6eecc3..e72da1383f 100644
+--- a/app/Gemfile.lock
++++ b/app/Gemfile.lock
+@@ -222,7 +222,7 @@ GEM
+     i18n (1.14.7)
+       concurrent-ruby (~> 1.0)
+     jmespath (1.6.2)
+-    json (2.16.0)
++    json (2.17.1)
+     jwt (2.10.2)
+       base64
+     logger (1.7.0)
+diff --git a/app/jest.config.cjs b/app/jest.config.cjs
+index f1220bb518..554f36eca3 100644
+--- a/app/jest.config.cjs
++++ b/app/jest.config.cjs
+@@ -31,6 +31,7 @@ module.exports = {
+   moduleNameMapper: {
+     '^@env$': '<rootDir>/tests/__setup__/@env.js',
+     '\\.svg$': '<rootDir>/tests/__setup__/svgMock.js',
++    '\\.(png|jpg|jpeg|gif|webp)$': '<rootDir>/tests/__setup__/imageMock.js',
+     '^@/(.*)$': '<rootDir>/src/$1',
+     '^@$': '<rootDir>/src',
+     '^@tests/(.*)$': '<rootDir>/tests/src/$1',
+diff --git a/app/jest.setup.js b/app/jest.setup.js
+index 02b17b86b5..7453166b89 100644
+--- a/app/jest.setup.js
++++ b/app/jest.setup.js
+@@ -21,6 +21,48 @@ const mockPixelRatio = {
+ 
+ global.PixelRatio = mockPixelRatio;
+ 
++// Define NativeModules early so it's available for react-native mock
++// This will be assigned to global.NativeModules later, but we define it here
++// so the react-native mock can reference it
++const NativeModules = {
++  PassportReader: {
++    configure: jest.fn(),
++    scanPassport: jest.fn(),
++    trackEvent: jest.fn(),
++    flush: jest.fn(),
++    reset: jest.fn(),
++  },
++  ReactNativeBiometrics: {
++    isSensorAvailable: jest.fn().mockResolvedValue({
++      available: true,
++      biometryType: 'TouchID',
++    }),
++    createKeys: jest.fn().mockResolvedValue({ publicKey: 'mock-public-key' }),
++    deleteKeys: jest.fn().mockResolvedValue(true),
++    createSignature: jest
++      .fn()
++      .mockResolvedValue({ signature: 'mock-signature' }),
++    simplePrompt: jest.fn().mockResolvedValue({ success: true }),
++  },
++  NativeLoggerBridge: {
++    log: jest.fn(),
++    debug: jest.fn(),
++    info: jest.fn(),
++    warn: jest.fn(),
++    error: jest.fn(),
++  },
++  RNPassportReader: {
++    configure: jest.fn(),
++    scanPassport: jest.fn(),
++    trackEvent: jest.fn(),
++    flush: jest.fn(),
++    reset: jest.fn(),
++  },
++};
++
++// Assign to global so it's available everywhere
++global.NativeModules = NativeModules;
++
+ // Also make it available for require() calls
+ const Module = require('module');
+ 
+@@ -31,6 +73,12 @@ Module.prototype.require = function (id) {
+     if (!RN.PixelRatio || !RN.PixelRatio.getFontScale) {
+       RN.PixelRatio = mockPixelRatio;
+     }
++    // Ensure NativeModules includes our mocked modules
++    if (RN.NativeModules) {
++      Object.assign(RN.NativeModules, NativeModules);
++    } else {
++      RN.NativeModules = NativeModules;
++    }
+     return RN;
+   }
+   return originalRequire.apply(this, arguments);
+@@ -38,6 +86,94 @@ Module.prototype.require = function (id) {
+ 
+ require('react-native-gesture-handler/jestSetup');
+ 
++// Mock react-native comprehensively - single source of truth for all tests
++// Note: NativeModules will be defined later and assigned to global.NativeModules
++// This mock accesses it at runtime via global.NativeModules
++jest.mock('react-native', () => {
++  // Create AppState mock with listener tracking
++  // Expose listeners array globally so tests can access it
++  const appStateListeners = [];
++  global.mockAppStateListeners = appStateListeners;
++
++  const mockAppState = {
++    currentState: 'active',
++    addEventListener: jest.fn((eventType, handler) => {
++      appStateListeners.push(handler);
++      return {
++        remove: () => {
++          const index = appStateListeners.indexOf(handler);
++          if (index >= 0) {
++            appStateListeners.splice(index, 1);
++          }
++        },
++      };
++    }),
++  };
++
++  return {
++    __esModule: true,
++    AppState: mockAppState,
++    Platform: {
++      OS: 'ios',
++      select: jest.fn(obj => obj.ios || obj.default),
++      Version: 14,
++    },
++    // NativeModules is defined above and assigned to global.NativeModules
++    // Use getter to access it at runtime (jest.mock is hoisted)
++    get NativeModules() {
++      return global.NativeModules || {};
++    },
++    NativeEventEmitter: jest.fn().mockImplementation(nativeModule => {
++      return {
++        addListener: jest.fn(),
++        removeListener: jest.fn(),
++        removeAllListeners: jest.fn(),
++        emit: jest.fn(),
++      };
++    }),
++    PixelRatio: mockPixelRatio,
++    Dimensions: {
++      get: jest.fn(() => ({
++        window: { width: 375, height: 667, scale: 2 },
++        screen: { width: 375, height: 667, scale: 2 },
++      })),
++    },
++    Linking: {
++      getInitialURL: jest.fn().mockResolvedValue(null),
++      addEventListener: jest.fn(() => ({ remove: jest.fn() })),
++      removeEventListener: jest.fn(),
++      openURL: jest.fn().mockResolvedValue(undefined),
++      canOpenURL: jest.fn().mockResolvedValue(true),
++    },
++    StyleSheet: {
++      create: jest.fn(styles => styles),
++      flatten: jest.fn(style => style),
++      hairlineWidth: 1,
++      absoluteFillObject: {
++        position: 'absolute',
++        left: 0,
++        right: 0,
++        top: 0,
++        bottom: 0,
++      },
++    },
++    View: 'View',
++    Text: 'Text',
++    ScrollView: 'ScrollView',
++    TouchableOpacity: 'TouchableOpacity',
++    TouchableHighlight: 'TouchableHighlight',
++    Image: 'Image',
++    ActivityIndicator: 'ActivityIndicator',
++    SafeAreaView: 'SafeAreaView',
++    requireNativeComponent: jest.fn(name => {
++      // Return a mock component function for any native component
++      const MockNativeComponent = jest.fn(props => props.children || null);
++      MockNativeComponent.displayName = `Mock(${name})`;
++      return MockNativeComponent;
++    }),
++  };
++});
++
+ // Mock NativeAnimatedHelper - using virtual mock during RN 0.76.9 prep phase
+ jest.mock(
+   'react-native/src/private/animated/NativeAnimatedHelper',
+@@ -56,6 +192,19 @@ global.__fbBatchedBridgeConfig = {
+ // Set up global React Native test environment
+ global.__DEV__ = true;
+ 
++// Set up global mock navigation ref for tests
++global.mockNavigationRef = {
++  isReady: jest.fn(() => true),
++  getCurrentRoute: jest.fn(() => ({ name: 'Home' })),
++  navigate: jest.fn(),
++  goBack: jest.fn(),
++  canGoBack: jest.fn(() => true),
++  dispatch: jest.fn(),
++  getState: jest.fn(() => ({ routes: [{ name: 'Home' }], index: 0 })),
++  addListener: jest.fn(() => jest.fn()),
++  removeListener: jest.fn(),
++};
++
+ // Mock TurboModuleRegistry to provide required native modules for BOTH main app and mobile-sdk-alpha
+ jest.mock('react-native/Libraries/TurboModule/TurboModuleRegistry', () => ({
+   getEnforcing: jest.fn(name => {
+@@ -130,21 +279,44 @@ jest.mock(
+       startDetecting: jest.fn(),
+     };
+ 
+-    const RN = jest.requireActual('react-native');
+-    // Override the PixelRatio immediately
+-    RN.PixelRatio = PixelRatio;
+-
+-    // Make sure both the default and named exports work
+-    const mockedRN = {
+-      ...RN,
++    // Return a simple object with all the mocks we need
++    // Avoid nested requireActual/requireMock to prevent OOM in CI
++    return {
++      __esModule: true,
+       PixelRatio,
+-      default: {
+-        ...RN,
+-        PixelRatio,
++      Platform: {
++        OS: 'ios',
++        select: jest.fn(obj => obj.ios || obj.default),
++        Version: 14,
+       },
++      Dimensions: {
++        get: jest.fn(() => ({
++          window: { width: 375, height: 667, scale: 2 },
++          screen: { width: 375, height: 667, scale: 2 },
++        })),
++      },
++      StyleSheet: {
++        create: jest.fn(styles => styles),
++        flatten: jest.fn(style => style),
++        hairlineWidth: 1,
++        absoluteFillObject: {
++          position: 'absolute',
++          left: 0,
++          right: 0,
++          top: 0,
++          bottom: 0,
++        },
++      },
++      View: 'View',
++      Text: 'Text',
++      ScrollView: 'ScrollView',
++      TouchableOpacity: 'TouchableOpacity',
++      requireNativeComponent: jest.fn(name => {
++        const MockNativeComponent = jest.fn(props => props.children || null);
++        MockNativeComponent.displayName = `Mock(${name})`;
++        return MockNativeComponent;
++      }),
+     };
+-
+-    return mockedRN;
+   },
+   { virtual: true },
+ );
+@@ -296,12 +468,19 @@ jest.mock('react-native-gesture-handler', () => {
+   const MockFlatList = jest.fn(props => null);
+ 
+   return {
+-    ...jest.requireActual('react-native-gesture-handler/jestSetup'),
++    // Provide gesture handler mock without requireActual to avoid OOM
+     GestureHandlerRootView: ({ children }) => children,
+     ScrollView: MockScrollView,
+     TouchableOpacity: MockTouchableOpacity,
+     TouchableHighlight: MockTouchableHighlight,
+     FlatList: MockFlatList,
++    Directions: {},
++    State: {},
++    Swipeable: jest.fn(() => null),
++    DrawerLayout: jest.fn(() => null),
++    PanGestureHandler: jest.fn(() => null),
++    TapGestureHandler: jest.fn(() => null),
++    LongPressGestureHandler: jest.fn(() => null),
+   };
+ });
+ 
+@@ -750,20 +929,8 @@ jest.mock('react-native-passport-reader', () => {
+   };
+ });
+ 
+-// Mock NativeModules without requiring react-native to avoid memory issues
+-// Create a minimal NativeModules mock for PassportReader
+-const NativeModules = {
+-  PassportReader: {
+-    configure: jest.fn(),
+-    scanPassport: jest.fn(),
+-    trackEvent: jest.fn(),
+-    flush: jest.fn(),
+-    reset: jest.fn(),
+-  },
+-};
+-
+-// Make it available globally for any code that expects it
+-global.NativeModules = NativeModules;
++// NativeModules is already defined at the top of the file and assigned to global.NativeModules
++// No need to redefine it here
+ 
+ // Mock @/integrations/nfc/passportReader to properly expose the interface expected by tests
+ jest.mock('./src/integrations/nfc/passportReader', () => {
+@@ -1007,9 +1174,12 @@ jest.mock('react-native-svg', () => {
+ 
+ // Mock React Navigation
+ jest.mock('@react-navigation/native', () => {
+-  const actualNav = jest.requireActual('@react-navigation/native');
++  // Avoid nested requireActual to prevent OOM in CI
++  // Create mock navigator without requiring React
++  const MockNavigator = (props, _ref) => props.children;
++  MockNavigator.displayName = 'MockNavigator';
++
+   return {
+-    ...actualNav,
+     useFocusEffect: jest.fn(callback => {
+       // Immediately invoke the effect for testing without requiring a container
+       return callback();
+@@ -1019,33 +1189,54 @@ jest.mock('@react-navigation/native', () => {
+       goBack: jest.fn(),
+       canGoBack: jest.fn(() => true),
+       dispatch: jest.fn(),
++      getState: jest.fn(() => ({ routes: [{ name: 'Home' }], index: 0 })),
+     })),
+-    createNavigationContainerRef: jest.fn(() => ({
+-      current: null,
+-      getCurrentRoute: jest.fn(),
++    useRoute: jest.fn(() => ({
++      key: 'mock-route-key',
++      name: 'MockRoute',
++      params: {},
+     })),
+-    createStaticNavigation: jest.fn(() => ({ displayName: 'MockNavigation' })),
++    useIsFocused: jest.fn(() => true),
++    useLinkTo: jest.fn(() => jest.fn()),
++    createNavigationContainerRef: jest.fn(() => global.mockNavigationRef),
++    createStaticNavigation: jest.fn(() => MockNavigator),
++    NavigationContainer: ({ children }) => children,
++    DefaultTheme: {},
++    DarkTheme: {},
+   };
+ });
+ 
+ jest.mock('@react-navigation/native-stack', () => ({
+-  createNativeStackNavigator: jest.fn(() => ({
+-    displayName: 'MockStackNavigator',
+-  })),
++  createNativeStackNavigator: jest.fn(config => config),
+   createNavigatorFactory: jest.fn(),
+ }));
+ 
+ // Mock core navigation to avoid requiring a NavigationContainer for hooks
+ jest.mock('@react-navigation/core', () => {
+-  const actualCore = jest.requireActual('@react-navigation/core');
++  // Avoid nested requireActual to prevent OOM in CI
+   return {
+-    ...actualCore,
+     useNavigation: jest.fn(() => ({
+       navigate: jest.fn(),
+       goBack: jest.fn(),
+       canGoBack: jest.fn(() => true),
+       dispatch: jest.fn(),
++      getState: jest.fn(() => ({ routes: [{ name: 'Home' }], index: 0 })),
++    })),
++    useRoute: jest.fn(() => ({
++      key: 'mock-route-key',
++      name: 'MockRoute',
++      params: {},
+     })),
++    useIsFocused: jest.fn(() => true),
++    useLinkTo: jest.fn(() => jest.fn()),
++    NavigationContext: {
++      Provider: ({ children }) => children,
++      Consumer: ({ children }) => children(null),
++    },
++    NavigationRouteContext: {
++      Provider: ({ children }) => children,
++      Consumer: ({ children }) => children(null),
++    },
+   };
+ });
+ 
+@@ -1229,3 +1420,73 @@ jest.mock('@/components/WebViewFooter', () => {
+   const WebViewFooter = jest.fn(() => null);
+   return { __esModule: true, WebViewFooter };
+ });
++
++// Mock screens that use mobile-sdk-alpha flows with PixelRatio issues or missing dependencies
++jest.mock('@/screens/documents/selection/ConfirmBelongingScreen', () => {
++  const MockScreen = jest.fn(() => null);
++  MockScreen.displayName = 'MockConfirmBelongingScreen';
++  return { __esModule: true, default: MockScreen };
++});
++
++jest.mock('@/screens/documents/selection/CountryPickerScreen', () => {
++  const MockScreen = jest.fn(() => null);
++  MockScreen.displayName = 'MockCountryPickerScreen';
++  return { __esModule: true, default: MockScreen };
++});
++
++// Mock react-native-biometrics to prevent NativeModules errors
++jest.mock('react-native-biometrics', () => {
++  class MockReactNativeBiometrics {
++    constructor(options) {
++      // Constructor accepts options but doesn't need to do anything
++    }
++    isSensorAvailable = jest.fn().mockResolvedValue({
++      available: true,
++      biometryType: 'TouchID',
++    });
++    createKeys = jest.fn().mockResolvedValue({ publicKey: 'mock-public-key' });
++    deleteKeys = jest.fn().mockResolvedValue(true);
++    createSignature = jest
++      .fn()
++      .mockResolvedValue({ signature: 'mock-signature' });
++    simplePrompt = jest.fn().mockResolvedValue({ success: true });
++  }
++  return {
++    __esModule: true,
++    default: MockReactNativeBiometrics,
++  };
++});
++
++// Mock NativeAppState native module to prevent getCurrentAppState errors
++jest.mock('react-native/Libraries/AppState/NativeAppState', () => ({
++  __esModule: true,
++  default: {
++    getConstants: jest.fn(() => ({ initialAppState: 'active' })),
++    getCurrentAppState: jest.fn(() => Promise.resolve({ app_state: 'active' })),
++    addListener: jest.fn(),
++    removeListeners: jest.fn(),
++  },
++}));
++
++// Mock AppState to prevent getCurrentAppState errors
++jest.mock('react-native/Libraries/AppState/AppState', () => {
++  // Use the global appStateListeners array so tests can access it
++  const appStateListeners = global.mockAppStateListeners || [];
++  return {
++    __esModule: true,
++    default: {
++      currentState: 'active',
++      addEventListener: jest.fn((eventType, handler) => {
++        appStateListeners.push(handler);
++        return {
++          remove: () => {
++            const index = appStateListeners.indexOf(handler);
++            if (index >= 0) {
++              appStateListeners.splice(index, 1);
++            }
++          },
++        };
++      }),
++    },
++  };
++});
+diff --git a/app/package.json b/app/package.json
+index a68947caae..ee295f7cae 100644
+--- a/app/package.json
++++ b/app/package.json
+@@ -35,6 +35,7 @@
+     "install-app:setup": "yarn install && yarn build:deps && yarn setup:android-deps && cd ios && bundle install && scripts/pod-install-with-cache-fix.sh && cd ..",
+     "ios": "yarn build:deps && node scripts/run-ios-simulator.cjs",
+     "ios:fastlane-debug": "yarn reinstall && bundle exec fastlane --verbose ios internal_test",
++    "jest:clear": "node ./node_modules/jest/bin/jest.js --clearCache",
+     "jest:run": "node ./node_modules/jest/bin/jest.js",
+     "lint": "eslint . --cache --cache-location .eslintcache",
+     "lint:fix": "eslint --fix . --cache --cache-location .eslintcache",
+diff --git a/app/src/consts/recoveryPrompts.ts b/app/src/consts/recoveryPrompts.ts
+new file mode 100644
+index 0000000000..3ffa754d89
+--- /dev/null
++++ b/app/src/consts/recoveryPrompts.ts
+@@ -0,0 +1,27 @@
++// SPDX-FileCopyrightText: 2025 Social Connect Labs, Inc.
++// SPDX-License-Identifier: BUSL-1.1
++// NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
++
++/**
++ * Capture and scanning flows that should never be interrupted by a modal. We
++ * keep this block list both for documentation and to use in tests.
++ */
++export type RecoveryPromptAllowedRoute =
++  (typeof RECOVERY_PROMPT_ALLOWED_ROUTES)[number];
++
++/**
++ * Screens where we intentionally show the recovery reminder. This allow list is
++ * intentionally short so that new product surfaces do not accidentally inherit
++ * the prompt without design review.
++ */
++export const CRITICAL_RECOVERY_PROMPT_ROUTES = [
++  'DocumentCamera',
++  'DocumentCameraTrouble',
++  'DocumentNFCMethodSelection',
++  'DocumentNFCScan',
++  'DocumentNFCTrouble',
++  'QRCodeViewFinder',
++  'QRCodeTrouble',
++] as const;
++
++export const RECOVERY_PROMPT_ALLOWED_ROUTES = ['Home'] as const;
+diff --git a/app/src/hooks/useModal.ts b/app/src/hooks/useModal.ts
+index 2e29010cac..89b74e6aca 100644
+--- a/app/src/hooks/useModal.ts
++++ b/app/src/hooks/useModal.ts
+@@ -3,10 +3,8 @@
+ // NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
+ 
+ import { useCallback, useRef, useState } from 'react';
+-import { useNavigation } from '@react-navigation/native';
+-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+ 
+-import type { RootStackParamList } from '@/navigation';
++import { navigationRef } from '@/navigation';
+ import type { ModalParams } from '@/screens/app/ModalScreen';
+ import {
+   getModalCallbacks,
+@@ -16,23 +14,28 @@ import {
+ 
+ export const useModal = (params: ModalParams) => {
+   const [visible, setVisible] = useState(false);
+-  const navigation =
+-    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+   const callbackIdRef = useRef<number>();
+ 
+   const showModal = useCallback(() => {
++    if (!navigationRef.isReady()) {
++      // Navigation not ready yet; avoid throwing and simply skip showing
++      return;
++    }
+     setVisible(true);
+     const { onButtonPress, onModalDismiss, ...rest } = params;
+     const id = registerModalCallbacks({ onButtonPress, onModalDismiss });
+     callbackIdRef.current = id;
+-    navigation.navigate('Modal', { ...rest, callbackId: id });
+-  }, [params, navigation]);
++    navigationRef.navigate('Modal', { ...rest, callbackId: id });
++  }, [params]);
+ 
+   const dismissModal = useCallback(() => {
+     setVisible(false);
+-    const routes = navigation.getState()?.routes;
++    if (!navigationRef.isReady()) {
++      return;
++    }
++    const routes = navigationRef.getState()?.routes;
+     if (routes?.at(routes.length - 1)?.name === 'Modal') {
+-      navigation.goBack();
++      navigationRef.goBack();
+     }
+     if (callbackIdRef.current !== undefined) {
+       const callbacks = getModalCallbacks(callbackIdRef.current);
+@@ -47,7 +50,7 @@ export const useModal = (params: ModalParams) => {
+       unregisterModalCallbacks(callbackIdRef.current);
+       callbackIdRef.current = undefined;
+     }
+-  }, [navigation]);
++  }, []);
+ 
+   return {
+     showModal,
+diff --git a/app/src/hooks/useRecoveryPrompts.ts b/app/src/hooks/useRecoveryPrompts.ts
+index 5d9aaf5383..1bd55fddb5 100644
+--- a/app/src/hooks/useRecoveryPrompts.ts
++++ b/app/src/hooks/useRecoveryPrompts.ts
+@@ -2,15 +2,25 @@
+ // SPDX-License-Identifier: BUSL-1.1
+ // NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
+ 
+-import { useEffect } from 'react';
++import { useCallback, useEffect, useMemo, useRef } from 'react';
++import type { AppStateStatus } from 'react-native';
++import { AppState } from 'react-native';
+ 
++import { RECOVERY_PROMPT_ALLOWED_ROUTES } from '@/consts/recoveryPrompts';
+ import { useModal } from '@/hooks/useModal';
+ import { navigationRef } from '@/navigation';
+ import { usePassport } from '@/providers/passportDataProvider';
+ import { useSettingStore } from '@/stores/settingStore';
+ 
+-// TODO: need to debug and test the logic. it pops up too often.
+-export default function useRecoveryPrompts() {
++const DEFAULT_ALLOWED_ROUTES = RECOVERY_PROMPT_ALLOWED_ROUTES;
++
++type UseRecoveryPromptsOptions = {
++  allowedRoutes?: readonly string[];
++};
++
++export default function useRecoveryPrompts({
++  allowedRoutes = DEFAULT_ALLOWED_ROUTES,
++}: UseRecoveryPromptsOptions = {}) {
+   const { loginCount, cloudBackupEnabled, hasViewedRecoveryPhrase } =
+     useSettingStore();
+   const { getAllDocuments } = usePassport();
+@@ -29,37 +39,117 @@ export default function useRecoveryPrompts() {
+     onModalDismiss: () => {},
+   } as const);
+ 
+-  useEffect(() => {
+-    async function maybePrompt() {
+-      if (!navigationRef.isReady()) {
++  const lastPromptCount = useRef<number | null>(null);
++  const appStateStatus = useRef<AppStateStatus>(
++    (AppState.currentState as AppStateStatus | null) ?? 'active',
++  );
++  const allowedRouteSet = useMemo(
++    () => new Set(allowedRoutes),
++    [allowedRoutes],
++  );
++
++  const isRouteEligible = useCallback(
++    (routeName: string | undefined): routeName is string => {
++      if (!routeName) {
++        return false;
++      }
++      if (!allowedRouteSet.has(routeName)) {
++        return false;
++      }
++      return true;
++    },
++    [allowedRouteSet],
++  );
++
++  const maybePrompt = useCallback(async () => {
++    if (!navigationRef.isReady()) {
++      return;
++    }
++    if (appStateStatus.current !== 'active') {
++      return;
++    }
++    const currentRouteName = navigationRef.getCurrentRoute?.()?.name;
++    if (!isRouteEligible(currentRouteName)) {
++      return;
++    }
++    if (cloudBackupEnabled || hasViewedRecoveryPhrase) {
++      return;
++    }
++    try {
++      const docs = await getAllDocuments();
++      const hasRegisteredDocument = Object.values(docs).some(
++        doc => doc.metadata.isRegistered === true,
++      );
++      if (!hasRegisteredDocument) {
+         return;
+       }
+-      if (!cloudBackupEnabled && !hasViewedRecoveryPhrase) {
+-        try {
+-          const docs = await getAllDocuments();
+-          if (Object.keys(docs).length === 0) {
+-            return;
+-          }
+-          const shouldPrompt =
+-            loginCount > 0 && (loginCount <= 3 || (loginCount - 3) % 5 === 0);
+-          if (shouldPrompt) {
+-            showModal();
+-          }
+-        } catch {
+-          // Silently fail to avoid breaking the hook
+-          // If we can't get documents, we shouldn't show the prompt
+-          return;
++      const shouldPrompt =
++        loginCount > 0 && (loginCount <= 3 || (loginCount - 3) % 3 === 0);
++      if (shouldPrompt && !visible && lastPromptCount.current !== loginCount) {
++        // Double-check route eligibility right before showing modal
++        // to prevent showing on wrong screen if user navigated during async call
++        const currentRouteNameAfterAsync =
++          navigationRef.getCurrentRoute?.()?.name;
++        if (isRouteEligible(currentRouteNameAfterAsync)) {
++          showModal();
++          lastPromptCount.current = loginCount;
+         }
+       }
++    } catch {
++      // Silently fail to avoid breaking the hook
++      // If we can't get documents, we shouldn't show the prompt
++      return;
+     }
+-    maybePrompt().catch(() => {});
+   }, [
+-    loginCount,
+     cloudBackupEnabled,
++    getAllDocuments,
+     hasViewedRecoveryPhrase,
++    isRouteEligible,
++    loginCount,
+     showModal,
+-    getAllDocuments,
++    visible,
+   ]);
+ 
++  useEffect(() => {
++    maybePrompt().catch(() => {
++      // Ignore promise rejection - already handled in maybePrompt
++    });
++  }, [maybePrompt]);
++
++  useEffect(() => {
++    const handleAppStateChange = (nextState: AppStateStatus) => {
++      const previousState = appStateStatus.current;
++      appStateStatus.current = nextState;
++      if (
++        (previousState === 'background' || previousState === 'inactive') &&
++        nextState === 'active'
++      ) {
++        maybePrompt().catch(() => {
++          // Ignore promise rejection - already handled in maybePrompt
++        });
++      }
++    };
++    const subscription = AppState.addEventListener(
++      'change',
++      handleAppStateChange,
++    );
++    return () => {
++      subscription.remove();
++    };
++  }, [maybePrompt]);
++
++  useEffect(() => {
++    const unsubscribe = navigationRef.addListener?.('state', () => {
++      maybePrompt().catch(() => {
++        // Ignore promise rejection - already handled in maybePrompt
++      });
++    });
++    return () => {
++      if (typeof unsubscribe === 'function') {
++        unsubscribe();
++      }
++    };
++  }, [maybePrompt]);
++
+   return { visible };
+ }
+diff --git a/app/src/integrations/nfc/nfcScanner.ts b/app/src/integrations/nfc/nfcScanner.ts
+index 9ddcdd59ce..2cfdb245a7 100644
+--- a/app/src/integrations/nfc/nfcScanner.ts
++++ b/app/src/integrations/nfc/nfcScanner.ts
+@@ -2,7 +2,6 @@
+ // SPDX-License-Identifier: BUSL-1.1
+ // NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
+ 
+-import { Buffer } from 'buffer';
+ import { Platform } from 'react-native';
+ 
+ import type { PassportData } from '@selfxyz/common/types';
+diff --git a/app/src/navigation/index.tsx b/app/src/navigation/index.tsx
+index 4604c5c0f8..452917e4fe 100644
+--- a/app/src/navigation/index.tsx
++++ b/app/src/navigation/index.tsx
+@@ -17,6 +17,7 @@ import type { DocumentCategory } from '@selfxyz/common/utils/types';
+ import { useSelfClient } from '@selfxyz/mobile-sdk-alpha';
+ 
+ import { DefaultNavBar } from '@/components/navbar';
++import useRecoveryPrompts from '@/hooks/useRecoveryPrompts';
+ import AppLayout from '@/layouts/AppLayout';
+ import accountScreens from '@/navigation/account';
+ import appScreens from '@/navigation/app';
+@@ -198,6 +199,7 @@ const { trackScreenView } = analytics();
+ const Navigation = createStaticNavigation(AppNavigation);
+ 
+ const NavigationWithTracking = () => {
++  useRecoveryPrompts();
+   const selfClient = useSelfClient();
+   const trackScreen = () => {
+     const currentRoute = navigationRef.getCurrentRoute();
+diff --git a/app/tests/__setup__/imageMock.js b/app/tests/__setup__/imageMock.js
+new file mode 100644
+index 0000000000..5b6c22c346
+--- /dev/null
++++ b/app/tests/__setup__/imageMock.js
+@@ -0,0 +1,6 @@
++// SPDX-FileCopyrightText: 2025 Social Connect Labs, Inc.
++// SPDX-License-Identifier: BUSL-1.1
++// NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
++
++// Mock for image files in Jest tests
++module.exports = 'test-file-stub';
+diff --git a/app/tests/src/hooks/useModal.test.ts b/app/tests/src/hooks/useModal.test.ts
+index ad2564ff6b..48fd027297 100644
+--- a/app/tests/src/hooks/useModal.test.ts
++++ b/app/tests/src/hooks/useModal.test.ts
+@@ -2,32 +2,22 @@
+ // SPDX-License-Identifier: BUSL-1.1
+ // NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
+ 
+-import { useNavigation } from '@react-navigation/native';
+ import { act, renderHook } from '@testing-library/react-native';
+ 
+ import { useModal } from '@/hooks/useModal';
+ import { getModalCallbacks } from '@/utils/modalCallbackRegistry';
+ 
+-jest.mock('@react-navigation/native', () => ({
+-  useNavigation: jest.fn(),
+-}));
+-
+-const mockNavigate = jest.fn();
+-const mockGoBack = jest.fn();
+-const mockGetState = jest.fn(() => ({
+-  routes: [{ name: 'Home' }, { name: 'Modal' }],
+-}));
+-
+ describe('useModal', () => {
+   beforeEach(() => {
+-    (useNavigation as jest.Mock).mockReturnValue({
+-      navigate: mockNavigate,
+-      goBack: mockGoBack,
+-      getState: mockGetState,
++    // Reset all mocks including the global navigationRef
++    jest.clearAllMocks();
++
++    // Set up the navigation ref mock with proper methods
++    global.mockNavigationRef.isReady.mockReturnValue(true);
++    global.mockNavigationRef.getState.mockReturnValue({
++      routes: [{ name: 'Home' }, { name: 'Modal' }],
++      index: 1,
+     });
+-    mockNavigate.mockClear();
+-    mockGoBack.mockClear();
+-    mockGetState.mockClear();
+   });
+ 
+   it('should navigate to Modal with callbackId and handle dismissal', () => {
+@@ -45,8 +35,10 @@ describe('useModal', () => {
+ 
+     act(() => result.current.showModal());
+ 
+-    expect(mockNavigate).toHaveBeenCalledTimes(1);
+-    const params = mockNavigate.mock.calls[0][1];
++    expect(global.mockNavigationRef.navigate).toHaveBeenCalledTimes(1);
++    const [screenName, params] =
++      global.mockNavigationRef.navigate.mock.calls[0];
++    expect(screenName).toBe('Modal');
+     expect(params).toMatchObject({
+       titleText: 'Title',
+       bodyText: 'Body',
+@@ -58,7 +50,7 @@ describe('useModal', () => {
+ 
+     act(() => result.current.dismissModal());
+ 
+-    expect(mockGoBack).toHaveBeenCalled();
++    expect(global.mockNavigationRef.goBack).toHaveBeenCalled();
+     expect(onModalDismiss).toHaveBeenCalled();
+     expect(getModalCallbacks(id)).toBeUndefined();
+   });
+diff --git a/app/tests/src/hooks/useRecoveryPrompts.test.ts b/app/tests/src/hooks/useRecoveryPrompts.test.ts
+index 912f964566..d5665f1304 100644
+--- a/app/tests/src/hooks/useRecoveryPrompts.test.ts
++++ b/app/tests/src/hooks/useRecoveryPrompts.test.ts
+@@ -2,31 +2,73 @@
+ // SPDX-License-Identifier: BUSL-1.1
+ // NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
+ 
++import { AppState } from 'react-native';
+ import { act, renderHook, waitFor } from '@testing-library/react-native';
+ 
++import { CRITICAL_RECOVERY_PROMPT_ROUTES } from '@/consts/recoveryPrompts';
+ import { useModal } from '@/hooks/useModal';
+ import useRecoveryPrompts from '@/hooks/useRecoveryPrompts';
+ import { usePassport } from '@/providers/passportDataProvider';
+ import { useSettingStore } from '@/stores/settingStore';
+ 
++const navigationStateListeners: Array<() => void> = [];
++let isNavigationReady = true;
++// Use global appStateListeners from jest.setup.js mock
++const appStateListeners = global.mockAppStateListeners || [];
++
+ jest.mock('@/hooks/useModal');
+ jest.mock('@/providers/passportDataProvider');
+ jest.mock('@/navigation', () => ({
+-  navigationRef: {
+-    isReady: jest.fn(() => true),
+-    navigate: jest.fn(),
+-  },
++  navigationRef: global.mockNavigationRef,
+ }));
++// Use global react-native mock from jest.setup.js - no need to mock here
+ 
+ const showModal = jest.fn();
+-(useModal as jest.Mock).mockReturnValue({ showModal, visible: false });
+ const getAllDocuments = jest.fn();
+ (usePassport as jest.Mock).mockReturnValue({ getAllDocuments });
+ 
++const getAppState = (): {
++  currentState: string;
++  addEventListener: jest.Mock;
++} =>
++  AppState as unknown as {
++    currentState: string;
++    addEventListener: jest.Mock;
++  };
++
+ describe('useRecoveryPrompts', () => {
+   beforeEach(() => {
+-    showModal.mockClear();
+-    getAllDocuments.mockResolvedValue({ doc1: {} as any });
++    jest.clearAllMocks();
++    navigationStateListeners.length = 0;
++    appStateListeners.length = 0;
++    isNavigationReady = true;
++
++    // Setup the global navigation ref mock
++    global.mockNavigationRef.isReady.mockImplementation(
++      () => isNavigationReady,
++    );
++    global.mockNavigationRef.getCurrentRoute.mockReturnValue({ name: 'Home' });
++    global.mockNavigationRef.addListener.mockImplementation(
++      (_: string, callback: () => void) => {
++        navigationStateListeners.push(callback);
++        return () => {
++          const index = navigationStateListeners.indexOf(callback);
++          if (index >= 0) {
++            navigationStateListeners.splice(index, 1);
++          }
++        };
++      },
++    );
++
++    (useModal as jest.Mock).mockReturnValue({ showModal, visible: false });
++    getAllDocuments.mockResolvedValue({
++      doc1: {
++        data: {} as any,
++        metadata: { isRegistered: true } as any,
++      },
++    });
++    const mockAppState = getAppState();
++    mockAppState.currentState = 'active';
+     act(() => {
+       useSettingStore.setState({
+         loginCount: 0,
+@@ -36,7 +78,7 @@ describe('useRecoveryPrompts', () => {
+     });
+   });
+ 
+-  it('shows modal on first login', async () => {
++  it('shows modal on first login for eligible route', async () => {
+     act(() => {
+       useSettingStore.setState({ loginCount: 1 });
+     });
+@@ -46,19 +88,112 @@ describe('useRecoveryPrompts', () => {
+     });
+   });
+ 
+-  it('does not show modal when login count is 4', async () => {
++  it('waits for navigation readiness before prompting', async () => {
++    isNavigationReady = false;
++    global.mockNavigationRef.isReady.mockImplementation(
++      () => isNavigationReady,
++    );
+     act(() => {
+-      useSettingStore.setState({ loginCount: 4 });
++      useSettingStore.setState({ loginCount: 1 });
+     });
+     renderHook(() => useRecoveryPrompts());
+     await waitFor(() => {
+       expect(showModal).not.toHaveBeenCalled();
+     });
++
++    isNavigationReady = true;
++    navigationStateListeners.forEach(listener => listener());
++
++    await waitFor(() => {
++      expect(showModal).toHaveBeenCalled();
++    });
+   });
+ 
+-  it('shows modal on eighth login', async () => {
++  it.each([...CRITICAL_RECOVERY_PROMPT_ROUTES])(
++    'does not show modal when route %s is not allowed',
++    async routeName => {
++      global.mockNavigationRef.getCurrentRoute.mockReturnValue({
++        name: routeName,
++      });
++      act(() => {
++        useSettingStore.setState({ loginCount: 1 });
++      });
++      const { unmount } = renderHook(() => useRecoveryPrompts());
++      await waitFor(() => {
++        expect(showModal).not.toHaveBeenCalled();
++      });
++      unmount();
++    },
++  );
++
++  it('respects custom allow list overrides', async () => {
+     act(() => {
+-      useSettingStore.setState({ loginCount: 8 });
++      useSettingStore.setState({ loginCount: 1 });
++    });
++    renderHook(() => useRecoveryPrompts({ allowedRoutes: ['Settings'] }));
++    await waitFor(() => {
++      expect(showModal).not.toHaveBeenCalled();
++    });
++
++    showModal.mockClear();
++    global.mockNavigationRef.getCurrentRoute.mockReturnValue({
++      name: 'Settings',
++    });
++
++    renderHook(() => useRecoveryPrompts({ allowedRoutes: ['Settings'] }));
++
++    await waitFor(() => {
++      expect(showModal).toHaveBeenCalled();
++    });
++  });
++
++  it('prompts when returning from background on eligible route', async () => {
++    // This test verifies that the hook registers an app state listener
++    // and that the prompt logic can be triggered multiple times for different login counts
++    act(() => {
++      useSettingStore.setState({ loginCount: 1 });
++    });
++
++    const { rerender, unmount } = renderHook(() => useRecoveryPrompts());
++
++    // Wait for initial prompt
++    await waitFor(() => {
++      expect(showModal).toHaveBeenCalledTimes(1);
++    });
++
++    // Clear and test with a different login count that should trigger again
++    showModal.mockClear();
++
++    act(() => {
++      useSettingStore.setState({ loginCount: 6 }); // 6 should trigger per the formula
++    });
++
++    rerender();
++
++    // Wait for second prompt with new login count
++    await waitFor(() => {
++      expect(showModal).toHaveBeenCalledTimes(1);
++    });
++
++    unmount();
++  });
++
++  it('does not show modal when login count is 4 or 5', async () => {
++    for (const count of [4, 5]) {
++      showModal.mockClear();
++      act(() => {
++        useSettingStore.setState({ loginCount: count });
++      });
++      renderHook(() => useRecoveryPrompts());
++      await waitFor(() => {
++        expect(showModal).not.toHaveBeenCalled();
++      });
++    }
++  });
++
++  it('shows modal on sixth login', async () => {
++    act(() => {
++      useSettingStore.setState({ loginCount: 6 });
+     });
+     renderHook(() => useRecoveryPrompts());
+     await waitFor(() => {
+@@ -76,9 +211,8 @@ describe('useRecoveryPrompts', () => {
+     });
+   });
+ 
+-  it('does not show modal when navigation is not ready', async () => {
+-    const navigationRef = require('@/navigation').navigationRef;
+-    navigationRef.isReady.mockReturnValueOnce(false);
++  it('does not show modal if already visible', async () => {
++    (useModal as jest.Mock).mockReturnValueOnce({ showModal, visible: true });
+     act(() => {
+       useSettingStore.setState({ loginCount: 1 });
+     });
+@@ -112,8 +246,48 @@ describe('useRecoveryPrompts', () => {
+     });
+   });
+ 
++  it('does not show modal when only unregistered documents exist', async () => {
++    getAllDocuments.mockResolvedValueOnce({
++      doc1: {
++        data: {} as any,
++        metadata: { isRegistered: false } as any,
++      },
++      doc2: {
++        data: {} as any,
++        metadata: { isRegistered: undefined } as any,
++      },
++    });
++    act(() => {
++      useSettingStore.setState({ loginCount: 1 });
++    });
++    renderHook(() => useRecoveryPrompts());
++    await waitFor(() => {
++      expect(showModal).not.toHaveBeenCalled();
++    });
++  });
++
++  it('shows modal when registered documents exist', async () => {
++    getAllDocuments.mockResolvedValueOnce({
++      doc1: {
++        data: {} as any,
++        metadata: { isRegistered: false } as any,
++      },
++      doc2: {
++        data: {} as any,
++        metadata: { isRegistered: true } as any,
++      },
++    });
++    act(() => {
++      useSettingStore.setState({ loginCount: 1 });
++    });
++    renderHook(() => useRecoveryPrompts());
++    await waitFor(() => {
++      expect(showModal).toHaveBeenCalled();
++    });
++  });
++
+   it('shows modal for other valid login counts', async () => {
+-    for (const count of [2, 3, 13, 18]) {
++    for (const count of [2, 3, 6, 9, 12]) {
+       showModal.mockClear();
+       act(() => {
+         useSettingStore.setState({ loginCount: count });
+@@ -125,6 +299,32 @@ describe('useRecoveryPrompts', () => {
+     }
+   });
+ 
++  it('does not show modal again for same login count when state changes', async () => {
++    act(() => {
++      useSettingStore.setState({ loginCount: 1 });
++    });
++    renderHook(() => useRecoveryPrompts());
++    await waitFor(() => {
++      expect(showModal).toHaveBeenCalledTimes(1);
++    });
++
++    showModal.mockClear();
++
++    act(() => {
++      useSettingStore.setState({ hasViewedRecoveryPhrase: true });
++    });
++    await waitFor(() => {
++      expect(showModal).not.toHaveBeenCalled();
++    });
++
++    act(() => {
++      useSettingStore.setState({ hasViewedRecoveryPhrase: false });
++    });
++    await waitFor(() => {
++      expect(showModal).not.toHaveBeenCalled();
++    });
++  });
++
+   it('returns correct visible state', () => {
+     const { result } = renderHook(() => useRecoveryPrompts());
+     expect(result.current.visible).toBe(false);
+diff --git a/app/tests/src/navigation.test.tsx b/app/tests/src/navigation.test.tsx
+new file mode 100644
+index 0000000000..3ed68c9627
+--- /dev/null
++++ b/app/tests/src/navigation.test.tsx
+@@ -0,0 +1,107 @@
++// SPDX-FileCopyrightText: 2025 Social Connect Labs, Inc.
++// SPDX-License-Identifier: BUSL-1.1
++// NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
++
++import React from 'react';
++import { render } from '@testing-library/react-native';
++
++jest.mock('@/hooks/useRecoveryPrompts', () => jest.fn());
++jest.mock('@selfxyz/mobile-sdk-alpha', () => ({
++  useSelfClient: jest.fn(() => ({})),
++}));
++jest.mock('@/navigation/deeplinks', () => ({
++  setupUniversalLinkListenerInNavigation: jest.fn(() => jest.fn()),
++}));
++jest.mock('@/services/analytics', () => ({
++  __esModule: true,
++  default: jest.fn(() => ({
++    trackEvent: jest.fn(),
++    trackScreenView: jest.fn(),
++    flush: jest.fn(),
++  })),
++}));
++
++describe('navigation', () => {
++  beforeEach(() => {
++    jest.clearAllMocks();
++  });
++
++  it('should have the correct navigation screens', () => {
++    // Unmock @/navigation for this test to get the real navigationScreens
++    jest.unmock('@/navigation');
++    jest.isolateModules(() => {
++      const navigationScreens = require('@/navigation').navigationScreens;
++      const listOfScreens = Object.keys(navigationScreens).sort();
++      expect(listOfScreens).toEqual([
++        'AadhaarUpload',
++        'AadhaarUploadError',
++        'AadhaarUploadSuccess',
++        'AccountRecovery',
++        'AccountRecoveryChoice',
++        'AccountVerifiedSuccess',
++        'CloudBackupSettings',
++        'ComingSoon',
++        'ConfirmBelonging',
++        'CountryPicker',
++        'CreateMock',
++        'DeferredLinkingInfo',
++        'DevFeatureFlags',
++        'DevHapticFeedback',
++        'DevLoadingScreen',
++        'DevPrivateKey',
++        'DevSettings',
++        'Disclaimer',
++        'DocumentCamera',
++        'DocumentCameraTrouble',
++        'DocumentDataInfo',
++        'DocumentDataNotFound',
++        'DocumentNFCMethodSelection',
++        'DocumentNFCScan',
++        'DocumentNFCTrouble',
++        'DocumentOnboarding',
++        'Gratification',
++        'Home',
++        'IDPicker',
++        'IdDetails',
++        'Loading',
++        'ManageDocuments',
++        'MockDataDeepLink',
++        'Modal',
++        'Points',
++        'PointsInfo',
++        'ProofHistory',
++        'ProofHistoryDetail',
++        'ProofRequestStatus',
++        'Prove',
++        'QRCodeTrouble',
++        'QRCodeViewFinder',
++        'RecoverWithPhrase',
++        'Referral',
++        'SaveRecoveryPhrase',
++        'Settings',
++        'ShowRecoveryPhrase',
++        'Splash',
++        'WebView',
++      ]);
++    });
++  });
++
++  it('wires recovery prompts hook into navigation', () => {
++    // Temporarily restore the React mock and unmock @/navigation for this test
++    jest.unmock('@/navigation');
++    const useRecoveryPrompts =
++      require('@/hooks/useRecoveryPrompts') as jest.Mock;
++
++    // Since we're testing the wiring and not the actual rendering,
++    // we can just check if the module exports the default component
++    // and verify the hook is called when the component is imported
++    const navigation = require('@/navigation');
++    expect(navigation.default).toBeDefined();
++
++    // Render the component to trigger the hooks
++    const NavigationWithTracking = navigation.default;
++    render(<NavigationWithTracking />);
++
++    expect(useRecoveryPrompts).toHaveBeenCalledWith();
++  });
++});
+diff --git a/common/src/utils/proving.ts b/common/src/utils/proving.ts
+index fcbc234db2..e85ead8571 100644
+--- a/common/src/utils/proving.ts
++++ b/common/src/utils/proving.ts
+@@ -1,4 +1,5 @@
+ import forge from 'node-forge';
++import { Buffer } from 'buffer';
+ 
+ import { WS_DB_RELAYER, WS_DB_RELAYER_STAGING } from '../constants/index.js';
+ import { initElliptic } from '../utils/certificate_parsing/elliptic.js';

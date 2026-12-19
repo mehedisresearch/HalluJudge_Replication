@@ -1,0 +1,582 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 5d3a2b77fe169..dbe2b6125b9df 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -1288,25 +1288,29 @@ jobs:
+     if: needs.detect-changes.outputs.openapi-changes == 'true'
+     needs: [ detect-changes ]
+     runs-on: ubuntu-latest
+-    timeout-minutes: 2
++    timeout-minutes: 5
+     permissions: {}  # GITHUB_TOKEN unused in this job
+     env:
+-      # renovate: datasource=github-releases depName=daveshanley/vacuum
+-      VACUUM_VERSION: 'v0.23.8'
++      # renovate: datasource=npm depName=@stoplight/spectral-cli
++      SPECTRAL_VERSION: '6.14.3'
+     steps:
+       - uses: actions/checkout@v6
+-      - name: Install vacuum
+-        run: |
+-          STRIPPED_VACUUM_VERSION="${VACUUM_VERSION#v}"
+-          curl -s -L "https://github.com/daveshanley/vacuum/releases/download/${VACUUM_VERSION}/vacuum_${STRIPPED_VACUUM_VERSION}_Linux_x86_64.tar.gz" | tar xvz vacuum
++      - name: Setup Node.js for Spectral
++        uses: actions/setup-node@v6
++        with:
++          node-version: 24
++      - name: Install Spectral CLI
++        run: npm install -g "@stoplight/spectral-cli@${SPECTRAL_VERSION}"
+         shell: bash
+-      - name: Run OpenAPI Linter
++      - name: Run OpenAPI Linter (Spectral)
++        # Spectral provides comprehensive OpenAPI validation including:
++        # - Schema structure validation (catches issues like required: false at property level)
++        # - Custom business rules (flow node terminology, key properties, descriptions)
++        # - Works correctly with multi-part specs using external $ref
+         run: >
+-          ./vacuum lint zeebe/gateway-protocol/src/main/proto/v2/rest-api.yaml
+-          --ruleset zeebe/gateway-protocol/vacuum-ruleset.yaml
+-          --ignore-file zeebe/gateway-protocol/vacuum-ignores.yaml
+-          --functions zeebe/gateway-protocol/vacuum-rules
+-          --details --no-clip --errors
++          spectral lint zeebe/gateway-protocol/src/main/proto/v2/rest-api.yaml
++          --ruleset zeebe/gateway-protocol/.spectral.yaml
++          --fail-severity error
+         shell: bash
+       - name: Observe build status
+         if: always()
+diff --git a/clients/java/src/main/java/io/camunda/client/impl/http/ApiCallback.java b/clients/java/src/main/java/io/camunda/client/impl/http/ApiCallback.java
+index da64c59d46c2b..9b9013ac7b520 100644
+--- a/clients/java/src/main/java/io/camunda/client/impl/http/ApiCallback.java
++++ b/clients/java/src/main/java/io/camunda/client/impl/http/ApiCallback.java
+@@ -23,6 +23,7 @@
+ import io.camunda.client.api.command.ProblemException;
+ import io.camunda.client.impl.HttpStatusCode;
+ import io.camunda.client.impl.http.ApiResponseConsumer.ApiResponse;
++import java.net.URI;
+ import java.nio.charset.StandardCharsets;
+ import java.util.concurrent.CompletableFuture;
+ import java.util.concurrent.atomic.AtomicInteger;
+@@ -123,9 +124,10 @@ private void handleErrorResponse(
+ 
+     final ProblemDetail problem = new ProblemDetail();
+     if (body.problem() != null) {
++      final String instanceValue = body.problem().getInstance();
+       problem
+           .setDetail(body.problem().getDetail())
+-          .setInstance(body.problem().getInstance())
++          .setInstance(instanceValue != null ? URI.create(instanceValue) : null)
+           .setStatus(body.problem().getStatus())
+           .setTitle(body.problem().getTitle())
+           .setType(body.problem().getType());
+diff --git a/zeebe/gateway-protocol/vacuum-ruleset.yaml b/zeebe/gateway-protocol/.spectral.yaml
+similarity index 62%
+rename from zeebe/gateway-protocol/vacuum-ruleset.yaml
+rename to zeebe/gateway-protocol/.spectral.yaml
+index 880167a96385a..aa6838fe3e56c 100644
+--- a/zeebe/gateway-protocol/vacuum-ruleset.yaml
++++ b/zeebe/gateway-protocol/.spectral.yaml
+@@ -1,115 +1,104 @@
++# Spectral ruleset for OpenAPI validation
++# Replaces Vacuum for comprehensive OpenAPI linting and validation
+ description: Recommended ruleset with additional customizations.
+ extends: [[spectral:oas, recommended]]
++functions:
++  - verifyKeyTypesPaths
++  - verifyKeyTypesSchemas
++functionsDir: ./spectral-functions
+ rules:
++  # Tag validation
+   operation-tag-defined: error
++  
++  # Enforce strict schema validation (catches issues like `required: false` at property level)
++  # The oas3-valid-schema-example rule validates that schemas are valid according to the 
++  # OpenAPI 3.0 JSON Schema specifications. This will catch structural issues like:
++  # - Using `required: false` as a boolean at property level (should be array at object level)
++  # - Invalid schema property combinations
++  # - Type mismatches in schema definitions
++  oas3-valid-schema-example: error
++  
++  # Custom validation rules migrated from Vacuum
+   no-period-in-summary:
+-    category:
+-      id: operations
+     description: Path summary must not include period
+-    formats:
+-      - oas3
+-      - oas3_1
+-      - oas2
+     severity: error
+     given: $.paths[*][*].summary
+-    howToFix: Summaries are short descriptions often used in navigation bars, they must not contain periods at the end. Please remove the period at the end of the summary text.
+-    id: no-period-in-summary
+     then:
+       function: pattern
+       functionOptions:
+         notMatch: ^.*\.$
+-    type: validation
++    message: Summaries are short descriptions often used in navigation bars, they must not contain periods at the end. Please remove the period at the end of the summary text.
++  
+   no-flow-node-in-path-summary:
+-    category:
+-      id: operations
+     description: Path summary must not include term "flow node"
+     severity: error
+     given: $.paths[*][*].summary
+-    howToFix: Please replace the term "flow node" with "element".
+-    id: no-flow-node-in-path-summary
+     then:
+       function: pattern
+       functionOptions:
+         notMatch: .*(flow-node|flownode|flowNode|flow node).*
+-    type: validation
++    message: Please replace the term "flow node" with "element".
++  
+   no-flow-node-in-path-description:
+-    category:
+-      id: operations
+     description: Path description must not include term "flow node"
+     severity: error
+     given: $.paths[*][*].description
+-    howToFix: Please replace the term "flow node" with "element".
+-    id: no-flow-node-in-description
+     then:
+       function: pattern
+       functionOptions:
+         notMatch: .*(flow-node|flownode|flowNode|flow node).*
+-    type: validation
++    message: Please replace the term "flow node" with "element".
++  
+   no-flow-node-in-operation-id:
+-    category:
+-      id: operations
+     description: Path operation ID must not include term "flow node"
+     severity: error
+     given: $.paths[*][*].operationId
+-    howToFix: Please replace the term "flow node" with "element".
+-    id: no-flow-node-in-operation-id
+     then:
+       function: pattern
+       functionOptions:
+         notMatch: .*(flow-node|flownode|flowNode|FlowNode|Flownode).*
+-    type: validation
++    message: Please replace the term "flow node" with "element".
++  
+   no-flow-node-in-path:
+-    category:
+-      id: operations
+     description: Paths must not include term "flow node"
+     severity: error
+     given: $.paths.*~
+-    howToFix: Please replace the term "flow node" with "element".
+-    id: no-flow-node-in-path
+     then:
+       function: pattern
+       functionOptions:
+         notMatch: .*(flow-node|flownode|flowNode).*
+-    type: validation
++    message: Please replace the term "flow node" with "element".
++  
+   no-flow-node-in-component-property:
+-    category:
+-      id: operations
+     description: Component properties must not include term "flow node"
+     severity: error
+     given: $.components[*][*].properties.*~
+-    howToFix: Please replace the term "flow node" with "element".
+-    id: no-flow-node-in-component-property
+     then:
+       function: pattern
+       functionOptions:
+         notMatch: .*(flownode|flowNode).*
+-    type: validation
++    message: Please replace the term "flow node" with "element".
++  
+   require-property-descriptions:
+-    category:
+-      id: descriptions
+     description: Schema properties must have a description.
++    severity: error
+     given: $.components.schemas[*].properties[*]
+     then:
+       field: description
+       function: truthy
+-    severity: error
++  
+   operation-key-properties-must-be-strings:
+-    category:
+-      id: operations
+-    id: operation-key-properties-must-be-strings
+     description: "`...Key` parameters must be of type `string`."
+-    howToFix: Make the `...Key` property a `string`.
++    severity: warn
+     given: $.paths[*][*].parameters[*]
+     then:
+       function: verifyKeyTypesPaths
+-    severity: warn
++    message: Make the `...Key` property a `string`.
++  
+   schema-key-properties-must-be-strings:
+-    category:
+-      id: schemas
+-    id: schema-key-properties-must-be-strings
+     description: "`...Key` properties must be of type `string`."
+-    howToFix: Make the `...Key` property a `string`.
++    severity: warn
+     given: $.components.schemas[*].properties
+     then:
+       function: verifyKeyTypesSchemas
+-    severity: warn
++    message: Make the `...Key` property a `string`.
+diff --git a/zeebe/gateway-protocol/OPENAPI_VALIDATION.md b/zeebe/gateway-protocol/OPENAPI_VALIDATION.md
+new file mode 100644
+index 0000000000000..7f2768660686c
+--- /dev/null
++++ b/zeebe/gateway-protocol/OPENAPI_VALIDATION.md
+@@ -0,0 +1,59 @@
++# OpenAPI Validation
++
++This directory contains the OpenAPI specifications for the Camunda REST API and related validation tools.
++
++## Validation Tool
++
++We use [Spectral CLI](https://docs.stoplight.io/docs/spectral/) to validate the OpenAPI specifications.
++
++- **Ruleset**: `.spectral.yaml`
++- **Custom functions**: `spectral-functions/` directory
++- **What it catches**:
++  - Schema structure errors (e.g., `required` field misplacement)
++  - Invalid schema property combinations
++  - Type mismatches in schema definitions
++  - Schema compliance with OpenAPI 3.0 JSON Schema spec
++  - Custom naming conventions (e.g., no "flow node" terminology)
++  - Property description requirements
++  - Key property type validation (`...Key` properties must be strings)
++
++## Running Validation Locally
++
++```bash
++# Install Spectral CLI (if not already installed)
++npm install -g @stoplight/spectral-cli
++
++# Run validation from the repository root
++spectral lint zeebe/gateway-protocol/src/main/proto/v2/rest-api.yaml \
++  --ruleset zeebe/gateway-protocol/.spectral.yaml \
++  --fail-severity error
++```
++
++## Common Issues
++
++### `required: false` at Property Level
++
++**Wrong:**
++
++```yaml
++properties:
++  myField:
++    type: string
++    required: false  # ❌ Invalid!
++```
++
++**Correct:**
++
++```yaml
++properties:
++  myField:
++    type: string
++# If field is optional, simply don't include it in the required array at object level
++# If field is required:
++required:
++  - myField  # ✓ Correct - array at object level
++```
++
++## CI Integration
++
++Spectral runs automatically in the `openapi-lint` CI job when OpenAPI files are modified. See `.github/workflows/ci.yml` for details.
+diff --git a/zeebe/gateway-protocol/spectral-functions/verifyKeyTypesPaths.js b/zeebe/gateway-protocol/spectral-functions/verifyKeyTypesPaths.js
+new file mode 100644
+index 0000000000000..f143778770a9d
+--- /dev/null
++++ b/zeebe/gateway-protocol/spectral-functions/verifyKeyTypesPaths.js
+@@ -0,0 +1,24 @@
++// Spectral custom function to verify that path parameters ending with "Key" are of type string
++// Migrated from Vacuum custom rule
++
++module.exports = (input, _opts, context) => {
++  // input is a single path parameter
++  const { name, schema } = input;
++  
++  if (!schema || !name) {
++    return [];
++  }
++  
++  const type = schema.type;
++  
++  if (/Key$/.test(name) && type !== "string") {
++    return [
++      {
++        message: `\`${name}\` parameter must be of type \`string\`.`,
++        path: [...context.path, 'schema', 'type'],
++      },
++    ];
++  }
++  
++  return [];
++};
+diff --git a/zeebe/gateway-protocol/vacuum-rules/verifyKeyTypesSchemas.js b/zeebe/gateway-protocol/spectral-functions/verifyKeyTypesSchemas.js
+similarity index 53%
+rename from zeebe/gateway-protocol/vacuum-rules/verifyKeyTypesSchemas.js
+rename to zeebe/gateway-protocol/spectral-functions/verifyKeyTypesSchemas.js
+index e134b2e29a830..1142746c537ff 100644
+--- a/zeebe/gateway-protocol/vacuum-rules/verifyKeyTypesSchemas.js
++++ b/zeebe/gateway-protocol/spectral-functions/verifyKeyTypesSchemas.js
+@@ -1,33 +1,42 @@
+-function runRule(input) {
+-  // `input` is an entire schema object with all properties.
+-  //   Identify all properties that end with Key, and are not strings or allOfs.
+-  return Object.entries(input)
+-    .filter(([name, schema]) => {
+-      return (
+-        /Key$/.test(name) &&
+-        schema.type !== "string" &&
+-        !composesBasicStringFilterProperty(schema)
+-      );
+-    })
+-    .map(([name]) => {
+-      return {
++// Spectral custom function to verify that schema properties ending with "Key" are of type string
++// Migrated from Vacuum custom rule
++
++module.exports = (input, _opts, context) => {
++  // input is an entire schema object with all properties
++  const errors = [];
++  
++  if (!input || typeof input !== 'object') {
++    return [];
++  }
++  
++  Object.entries(input).forEach(([name, schema]) => {
++    if (
++      /Key$/.test(name) &&
++      schema.type !== "string" &&
++      !composesBasicStringFilterProperty(schema)
++    ) {
++      errors.push({
+         message: `\`${name}\` property must be of type \`string\` or \`BasicStringFilterProperty\`.`,
+-      };
+-    });
+-}
++        path: [...context.path, name, 'type'],
++      });
++    }
++  });
++  
++  return errors;
++};
+ 
+ function composesBasicStringFilterProperty(schema) {
+   // This is what we're looking for, but it catches false negatives!
+   //   For some reason, _some_ allOf arrays are expanded inline, while most include the unexpanded `$ref`.
+-
++  
+   //   if (!Array.isArray(schema.allOf)) {
+   //     return false;
+   //   }
+-
++  
+   //   return schema.allOf.some((subSchema) => {
+   //     return subSchema.$ref === "#/components/schemas/BasicStringFilterProperty";
+   //   });
+-
++  
+   // This is a simpler alternative, which could catch false positives instead, if we compose a schema other than BasicStringFilterProperty.
+   return Array.isArray(schema.allOf);
+ }
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/cluster-variables.yaml b/zeebe/gateway-protocol/src/main/proto/v2/cluster-variables.yaml
+index 904f5aa3f9cd1..63459b170a2e2 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/cluster-variables.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/cluster-variables.yaml
+@@ -8,6 +8,7 @@ paths:
+       tags:
+         - Cluster Variable
+       summary: Create a global-scoped cluster variable
++      description: Create a global-scoped cluster variable.
+       requestBody:
+         required: true
+         content:
+@@ -36,6 +37,7 @@ paths:
+       tags:
+         - Cluster Variable
+       summary: Create a tenant-scoped cluster variable
++      description: Create a new cluster variable for the given tenant.
+       parameters:
+         - name: tenantId
+           in: path
+@@ -106,6 +108,7 @@ paths:
+       tags:
+         - Cluster Variable
+       summary: Get a global-scoped cluster variable
++      description: Get a global-scoped cluster variable.
+       parameters:
+         - name: name
+           in: path
+@@ -183,6 +186,7 @@ paths:
+       tags:
+         - Cluster Variable
+       summary: Delete a global-scoped cluster variable
++      description: Delete a global-scoped cluster variable.
+       parameters:
+         - name: name
+           in: path
+@@ -214,6 +218,7 @@ paths:
+       tags:
+         - Cluster Variable
+       summary: Get a tenant-scoped cluster variable
++      description: Get a tenant-scoped cluster variable.
+       parameters:
+         - name: tenantId
+           in: path
+@@ -303,6 +308,7 @@ paths:
+       tags:
+         - Cluster Variable
+       summary: Delete a tenant-scoped cluster variable
++      description: Delete a tenant-scoped cluster variable.
+       parameters:
+         - name: tenantId
+           in: path
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/decision-definitions.yaml b/zeebe/gateway-protocol/src/main/proto/v2/decision-definitions.yaml
+index 8d77aca6b0a55..132372aad02d7 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/decision-definitions.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/decision-definitions.yaml
+@@ -149,6 +149,10 @@ paths:
+           $ref: 'common-responses.yaml#/components/responses/InvalidData'
+         "404":
+           description: The decision is not found.
++          content:
++            application/problem+json:
++              schema:
++                $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
+         "500":
+           $ref: 'common-responses.yaml#/components/responses/InternalServerError'
+         "503":
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/deployments.yaml b/zeebe/gateway-protocol/src/main/proto/v2/deployments.yaml
+index 6ac051aee2226..b4fa51f5e93c8 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/deployments.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/deployments.yaml
+@@ -369,7 +369,6 @@ components:
+             will be deleted. In those cases, the `batchOperation` field in the response
+             will not be populated.
+           type: boolean
+-          required: false
+           default: false
+ 
+     DeleteResourceResponse:
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/expression.yaml b/zeebe/gateway-protocol/src/main/proto/v2/expression.yaml
+index a9372cbb139f8..bcd97e7d46e49 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/expression.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/expression.yaml
+@@ -59,7 +59,7 @@ components:
+           example: "=x + y"
+         result:
+           description: The result value. Its type can vary.
+-          type: object
++          # Omitting type for this field generates Object in Java, and signals Any to other consumers. It can be anything.
+           example: 30
+         warnings:
+           type: array
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/problem-detail.yaml b/zeebe/gateway-protocol/src/main/proto/v2/problem-detail.yaml
+index e36401100ac79..7c6ce72049c57 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/problem-detail.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/problem-detail.yaml
+@@ -12,7 +12,7 @@ components:
+           format: uri
+           description: A URI identifying the problem type.
+           default: about:blank
+-          example: about:blank
++          example: https://docs.camunda.io/api/v2.0/problem-types/bad-request
+         title:
+           type: string
+           description: A summary of the problem type.
+@@ -30,6 +30,6 @@ components:
+           example: Request property [maxJobsToActivates] cannot be parsed
+         instance:
+           type: string
+-          format: uri
++          format: uri-reference
+           description: A URI path identifying the origin of the problem.
+           example: /v2/jobs/activation
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/roles.yaml b/zeebe/gateway-protocol/src/main/proto/v2/roles.yaml
+index 894cae1fdac0d..5c7686058ff04 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/roles.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/roles.yaml
+@@ -61,6 +61,10 @@ paths:
+           $ref: 'common-responses.yaml#/components/responses/Forbidden'
+         "500":
+           description: An internal error occurred while processing the request.
++          content:
++            application/problem+json:
++              schema:
++                $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
+ 
+   /roles/{roleId}:
+     get:
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/setup.yaml b/zeebe/gateway-protocol/src/main/proto/v2/setup.yaml
+index ce4913ccf3d43..332f4f32debe7 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/setup.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/setup.yaml
+@@ -18,6 +18,10 @@ paths:
+       responses:
+         "201":
+           description: The admin user was created successfully.
++          content:
++            application/json:
++              schema:
++                $ref: 'users.yaml#/components/schemas/UserCreateResult'
+         "400":
+           $ref: 'common-responses.yaml#/components/responses/InvalidData'
+         "403":
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/tenants.yaml b/zeebe/gateway-protocol/src/main/proto/v2/tenants.yaml
+index e195aa4472f89..dbfd34a354b63 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/tenants.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/tenants.yaml
+@@ -68,6 +68,10 @@ paths:
+           $ref: 'common-responses.yaml#/components/responses/Forbidden'
+         "404":
+           description: Not found
++          content:
++            application/problem+json:
++              schema:
++                $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
+         "500":
+           $ref: 'common-responses.yaml#/components/responses/InternalServerError'
+ 
+diff --git a/zeebe/gateway-protocol/vacuum-ignores.yaml b/zeebe/gateway-protocol/vacuum-ignores.yaml
+deleted file mode 100644
+index 10a56adb19164..0000000000000
+--- a/zeebe/gateway-protocol/vacuum-ignores.yaml
++++ /dev/null
+@@ -1 +0,0 @@
+-# https://quobix.com/vacuum/ignoring/
+diff --git a/zeebe/gateway-protocol/vacuum-rules/verifyKeyTypesPaths.js b/zeebe/gateway-protocol/vacuum-rules/verifyKeyTypesPaths.js
+deleted file mode 100644
+index 70154ab4715bd..0000000000000
+--- a/zeebe/gateway-protocol/vacuum-rules/verifyKeyTypesPaths.js
++++ /dev/null
+@@ -1,17 +0,0 @@
+-function runRule(input) {
+-  // `input` is a single path parameter.
+-  //   Identify if its name ends with Key, and it is not a string.
+-  const {
+-    name,
+-    schema: { type },
+-  } = input;
+-
+-  if (/Key$/.test(name) && type !== "string") {
+-    return [
+-      {
+-        message: `\`${name}\` parameter must be of type \`string\`.`,
+-      },
+-    ];
+-  }
+-  return null;
+-}

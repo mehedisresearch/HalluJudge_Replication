@@ -1,0 +1,377 @@
+diff --git a/docs/packages-license.md b/docs/packages-license.md
+index b9ac9b5685..62f87e3b52 100644
+--- a/docs/packages-license.md
++++ b/docs/packages-license.md
+@@ -2,7 +2,7 @@
+ 
+ 
+ ## Summary
+-* 1056 MIT
++* 1054 MIT
+ * 110 Apache 2.0
+ * 58 ISC
+ * 34 New BSD
+@@ -1515,17 +1515,6 @@ LGPL-3.0-or-later permitted
+ 
+ 
+ 
+-<a name="@mendable/firecrawl-js"></a>
+-### @mendable/firecrawl-js v1.25.1
+-#### 
+-
+-##### Paths
+-* /home/runner/work/giselle/giselle
+-
+-<a href="http://opensource.org/licenses/mit-license">MIT</a> permitted
+-
+-
+-
+ <a name="@mixmark-io/domino"></a>
+ ### @mixmark-io/domino v2.2.0
+ #### 
+@@ -13392,17 +13381,6 @@ Unknown manually approved
+ 
+ 
+ 
+-<a name="typescript-event-target"></a>
+-### typescript-event-target v1.1.1
+-#### 
+-
+-##### Paths
+-* /home/runner/work/giselle/giselle
+-
+-<a href="http://opensource.org/licenses/mit-license">MIT</a> permitted
+-
+-
+-
+ <a name="ua-parser-js"></a>
+ ### ua-parser-js v1.0.40
+ #### 
+diff --git a/packages/web-search/README.md b/packages/web-search/README.md
+index 75e950a76e..93c2b069b3 100644
+--- a/packages/web-search/README.md
++++ b/packages/web-search/README.md
+@@ -1,12 +1,10 @@
+ # @giselle-sdk/web-search
+ 
+-A TypeScript library for scraping and extracting web page content as HTML and Markdown. Supports multiple providers, including Firecrawl (API-based) and a self-made (fetch + Turndown) implementation.
++A TypeScript library for scraping and extracting web page content as HTML and Markdown. It uses a self-made (fetch + Turndown) implementation.
+ 
+ ## Features
+ - Scrape web pages and extract content as HTML and/or Markdown
+-- Two providers:
+-  - **Firecrawl**: Uses the [@mendable/firecrawl-js](https://www.npmjs.com/package/@mendable/firecrawl-js) API
+-  - **SelfMade**: Uses native fetch and [Turndown](https://www.npmjs.com/package/turndown) for HTML-to-Markdown conversion
++- Provider uses native fetch and [Turndown](https://www.npmjs.com/package/turndown) for HTML-to-Markdown conversion
+ - Type-safe API using [zod](https://www.npmjs.com/package/zod)
+ 
+ ## Installation
+@@ -21,19 +19,18 @@ pnpm install
+ 
+ ### Unified Interface
+ 
+-Create a web search tool by specifying the provider. Firecrawl requires an API key.
++Create a web search tool using the self-made provider.
+ 
+ ```ts
+ import { webSearch } from "@giselle-sdk/web-search";
+ 
+-const firecrawlTool = webSearch({ provider: "firecrawl", apiKey: "fc-..." });
+-const selfMadeTool = webSearch({ provider: "self-made" });
++const tool = webSearch({ provider: "self-made" });
+ 
+-const result = await firecrawlTool.fetchUrl("https://example.com", ["html"]);
++const result = await tool.fetchUrl("https://example.com", ["html"]);
+ console.log(result.html); // HTML content
+ ```
+ 
+-Provider specific functions `firecrawlScrapeUrl` and `selfMadeScrapeUrl` are still exported if needed.
++The provider specific function `selfMadeScrapeUrl` is also exported if needed.
+ 
+ ## API
+ 
+@@ -52,8 +49,7 @@ Both providers return an object:
+ 
+ ## Environment Variables
+ 
+-- `FIRECRAWL_API_KEY`: Required for Firecrawl provider.
+-- `VITEST_WITH_EXTERNAL_API=1`: (For testing) Enables tests that call the Firecrawl API.
++- `VITEST_WITH_EXTERNAL_API=1`: (For testing) Enables tests that perform network requests.
+ 
+ ## Development
+ 
+@@ -71,8 +67,8 @@ Uses [Vitest](https://vitest.dev/):
+ pnpm test
+ ```
+ 
+-To run tests that require the Firecrawl API, set the environment variable:
++To run tests that require network access, set the environment variable:
+ 
+ ```sh
+-FIRECRAWL_API_KEY=your-key VITEST_WITH_EXTERNAL_API=1 pnpm test
++VITEST_WITH_EXTERNAL_API=1 pnpm test
+ ```
+diff --git a/packages/web-search/package.json b/packages/web-search/package.json
+index 7ffa362207..a90c14e345 100644
+--- a/packages/web-search/package.json
++++ b/packages/web-search/package.json
+@@ -29,7 +29,6 @@
+ 		"vitest": "catalog:"
+ 	},
+ 	"dependencies": {
+-		"@mendable/firecrawl-js": "catalog:",
+ 		"turndown": "catalog:",
+ 		"zod": "catalog:"
+ 	}
+diff --git a/packages/web-search/src/firecrawl.test.ts b/packages/web-search/src/firecrawl.test.ts
+deleted file mode 100644
+index b439eb04fc..0000000000
+--- a/packages/web-search/src/firecrawl.test.ts
++++ /dev/null
+@@ -1,57 +0,0 @@
+-import { describe, expect, it } from "vitest";
+-import { scrapeUrl } from "./firecrawl";
+-
+-const TEST_URL = "https://example.com/";
+-const HEAVY_TEST_TIMEOUT = 20000;
+-const apiKey = process.env.FIRECRAWL_API_KEY || "";
+-
+-describe("scrapeUrl (invalid URL)", () => {
+-	it("should throw on invalid URL", async () => {
+-		await expect(scrapeUrl("not-a-url", apiKey)).rejects.toThrow();
+-	});
+-});
+-
+-// Only run external API tests if VITEST_WITH_EXTERNAL_API environment variable is set
+-const hasExternalApiEnv = process.env.VITEST_WITH_EXTERNAL_API === "1";
+-
+-(hasExternalApiEnv ? describe : describe.skip)("scrapeUrl (valid URL)", () => {
+-	it(
+-		"should scrape a valid URL and return html (markdown empty)",
+-		async () => {
+-			const result = await scrapeUrl(TEST_URL, apiKey, ["html"]);
+-			expect(result).toHaveProperty("html");
+-			expect(result).toHaveProperty("markdown");
+-			expect(typeof result.html).toBe("string");
+-			expect(result.html.length).toBeGreaterThan(0);
+-			expect(result.markdown).toBe("");
+-		},
+-		HEAVY_TEST_TIMEOUT,
+-	);
+-
+-	it(
+-		"should scrape a valid URL and return markdown (html empty)",
+-		async () => {
+-			const result = await scrapeUrl(TEST_URL, apiKey, ["markdown"]);
+-			expect(result).toHaveProperty("html");
+-			expect(result).toHaveProperty("markdown");
+-			expect(result.html).toBe("");
+-			expect(typeof result.markdown).toBe("string");
+-			expect(result.markdown.length).toBeGreaterThan(0);
+-		},
+-		HEAVY_TEST_TIMEOUT,
+-	);
+-
+-	it(
+-		"should scrape a valid URL and return both html and markdown",
+-		async () => {
+-			const result = await scrapeUrl(TEST_URL, apiKey, ["html", "markdown"]);
+-			expect(result).toHaveProperty("html");
+-			expect(result).toHaveProperty("markdown");
+-			expect(typeof result.html).toBe("string");
+-			expect(typeof result.markdown).toBe("string");
+-			expect(result.html.length).toBeGreaterThan(0);
+-			expect(result.markdown.length).toBeGreaterThan(0);
+-		},
+-		HEAVY_TEST_TIMEOUT,
+-	);
+-});
+diff --git a/packages/web-search/src/firecrawl.ts b/packages/web-search/src/firecrawl.ts
+deleted file mode 100644
+index 06d54e653a..0000000000
+--- a/packages/web-search/src/firecrawl.ts
++++ /dev/null
+@@ -1,60 +0,0 @@
+-import FirecrawlApp, {
+-	type ErrorResponse,
+-	type ScrapeResponse,
+-} from "@mendable/firecrawl-js";
+-import { z } from "zod";
+-
+-export const firecrawlProviderName = "firecrawl" as const;
+-
+-export const FirecrawlWebSearchProvider = z.object({
+-	provider: z.literal(firecrawlProviderName),
+-});
+-
+-export type FirecrawlWebSearchProvider = z.infer<
+-	typeof FirecrawlWebSearchProvider
+->;
+-
+-export const ALLOWED_SCRAPE_FORMATS = ["markdown", "html"] as const;
+-
+-export type AllowedScrapeFormats = (typeof ALLOWED_SCRAPE_FORMATS)[number];
+-
+-export type FirecrawlScrapeResult = {
+-	url: string;
+-	title: string;
+-	html: string;
+-	markdown: string;
+-};
+-
+-export async function scrapeUrl(
+-	url: string,
+-	apiKey: string,
+-	formats: AllowedScrapeFormats[] = [...ALLOWED_SCRAPE_FORMATS],
+-): Promise<FirecrawlScrapeResult> {
+-	try {
+-		new URL(url);
+-	} catch {
+-		throw new Error(`Invalid URL: ${url}`);
+-	}
+-	const firecrawlApp = new FirecrawlApp({ apiKey });
+-	const timeoutMs = 10000;
+-	const timeoutPromise: Promise<never> = new Promise((_, reject) =>
+-		setTimeout(
+-			() => reject(new Error("Request timed out after 10 seconds")),
+-			timeoutMs,
+-		),
+-	);
+-	const response = (await Promise.race([
+-		firecrawlApp.scrapeUrl(url, { formats: formats }),
+-		timeoutPromise,
+-	])) as ScrapeResponse | ErrorResponse;
+-	if (!response.success) {
+-		throw new Error(`Failed to scrape: ${(response as ErrorResponse).error}`);
+-	}
+-	const doc = response as ScrapeResponse;
+-	return {
+-		url,
+-		title: doc.metadata?.title || "",
+-		html: doc.html || "",
+-		markdown: doc.markdown || "",
+-	};
+-}
+diff --git a/packages/web-search/src/index.ts b/packages/web-search/src/index.ts
+index 028e684c65..ccfa6b7623 100644
+--- a/packages/web-search/src/index.ts
++++ b/packages/web-search/src/index.ts
+@@ -1,19 +1,10 @@
+ import { z } from "zod";
+-import { FirecrawlWebSearchProvider, firecrawlProviderName } from "./firecrawl";
+ import { SelfMadeWebSearchProvider, selfMadeProviderName } from "./self-made";
+ export { webSearch } from "./web-search";
+-
+-export { scrapeUrl as firecrawlScrapeUrl } from "./firecrawl";
+ export { scrapeUrl as selfMadeScrapeUrl } from "./self-made";
+ 
+-export const WebSearchProviderSchema = z.union([
+-	FirecrawlWebSearchProvider,
+-	SelfMadeWebSearchProvider,
+-]);
++export const WebSearchProviderSchema = SelfMadeWebSearchProvider;
+ 
+ export type WebSearchProvider = z.infer<typeof WebSearchProviderSchema>;
+ 
+-export const WebSearchProviders = z.enum([
+-	firecrawlProviderName,
+-	selfMadeProviderName,
+-]);
++export const WebSearchProviders = z.enum([selfMadeProviderName]);
+diff --git a/packages/web-search/src/web-search.ts b/packages/web-search/src/web-search.ts
+index ca9891663f..c24cc98286 100644
+--- a/packages/web-search/src/web-search.ts
++++ b/packages/web-search/src/web-search.ts
+@@ -1,7 +1,3 @@
+-import {
+-	firecrawlProviderName,
+-	scrapeUrl as firecrawlScrapeUrl,
+-} from "./firecrawl";
+ import {
+ 	type selfMadeProviderName,
+ 	scrapeUrl as selfMadeScrapeUrl,
+@@ -9,19 +5,10 @@ import {
+ 
+ export type AllowedFormats = "html" | "markdown";
+ 
+-export interface WebSearchConfigFirecrawl {
+-	provider: typeof firecrawlProviderName;
+-	apiKey?: string;
+-}
+-
+-export interface WebSearchConfigSelfMade {
++export interface WebSearchConfig {
+ 	provider: typeof selfMadeProviderName;
+ }
+ 
+-export type WebSearchConfig =
+-	| WebSearchConfigFirecrawl
+-	| WebSearchConfigSelfMade;
+-
+ export type WebSearchResult = {
+ 	url: string;
+ 	title: string;
+@@ -36,13 +23,7 @@ export interface WebSearchTool {
+ 	) => Promise<WebSearchResult>;
+ }
+ 
+-export function webSearch(config: WebSearchConfig): WebSearchTool {
+-	if (config.provider === firecrawlProviderName) {
+-		return {
+-			fetchUrl: (url: string, formats?: AllowedFormats[]) =>
+-				firecrawlScrapeUrl(url, config.apiKey ?? "", formats),
+-		};
+-	}
++export function webSearch(_config: WebSearchConfig): WebSearchTool {
+ 	return {
+ 		fetchUrl: (url: string, formats?: AllowedFormats[]) =>
+ 			selfMadeScrapeUrl(url, formats),
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 43a817807e..16ad892dc3 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -36,9 +36,6 @@ catalogs:
+     '@graphql-codegen/client-preset':
+       specifier: 4.7.0
+       version: 4.7.0
+-    '@mendable/firecrawl-js':
+-      specifier: 1.25.1
+-      version: 1.25.1
+     '@octokit/auth-app':
+       specifier: 7.1.1
+       version: 7.1.1
+@@ -1277,9 +1274,6 @@ importers:
+ 
+   packages/web-search:
+     dependencies:
+-      '@mendable/firecrawl-js':
+-        specifier: 'catalog:'
+-        version: 1.25.1
+       turndown:
+         specifier: 'catalog:'
+         version: 7.2.0
+@@ -2618,9 +2612,6 @@ packages:
+   '@manypkg/get-packages@1.1.3':
+     resolution: {integrity: sha512-fo+QhuU3qE/2TQMQmbVMqaQ6EWbMhi4ABWP+O4AM1NqPBuy0OrApV5LO6BrrgnhtAHS2NH6RrVk9OL181tTi8A==}
+ 
+-  '@mendable/firecrawl-js@1.25.1':
+-    resolution: {integrity: sha512-i4MyViBXV9l4Z/gaY1tWXs74ZD4Oiea7xKUOzmYmC/AYKWEMrUuOhZHvdNJCOTHkTWq81xe4pYBQaGp+rtDPuA==}
+-    engines: {node: '>=22.0.0'}
+ 
+   '@mixmark-io/domino@2.2.0':
+     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
+@@ -10842,14 +10833,6 @@ snapshots:
+       globby: 11.1.0
+       read-yaml-file: 1.1.0
+ 
+-  '@mendable/firecrawl-js@1.25.1':
+-    dependencies:
+-      axios: 1.7.9
+-      typescript-event-target: 1.1.1
+-      zod: 3.25.28
+-      zod-to-json-schema: 3.24.1(zod@3.25.28)
+-    transitivePeerDependencies:
+-      - debug
+ 
+   '@mixmark-io/domino@2.2.0': {}
+ 

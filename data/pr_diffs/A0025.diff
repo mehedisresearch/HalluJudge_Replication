@@ -1,0 +1,28 @@
+diff --git a/react/src/components/ComputeSessionNodeItems/SessionActionButtons.tsx b/react/src/components/ComputeSessionNodeItems/SessionActionButtons.tsx
+index 77b2605510f..d6203b2ffff 100644
+--- a/react/src/components/ComputeSessionNodeItems/SessionActionButtons.tsx
++++ b/react/src/components/ComputeSessionNodeItems/SessionActionButtons.tsx
+@@ -81,7 +81,10 @@ const SessionActionButtons: React.FC<SessionActionButtonsProps> = (props) => {
+         <Tooltip title={t('session.SeeAppDialog')}>
+           <Button
+             disabled={
+-              !isAppSupported(session) || !isActive(session) || !isOwner
++              !isAppSupported(session) ||
++              !isActive(session) ||
++              !isOwner ||
++              session.type === 'system'
+             }
+             icon={<BAIAppIcon />}
+             onClick={() => {
+@@ -101,7 +104,10 @@ const SessionActionButtons: React.FC<SessionActionButtonsProps> = (props) => {
+         <Tooltip title={t('session.ExecuteTerminalApp')}>
+           <Button
+             disabled={
+-              !isAppSupported(session) || !isActive(session) || !isOwner
++              !isAppSupported(session) ||
++              !isActive(session) ||
++              !isOwner ||
++              session.type === 'system'
+             }
+             icon={<BAITerminalAppIcon />}
+             onClick={() => {

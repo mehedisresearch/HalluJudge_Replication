@@ -1,0 +1,51 @@
+diff --git a/.github/workflows/pkgdown.yml b/.github/workflows/pkgdown.yml
+new file mode 100644
+index 00000000..38f33517
+--- /dev/null
++++ b/.github/workflows/pkgdown.yml
+@@ -0,0 +1,34 @@
++name: pkgdown
++
++on:
++  push:
++    branches: [ master ]
++  release:
++    types: [ published ]
++  workflow_dispatch:
++
++jobs:
++  pkgdown:
++    runs-on: ubuntu-latest
++    env:
++      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
++    permissions:
++      contents: write
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: r-lib/actions/setup-pandoc@v2
++
++      - uses: r-lib/actions/setup-r@v2
++        with:
++          use-public-rspm: true
++
++      - uses: r-lib/actions/setup-r-dependencies@v2
++        with:
++          extra-packages: any::pkgdown, local::.
++          needs: website
++
++      - uses: r-lib/actions/pkgdown@v2
++        with:
++          pkgdown_branch: gh-pages
++          pkgdown_path: docs
+diff --git a/_pkgdown.yml b/_pkgdown.yml
+index 3be1dbd4..7a0358c6 100644
+--- a/_pkgdown.yml
++++ b/_pkgdown.yml
+@@ -1,5 +1,5 @@
+ 
+-url: https://soodoku.github.io/tuber/
++url: https://gojiplus.github.io/tuber/
+ 
+ template:
+   bootstrap: 5

@@ -1,0 +1,97 @@
+diff --git a/pkg/provider/github/parse_payload.go b/pkg/provider/github/parse_payload.go
+index 32a19670db..714ef303a3 100644
+--- a/pkg/provider/github/parse_payload.go
++++ b/pkg/provider/github/parse_payload.go
+@@ -346,8 +346,10 @@ func (v *Provider) processEvent(ctx context.Context, event *info.Event, eventInt
+ 			v.Logger.Warnf("Error getting pull requests associated with the commit in this push event: %v", err)
+ 		}
+ 
++		isGitTagEvent := strings.HasPrefix(gitEvent.GetRef(), "refs/tags/")
++
+ 		// Only check if the flag is enabled and there are pull requests associated with this commit.
+-		if v.pacInfo.SkipPushEventForPRCommits && len(prs) > 0 {
++		if v.pacInfo.SkipPushEventForPRCommits && len(prs) > 0 && !isGitTagEvent {
+ 			isPartOfPR, prNumber := v.isCommitPartOfPullRequest(sha, org, repoName, prs)
+ 
+ 			// If the commit is part of a PR, skip processing the push event
+diff --git a/pkg/provider/github/parse_payload_test.go b/pkg/provider/github/parse_payload_test.go
+index b77c009d2d..772836d612 100644
+--- a/pkg/provider/github/parse_payload_test.go
++++ b/pkg/provider/github/parse_payload_test.go
+@@ -356,6 +356,18 @@ func TestParsePayLoad(t *testing.T) {
+ 	samplePRNoRepo.Repo = nil
+ 	samplePrEventClosed := samplePRevent
+ 	samplePrEventClosed.Action = github.Ptr("closed")
++
++	sampleGhPRs := []*github.PullRequest{
++		{
++			Number: github.Ptr(41),
++			State:  github.Ptr("closed"),
++		},
++		{
++			Number: github.Ptr(42),
++			State:  github.Ptr("open"),
++		},
++	}
++
+ 	tests := []struct {
+ 		name                       string
+ 		wantErrString              string
+@@ -371,6 +383,7 @@ func TestParsePayLoad(t *testing.T) {
+ 		wantedBranchName           string
+ 		wantedTagName              string
+ 		isCancelPipelineRunEnabled bool
++		skipPushEventForPRCommits  bool
+ 	}{
+ 		{
+ 			name:          "bad/unknown event",
+@@ -897,6 +910,40 @@ func TestParsePayLoad(t *testing.T) {
+ 			wantedBranchName:  "main",
+ 			wantErrString:     "provided SHA samplePRshanew is not the HEAD commit of the branch main",
+ 		},
++		{
++			name:          "good/skip push event for skip-pr-commits setting",
++			eventType:     "push",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.PushEvent{
++				Ref: github.Ptr("refs/heads/main"),
++				Repo: &github.PushEventRepository{
++					Owner: &github.User{Login: github.Ptr("owner")},
++					Name:  github.Ptr("pushRepo"),
++				},
++				HeadCommit: &github.HeadCommit{ID: github.Ptr("SHAPush")},
++			},
++			shaRet:                    "SHAPush",
++			skipPushEventForPRCommits: true,
++			muxReplies:                map[string]any{"/repos/owner/pushRepo/commits/SHAPush/pulls": sampleGhPRs},
++			wantErrString:             "commit SHAPush is part of pull request #42, skipping push event",
++		},
++		{
++			name:          "good/skip tag push event for skip-pr-commits setting",
++			eventType:     "push",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.PushEvent{
++				Ref: github.Ptr("refs/tags/v1.0.0"),
++				Repo: &github.PushEventRepository{
++					Owner: &github.User{Login: github.Ptr("owner")},
++					Name:  github.Ptr("pushRepo"),
++				},
++				HeadCommit: &github.HeadCommit{ID: github.Ptr("SHAPush")},
++			},
++			shaRet:                    "SHAPush",
++			skipPushEventForPRCommits: true,
++		},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+@@ -969,7 +1016,7 @@ func TestParsePayLoad(t *testing.T) {
+ 				ghClient: ghClient,
+ 				Logger:   logger,
+ 				pacInfo: &info.PacOpts{
+-					Settings: settings.Settings{},
++					Settings: settings.Settings{SkipPushEventForPRCommits: tt.skipPushEventForPRCommits},
+ 				},
+ 			}
+ 			request := &http.Request{Header: map[string][]string{}}

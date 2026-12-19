@@ -1,0 +1,198 @@
+diff --git a/ui-v2/src/components/artifacts/artifact/artifact-detail-header.tsx b/ui-v2/src/components/artifacts/artifact/artifact-detail-header.tsx
+index 9fd51d7ce92f..24e098dc6744 100644
+--- a/ui-v2/src/components/artifacts/artifact/artifact-detail-header.tsx
++++ b/ui-v2/src/components/artifacts/artifact/artifact-detail-header.tsx
+@@ -31,7 +31,7 @@ export const ArtifactDetailHeader = ({
+ 					</BreadcrumbItem>
+ 					<BreadcrumbSeparator />
+ 					<BreadcrumbItem className="text-xl font-semibold">
+-						{artifact.id}
++						<span className="font-mono">{artifact.id}</span>
+ 					</BreadcrumbItem>
+ 				</BreadcrumbList>
+ 			</Breadcrumb>
+@@ -69,7 +69,7 @@ export const ArtifactDetailHeader = ({
+ 						</>
+ 					)}
+ 					<BreadcrumbItem className="text-xl font-semibold">
+-						{artifact.id}
++						<span className="font-mono">{artifact.id}</span>
+ 					</BreadcrumbItem>
+ 				</BreadcrumbList>
+ 			</Breadcrumb>
+@@ -82,10 +82,8 @@ export const ArtifactDetailHeader = ({
+ 				<DocsLink id="artifacts-guide" label="Documentation" />
+ 			</div>
+ 			{artifact.description && (
+-				<div className="">
+-					<h2 className="text-3xl font-semibold tracking-tight my-4 font-bold prose lg:prose-xl">
+-						<LazyMarkdown>{artifact.description}</LazyMarkdown>
+-					</h2>
++				<div className="text-sm text-muted-foreground my-2">
++					<LazyMarkdown>{artifact.description}</LazyMarkdown>
+ 				</div>
+ 			)}
+ 			<hr />
+diff --git a/ui-v2/src/components/artifacts/artifact/detail-table.tsx b/ui-v2/src/components/artifacts/artifact/detail-table.tsx
+index 32f7bbc5913b..e9fbc18af0df 100644
+--- a/ui-v2/src/components/artifacts/artifact/detail-table.tsx
++++ b/ui-v2/src/components/artifacts/artifact/detail-table.tsx
+@@ -1,68 +1,69 @@
++import {
++	createColumnHelper,
++	getCoreRowModel,
++	getPaginationRowModel,
++	useReactTable,
++} from "@tanstack/react-table";
+ import { useMemo, useState } from "react";
++import { DataTable } from "@/components/ui/data-table";
+ import { SearchInput } from "@/components/ui/input";
+-import {
+-	Table,
+-	TableBody,
+-	TableCell,
+-	TableHead,
+-	TableHeader,
+-	TableRow,
+-} from "@/components/ui/table";
+ 
+ export type DetailTableProps = {
+ 	tableData: string;
+ };
+ 
++const columnHelper = createColumnHelper<Record<string, string>>();
++
+ export const DetailTable = ({ tableData }: DetailTableProps) => {
+-	const table = JSON.parse(tableData) as Record<string, string>[];
+-	const headers = Object.keys(table[0]);
++	const rows = JSON.parse(tableData) as Record<string, string>[];
++	const headers = Object.keys(rows[0] ?? {});
+ 	const [input, setInput] = useState<string>("");
+ 
+-	const filteredTable = useMemo(() => {
+-		return table.filter((row) => {
+-			return Object.values(row).some((value: string) =>
++	const columns = useMemo(
++		() =>
++			headers.map((header) =>
++				columnHelper.accessor(header, {
++					header,
++					cell: ({ getValue }) => (
++						<span
++							className="truncate block max-w-[200px]"
++							title={String(getValue() ?? "")}
++						>
++							{String(getValue() ?? "")}
++						</span>
++					),
++				}),
++			),
++		[headers],
++	);
++
++	const filteredRows = useMemo(() => {
++		if (!input) return rows;
++		return rows.filter((row) =>
++			Object.values(row).some((value) =>
+ 				String(value).toLowerCase().includes(input.toLowerCase()),
+-			);
+-		});
+-	}, [input, table]);
++			),
++		);
++	}, [input, rows]);
++
++	const table = useReactTable({
++		data: filteredRows,
++		columns,
++		getCoreRowModel: getCoreRowModel(),
++		getPaginationRowModel: getPaginationRowModel(),
++		initialState: { pagination: { pageIndex: 0, pageSize: 10 } },
++	});
+ 
+ 	return (
+ 		<div data-testid="table-display" className="mt-4">
+ 			<div className="flex flex-row justify-end items-center mb-2">
+-				<div>
+-					<SearchInput
+-						placeholder="Search"
+-						value={input}
+-						onChange={(e) => setInput(e.target.value)}
+-					/>
+-				</div>
+-			</div>
+-			<div className="rounded-md border overflow-hidden">
+-				<Table>
+-					<TableHeader className="bg-muted">
+-						<TableRow>
+-							{headers.map((header) => {
+-								return (
+-									<TableHead key={header} className="py-2 text-foreground">
+-										{header}
+-									</TableHead>
+-								);
+-							})}
+-						</TableRow>
+-					</TableHeader>
+-					<TableBody>
+-						{filteredTable.map((row) => {
+-							return (
+-								<TableRow key={row.id}>
+-									{headers.map((header) => {
+-										return <TableCell key={header}>{row[header]}</TableCell>;
+-									})}
+-								</TableRow>
+-							);
+-						})}
+-					</TableBody>
+-				</Table>
++				<SearchInput
++					placeholder="Search"
++					value={input}
++					onChange={(e) => setInput(e.target.value)}
++				/>
+ 			</div>
++			<DataTable table={table} />
+ 		</div>
+ 	);
+ };
+diff --git a/ui-v2/src/components/artifacts/artifact/metadata-sidebar/artifact-section.tsx b/ui-v2/src/components/artifacts/artifact/metadata-sidebar/artifact-section.tsx
+index 233f3922ceaa..886e47b1fa08 100644
+--- a/ui-v2/src/components/artifacts/artifact/metadata-sidebar/artifact-section.tsx
++++ b/ui-v2/src/components/artifacts/artifact/metadata-sidebar/artifact-section.tsx
+@@ -15,7 +15,7 @@ export const ArtifactSection = ({ artifact }: ArtifactSectionProps) => {
+ 
+ 	return (
+ 		<div className="mt-4">
+-			<p className="text-lg font-bold">Artifact</p>
++			<p className="text-base font-semibold">Artifact</p>
+ 
+ 			<div className="mt-3 flex flex-col gap-3">
+ 				<KeyValue
+@@ -30,7 +30,7 @@ export const ArtifactSection = ({ artifact }: ArtifactSectionProps) => {
+ 
+ 				<KeyValue
+ 					label="Created"
+-					value={<span className="font-mono">{createdDate ?? "None"}</span>}
++					value={<span>{createdDate ?? "None"}</span>}
+ 				/>
+ 			</div>
+ 		</div>
+diff --git a/ui-v2/src/components/blocks/block-document-data-table/block-document-cell.tsx b/ui-v2/src/components/blocks/block-document-data-table/block-document-cell.tsx
+index 61d8584d812a..cb9bca1de703 100644
+--- a/ui-v2/src/components/blocks/block-document-data-table/block-document-cell.tsx
++++ b/ui-v2/src/components/blocks/block-document-data-table/block-document-cell.tsx
+@@ -23,7 +23,12 @@ export const BlockDocumentCell = ({
+ 			<div className="flex flex-col">
+ 				{name && (
+ 					<Link to="/blocks/block/$id" params={{ id }}>
+-						<p className="text-base font-semibold">{name}</p>
++						<p
++							className="text-base font-semibold truncate max-w-[200px]"
++							title={name}
++						>
++							{name}
++						</p>
+ 					</Link>
+ 				)}
+ 				{block_type_name && blockDocument.block_type?.slug && (

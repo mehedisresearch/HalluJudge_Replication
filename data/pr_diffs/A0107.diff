@@ -1,0 +1,267 @@
+diff --git a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/network/HTTPAuthManager.java b/libs/fluxc/src/main/java/org/wordpress/android/fluxc/network/HTTPAuthManager.java
+index 1b50b46a46a4..3500e1a1b8ac 100644
+--- a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/network/HTTPAuthManager.java
++++ b/libs/fluxc/src/main/java/org/wordpress/android/fluxc/network/HTTPAuthManager.java
+@@ -3,12 +3,7 @@
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
+-import com.yarolegovich.wellsql.WellSql;
+-
+-import org.wordpress.android.fluxc.persistence.HTTPAuthSqlUtils;
+-
+ import java.net.URI;
+-import java.util.List;
+ 
+ import javax.inject.Inject;
+ 
+@@ -17,42 +12,24 @@ public class HTTPAuthManager {
+ 
+     /**
+      * Get an HTTPAuthModel containing username and password for the url parameter
+-     * TODO: Use an in memory model (or caching) - because this SQL query is executed every time a request is sent
+      *
+      * @param url to test
+      * @return null if url is not matching any known HTTP auth credentials
+      */
++    // TODO: HTTP Basic Auth persistence was removed (AINFRA-540). This always returns null.
+     @Nullable
+     public HTTPAuthModel getHTTPAuthModel(String url) {
+-        List<HTTPAuthModel> authModels = WellSql.select(HTTPAuthModel.class).getAsModel();
+-        if (authModels.isEmpty()) {
+-            return null;
+-        }
+-        for (HTTPAuthModel authModel : authModels) {
+-            if (url.startsWith(authModel.getRootUrl())) {
+-                return authModel;
+-            }
+-
+-            // Also compare against the stored URL with the ending 'xmlrpc.php' (or other name) stripped
+-            String xmlrpcStripped = authModel.getRootUrl().replaceFirst("/[^/]*?.php$", "");
+-            if (url.startsWith(xmlrpcStripped)) {
+-                return authModel;
+-            }
+-        }
+         return null;
+     }
+ 
++    // TODO: HTTP Basic Auth persistence was removed (AINFRA-540). This is a no-op.
+     public void addHTTPAuthCredentials(@NonNull String username, @NonNull String password,
+                                        @NonNull String url, @Nullable String realm) {
+-        HTTPAuthModel httpAuthModel = new HTTPAuthModel();
+-        httpAuthModel.setUsername(username);
+-        httpAuthModel.setPassword(password);
+-        httpAuthModel.setRootUrl(normalizeURL(url));
+-        httpAuthModel.setRealm(realm);
+-        // Replace old username / password / realm - URL used as key
+-        HTTPAuthSqlUtils.insertOrUpdateModel(httpAuthModel);
+     }
+ 
++    // TODO: Previously used by addHTTPAuthCredentials() to normalize URLs before persisting
++    //  to WellSQL. Kept for potential future use.
++    @SuppressWarnings("unused")
+     private String normalizeURL(String url) {
+         try {
+             URI uri = URI.create(url);
+diff --git a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/network/HTTPAuthModel.java b/libs/fluxc/src/main/java/org/wordpress/android/fluxc/network/HTTPAuthModel.java
+index 2a637406c124..17753c80f3b9 100644
+--- a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/network/HTTPAuthModel.java
++++ b/libs/fluxc/src/main/java/org/wordpress/android/fluxc/network/HTTPAuthModel.java
+@@ -1,30 +1,10 @@
+ package org.wordpress.android.fluxc.network;
+ 
+-import com.yarolegovich.wellsql.core.Identifiable;
+-import com.yarolegovich.wellsql.core.annotation.Column;
+-import com.yarolegovich.wellsql.core.annotation.PrimaryKey;
+-import com.yarolegovich.wellsql.core.annotation.RawConstraints;
+-import com.yarolegovich.wellsql.core.annotation.Table;
+-
+-@Table
+-@RawConstraints({"UNIQUE (ROOT_URL)"})
+-public class HTTPAuthModel implements Identifiable {
+-    @PrimaryKey
+-    @Column private int mId;
+-    @Column private String mRootUrl;
+-    @Column private String mRealm;
+-    @Column private String mUsername;
+-    @Column private String mPassword;
+-
+-    @Override
+-    public int getId() {
+-        return mId;
+-    }
+-
+-    @Override
+-    public void setId(int id) {
+-        mId = id;
+-    }
++public class HTTPAuthModel {
++    private String mRootUrl;
++    private String mRealm;
++    private String mUsername;
++    private String mPassword;
+ 
+     public HTTPAuthModel() {
+     }
+diff --git a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/persistence/HTTPAuthSqlUtils.java b/libs/fluxc/src/main/java/org/wordpress/android/fluxc/persistence/HTTPAuthSqlUtils.java
+deleted file mode 100644
+index 587acffc03c6..000000000000
+--- a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/persistence/HTTPAuthSqlUtils.java
++++ /dev/null
+@@ -1,37 +0,0 @@
+-package org.wordpress.android.fluxc.persistence;
+-
+-import android.content.ContentValues;
+-
+-import com.wellsql.generated.HTTPAuthModelTable;
+-import com.yarolegovich.wellsql.WellSql;
+-import com.yarolegovich.wellsql.mapper.InsertMapper;
+-
+-import org.wordpress.android.fluxc.network.HTTPAuthModel;
+-
+-import java.util.List;
+-
+-public class HTTPAuthSqlUtils {
+-    public static void insertOrUpdateModel(HTTPAuthModel model) {
+-        List<HTTPAuthModel> modelResult = WellSql.select(HTTPAuthModel.class)
+-                .where().equals(HTTPAuthModelTable.ROOT_URL, model.getRootUrl()).endWhere()
+-                .getAsModel();
+-        if (modelResult.isEmpty()) {
+-            // insert
+-            WellSql.insert(model).asSingleTransaction(true).execute();
+-        } else {
+-            // update
+-            int oldId = modelResult.get(0).getId();
+-            WellSql.update(HTTPAuthModel.class).whereId(oldId)
+-                   .put(model, new InsertMapper<HTTPAuthModel>() {
+-                       @Override
+-                       public ContentValues toCv(HTTPAuthModel item) {
+-                           ContentValues cv = new ContentValues();
+-                           cv.put(HTTPAuthModelTable.USERNAME, item.getUsername());
+-                           cv.put(HTTPAuthModelTable.PASSWORD, item.getPassword());
+-                           cv.put(HTTPAuthModelTable.REALM, item.getRealm());
+-                           return cv;
+-                       }
+-                   }).execute();
+-        }
+-    }
+-}
+diff --git a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/persistence/WellSqlConfig.kt b/libs/fluxc/src/main/java/org/wordpress/android/fluxc/persistence/WellSqlConfig.kt
+index bd7a5ec4bd99..5124bb915f76 100644
+--- a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/persistence/WellSqlConfig.kt
++++ b/libs/fluxc/src/main/java/org/wordpress/android/fluxc/persistence/WellSqlConfig.kt
+@@ -40,7 +40,7 @@ open class WellSqlConfig : DefaultWellConfig {
+     annotation class AddOn
+ 
+     override fun getDbVersion(): Int {
+-        return 241
++        return 242
+     }
+ 
+     override fun getDbName(): String {
+@@ -2298,6 +2298,10 @@ open class WellSqlConfig : DefaultWellConfig {
+                     db.execSQL("DROP TABLE IF EXISTS ListItemModel")
+                     db.execSQL("DROP TABLE IF EXISTS ListModel")
+                 }
++
++                242 -> migrate(version) {
++                    db.execSQL("DROP TABLE IF EXISTS HTTPAuthModel")
++                }
+             }
+         }
+         db.setTransactionSuccessful()
+diff --git a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/tools/FluxCImageLoader.java b/libs/fluxc/src/main/java/org/wordpress/android/fluxc/tools/FluxCImageLoader.java
+deleted file mode 100644
+index f02adcdc629b..000000000000
+--- a/libs/fluxc/src/main/java/org/wordpress/android/fluxc/tools/FluxCImageLoader.java
++++ /dev/null
+@@ -1,89 +0,0 @@
+-package org.wordpress.android.fluxc.tools;
+-
+-import android.graphics.Bitmap;
+-import android.util.Base64;
+-import android.widget.ImageView.ScaleType;
+-
+-import com.android.volley.AuthFailureError;
+-import com.android.volley.Request;
+-import com.android.volley.RequestQueue;
+-import com.android.volley.Response;
+-import com.android.volley.VolleyError;
+-import com.android.volley.toolbox.ImageLoader;
+-import com.android.volley.toolbox.ImageRequest;
+-
+-import org.wordpress.android.fluxc.network.HTTPAuthManager;
+-import org.wordpress.android.fluxc.network.HTTPAuthModel;
+-import org.wordpress.android.fluxc.network.UserAgent;
+-import org.wordpress.android.fluxc.network.rest.wpcom.auth.AccessToken;
+-import org.wordpress.android.fluxc.utils.WPUrlUtils;
+-import org.wordpress.android.util.UrlUtils;
+-
+-import java.util.HashMap;
+-import java.util.Map;
+-
+-import javax.inject.Inject;
+-import javax.inject.Named;
+-
+-/**
+- * Image Loader that leverage the Volley queue, stored access token and stored HTTP Auth credentials
+- */
+-public class FluxCImageLoader extends ImageLoader {
+-    private AccessToken mAccessToken;
+-    private HTTPAuthManager mHTTPAuthManager;
+-    private UserAgent mUserAgent;
+-
+-    @Inject public FluxCImageLoader(@Named("custom-ssl") RequestQueue queue,
+-                            ImageCache imageCache,
+-                            AccessToken accessToken,
+-                            HTTPAuthManager httpAuthManager,
+-                            UserAgent userAgent) {
+-        super(queue, imageCache);
+-        mAccessToken = accessToken;
+-        mHTTPAuthManager = httpAuthManager;
+-        mUserAgent = userAgent;
+-        // http://stackoverflow.com/a/17035814 - Responses from the ImageLoader are actually delayed / batched
+-        // up before being delivered. So images that are ready are not being delivered as soon as they
+-        // possible can be to achieve a sort of page load aesthetic.
+-        setBatchedResponseDelay(0);
+-    }
+-
+-    @Override
+-    protected Request<Bitmap> makeImageRequest(String requestUrl, int maxWidth, int maxHeight,
+-                                               ScaleType scaleType, final String cacheKey) {
+-        if (WPUrlUtils.isWordPressCom(requestUrl) && !UrlUtils.isHttps(requestUrl)) {
+-            requestUrl = UrlUtils.makeHttps(requestUrl);
+-        }
+-        final String url = requestUrl;
+-        return new ImageRequest(url, new Response.Listener<Bitmap>() {
+-            @Override
+-            public void onResponse(Bitmap response) {
+-                onGetImageSuccess(cacheKey, response);
+-            }
+-        }, maxWidth, maxHeight, scaleType, Bitmap.Config.RGB_565, new Response.ErrorListener() {
+-            @Override
+-            public void onErrorResponse(VolleyError error) {
+-                onGetImageError(cacheKey, error);
+-            }
+-        }) {
+-            @Override
+-            public Map<String, String> getHeaders() throws AuthFailureError {
+-                HashMap<String, String> headers = new HashMap<>();
+-                headers.put("User-Agent", mUserAgent.getApiUserAgent());
+-                if (WPUrlUtils.safeToAddWordPressComAuthToken(url)) {
+-                    headers.put("Authorization", "Bearer " + mAccessToken.get());
+-                } else {
+-                    // Check if we had HTTP Auth credentials for the root url
+-                    HTTPAuthModel httpAuthModel = mHTTPAuthManager.getHTTPAuthModel(url);
+-                    if (httpAuthModel != null) {
+-                        String creds = String.format("%s:%s", httpAuthModel.getUsername(), httpAuthModel.getPassword());
+-                        String auth = "Basic " + Base64.encodeToString(creds.getBytes(), Base64.NO_WRAP);
+-                        headers.put("Authorization", auth);
+-                    }
+-                }
+-                return headers;
+-            }
+-        };
+-    }
+-}
+-

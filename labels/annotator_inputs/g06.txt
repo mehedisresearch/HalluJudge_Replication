@@ -1,0 +1,2365 @@
+===== ITEM A0433 =====
+FILE: src/fastmcp/server/auth/providers/aws.py
+COMMENT IS ON: line 193, RIGHT (new code) side
+PR DIFF (62 lines, all files):
+diff --git a/src/fastmcp/server/auth/providers/aws.py b/src/fastmcp/server/auth/providers/aws.py
+index 1e4f913b66..8f9e329f76 100644
+--- a/src/fastmcp/server/auth/providers/aws.py
++++ b/src/fastmcp/server/auth/providers/aws.py
+@@ -147,6 +147,7 @@ def __init__(
+         # Store Cognito-specific info for claim filtering
+         self.user_pool_id = user_pool_id
+         self.aws_region = aws_region
++        self.client_id = client_id
+ 
+         # Initialize OIDC proxy with Cognito discovery
+         super().__init__(
+@@ -189,7 +190,7 @@ def get_token_verifier(
+         """
+         return AWSCognitoTokenVerifier(
+             issuer=str(self.oidc_config.issuer),
+-            audience=audience,
++            audience=audience or self.client_id,
+             algorithm=algorithm,
+             jwks_uri=str(self.oidc_config.jwks_uri),
+             required_scopes=required_scopes,
+diff --git a/tests/server/auth/providers/test_aws.py b/tests/server/auth/providers/test_aws.py
+index 9831dfaf87..59d51e4c83 100644
+--- a/tests/server/auth/providers/test_aws.py
++++ b/tests/server/auth/providers/test_aws.py
+@@ -102,6 +102,36 @@ def test_oidc_discovery_integration(self):
+             assert provider._upstream_token_endpoint is not None
+             assert "amazoncognito.com" in provider._upstream_authorization_endpoint
+ 
++    def test_token_verifier_defaults_audience_to_client_id(self):
++        """Test Cognito token verifier enforces the configured client ID by default."""
++        with mock_cognito_oidc_discovery():
++            provider = AWSCognitoProvider(
++                user_pool_id="us-east-1_XXXXXXXXX",
++                client_id="test_client",
++                client_secret="test_secret",
++                base_url="https://example.com",
++                jwt_signing_key="test-secret",
++            )
++
++            verifier = provider.get_token_verifier()
++
++            assert verifier.audience == "test_client"
++
++    def test_token_verifier_supports_audience_override(self):
++        """Test Cognito token verifier still allows explicit audience overrides."""
++        with mock_cognito_oidc_discovery():
++            provider = AWSCognitoProvider(
++                user_pool_id="us-east-1_XXXXXXXXX",
++                client_id="test_client",
++                client_secret="test_secret",
++                base_url="https://example.com",
++                jwt_signing_key="test-secret",
++            )
++
++            verifier = provider.get_token_verifier(audience="custom-audience")
++
++            assert verifier.audience == "custom-audience"
++
+ 
+ # Token verification functionality is now tested as part of the OIDC provider integration
+ # The CognitoTokenVerifier class is an internal implementation detail
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Avoid forcing `aud` validation on Cognito access tokens**
+
+`AWSCognitoProvider.get_token_verifier` now defaults `audience` to `self.client_id`, but this verifier is used against the upstream **access token** path (`OAuthProxy._get_verification_token` returns `upstream_token_set.access_token`) and `JWTVerifier.load_access_token` validates audience only against the JWT `aud` claim. Cognito access tokens are client-bound via the `client_id` claim (and may not carry a matching `aud`), so this change can reject otherwise valid Cognito tokens by default and break authentication unless callers explicitly override the verifier behavior.
+
+Useful? React with 👍 / 👎.
+===== END A0433 =====
+
+===== ITEM A0438 =====
+FILE: app/models/provider/openai.rb
+COMMENT IS ON: line 541, RIGHT (new code) side
+PR DIFF (45 lines, all files):
+diff --git a/app/models/provider/openai.rb b/app/models/provider/openai.rb
+index 154b2d02e61..a90166eb5ee 100644
+--- a/app/models/provider/openai.rb
++++ b/app/models/provider/openai.rb
+@@ -538,7 +538,7 @@ def record_llm_usage(family:, model:, operation:, usage: nil, error: nil)
+ 
+       # For error cases, record with zero tokens
+       if error.present?
+-        Rails.logger.info("Recording failed LLM usage - Error: #{error.message}")
++        Rails.logger.info("Recording failed LLM usage - Error: #{error&.message}")
+ 
+         # Extract HTTP status code if available from the error
+         http_status_code = extract_http_status_code(error)
+@@ -553,7 +553,7 @@ def record_llm_usage(family:, model:, operation:, usage: nil, error: nil)
+           total_tokens: 0,
+           estimated_cost: nil,
+           metadata: {
+-            error: error.message,
++            error: error&.message,
+             http_status_code: http_status_code
+           }
+         )
+diff --git a/app/models/provider/openai/concerns/usage_recorder.rb b/app/models/provider/openai/concerns/usage_recorder.rb
+index 55f94f05291..108b3840f52 100644
+--- a/app/models/provider/openai/concerns/usage_recorder.rb
++++ b/app/models/provider/openai/concerns/usage_recorder.rb
+@@ -47,15 +47,15 @@ def record_usage(model_name, usage_data, operation:, metadata: {})
+ 
+     # Records failed LLM usage for a family with error details
+     def record_usage_error(model_name, operation:, error:, metadata: {})
+-      return unless family
++      return unless family && error
+ 
+-      Rails.logger.info("Recording failed LLM usage - Operation: #{operation}, Error: #{error.message}")
++      Rails.logger.info("Recording failed LLM usage - Operation: #{operation}, Error: #{error&.message}")
+ 
+       # Extract HTTP status code if available from the error
+       http_status_code = extract_http_status_code(error)
+ 
+       error_metadata = metadata.merge(
+-        error: error.message,
++        error: error&.message,
+         http_status_code: http_status_code
+       )
+ 
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Guard `error.message` with rescue, not safe navigation**
+
+`error&.message` only skips the call when `error` is `nil`; it still executes `message` for non-nil errors, so this path still blows up when an OpenAI error object has a broken `message` implementation (the exact `undefined method 'data' for nil` case described in the issue). In that scenario, failed-usage recording falls into the method rescue and no usage row is persisted, so the regression this commit targets remains unresolved.
+
+Useful? React with 👍 / 👎.
+===== END A0438 =====
+
+===== ITEM A0441 =====
+FILE: public/scripts/extensions.js
+COMMENT IS ON: line 407, RIGHT (new code) side
+PR DIFF (146 lines, all files):
+diff --git a/public/scripts/extensions.js b/public/scripts/extensions.js
+index a280ad93c55..b0306885c6d 100644
+--- a/public/scripts/extensions.js
++++ b/public/scripts/extensions.js
+@@ -355,12 +355,76 @@ function onToggleAllExtensions(extensionsToToggle, toggleContainer) {
+     return extensionsToToggle;
+ }
+ 
++/**
++ * Calls a manifest hook for an extension.
++ * Hooks are optional function names exported from the extension's JS entry point module.
++ * The hook function can optionally return a Promise that will be awaited.
++ * @param {string} name Extension name
++ * @param {'install' | 'update' | 'delete' | 'enable' | 'disable' | 'activate'} hookName The hook to call
++ * @returns {Promise<void>}
++ */
++async function callExtensionHook(name, hookName) {
++    const manifest = manifests[name];
++
++    if (!manifest) {
++        console.debug(`callExtensionHook: Extension "${name}" has no manifest, skipping hook "${hookName}"`);
++        return;
++    }
++
++    if (!manifest.hooks || typeof manifest.hooks !== 'object') {
++        return;
++    }
++
++    if (!Object.hasOwn(manifest.hooks, hookName)) {
++        return;
++    }
++
++    const hookFunctionName = manifest.hooks[hookName];
++
++    if (typeof hookFunctionName !== 'string' || !hookFunctionName) {
++        console.warn(`callExtensionHook: Extension "${name}" hook "${hookName}" is not a valid string`);
++        return;
++    }
++
++    if (!manifest.js) {
++        console.warn(`callExtensionHook: Extension "${name}" has hook "${hookName}" but no JS entry point defined in manifest`);
++        return;
++    }
++
++    const url = `/scripts/extensions/${name}/${manifest.js}`;
++    console.debug(`callExtensionHook: Calling hook "${hookName}" (function "${hookFunctionName}") for extension "${name}"`);
++
++    try {
++        const module = await import(url);
++
++        if (typeof module[hookFunctionName] !== 'function') {
++            console.warn(`callExtensionHook: Extension "${name}" hook "${hookName}" references "${hookFunctionName}" which is not an exported function`);
++            return;
++        }
++
++        const HOOK_TIMEOUT = 5000;
++        const result = await Promise.race([
++            module[hookFunctionName]().then(() => 'ok'),
++            delay(HOOK_TIMEOUT).then(() => 'timeout'),
++        ]);
++
++        if (result === 'timeout') {
++            console.warn(`callExtensionHook: Hook "${hookName}" for extension "${name}" timed out after ${HOOK_TIMEOUT}ms`);
++        } else {
++            console.debug(`callExtensionHook: Hook "${hookName}" completed for extension "${name}"`);
++        }
++    } catch (error) {
++        console.error(`callExtensionHook: Error calling hook "${hookName}" for extension "${name}":`, error);
++    }
++}
++
+ /**
+  * Enables an extension by name.
+  * @param {string} name Extension name
+  * @param {boolean} [reload=true] If true, reload the page after enabling the extension
+  */
+ export async function enableExtension(name, reload = true) {
++    await callExtensionHook(name, 'enable');
+     extension_settings.disabledExtensions = extension_settings.disabledExtensions.filter(x => x !== name);
+     stateChanged = true;
+     await saveSettings();
+@@ -377,6 +441,7 @@ export async function enableExtension(name, reload = true) {
+  * @param {boolean} [reload=true] If true, reload the page after disabling the extension
+  */
+ export async function disableExtension(name, reload = true) {
++    await callExtensionHook(name, 'disable');
+     extension_settings.disabledExtensions.push(name);
+     stateChanged = true;
+     await saveSettings();
+@@ -505,7 +570,10 @@ async function activateExtensions() {
+                     Promise.all([addExtensionScript(name, manifest), addExtensionStyle(name, manifest)]),
+                 );
+                 await promise
+-                    .then(() => activeExtensions.add(name))
++                    .then(() => {
++                        activeExtensions.add(name);
++                        return callExtensionHook(name, 'activate');
++                    })
+                     .catch(err => {
+                         console.log('Could not activate extension', name, err);
+                         extensionLoadErrors.add(t`Extension "${displayName}" failed to load: ${err}`);
+@@ -1147,6 +1215,8 @@ async function updateExtension(extensionName, quiet, timeout = null) {
+                 toastr.success('Extension is already up to date');
+             }
+         } else {
++            const fullExtensionName = extensionName.startsWith('third-party') ? extensionName : `third-party${extensionName}`;
++            await callExtensionHook(fullExtensionName, 'update');
+             toastr.success(t`Extension ${extensionName} updated to ${data.shortCommitHash}`, t`Reload the page to apply updates`);
+         }
+     } catch (error) {
+@@ -1280,6 +1350,8 @@ async function moveExtension(extensionName, source, destination) {
+  * @param {string} extensionName Extension name to delete
+  */
+ export async function deleteExtension(extensionName) {
++    await callExtensionHook(extensionName, 'delete');
++
+     try {
+         await fetch('/api/extensions/delete', {
+             method: 'POST',
+@@ -1428,6 +1500,11 @@ export async function installExtension(url, global, branch = '') {
+     console.debug(`Extension "${response.display_name}" has been installed successfully at ${response.extensionPath}`);
+     await loadExtensionSettings({}, false, false);
+     await eventSource.emit(event_types.EXTENSION_SETTINGS_LOADED, response);
++
++    if (response.folderName) {
++        const extensionName = `third-party/${response.folderName}`;
++        await callExtensionHook(extensionName, 'install');
++    }
+ }
+ 
+ /**
+diff --git a/src/endpoints/extensions.js b/src/endpoints/extensions.js
+index 1d60e602bcd..0bfa721787c 100644
+--- a/src/endpoints/extensions.js
++++ b/src/endpoints/extensions.js
+@@ -113,8 +113,9 @@ router.post('/install', async (request, response) => {
+         console.info(`Extension has been cloned to ${extensionPath} from ${url} at ${branch || '(default)'} branch`);
+ 
+         const { version, author, display_name } = await getManifest(extensionPath);
++        const folderName = path.basename(extensionPath);
+ 
+-        return response.send({ version, author, display_name, extensionPath });
++        return response.send({ version, author, display_name, extensionPath, folderName });
+     } catch (error) {
+         console.error('Importing custom content failed', error);
+         return response.status(500).send(`Server Error: ${error.message}`);
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Support synchronous hooks in timeout race**
+
+The hook contract says extensions may return a Promise optionally, but the new race path assumes a thenable by calling `module[hookFunctionName]().then(...)`. If a hook is synchronous (returns `undefined` or a plain value), this throws a `TypeError` before the timeout logic applies, so valid hooks are incorrectly treated as failures. Wrap the hook call with `Promise.resolve(...)` (or `await` it first) so both sync and async hooks execute correctly.
+
+Useful? React with 👍 / 👎.
+===== END A0441 =====
+
+===== ITEM A0442 =====
+FILE: public/scripts/extensions.js
+COMMENT IS ON: line 407, RIGHT (new code) side
+PR DIFF (146 lines, all files):
+diff --git a/public/scripts/extensions.js b/public/scripts/extensions.js
+index a280ad93c55..b0306885c6d 100644
+--- a/public/scripts/extensions.js
++++ b/public/scripts/extensions.js
+@@ -355,12 +355,76 @@ function onToggleAllExtensions(extensionsToToggle, toggleContainer) {
+     return extensionsToToggle;
+ }
+ 
++/**
++ * Calls a manifest hook for an extension.
++ * Hooks are optional function names exported from the extension's JS entry point module.
++ * The hook function can optionally return a Promise that will be awaited.
++ * @param {string} name Extension name
++ * @param {'install' | 'update' | 'delete' | 'enable' | 'disable' | 'activate'} hookName The hook to call
++ * @returns {Promise<void>}
++ */
++async function callExtensionHook(name, hookName) {
++    const manifest = manifests[name];
++
++    if (!manifest) {
++        console.debug(`callExtensionHook: Extension "${name}" has no manifest, skipping hook "${hookName}"`);
++        return;
++    }
++
++    if (!manifest.hooks || typeof manifest.hooks !== 'object') {
++        return;
++    }
++
++    if (!Object.hasOwn(manifest.hooks, hookName)) {
++        return;
++    }
++
++    const hookFunctionName = manifest.hooks[hookName];
++
++    if (typeof hookFunctionName !== 'string' || !hookFunctionName) {
++        console.warn(`callExtensionHook: Extension "${name}" hook "${hookName}" is not a valid string`);
++        return;
++    }
++
++    if (!manifest.js) {
++        console.warn(`callExtensionHook: Extension "${name}" has hook "${hookName}" but no JS entry point defined in manifest`);
++        return;
++    }
++
++    const url = `/scripts/extensions/${name}/${manifest.js}`;
++    console.debug(`callExtensionHook: Calling hook "${hookName}" (function "${hookFunctionName}") for extension "${name}"`);
++
++    try {
++        const module = await import(url);
++
++        if (typeof module[hookFunctionName] !== 'function') {
++            console.warn(`callExtensionHook: Extension "${name}" hook "${hookName}" references "${hookFunctionName}" which is not an exported function`);
++            return;
++        }
++
++        const HOOK_TIMEOUT = 5000;
++        const result = await Promise.race([
++            module[hookFunctionName]().then(() => 'ok'),
++            delay(HOOK_TIMEOUT).then(() => 'timeout'),
++        ]);
++
++        if (result === 'timeout') {
++            console.warn(`callExtensionHook: Hook "${hookName}" for extension "${name}" timed out after ${HOOK_TIMEOUT}ms`);
++        } else {
++            console.debug(`callExtensionHook: Hook "${hookName}" completed for extension "${name}"`);
++        }
++    } catch (error) {
++        console.error(`callExtensionHook: Error calling hook "${hookName}" for extension "${name}":`, error);
++    }
++}
++
+ /**
+  * Enables an extension by name.
+  * @param {string} name Extension name
+  * @param {boolean} [reload=true] If true, reload the page after enabling the extension
+  */
+ export async function enableExtension(name, reload = true) {
++    await callExtensionHook(name, 'enable');
+     extension_settings.disabledExtensions = extension_settings.disabledExtensions.filter(x => x !== name);
+     stateChanged = true;
+     await saveSettings();
+@@ -377,6 +441,7 @@ export async function enableExtension(name, reload = true) {
+  * @param {boolean} [reload=true] If true, reload the page after disabling the extension
+  */
+ export async function disableExtension(name, reload = true) {
++    await callExtensionHook(name, 'disable');
+     extension_settings.disabledExtensions.push(name);
+     stateChanged = true;
+     await saveSettings();
+@@ -505,7 +570,10 @@ async function activateExtensions() {
+                     Promise.all([addExtensionScript(name, manifest), addExtensionStyle(name, manifest)]),
+                 );
+                 await promise
+-                    .then(() => activeExtensions.add(name))
++                    .then(() => {
++                        activeExtensions.add(name);
++                        return callExtensionHook(name, 'activate');
++                    })
+                     .catch(err => {
+                         console.log('Could not activate extension', name, err);
+                         extensionLoadErrors.add(t`Extension "${displayName}" failed to load: ${err}`);
+@@ -1147,6 +1215,8 @@ async function updateExtension(extensionName, quiet, timeout = null) {
+                 toastr.success('Extension is already up to date');
+             }
+         } else {
++            const fullExtensionName = extensionName.startsWith('third-party') ? extensionName : `third-party${extensionName}`;
++            await callExtensionHook(fullExtensionName, 'update');
+             toastr.success(t`Extension ${extensionName} updated to ${data.shortCommitHash}`, t`Reload the page to apply updates`);
+         }
+     } catch (error) {
+@@ -1280,6 +1350,8 @@ async function moveExtension(extensionName, source, destination) {
+  * @param {string} extensionName Extension name to delete
+  */
+ export async function deleteExtension(extensionName) {
++    await callExtensionHook(extensionName, 'delete');
++
+     try {
+         await fetch('/api/extensions/delete', {
+             method: 'POST',
+@@ -1428,6 +1500,11 @@ export async function installExtension(url, global, branch = '') {
+     console.debug(`Extension "${response.display_name}" has been installed successfully at ${response.extensionPath}`);
+     await loadExtensionSettings({}, false, false);
+     await eventSource.emit(event_types.EXTENSION_SETTINGS_LOADED, response);
++
++    if (response.folderName) {
++        const extensionName = `third-party/${response.folderName}`;
++        await callExtensionHook(extensionName, 'install');
++    }
+ }
+ 
+ /**
+diff --git a/src/endpoints/extensions.js b/src/endpoints/extensions.js
+index 1d60e602bcd..0bfa721787c 100644
+--- a/src/endpoints/extensions.js
++++ b/src/endpoints/extensions.js
+@@ -113,8 +113,9 @@ router.post('/install', async (request, response) => {
+         console.info(`Extension has been cloned to ${extensionPath} from ${url} at ${branch || '(default)'} branch`);
+ 
+         const { version, author, display_name } = await getManifest(extensionPath);
++        const folderName = path.basename(extensionPath);
+ 
+-        return response.send({ version, author, display_name, extensionPath });
++        return response.send({ version, author, display_name, extensionPath, folderName });
+     } catch (error) {
+         console.error('Importing custom content failed', error);
+         return response.status(500).send(`Server Error: ${error.message}`);
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Support synchronous hooks in timeout race**
+
+The hook contract says extensions may return a Promise optionally, but the new race path assumes a thenable by calling `module[hookFunctionName]().then(...)`. If a hook is synchronous (returns `undefined` or a plain value), this throws a `TypeError` before the timeout logic applies, so valid hooks are incorrectly treated as failures. Wrap the hook call with `Promise.resolve(...)` (or `await` it first) so both sync and async hooks execute correctly.
+
+Useful? React with 👍 / 👎.
+===== END A0442 =====
+
+===== ITEM A0448 =====
+FILE: lib/pages/server_settings_page.dart
+COMMENT IS ON: line 2151, RIGHT (new code) side
+PR DIFF (63 lines, all files):
+diff --git a/lib/pages/server_settings_page.dart b/lib/pages/server_settings_page.dart
+index f8166b8b..a3543ba8 100644
+--- a/lib/pages/server_settings_page.dart
++++ b/lib/pages/server_settings_page.dart
+@@ -2094,24 +2094,17 @@ class _SiteEditPageState extends State<SiteEditPage> {
+     try {
+       // 创建临时站点配置用于获取分类
+       final tempSite = _composeCurrentSite();
+-      await ApiService.instance.setActiveSite(tempSite);
+-
+-      // 从适配器获取分类配置
+-      final adapter = ApiService.instance.activeAdapter;
+-      if (adapter != null) {
+-        final categories = await adapter.getSearchCategories();
+-        setState(() {
+-          _searchCategories = List.from(categories);
+-        });
++      final adapter = await ApiService.instance.getAdapter(tempSite);
++      final categories = await adapter.getSearchCategories();
++      setState(() {
++        _searchCategories = List.from(categories);
++      });
+ 
+-        if (mounted) {
+-          NotificationHelper.showInfo(
+-            context,
+-            '已成功加载 ${categories.length} 个分类配置',
+-          );
+-        }
+-      } else {
+-        throw Exception('无法获取适配器实例');
++      if (mounted) {
++        NotificationHelper.showInfo(
++          context,
++          '已成功加载 ${categories.length} 个分类配置',
++        );
+       }
+     } catch (e) {
+       // 如果获取失败，使用默认配置
+@@ -2155,12 +2148,11 @@ class _SiteEditPageState extends State<SiteEditPage> {
+       }
+ 
+       final site = _composeCurrentSite();
+-      // 临时设置站点进行测试
+-      await ApiService.instance.setActiveSite(site);
++      final adapter = await ApiService.instance.getAdapter(site);
+ 
+       if (_siteFeatures.supportMemberProfile) {
+         // 支持用户资料接口：获取并展示用户信息
+-        final profile = await ApiService.instance.fetchMemberProfile();
++        final profile = await adapter.fetchMemberProfile();
+ 
+         try {
+           final statuses = await StorageService.instance.loadHealthStatuses();
+@@ -2193,7 +2185,7 @@ class _SiteEditPageState extends State<SiteEditPage> {
+       } else {
+         // 不支持用户资料接口：使用 testConnection 测试连通性
+         // 失败会抛出 SiteException，由外层 catch 统一展示错误
+-        await ApiService.instance.testConnection();
++        await adapter.testConnection();
+ 
+         try {
+           final statuses = await StorageService.instance.loadHealthStatuses();
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Refresh adapter before testing edited site settings**
+
+Using `getAdapter(site)` here can silently reuse a stale adapter when editing an existing site, because `ApiService.getAdapter` returns the cached instance by `site.id` (`lib/services/api/api_service.dart` lines 39-44) and `_composeCurrentSite` keeps the original id during edits (`lib/pages/server_settings_page.dart` lines 1963-1966). In that case, changing API key/base URL/cookie in the form and pressing “测试” still tests the old configuration, so users can get incorrect pass/fail results and profile data for the previous settings.
+
+Useful? React with 👍 / 👎.
+===== END A0448 =====
+
+===== ITEM A0451 =====
+FILE: adminSiteServer/testPageRouter.tsx
+COMMENT IS ON: line 58, RIGHT (new code) side
+PR DIFF (32 lines, all files):
+diff --git a/adminSiteServer/testPageRouter.tsx b/adminSiteServer/testPageRouter.tsx
+index b35dd38b195..bf08634c3be 100644
+--- a/adminSiteServer/testPageRouter.tsx
++++ b/adminSiteServer/testPageRouter.tsx
+@@ -53,10 +53,26 @@ function checkHasComparisonView(comparisonUrl: string): boolean {
+     return true
+ }
+ 
++function getSafeComparisonUrl(comparisonUrl: string | undefined): string {
++    if (comparisonUrl === undefined) return DEFAULT_COMPARISON_URL
++    if (!comparisonUrl.trim()) return ""
++
++    try {
++        const url = new URL(comparisonUrl)
++        if (url.protocol === "http:" || url.protocol === "https:") {
++            return Url.fromURL(comparisonUrl).originAndPath ?? ""
++        }
++    } catch {
++        return ""
++    }
++
++    return ""
++}
++
+ function getViewPropsFromQueryParams(
+     params: Omit<EmbedTestPageQueryParams, "originalUrl">
+ ): Pick<EmbedTestPageProps, "comparisonUrl" | "hasComparisonView"> {
+-    const comparisonUrl = params.comparisonUrl ?? DEFAULT_COMPARISON_URL
++    const comparisonUrl = getSafeComparisonUrl(params.comparisonUrl)
+     const hasComparisonView = checkHasComparisonView(comparisonUrl)
+ 
+     return { comparisonUrl, hasComparisonView }
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Handle repeated comparisonUrl query params safely**
+
+`getSafeComparisonUrl` assumes `comparisonUrl` is always a string and calls `.trim()` before entering the `try` block, but Express query parsing can provide an array when the same key appears multiple times (for example `?comparisonUrl=a&comparisonUrl=b`). In that case this throws a `TypeError` and returns a 500 instead of falling back to no comparison view, so the new sanitization path can be used to break these admin test-page requests.
+
+Useful? React with 👍 / 👎.
+===== END A0451 =====
+
+===== ITEM A0456 =====
+FILE: docs/configuration.md
+COMMENT IS ON: line 52, RIGHT (new code) side
+PR DIFF (191 lines, all files):
+diff --git a/README.md b/README.md
+index 4db7841b3f..143155fa6b 100644
+--- a/README.md
++++ b/README.md
+@@ -932,6 +932,16 @@ The following tools can be assigned to agents via overrides:
+ 
+ ## Recent Changes
+ 
++### v6.22 — Curator Background Analysis + Session State Persistence
++
++This release adds the optional Curator system for phase-level intelligence and fixes session snapshot persistence for task workflow states.
++
++- **Curator system**: New optional background analysis system (`curator.enabled = false` by default). After each phase, collects events, checks compliance, and writes drift reports to `.swarm/drift-report-phase-N.json`. Three integration points: init on first phase, phase analysis after each phase, and drift injection into architect context at phase start.
++- **Drift reports**: `runCriticDriftCheck` compares planned vs. actual decisions and writes structured drift reports with alignment scores (`ALIGNED` / `MINOR_DRIFT` / `MAJOR_DRIFT` / `OFF_SPEC`). Latest drift summary is prepended to the architect's knowledge context each phase.
++- **Issue #81 fix — taskWorkflowStates persistence**: Session snapshots now correctly serialize and restore the per-task state machine. Invalid state values are filtered to `idle` on deserialization. `reconcileTaskStatesFromPlan` seeds task states from `plan.json` on snapshot load (completed → `tests_run`, in-progress → `coder_delegated`).
++
++See the [Curator section](#curator) above for configuration details and the [v6.22 release notes](docs/releases/v6.22.0.md) for the full change list.
++
+ ### v6.21 — Gate Enforcement Hardening
+ 
+ This release replaces soft advisory warnings with hard runtime blocks and adds structural compliance tooling for all model tiers.
+@@ -1103,8 +1113,6 @@ OpenCode Swarm v6.16+ ships with language profiles for 11 languages across three
+ 
+ ---
+ 
+-## Roadmap
+-
+ ## Curator
+ 
+ The Curator is an optional background analysis system that runs after each phase. It is **disabled by default** (`curator.enabled = false`) and never blocks execution — all Curator operations are wrapped in try/catch.
+@@ -1152,15 +1160,13 @@ Drift reports are written to `.swarm/drift-report-phase-N.json` after each phase
+ 
+ ### Issue #81 Hotfix — taskWorkflowStates Persistence
+ 
+-v6.21 includes a fix for session snapshot persistence of per-task workflow states:
++v6.22 includes a fix for session snapshot persistence of per-task workflow states:
+ 
+ - **`SerializedAgentSession.taskWorkflowStates`**: Task workflow states are now serialized as `Record<string, string>` in session snapshots and deserialized back to a `Map` on load. Invalid state values are filtered out and default to `idle`.
+ - **`reconcileTaskStatesFromPlan`**: On snapshot load, task states are reconciled against the current plan — tasks marked `completed` in the plan are seeded to `tests_run` state, and `in_progress` tasks are seeded to `coder_delegated` if currently `idle`. This is best-effort and never throws.
+ 
+ See [CHANGELOG.md](CHANGELOG.md) for shipped features.
+ 
+-Upcoming: v6.22 focuses on further context optimization and agent coordination improvements.
+-
+ ---
+ 
+ ## FAQ
+@@ -1184,6 +1190,7 @@ Run `/swarm reset --confirm`.
+ 
+ ## Documentation
+ 
++- [Documentation Index](docs/index.md)
+ - [Getting Started](docs/getting-started.md)
+ - [Architecture Deep Dive](docs/architecture.md)
+ - [Design Rationale](docs/design-rationale.md)
+diff --git a/docs/configuration.md b/docs/configuration.md
+index f1e31ff7ac..48d8993989 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -49,4 +49,4 @@ Run:
+ /swarm config
+ ```
+ 
+-For a full configuration reference, see the [README](../README.md#quick-start).
++For a full configuration reference, see the [README](../README.md#full-configuration-reference).
+diff --git a/docs/index.md b/docs/index.md
+new file mode 100644
+index 0000000000..ea6f82be61
+--- /dev/null
++++ b/docs/index.md
+@@ -0,0 +1,59 @@
++# OpenCode Swarm Documentation
++
++This index covers all documentation available for OpenCode Swarm.
++
++## For new users
++
++| Document | What it covers |
++|----------|---------------|
++| [Getting Started](getting-started.md) | First-run workflow, common questions, and how to restart |
++| [Installation Guide](installation.md) | Install steps, model configuration, and multiple-swarm setup |
++| [Installation: Linux + Docker](installation-linux-docker.md) | Step-by-step for native Linux, native Windows, and Windows via Docker Desktop |
++| [Installation: LLM Operator](installation-llm-operator.md) | Machine-executable install and validation runbook for LLM-driven setup |
++
++## For day-to-day use
++
++| Document | What it covers |
++|----------|---------------|
++| [Configuration Reference](configuration.md) | Config file locations, minimal example, and all config keys |
++| [Pre-Swarm Planning Guide](planning.md) | How to plan tasks before running the swarm, task field reference, multi-model planning, and the built-in spec pipeline |
++| [Swarm Briefing for LLMs](swarm-briefing.md) | Pipeline steps, task format, state machine, and scope enforcement — written for an LLM acting as plan author |
++
++## Architecture and design
++
++| Document | What it covers |
++|----------|---------------|
++| [Architecture Deep Dive](architecture.md) | Control model, agent roles, full execution flow, and mode labels |
++| [Design Rationale](design-rationale.md) | The "why" behind every major design decision from serial execution to quality gates |
++
++## Release history
++
++| Release | Highlights |
++|---------|-----------|
++| [v6.22.0](releases/v6.22.0.md) | Curator background analysis system, Issue #81 session state persistence fix |
++| [v6.19.1](releases/v6.19.1.md) | Patch release |
++| [v6.19.0](releases/v6.19.0.md) | Critic sounding board, adversarial hardening, escalation discipline, intent reconstruction |
++| [v6.18.1](releases/v6.18.1.md) | Patch release |
++| [v6.18.0](releases/v6.18.0.md) | Release notes |
++| [v6.17.3](releases/v6.17.3.md) | Patch release |
++| [v6.17.2](releases/v6.17.2.md) | Patch release |
++| [v6.17.1](releases/v6.17.1.md) | Patch release |
++| [v6.17.0](releases/v6.17.0.md) | Release notes |
++| [v6.16.1](releases/v6.16.1.md) | Patch release |
++| [v6.16.0](releases/v6.16.0.md) | Language-aware prompt injection, multi-language support |
++| [v6.15.0](releases/v6.15.0.md) | Release notes |
++
++For the full version-by-version changelog, see [CHANGELOG.md](../CHANGELOG.md).
++
++## Internal / development docs
++
++These documents are for contributors working on the swarm codebase itself.
++
++| Document | What it covers |
++|----------|---------------|
++| [dev/phase0-execution-plan.md](dev/phase0-execution-plan.md) | Stage 0 baseline recon and design freeze for v6.9.0 quality tooling |
++| [dev/phase0-tool-architecture.md](dev/phase0-tool-architecture.md) | Tool contract, evidence schema, and CI-gate intake for v6.9.0 |
++| [dev/v6-9-roadmap.md](dev/v6-9-roadmap.md) | Stages 1-8 implementation plan for v6.9.0 quality/anti-slop tooling |
++| [dev/v6.9.0-release-checklist.md](dev/v6.9.0-release-checklist.md) | Pre-release verification checklist for v6.9.0 |
++| [dev/sme-engagement-plan.md](dev/sme-engagement-plan.md) | SME consultation schedule for v6.9.0 implementation |
++| [dev/stage1-plan.md](dev/stage1-plan.md) through [dev/stage8-plan.md](dev/stage8-plan.md) | Per-stage implementation plans for v6.9.0 |
+diff --git a/docs/installation-linux-docker.md b/docs/installation-linux-docker.md
+index 37aec7628e..886f3270fc 100644
+--- a/docs/installation-linux-docker.md
++++ b/docs/installation-linux-docker.md
+@@ -1,6 +1,6 @@
+ # OpenCode Swarm Installation (Linux, Native Windows, and Docker Desktop)
+ 
+-This guide covers a full install for `opencode-swarm` v6.8 on:
++This guide covers a full install for `opencode-swarm` on:
+ - Native Linux
+ - Native Windows (PowerShell)
+ - Windows via Docker Desktop (Linux container)
+@@ -135,7 +135,7 @@ Inside OpenCode:
+ /swarm config
+ ```
+ 
+-Then ask architect to use v6.8 tools:
++Then ask architect to use the analysis tools:
+ 
+ ```text
+ @mega_architect run todo_extract and complexity_hotspots for this repo
+diff --git a/docs/installation-llm-operator.md b/docs/installation-llm-operator.md
+index 3013121cb2..44215986b1 100644
+--- a/docs/installation-llm-operator.md
++++ b/docs/installation-llm-operator.md
+@@ -4,7 +4,7 @@ Use this guide when an LLM is installing `opencode-swarm` for a user through Ope
+ 
+ ## Goal
+ 
+-Install, configure, and validate `opencode-swarm` v6.8 with all new tools enabled:
++Install, configure, and validate `opencode-swarm` with all tools enabled:
+ - `todo_extract`
+ - `evidence_check`
+ - `pkg_audit`
+@@ -123,7 +123,7 @@ Start OpenCode in the project and run:
+ Success criteria:
+ - swarm commands execute without plugin errors
+ 
+-### Step A6: Verify v6.8 tools
++### Step A6: Verify tools
+ 
+ Ask architect:
+ 
+@@ -265,7 +265,7 @@ Return PASS only if all are true:
+ - [ ] swarm config file exists and parses
+ - [ ] `/swarm status` works
+ - [ ] `@mega_architect` is callable
+-- [ ] v6.8 tools callable (`todo_extract`, `evidence_check`, `pkg_audit`, `complexity_hotspots`, `schema_drift` when applicable)
++- [ ] Tools callable (`todo_extract`, `evidence_check`, `pkg_audit`, `complexity_hotspots`, `schema_drift` when applicable)
+ - [ ] Background automation enabled by default (`plan_sync: true`, `evidence_auto_summaries: true`)
+ 
+ ## Final Output Template (for the LLM)
+@@ -282,7 +282,7 @@ Checks:
+ - OpenCode plugin registration: PASS|FAIL
+ - Swarm config presence: PASS|FAIL
+ - /swarm status: PASS|FAIL
+-- v6.8 tools callable: PASS|FAIL
++- Tools callable: PASS|FAIL
+ - Background automation defaults: PASS|FAIL
+ 
+ Notes:
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Point configuration link at an existing README anchor**
+
+The updated link target `../README.md#full-configuration-reference` does not map to a generated Markdown heading anchor in `README.md`, so users following this reference won't jump to the intended config section. In the current README, the actual heading anchor is `#configuration-reference` (`### Configuration Reference`), while “Full Configuration Reference” is in a `<summary>` block, which does not provide this anchor consistently for Markdown navigation.
+
+Useful? React with 👍 / 👎.
+===== END A0456 =====
+
+===== ITEM A0463 =====
+FILE: alita/modules/greetings.go
+COMMENT IS ON: lines 78-80, RIGHT (new code) side
+PR DIFF (62 lines, all files):
+diff --git a/alita/modules/greetings.go b/alita/modules/greetings.go
+index 42a3b48ce..7917780eb 100644
+--- a/alita/modules/greetings.go
++++ b/alita/modules/greetings.go
+@@ -26,9 +26,11 @@ import (
+ // Concurrency limit for processing multiple new members
+ const (
+ 	maxConcurrentMemberProcessing = 5 // Maximum concurrent member welcome/captcha processing
++	recentJoinProcessTTL          = 30 * time.Second
+ )
+ 
+ var greetingsModule = moduleStruct{moduleName: "Greetings"}
++var recentJoinProcessing sync.Map
+ 
+ type greetingType int
+ 
+@@ -67,6 +69,19 @@ var goodbyeConfig = greetingConfig{
+ 	invalidKey:       "greetings_goodbye_invalid",
+ }
+ 
++func claimRecentJoinProcessing(chatID, userID int64) bool {
++	key := fmt.Sprintf("%d:%d", chatID, userID)
++	if _, loaded := recentJoinProcessing.LoadOrStore(key, struct{}{}); loaded {
++		return false
++	}
++
++	time.AfterFunc(recentJoinProcessTTL, func() {
++		recentJoinProcessing.Delete(key)
++	})
++
++	return true
++}
++
+ // displayGreeting is a shared helper function that handles both welcome and goodbye greeting display/toggling.
+ // It consolidates common logic between welcome() and goodbye() commands.
+ func (moduleStruct) displayGreeting(bot *gotgbot.Bot, ctx *ext.Context, config greetingConfig) error {
+@@ -702,6 +717,13 @@ func (moduleStruct) newMember(bot *gotgbot.Bot, ctx *ext.Context) error {
+ 		return ext.EndGroups
+ 	}
+ 
++	// Telegram can emit both ChatMemberUpdated and a service message for the same join.
++	// Claim once per user/chat to avoid sending duplicate welcome/captcha prompts.
++	if !claimRecentJoinProcessing(chat.Id, newMember.Id) {
++		log.Debugf("[Greetings][newMember] Skipping duplicate join processing for user %d in chat %d", newMember.Id, chat.Id)
++		return ext.EndGroups
++	}
++
+ 	// Check if captcha is enabled
+ 	captchaSettings, err := db.GetCaptchaSettings(chat.Id)
+ 	if err != nil {
+@@ -836,6 +858,11 @@ func processSingleNewMember(bot *gotgbot.Bot, ctx *ext.Context, newMember gotgbo
+ 		return
+ 	}
+ 
++	if !claimRecentJoinProcessing(chat.Id, newMember.Id) {
++		log.Debugf("[Greetings][cleanService] Skipping duplicate join processing for user %d in chat %d", newMember.Id, chat.Id)
++		return
++	}
++
+ 	if captchaEnabled {
+ 		// Mute the new member immediately
+ 		_, err := chat.RestrictMember(bot, newMember.Id, gotgbot.ChatPermissions{
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Clear join dedupe claims on real rejoins**
+
+`claimRecentJoinProcessing` only releases a `chat:user` claim after a fixed 30s timer, and both join paths now short-circuit when that claim exists. That means a user who leaves and rejoins the same chat within 30 seconds is treated as a duplicate event, so the second join skips `RestrictMember` and `SendCaptcha`/welcome handling entirely; in captcha-enabled chats this creates a practical captcha bypass via quick rejoin.
+
+Useful? React with 👍 / 👎.
+===== END A0463 =====
+
+===== ITEM A0468 =====
+FILE: Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.cs
+COMMENT IS ON: line 244, RIGHT (new code) side
+PR DIFF (125 lines, all files):
+diff --git a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor
+index d3218dca1..9bd2c6ec6 100644
+--- a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor
++++ b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor
+@@ -1,17 +1,22 @@
+ ﻿@namespace Havit.Blazor.Documentation.Shared.Components
+ @using System.Globalization
+ 
+-<HxAutosuggest Placeholder="Search"
+-                TItem="SearchItem"
+-                TValue="SearchItem"
+-                @bind-Value="@SelectedResult"
+-                MinimumLength="1"
+-                Delay="1"
+-                CssClass="sidebar-search"
+-                DataProvider="ProvideSuggestions"
+-                @ref="_autosuggest">
+-    <ItemTemplate Context="searchItem"><span class="small">@searchItem.Title</span></ItemTemplate>
+-    <EmptyTemplate>
+-        <span class="p-2">No matches found</span>
+-    </EmptyTemplate>
+-</HxAutosuggest>
++<div class="position-relative">
++	<HxAutosuggest Placeholder="Search"
++	                TItem="SearchItem"
++	                TValue="SearchItem"
++	                @bind-Value="@SelectedResult"
++	                MinimumLength="1"
++	                Delay="1"
++	                CssClass="sidebar-search"
++	                DataProvider="ProvideSuggestions"
++	                @ref="_autosuggest">
++	    <ItemTemplate Context="searchItem"><span class="small">@searchItem.Title</span></ItemTemplate>
++	    <EmptyTemplate>
++	        <span class="p-2">No matches found</span>
++	    </EmptyTemplate>
++	</HxAutosuggest>
++	<small class="position-absolute top-50 translate-middle-y text-muted user-select-none" style="pointer-events: none; font-size: 0.75rem; right: 2.75rem;">
++		@(_isMac ? "⌘K" : "Ctrl+K")
++	</small>
++</div>
+diff --git a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.cs b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.cs
+index 47d2e6904..325851950 100644
+--- a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.cs
++++ b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.cs
+@@ -1,8 +1,15 @@
+-﻿namespace Havit.Blazor.Documentation.Shared.Components;
++﻿using Microsoft.JSInterop;
+ 
+-public partial class Search
++namespace Havit.Blazor.Documentation.Shared.Components;
++
++public partial class Search : IAsyncDisposable
+ {
+ 	[Inject] private NavigationManager NavigationManager { get; set; }
++	[Inject] private IJSRuntime JSRuntime { get; set; }
++
++	private IJSObjectReference _jsModule;
++	private DotNetObjectReference<Search> _dotNetObjectReference;
++	private bool _isMac;
+ 
+ 	private SearchItem SelectedResult
+ 	{
+@@ -232,7 +239,22 @@ private SearchItem SelectedResult
+ 
+ 	protected override async Task OnAfterRenderAsync(bool firstRender)
+ 	{
+-		if (firstRender && (_autosuggest is not null))
++		if (firstRender)
++		{
++			_isMac = await JSRuntime.InvokeAsync<bool>("eval", "navigator.platform.indexOf('Mac') > -1");
++
++			_dotNetObjectReference = DotNetObjectReference.Create(this);
++			_jsModule = await JSRuntime.InvokeAsync<IJSObjectReference>("import", "./Shared/Components/Search/Search.razor.js");
++			await _jsModule.InvokeVoidAsync("initializeGlobalSearchShortcut", _dotNetObjectReference);
++
++			await FocusSearchInputAsync();
++		}
++	}
++
++	[JSInvokable]
++	public async Task FocusSearchInputAsync()
++	{
++		if (_autosuggest is not null)
+ 		{
+ 			await _autosuggest.FocusAsync();
+ 		}
+@@ -262,4 +284,14 @@ public void NavigateToSelectedPage(SearchItem searchItem)
+ 	{
+ 		NavigationManager.NavigateTo(searchItem.Href);
+ 	}
++
++	public async ValueTask DisposeAsync()
++	{
++		if (_jsModule is not null)
++		{
++			await _jsModule.InvokeVoidAsync("disposeGlobalSearchShortcut");
++			await _jsModule.DisposeAsync();
++		}
++		_dotNetObjectReference?.Dispose();
++	}
+ }
+diff --git a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.js b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.js
+new file mode 100644
+index 000000000..4cc41e779
+--- /dev/null
++++ b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.js
+@@ -0,0 +1,16 @@
++function handleKeyDown(event) {
++	if ((event.ctrlKey || event.metaKey) && event.key?.toLowerCase() === 'k') {
++		event.preventDefault();
++		handleKeyDown._dotnetObjectReference.invokeMethodAsync('FocusSearchInputAsync');
++	}
++}
++
++export function initializeGlobalSearchShortcut(searchDotnetObjectReference) {
++	handleKeyDown._dotnetObjectReference = searchDotnetObjectReference;
++	window.addEventListener('keydown', handleKeyDown);
++}
++
++export function disposeGlobalSearchShortcut() {
++	window.removeEventListener('keydown', handleKeyDown);
++	handleKeyDown._dotnetObjectReference = null;
++}
+\ No newline at end of file
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Re-render after updating platform-specific shortcut text**
+
+`_isMac` is assigned during `OnAfterRenderAsync`, but this lifecycle method does not trigger another render when the awaited work completes. On first load the markup has already been rendered with the default `false` value, so macOS users will still see `Ctrl+K` until some unrelated interaction causes a re-render. Call `StateHasChanged()` (after setting `_isMac`) or compute the value before first render so the shortcut hint is accurate immediately.
+
+Useful? React with 👍 / 👎.
+===== END A0468 =====
+
+===== ITEM A0473 =====
+FILE: Seq2SeqSharp/Utils/ArchEnums.cs
+COMMENT IS ON: lines 5-8, RIGHT (new code) side
+PR DIFF (111 lines, all files):
+diff --git a/PyPackage/trainGPT.py b/PyPackage/trainGPT.py
+index 0ba8002..5f97db8 100644
+--- a/PyPackage/trainGPT.py
++++ b/PyPackage/trainGPT.py
+@@ -6,7 +6,7 @@ def ParseOptions(config_json):
+     opts = Seq2SeqOptions()
+     opts.Task = ModeEnums.Train
+     opts.PaddingType = PaddingEnums.AllowPadding
+-    opts.ProcessorType = ProcessorTypeEnums.GPU
++    opts.ProcessorType = ProcessorTypeEnums.CUDA
+     opts.DecoderType = DecoderTypeEnums.GPTDecoder
+     opts.ModelFilePath = "gpt_test.model"
+     opts.RunValidEveryUpdates = int(config_json['RunValidEveryUpdates'])
+diff --git a/Seq2SeqSharp/Applications/Options.cs b/Seq2SeqSharp/Applications/Options.cs
+index f2ae072..f6aab31 100644
+--- a/Seq2SeqSharp/Applications/Options.cs
++++ b/Seq2SeqSharp/Applications/Options.cs
+@@ -169,9 +169,9 @@ public class Options
+         [Arg("The prompt for output. It's a input file along with InputTestFile", nameof(OutputPromptFile))]
+         public string OutputPromptFile = null;
+ 
+-        [Arg("The processor type: GPU, CPU, CPU_MKL, GGML", nameof(ProcessorType))]
+-        [RegularExpression("GPU|CPU|CPU_MKL|GGML")]
+-        public ProcessorTypeEnums ProcessorType = ProcessorTypeEnums.GPU;
++        [Arg("The processor type: CUDA, CPU, CPU_MKL, GGML_METAL", nameof(ProcessorType))]
++        [RegularExpression("CUDA|CPU|CPU_MKL|GGML_METAL")]
++        public ProcessorTypeEnums ProcessorType = ProcessorTypeEnums.CUDA;
+ 
+         [Arg("The instructions used in CPU_MKL processor type", nameof(MKLInstructions))]
+         [RegularExpression("AVX|AVX2|AVX2_E1|AVX512|AVX512_E1|AVX512_E2|AVX512_E3|AVX512_E4|SSE4_2")]
+diff --git a/Seq2SeqSharp/Utils/ArchEnums.cs b/Seq2SeqSharp/Utils/ArchEnums.cs
+index b843f5a..979d2aa 100644
+--- a/Seq2SeqSharp/Utils/ArchEnums.cs
++++ b/Seq2SeqSharp/Utils/ArchEnums.cs
+@@ -2,17 +2,17 @@ namespace Seq2SeqSharp.Utils
+ {
+     public enum ProcessorTypeEnums
+     {
+-        GPU,
++        CUDA,
+         CPU,
+         CPU_MKL,
+-        GGML
++        GGML_METAL
+     }
+ 
+     public static class ProcessorTypeEnumExtensions
+     {
+         public static bool IsCuda(this ProcessorTypeEnums processorType)
+         {
+-            return processorType == ProcessorTypeEnums.GPU;
++            return processorType == ProcessorTypeEnums.CUDA;
+         }
+ 
+         public static bool IsCpu(this ProcessorTypeEnums processorType)
+@@ -22,12 +22,12 @@ public static bool IsCpu(this ProcessorTypeEnums processorType)
+ 
+         public static bool IsGGML(this ProcessorTypeEnums processorType)
+         {
+-            return processorType == ProcessorTypeEnums.GGML;
++            return processorType == ProcessorTypeEnums.GGML_METAL;
+         }
+ 
+         public static bool UsesAccelerator(this ProcessorTypeEnums processorType)
+         {
+-            return processorType == ProcessorTypeEnums.GPU || processorType == ProcessorTypeEnums.GGML;
++            return processorType == ProcessorTypeEnums.CUDA || processorType == ProcessorTypeEnums.GGML_METAL;
+         }
+     }
+ 
+diff --git a/TensorSharp.GGML/GgmlAllocator.cs b/TensorSharp.GGML/GgmlAllocator.cs
+index 0a43ccb..57190ac 100644
+--- a/TensorSharp.GGML/GgmlAllocator.cs
++++ b/TensorSharp.GGML/GgmlAllocator.cs
+@@ -14,7 +14,7 @@ public GgmlAllocator(GgmlContext context, int deviceId)
+             this.deviceId = deviceId;
+         }
+ 
+-        public BlasEnum BlasEnum => BlasEnum.GGML;
++        public BlasEnum BlasEnum => BlasEnum.GGML_METAL;
+ 
+         public int DeviceId => deviceId;
+ 
+diff --git a/TensorSharp/IAllocator.cs b/TensorSharp/IAllocator.cs
+index b0df10e..7fc4440 100644
+--- a/TensorSharp/IAllocator.cs
++++ b/TensorSharp/IAllocator.cs
+@@ -5,7 +5,7 @@ public enum BlasEnum
+         DotNet,
+         MKL,
+         CUDA,
+-        GGML
++        GGML_METAL
+     }
+ 
+ 
+diff --git a/Tests/Seq2SeqSharp.Tests/GgmlOpsComparison_Tests.cs b/Tests/Seq2SeqSharp.Tests/GgmlOpsComparison_Tests.cs
+index 3616b73..617e93f 100644
+--- a/Tests/Seq2SeqSharp.Tests/GgmlOpsComparison_Tests.cs
++++ b/Tests/Seq2SeqSharp.Tests/GgmlOpsComparison_Tests.cs
+@@ -62,8 +62,8 @@ private static void CompareBackends(string opName, bool contiguous,
+             using var cpuResult = runCpu(ProcessorTypeEnums.CPU);
+             var cpuArr = ReadTensor(cpuResult);
+ 
+-            TensorAllocator.InitDevices(ProcessorTypeEnums.GGML, new[] { 0 });
+-            using var ggmlResult = runGgml(ProcessorTypeEnums.GGML);
++            TensorAllocator.InitDevices(ProcessorTypeEnums.GGML_METAL, new[] { 0 });
++            using var ggmlResult = runGgml(ProcessorTypeEnums.GGML_METAL);
+             var ggmlArr = ReadTensor(ggmlResult);
+ 
+             AssertTensorsClose(cpuArr, ggmlArr, opName, contiguous ? "contiguous" : "non-contiguous");
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Keep GPU/GGML aliases in ProcessorTypeEnums**
+
+Renaming the enum members here removes compatibility for existing `ProcessorType` inputs that are still used across the repo (for example `"ProcessorType": "GPU"` in `Tools/SeqWebApps/appsettings.json`), and those values are parsed by enum name via `Enum.Parse` (`Tools/SeqWebApps/Program.cs` and `AdvUtils/Arg/ArgField.cs`). After this change, legacy configs/CLI args that previously worked now throw parse errors instead of mapping to CUDA/GGML, so we need backward-compatible aliases or explicit normalization from old names.
+
+Useful? React with 👍 / 👎.
+===== END A0473 =====
+
+===== ITEM A0476 =====
+FILE: build.sh
+COMMENT IS ON: line 547, RIGHT (new code) side
+PR DIFF (121 lines, all files):
+diff --git a/be/CMakeLists.txt b/be/CMakeLists.txt
+index 6d6b4459ee0bcd..e660ae09e4973c 100644
+--- a/be/CMakeLists.txt
++++ b/be/CMakeLists.txt
+@@ -166,6 +166,8 @@ option(WITH_GCOV "Build binary with gcov to get code coverage" OFF)
+ 
+ option(WITH_COMPRESS "Build binary with compresss debug section" ON)
+ 
++option(THIN_ACHIEVE "Build binary with thin archive" OFF)
++
+ set(WITH_STARCACHE_DEFAULT ON)
+ if (APPLE)
+     set(WITH_STARCACHE_DEFAULT OFF)
+@@ -708,6 +710,16 @@ if (WITH_PCH)
+     endif()
+ endif()
+ 
++if (THIN_ACHIEVE)
++    set(CMAKE_C_ARCHIVE_CREATE   "<CMAKE_AR> qcsT <TARGET> <OBJECTS>")
++    set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> qcsT <TARGET> <OBJECTS>")
++    set(CMAKE_C_ARCHIVE_APPEND   "<CMAKE_AR> qsT  <TARGET> <OBJECTS>")
++    set(CMAKE_CXX_ARCHIVE_APPEND "<CMAKE_AR> qsT  <TARGET> <OBJECTS>")
++
++    set(CMAKE_C_ARCHIVE_FINISH   "true")
++    set(CMAKE_CXX_ARCHIVE_FINISH "true")
++endif()
++
+ 
+ # Add all external dependencies. They should come after the starrocks libs.
+ 
+@@ -851,12 +863,13 @@ if (${MAKE_TEST} STREQUAL "ON")
+     add_definitions(-DFIU_ENABLE)
+ else()
+     if (BUILD_FORMAT_LIB)
++        set(THIN_ACHIEVE OFF)
+         # output *.a, *.so, *.dylib to output/format-lib-tmp
+         set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${OUTPUT_DIR}/format-lib-tmp/${CMAKE_BUILD_TYPE})
+         set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${OUTPUT_DIR}/format-lib-tmp/${CMAKE_BUILD_TYPE})
+     else()
+         # output *.a, *.so, *.dylib to output/tmp
+-        set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${OUTPUT_DIR}/tmp/${CMAKE_BUILD_TYPE})
++        set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tmp/${CMAKE_BUILD_TYPE})
+         set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${OUTPUT_DIR}/tmp/${CMAKE_BUILD_TYPE})
+     endif ()
+     # output *.exe to output/lib
+diff --git a/build.sh b/build.sh
+index bd1ef51ff3e1d0..5cdc69e7dcc68f 100755
+--- a/build.sh
++++ b/build.sh
+@@ -205,6 +205,7 @@ WITH_GCOV=OFF
+ WITH_BENCH=OFF
+ WITH_CLANG_TIDY=OFF
+ WITH_COMPRESS=ON
++THIN_ACHIEVE=OFF
+ if starrocks_is_darwin; then
+     WITH_STARCACHE=OFF
+ else
+@@ -264,7 +265,7 @@ fi
+ 
+ if [[ -z ${CCACHE} ]] && [[ -x "$(command -v ccache)" ]]; then
+     CCACHE=ccache
+-    export CCACHE_SLOPPINESS="pch_defines,include_file_mtime,time_macros"
++    export CCACHE_SLOPPINESS="pch_defines,include_file_mtime,time_macros,include_file_ctime"
+ fi
+ 
+ if [ -e /proc/cpuinfo ] ; then
+@@ -332,6 +333,7 @@ else
+             --module) BUILD_BE_MODULE=$2; shift 2 ;;
+             --with-clang-tidy) WITH_CLANG_TIDY=ON; shift ;;
+             --without-java-ext) BUILD_JAVA_EXT=OFF; shift ;;
++            --with-thin-archive) THIN_ACHIEVE=ON; shift ;;
+             --without-pch) WITH_PCH=OFF; shift ;;
+             --without-starcache) WITH_STARCACHE=OFF; shift ;;
+             --output-compile-time) OUTPUT_COMPILE_TIME=ON; shift ;;
+@@ -392,6 +394,7 @@ echo "Get params:
+     WITH_BENCH                  -- $WITH_BENCH
+     WITH_CLANG_TIDY             -- $WITH_CLANG_TIDY
+     WITH_COMPRESS_DEBUG_SYMBOL  -- $WITH_COMPRESS
++    THIN_ACHIEVE                -- $THIN_ACHIEVE
+     WITH_STARCACHE              -- $WITH_STARCACHE
+     WITH_PCH                    -- $WITH_PCH
+     ENABLE_SHARED_DATA          -- $USE_STAROS
+@@ -541,6 +544,7 @@ if [ ${BUILD_BE} -eq 1 ] || [ ${BUILD_FORMAT_LIB} -eq 1 ] ; then
+                   -DENABLE_MULTI_DYNAMIC_LIBS=${ENABLE_MULTI_DYNAMIC_LIBS}\
+                   -DWITH_CLANG_TIDY=${WITH_CLANG_TIDY}                  \
+                   -DWITH_COMPRESS=${WITH_COMPRESS}                      \
++                  -DTHIN_ARCHIVE=${THIN_ACHIEVE}                        \
+                   -DWITH_STARCACHE=${WITH_STARCACHE}                    \
+                   -DWITH_PCH=${WITH_PCH}                                \
+                   -DUSE_STAROS=${USE_STAROS}                            \
+diff --git a/run-be-ut.sh b/run-be-ut.sh
+index 477abf3797314e..4daf541129ee71 100755
+--- a/run-be-ut.sh
++++ b/run-be-ut.sh
+@@ -153,6 +153,9 @@ BUILD_TARGET=
+ if [[ -z ${WITH_DYNAMIC} ]]; then
+     WITH_DYNAMIC=OFF
+ fi
++if [[ -z ${THIN_ACHIEVE} ]]; then
++    THIN_ACHIEVE=ON
++fi
+ while true; do
+     case "$1" in
+         --clean) CLEAN=1 ; shift ;;
+@@ -258,7 +261,7 @@ make script
+ 
+ if [[ -z ${CCACHE} ]] && [[ -x "$(command -v ccache)" ]]; then
+     CCACHE=ccache
+-    export CCACHE_SLOPPINESS="pch_defines,time_macros"
++    export CCACHE_SLOPPINESS="pch_defines,include_file_mtime,time_macros,include_file_ctime"
+ fi
+ 
+ cd ${CMAKE_BUILD_DIR}
+@@ -276,6 +279,7 @@ ${CMAKE_CMD}  -G "${CMAKE_GENERATOR}" \
+             -DSTARROCKS_JIT_ENABLE=${ENABLE_JIT} \
+             -DWITH_RELATIVE_SRC_PATH=OFF \
+             -DENABLE_MULTI_DYNAMIC_LIBS=${WITH_DYNAMIC} \
++            -DTHIN_ARCHIVE=${THIN_ACHIEVE} \
+             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+             ${STARROCKS_HOME}/be
+ 
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Use the same CMake flag name for thin archives**
+
+When callers use `./build.sh --with-thin-archive` or rely on `run-be-ut.sh`'s new default, this still never enables thin archives: both scripts pass `-DTHIN_ARCHIVE=...`, but `be/CMakeLists.txt` declares and checks `THIN_ACHIEVE`. In practice CMake leaves `THIN_ACHIEVE` at `OFF` and only records an unused `THIN_ARCHIVE` cache entry, so the new feature is a silent no-op for every build path that goes through these scripts.
+
+Useful? React with 👍 / 👎.
+===== END A0476 =====
+
+===== ITEM A0514 =====
+FILE: PySubtrans/Providers/Clients/CustomClient.py
+COMMENT IS ON: lines 383-386, RIGHT (new code) side
+PR DIFF (122 lines, all files):
+diff --git a/PySubtrans/Providers/Clients/CustomClient.py b/PySubtrans/Providers/Clients/CustomClient.py
+index f48c1145..c45294c7 100644
+--- a/PySubtrans/Providers/Clients/CustomClient.py
++++ b/PySubtrans/Providers/Clients/CustomClient.py
+@@ -380,8 +380,10 @@ def _process_api_response(self, content: dict[str, Any], result: httpx.Response)
+                 response['finish_reason'] = choice.get('finish_reason')
+                 if 'reasoning_content' in message:
+                     response['reasoning'] = message['reasoning_content']
++                elif 'reasoning' in message:
++                    response['reasoning'] = message['reasoning']
+ 
+-                response['text'] = message.get('content')
++                response['text'] = message.get('content') or response.get('reasoning')
+                 break
+ 
+             if 'text' in choice:
+diff --git a/tests/PySubtransTests/test_CustomClient.py b/tests/PySubtransTests/test_CustomClient.py
+index 6fa63040..d2c8f225 100644
+--- a/tests/PySubtransTests/test_CustomClient.py
++++ b/tests/PySubtransTests/test_CustomClient.py
+@@ -8,6 +8,7 @@
+ from PySubtrans.SubtitleError import (
+     ClientResponseError,
+     TranslationImpossibleError,
++    TranslationResponseError,
+ )
+ from PySubtrans.TranslationPrompt import TranslationPrompt
+ from PySubtrans.TranslationRequest import TranslationRequest
+@@ -153,3 +154,93 @@ def test_streaming_error_calls_response_read(self) -> None:
+                 pass
+ 
+         self.assertLoggedTrue("response.read() was called", mock_resp.read.called)
++
++
++class TestCustomClientProcessApiResponse(LoggedTestCase):
++    """Tests for _process_api_response handling of reasoning fields."""
++
++    def _make_api_response_body(self, content : str, message_extra : dict = None) -> str:
++        """Build a minimal /v1/chat/completions response body."""
++        message = {'role': 'assistant', 'content': content}
++        if message_extra:
++            message.update(message_extra)
++        return json.dumps({
++            'model': 'test-model',
++            'choices': [{'message': message, 'finish_reason': 'stop'}],
++            'usage': {'prompt_tokens': 10, 'completion_tokens': 20, 'total_tokens': 30},
++        })
++
++    def test_standard_content_is_returned(self) -> None:
++        """Normal responses with content are returned unchanged."""
++        client = CustomClient(_create_test_settings())
++        mock_resp = _mock_response(200, self._make_api_response_body('Hello world'))
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            result = client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedEqual("text", 'Hello world', result.get('text'))
++        self.assertLoggedEqual("reasoning not set", None, result.get('reasoning'))
++
++    def test_reasoning_content_field_is_captured(self) -> None:
++        """OpenAI-style reasoning_content field is captured into response['reasoning']."""
++        client = CustomClient(_create_test_settings())
++        body = self._make_api_response_body('The answer.', {'reasoning_content': 'I thought about it.'})
++        mock_resp = _mock_response(200, body)
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            result = client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedEqual("text", 'The answer.', result.get('text'))
++        self.assertLoggedEqual("reasoning", 'I thought about it.', result.get('reasoning'))
++
++    def test_ollama_reasoning_field_is_captured(self) -> None:
++        """Ollama-style 'reasoning' field is captured into response['reasoning']."""
++        client = CustomClient(_create_test_settings())
++        body = self._make_api_response_body('The answer.', {'reasoning': 'I thought about it.'})
++        mock_resp = _mock_response(200, body)
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            result = client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedEqual("text", 'The answer.', result.get('text'))
++        self.assertLoggedEqual("reasoning", 'I thought about it.', result.get('reasoning'))
++
++    def test_ollama_thinking_model_empty_content_falls_back_to_reasoning(self) -> None:
++        """When content is empty and reasoning is set (Ollama Qwen3), text falls back to reasoning."""
++        client = CustomClient(_create_test_settings())
++        body = self._make_api_response_body('', {'reasoning': 'The real translation.'})
++        mock_resp = _mock_response(200, body)
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            result = client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedEqual("text falls back to reasoning", 'The real translation.', result.get('text'))
++        self.assertLoggedEqual("reasoning preserved", 'The real translation.', result.get('reasoning'))
++
++    @skip_if_debugger_attached
++    def test_empty_content_and_no_reasoning_raises_error(self) -> None:
++        """Empty content with no reasoning raises TranslationResponseError."""
++        client = CustomClient(_create_test_settings())
++        mock_resp = _mock_response(200, self._make_api_response_body(''))
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            with self.assertRaises(TranslationResponseError) as ctx:
++                client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedIsInstance("error type", ctx.exception, TranslationResponseError)
++
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Handle Ollama reasoning in the streaming code path too**
+
+This only fixes the non-streaming branch. When `stream_responses` is enabled, `_make_request` goes through `_handle_streaming_request`, and `_process_streaming_chunk` still only accumulates `delta.content` and `delta.reasoning_content` before setting `accumulated_response['text']` from streamed content. Users who enable the existing streaming mode with the same Ollama setup will therefore still end up with an empty translation, so the feature works in the new tests but not in that production path.
+
+Useful? React with 👍 / 👎.
+===== END A0514 =====
+
+===== ITEM A0515 =====
+FILE: weblate/addons/models.py
+COMMENT IS ON: line 138, RIGHT (new code) side
+PR DIFF (182 lines, all files):
+diff --git a/weblate/addons/models.py b/weblate/addons/models.py
+index 6774beb187b2..1889d15faee0 100644
+--- a/weblate/addons/models.py
++++ b/weblate/addons/models.py
+@@ -5,7 +5,7 @@
+ from __future__ import annotations
+ 
+ import logging
+-from collections import defaultdict
++from dataclasses import dataclass, field
+ from typing import TYPE_CHECKING, Literal
+ 
+ import sentry_sdk
+@@ -54,6 +54,23 @@
+ ADDONS = ClassLoader("WEBLATE_ADDONS", construct=False, base_class=BaseAddon)
+ 
+ 
++@dataclass
++class AddonCache:
++    """
++    Cache for add-ons associated with a component.
++
++    Stores all add-ons, their names, a name-to-addon lookup, and per-event lists.
++    """
++
++    addons: list[Addon] = field(default_factory=list)
++    names: list[str] = field(default_factory=list)
++    lookup: dict[str, Addon] = field(default_factory=dict)
++    events: dict[int, list[Addon]] = field(default_factory=dict)
++
++    def get_event(self, event: int) -> list[Addon]:
++        return self.events.get(event, [])
++
++
+ class AddonQuerySet(models.QuerySet):
+     def filter_component(self, component):
+         return self.prefetch_related("event_set").filter(component=component)
+@@ -70,7 +87,7 @@ def filter_sitewide(self):
+         )
+ 
+     def filter_event(self, component, event):
+-        return component.addons_cache[event]
++        return component.addons_cache.get_event(event)
+ 
+     def prefetch_for_components(self, components: Iterable[Component]) -> None:
+         """
+@@ -118,8 +135,7 @@ def prefetch_for_components(self, components: Iterable[Component]) -> None:
+ 
+         # Group addons by component
+         for component in components:
+-            result = defaultdict(list)
+-            result["__lookup__"] = {}
++            result = AddonCache()
+ 
+             # Build set of ancestor category IDs for this component
+             ancestor_category_ids = set()
+@@ -157,10 +173,10 @@ def prefetch_for_components(self, components: Iterable[Component]) -> None:
+                     or is_sitewide_addon
+                 ):
+                     for installed in addon.event_set.all():
+-                        result[installed.event].append(addon)
+-                    result["__all__"].append(addon)
+-                    result["__names__"].append(addon.name)
+-                    result["__lookup__"][addon.name] = addon
++                        result.events.setdefault(installed.event, []).append(addon)
++                    result.addons.append(addon)
++                    result.names.append(addon.name)
++                    result.lookup[addon.name] = addon
+ 
+             # Set the cache on the component
+             component.__dict__["addons_cache"] = result
+diff --git a/weblate/addons/tests.py b/weblate/addons/tests.py
+index 515ec74b2301..b30e56b73604 100644
+--- a/weblate/addons/tests.py
++++ b/weblate/addons/tests.py
+@@ -183,7 +183,7 @@ def test_create_category_addon(self) -> None:
+         self.assertEqual(category.addon_set.count(), 1)
+         self.assertIn("Test category", str(addon.instance))
+         self.component.drop_addons_cache()
+-        self.assertIn("weblate.base.test", self.component.addons_cache["__names__"])
++        self.assertIn("weblate.base.test", self.component.addons_cache.names)
+ 
+         sitewide = Addon.objects.filter_sitewide()
+         self.assertEqual(sitewide.count(), 0)
+@@ -250,7 +250,7 @@ def test_nested_category_addon_in_component_cache(self) -> None:
+         self.component.save()
+         NoOpAddon.create(category=parent, acting_user=self.user)
+         self.component.drop_addons_cache()
+-        self.assertIn("weblate.base.test", self.component.addons_cache["__names__"])
++        self.assertIn("weblate.base.test", self.component.addons_cache.names)
+ 
+ 
+ class IntegrationTest(TestAddonMixin, ViewTestCase):
+@@ -299,11 +299,11 @@ def test_update(self) -> None:
+         self.assertIn("po/cs.po", commit)
+ 
+     def test_crash(self) -> None:
+-        self.assertEqual([], self.component.addons_cache["__names__"])
++        self.assertEqual([], self.component.addons_cache.names)
+ 
+         addon = CrashAddon.create(component=self.component)
+         self.assertEqual(
+-            ["weblate.base.crash"], self.component.addons_cache["__names__"]
++            ["weblate.base.crash"], self.component.addons_cache.names
+         )
+         self.assertTrue(Addon.objects.filter(name=CrashAddon.name).exists())
+ 
+@@ -317,7 +317,7 @@ def test_crash(self) -> None:
+             user=None,
+         )
+ 
+-        self.assertEqual([], self.component.addons_cache["__names__"])
++        self.assertEqual([], self.component.addons_cache.names)
+         self.assertFalse(Addon.objects.filter(name=CrashAddon.name).exists())
+ 
+     def test_process_error(self) -> None:
+diff --git a/weblate/trans/forms.py b/weblate/trans/forms.py
+index 27b28ffc29c1..ab7faacf39a4 100644
+--- a/weblate/trans/forms.py
++++ b/weblate/trans/forms.py
+@@ -3038,7 +3038,7 @@ def get_template_context(self, obj):
+         context = super().get_template_context(obj)
+         context["languages_addon"] = any(
+             addon.name == "weblate.consistency.languages"
+-            for addon in obj.component.addons_cache["__all__"]
++            for addon in obj.component.addons_cache.addons
+         )
+         return context
+ 
+diff --git a/weblate/trans/guide.py b/weblate/trans/guide.py
+index 49f6d43bfaa6..cce286d48e28 100644
+--- a/weblate/trans/guide.py
++++ b/weblate/trans/guide.py
+@@ -255,7 +255,7 @@ class AddonGuideline(Guideline):
+     url = "addons"
+ 
+     def is_passing(self):
+-        return self.addon in self.component.addons_cache["__names__"]
++        return self.addon in self.component.addons_cache.names
+ 
+     def is_relevant(self):
+         if self.addon not in ADDONS:
+diff --git a/weblate/trans/models/component.py b/weblate/trans/models/component.py
+index 5fc67c98cdd8..bf32cd2576a7 100644
+--- a/weblate/trans/models/component.py
++++ b/weblate/trans/models/component.py
+@@ -150,7 +150,7 @@
+ 
+     from django_stubs_ext import StrOrPromise
+ 
+-    from weblate.addons.models import Addon
++    from weblate.addons.models import Addon, AddonCache
+     from weblate.auth.models import AuthenticatedHttpRequest, User
+     from weblate.checks.base import BaseCheck
+     from weblate.formats.base import TranslationFormat
+@@ -3728,7 +3728,7 @@ def after_save(
+             # Run automatically installed addons. They are run upon installation,
+             # but there are no translations created at that point. This complements
+             # installation in install_autoaddon.
+-            for addon in self.addons_cache["__all__"]:
++            for addon in self.addons_cache.addons:
+                 # Skip addons installed elsewhere (repo/project wide)
+                 if addon.component_id != self.id:
+                     continue
+@@ -4244,7 +4244,7 @@ def guidelines(self):
+         return [guide(self) for guide in GUIDELINES]
+ 
+     @cached_property
+-    def addons_cache(self):
++    def addons_cache(self) -> AddonCache:
+         from weblate.addons.models import Addon
+ 
+         # Use prefetch_for_components to populate the cache
+@@ -4253,7 +4253,7 @@ def addons_cache(self):
+         return self.__dict__["addons_cache"]
+ 
+     def get_addon(self, name: str) -> Addon | None:
+-        return self.addons_cache["__lookup__"].get(name)
++        return self.addons_cache.lookup.get(name)
+ 
+     def schedule_sync_terminology(self) -> None:
+         """Trigger terminology sync in the background."""
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Keep `in` compatibility when replacing cache mapping**
+
+Switching `component.addons_cache` from a `defaultdict` to `AddonCache` here breaks existing membership checks that still use mapping semantics. In `bulk_change_create_handler` (`weblate/addons/models.py`), `AddonEvent.EVENT_CHANGE in change.component.addons_cache` now evaluates against a non-iterable dataclass and raises `TypeError`, so creating `Change` rows with a component can fail before add-on tasks are queued. Either update that call site to check `events` explicitly or implement `__contains__` on `AddonCache` to preserve prior behavior.
+
+Useful? React with 👍 / 👎.
+===== END A0515 =====
+
+===== ITEM A0516 =====
+FILE: codex-rs/core/src/context_manager/history.rs
+COMMENT IS ON: line 417, RIGHT (new code) side
+PR DIFF (82 lines, all files):
+diff --git a/codex-rs/core/src/context_manager/history.rs b/codex-rs/core/src/context_manager/history.rs
+index ec2df30d3bd0..e56942471ab2 100644
+--- a/codex-rs/core/src/context_manager/history.rs
++++ b/codex-rs/core/src/context_manager/history.rs
+@@ -244,8 +244,7 @@ impl ContextManager {
+             user_positions[user_positions.len() - n_from_end]
+         };
+ 
+-        cut_idx =
+-            self.trim_pre_turn_context_updates(&snapshot, first_instruction_turn_idx, cut_idx);
++        cut_idx = self.trim_pre_turn_context_updates(&snapshot, cut_idx);
+ 
+         self.replace(snapshot[..cut_idx].to_vec());
+     }
+@@ -401,13 +400,10 @@ impl ContextManager {
+     /// Returns the adjusted cut index after removing contextual developer/user items immediately
+     /// above the rolled-back turn boundary.
+     ///
+-    /// `first_instruction_turn_idx` is the earliest rollback-eligible instruction-turn boundary
+-    /// in `snapshot`; the trim walk never crosses it so any session-prefix items that predate the
+-    /// first real turn survive rollback.
+-    ///
+     /// `cut_idx` is the tentative slice boundary after dropping the requested number of
+     /// instruction turns, before stripping contextual pre-turn items that sit immediately above
+-    /// that boundary.
++    /// that boundary. The trim walk may continue all the way to index `0`, but it stops as soon
++    /// as it encounters a non-contextual item, so only actual per-turn scaffolding is removed.
+     ///
+     /// If any trimmed developer message was a mixed `build_initial_context` bundle containing both
+     /// rollback-trimmable contextual fragments and persistent developer text, this also clears the
+@@ -416,10 +412,9 @@ impl ContextManager {
+     fn trim_pre_turn_context_updates(
+         &mut self,
+         snapshot: &[ResponseItem],
+-        first_instruction_turn_idx: usize,
+         mut cut_idx: usize,
+     ) -> usize {
+-        while cut_idx > first_instruction_turn_idx {
++        while cut_idx > 0 {
+             match &snapshot[cut_idx - 1] {
+                 ResponseItem::Message { role, content, .. }
+                     if role == "developer" && is_contextual_dev_message_content(content) =>
+diff --git a/codex-rs/core/src/context_manager/history_tests.rs b/codex-rs/core/src/context_manager/history_tests.rs
+index 3c508e05ff7f..633452c2046a 100644
+--- a/codex-rs/core/src/context_manager/history_tests.rs
++++ b/codex-rs/core/src/context_manager/history_tests.rs
+@@ -954,7 +954,34 @@ fn drop_last_n_user_turns_trims_context_updates_above_rolled_back_turn() {
+     );
+ }
+ 
+-#[test]
++fn drop_last_n_user_turns_trims_context_updates_above_first_rolled_back_turn() {
++    let items = vec![
++        assistant_msg("session prefix item"),
++        developer_msg("<collaboration_mode>ROLLED_BACK_DEV_INSTRUCTIONS</collaboration_mode>"),
++        user_input_text_msg(
++            "<environment_context><cwd>PRETURN_CONTEXT_DIFF_CWD</cwd></environment_context>",
++        ),
++        user_input_text_msg("turn 1 user"),
++        assistant_msg("turn 1 assistant"),
++    ];
++
++    let modalities = default_input_modalities();
++    let mut history = create_history_with_items(items);
++    let reference_context_item = reference_context_item();
++    history.set_reference_context_item(Some(reference_context_item.clone()));
++    history.drop_last_n_user_turns(1);
++
++    assert_eq!(
++        history.clone().for_prompt(&modalities),
++        vec![assistant_msg("session prefix item")]
++    );
++    assert_eq!(
++        serde_json::to_value(history.reference_context_item())
++            .expect("serialize retained reference context item"),
++        serde_json::to_value(Some(reference_context_item))
++            .expect("serialize expected reference context item")
++    );
++}
+ fn drop_last_n_user_turns_clears_reference_context_for_mixed_developer_context_bundles() {
+     let items = vec![
+         user_input_text_msg("turn 1 user"),
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Stop trimming session-prefix contextual messages**
+
+`trim_pre_turn_context_updates` now walks back to index `0`. When rollback drops all turns, contiguous contextual prefix items (e.g. `<environment_context>`, `<skill>`, AGENTS blocks) above the first user turn are also removed because they match `is_contextual_user_message_content`. That violates the existing prefix-preservation behavior and can discard required session bootstrap context.
+
+Useful? React with 👍 / 👎.
+===== END A0516 =====
+
+===== ITEM A0560 =====
+FILE: typescript/schemas/package.json
+COMMENT IS ON: line 3, RIGHT (new code) side
+PR DIFF (12 lines, all files):
+diff --git a/typescript/schemas/package.json b/typescript/schemas/package.json
+index fd7c402c4..f8a6daf82 100644
+--- a/typescript/schemas/package.json
++++ b/typescript/schemas/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "@foxglove/schemas",
+-  "version": "1.10.1",
++  "version": "1.10.2",
+   "description": "Foxglove-defined message schemas for ROS, Protobuf, FlatBuffers, OMG IDL, and JSON",
+   "license": "MIT",
+   "author": {
+
+REVIEW COMMENT:
+Changelog says "None" but this bumps a public package (`@foxglove/schemas`). The change since v1.10.1 is #924 ("Add optional timestamp to image annotations") — that should be the changelog entry so consumers know what's new.
+===== END A0560 =====
+
+===== ITEM A0564 =====
+FILE: src/configs/layout.ts
+COMMENT IS ON: lines 32-45, RIGHT (new code) side
+PR DIFF (92 lines, all files):
+diff --git a/bun.lock b/bun.lock
+index c056c3f88..92b608335 100644
+--- a/bun.lock
++++ b/bun.lock
+@@ -153,8 +153,6 @@
+     },
+   },
+   "overrides": {
+-    "@nodelib/fs.scandir": "2.1.5",
+-    "@nodelib/fs.stat": "2.0.5",
+     "@shikijs/core": "2.3.2",
+     "@shikijs/themes": "2.3.2",
+     "shiki": "2.3.2",
+@@ -2565,7 +2563,7 @@
+ 
+     "@connectrpc/protoc-gen-connect-es/@bufbuild/protoplugin": ["@bufbuild/protoplugin@1.10.1", "", { "dependencies": { "@bufbuild/protobuf": "1.10.1", "@typescript/vfs": "^1.4.0", "typescript": "4.5.2" } }, "sha512-LaSbfwabAFIvbVnbn8jWwElRoffCIxhVraO8arliVwWupWezHLXgqPHEYLXZY/SsAR+/YsFBQJa8tAGtNPJyaQ=="],
+ 
+-    "@emnapi/runtime/tslib": ["tslib@2.8.1", "", {}, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++    "@emnapi/runtime/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
+ 
+     "@esbuild-kit/core-utils/esbuild": ["esbuild@0.18.20", "", { "optionalDependencies": { "@esbuild/android-arm": "0.18.20", "@esbuild/android-arm64": "0.18.20", "@esbuild/android-x64": "0.18.20", "@esbuild/darwin-arm64": "0.18.20", "@esbuild/darwin-x64": "0.18.20", "@esbuild/freebsd-arm64": "0.18.20", "@esbuild/freebsd-x64": "0.18.20", "@esbuild/linux-arm": "0.18.20", "@esbuild/linux-arm64": "0.18.20", "@esbuild/linux-ia32": "0.18.20", "@esbuild/linux-loong64": "0.18.20", "@esbuild/linux-mips64el": "0.18.20", "@esbuild/linux-ppc64": "0.18.20", "@esbuild/linux-riscv64": "0.18.20", "@esbuild/linux-s390x": "0.18.20", "@esbuild/linux-x64": "0.18.20", "@esbuild/netbsd-x64": "0.18.20", "@esbuild/openbsd-x64": "0.18.20", "@esbuild/sunos-x64": "0.18.20", "@esbuild/win32-arm64": "0.18.20", "@esbuild/win32-ia32": "0.18.20", "@esbuild/win32-x64": "0.18.20" }, "bin": { "esbuild": "bin/esbuild" } }, "sha512-ceqxoedUrcayh7Y7ZX6NdbbDzGROiyVBgC4PriJThBKSVPWnnFHZAkfI1lJT8QFkOwH4qOS2SJkS4wvpGl8BpA=="],
+ 
+@@ -3149,6 +3147,22 @@
+ 
+     "@radix-ui/react-visually-hidden/@radix-ui/react-primitive/@radix-ui/react-slot": ["@radix-ui/react-slot@1.2.3", "", { "dependencies": { "@radix-ui/react-compose-refs": "1.1.2" }, "peerDependencies": { "@types/react": "*", "react": "^16.8 || ^17.0 || ^18.0 || ^19.0 || ^19.0.0-rc" }, "optionalPeers": ["@types/react"] }, "sha512-aeNmHnBxbi2St0au6VBVC7JXFlhLlOnvIIlePNniyUNAClzmtAUEY8/pBiK3iHjufOlwA+c20/8jngo7xcrg8A=="],
+ 
++    "@tailwindcss/oxide-wasm32-wasi/@emnapi/core/@emnapi/wasi-threads": ["@emnapi/wasi-threads@1.1.0", "", { "dependencies": { "tslib": "^2.4.0" }, "bundled": true }, "sha512-WI0DdZ8xFSbgMjR1sFsKABJ/C5OnRrjT06JXbZKexJGrDuPTzZdDYfFlsgcCXCyf+suG5QU2e/y1Wo2V/OapLQ=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@emnapi/core/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@emnapi/runtime/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@emnapi/wasi-threads/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@napi-rs/wasm-runtime/@emnapi/core": ["@emnapi/core@1.7.0", "", { "dependencies": { "@emnapi/wasi-threads": "1.1.0", "tslib": "^2.4.0" }, "bundled": true }, "sha512-pJdKGq/1iquWYtv1RRSljZklxHCOCAJFJrImO5ZLKPJVJlVUcs8yFwNQlqS0Lo8xT1VAXXTCZocF9n26FWEKsw=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@napi-rs/wasm-runtime/@emnapi/runtime": ["@emnapi/runtime@1.7.0", "", { "dependencies": { "tslib": "^2.4.0" }, "bundled": true }, "sha512-oAYoQnCYaQZKVS53Fq23ceWMRxq5EhQsE0x0RdQ55jT7wagMu5k+fS39v1fiSLrtrLQlXwVINenqhLMtTrV/1Q=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@napi-rs/wasm-runtime/@tybys/wasm-util": ["@tybys/wasm-util@0.10.1", "", { "dependencies": { "tslib": "^2.4.0" }, "bundled": true }, "sha512-9tTaPJLSiejZKx+Bmog4uSubteqTvFrVrURwkmHixBo0G4seD0zUxp98E1DzUBJxLQ3NPwXrGKDiVjwx/DpPsg=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@tybys/wasm-util/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++
+     "cliui/string-width/emoji-regex": ["emoji-regex@8.0.0", "", {}, "sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A=="],
+ 
+     "cliui/wrap-ansi/ansi-styles": ["ansi-styles@4.3.0", "", { "dependencies": { "color-convert": "^2.0.1" } }, "sha512-zbB9rCJAT1rbjiVDb2hqKFHNYLxgtk8NURxZ3IZwD3F6NtxbXZQCnnSi1Lkx+IDohdPlFp222wVALIheZJQSEg=="],
+@@ -3367,6 +3381,16 @@
+ 
+     "@jest/types/chalk/ansi-styles/color-convert": ["color-convert@2.0.1", "", { "dependencies": { "color-name": "~1.1.4" } }, "sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ=="],
+ 
++    "@tailwindcss/oxide-wasm32-wasi/@emnapi/core/@emnapi/wasi-threads/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@napi-rs/wasm-runtime/@emnapi/core/@emnapi/wasi-threads": ["@emnapi/wasi-threads@1.1.0", "", { "dependencies": { "tslib": "^2.4.0" }, "bundled": true }, "sha512-WI0DdZ8xFSbgMjR1sFsKABJ/C5OnRrjT06JXbZKexJGrDuPTzZdDYfFlsgcCXCyf+suG5QU2e/y1Wo2V/OapLQ=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@napi-rs/wasm-runtime/@emnapi/core/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@napi-rs/wasm-runtime/@emnapi/runtime/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++
++    "@tailwindcss/oxide-wasm32-wasi/@napi-rs/wasm-runtime/@tybys/wasm-util/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++
+     "cliui/wrap-ansi/ansi-styles/color-convert": ["color-convert@2.0.1", "", { "dependencies": { "color-name": "~1.1.4" } }, "sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ=="],
+ 
+     "jest-diff/chalk/ansi-styles/color-convert": ["color-convert@2.0.1", "", { "dependencies": { "color-name": "~1.1.4" } }, "sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ=="],
+@@ -3389,6 +3413,8 @@
+ 
+     "@jest/types/chalk/ansi-styles/color-convert/color-name": ["color-name@1.1.4", "", {}, "sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA=="],
+ 
++    "@tailwindcss/oxide-wasm32-wasi/@napi-rs/wasm-runtime/@emnapi/core/@emnapi/wasi-threads/tslib": ["tslib@2.8.1", "", { "bundled": true }, "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="],
++
+     "cliui/wrap-ansi/ansi-styles/color-convert/color-name": ["color-name@1.1.4", "", {}, "sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA=="],
+ 
+     "jest-diff/chalk/ansi-styles/color-convert/color-name": ["color-name@1.1.4", "", {}, "sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA=="],
+diff --git a/src/configs/layout.ts b/src/configs/layout.ts
+index 3f39944e8..2ae8dc7d1 100644
+--- a/src/configs/layout.ts
++++ b/src/configs/layout.ts
+@@ -32,7 +32,6 @@ const DASHBOARD_LAYOUT_CONFIGS: Record<
+     const parts = pathname.split('/')
+     const teamIdOrSlug = parts[2]!
+     const sandboxId = parts[4]!
+-    const sandboxIdSliced = `${sandboxId.slice(0, 6)}...${sandboxId.slice(-6)}`
+ 
+     return {
+       title: [
+@@ -40,7 +39,7 @@ const DASHBOARD_LAYOUT_CONFIGS: Record<
+           label: 'Sandboxes',
+           href: PROTECTED_URLS.SANDBOXES_LIST(teamIdOrSlug),
+         },
+-        { label: sandboxIdSliced },
++        { label: sandboxId },
+       ],
+       type: 'custom',
+       copyValue: sandboxId,
+
+REVIEW COMMENT:
+🟡 The PR added unit tests for the full sandbox ID display behavior in commit b4f23e6, then deleted the test file in the immediately following commit bb0313d ('Remove test file'), leaving zero automated test coverage for the changed behavior in getDashboardLayoutConfig. While the code change itself is trivially correct (removing a .slice() truncation), the test file should be restored to prevent future regressions.
+
+<details>
+<summary>Extended reasoning...</summary>
+
+**What the bug is and how it manifests:**
+The PR made a straightforward behavior change in `src/configs/layout.ts` — removing the truncation logic (`sandboxId.slice(0, 6)...sandboxId.slice(-6)`) so the full sandbox ID appears in the breadcrumb. To verify this change, unit tests were written and committed in b4f23e6 ('Add unit tests for full sandbox ID display in breadcrumb'). However, in the very next commit bb0313d ('Remove test file'), the test file `src/__test__/unit/layout-sandbox-id.test.ts` was explicitly deleted.
+
+**The specific code path that triggers the concern:**
+The changed code lives at `src/configs/layout.ts:32-45`, in the `/dashboard/*/sandboxes/*/*` handler. `getDashboardLayoutConfig` is invoked for every sandbox detail page load. The removed test specifically verified that calling this function with a sandbox detail URL produces a `TitleSegment[]` containing the *full* sandbox ID (not a truncated form).
+
+**Why existing code doesn't prevent it:**
+No other test file covers `getDashboardLayoutConfig` for the sandbox detail path. A grep across all test files in `src/__test__` returns zero matches for `getDashboardLayoutConfig`. The removed test was the only automated verification for this specific code path.
+
+**Impact:**
+The functional risk is low because the code change is simple and correct. However, removing tests that were explicitly written to verify a behavior change leaves the feature unprotected against future regressions. If someone were to accidentally re-introduce the truncation (or change the slice indices), there would be no test to catch it. The pattern of adding tests and then removing them in the same PR is also a code hygiene concern.
+
+**How to fix it:**
+Restore the test file `src/__test__/unit/layout-sandbox-id.test.ts` (or equivalent) with tests that assert `getDashboardLayoutConfig('/dashboard/team-slug/sandboxes/tab/I1E55KOJWB0SJO8K3RHIN')` returns a title array where the sandbox segment label equals the full ID string without truncation.
+
+**Step-by-step proof:**
+1. PR commit b4f23e6 creates `src/__test__/unit/layout-sandbox-id.test.ts` with tests for the sandbox breadcrumb behavior.
+2. PR commit bb0313d immediately deletes that file with message 'Remove test file'.
+3. In the final PR state, `src/__test__/unit/layout-sandbox-id.test.ts` does not exist.
+4. Searching all files under `src/__test__` for `getDashboardLayoutConfig` returns no results.
+5. Therefore the changed behavior (full ID vs. truncated) has zero automated test coverage in the merged state of this PR.
+
+</details>
+===== END A0564 =====
+
+===== ITEM A0565 =====
+FILE: web/src/features/experiments/components/table/ExperimentGridView.tsx
+COMMENT IS ON: lines 95-101, RIGHT (new code) side
+PR DIFF (17 lines, all files):
+diff --git a/web/src/features/experiments/components/table/ExperimentGridView.tsx b/web/src/features/experiments/components/table/ExperimentGridView.tsx
+index 7560a39f9a82..ea3382a602cc 100644
+--- a/web/src/features/experiments/components/table/ExperimentGridView.tsx
++++ b/web/src/features/experiments/components/table/ExperimentGridView.tsx
+@@ -92,7 +92,11 @@ export const ExperimentGridView = ({
+               {expName}
+             </span>
+             {isBaseline && useExperimentColors && (
+-              <Badge variant="outline" className="shrink-0 text-xs">
++              <Badge
++                variant="secondary"
++                size="sm"
++                className="shrink-0 px-2 py-0.5 font-medium"
++              >
+                 Baseline
+               </Badge>
+             )}
+
+REVIEW COMMENT:
+🟡 The `size="sm"` prop on the Badge is a no-op: `className` includes `px-2 py-0.5` which tailwind-merge uses to override the `px-1 py-0` padding from `size="sm"`, so the final padding comes entirely from `className`. Since both `size="sm"` and `size="default"` produce `text-xs`, the size prop contributes nothing distinct. Either remove `size="sm"` (relying on `className` for padding), or remove `px-2 py-0.5` from `className` and rely on the size variant.
+
+<details>
+<summary>Extended reasoning...</summary>
+
+## Analysis
+
+The `Badge` component in `web/src/components/ui/badge.tsx` uses CVA (Class Variance Authority) with the following size variants:
+- `size="default"`: `px-2.5 py-0.5 text-xs`
+- `size="sm"`: `px-1 py-0 text-xs`
+
+The component renders via `cn(badgeVariants({ variant, size }), className)`. Because `className` is passed as the second argument to `cn`, tailwind-merge processes it last, meaning any conflicting utility classes in `className` override those from the CVA variants.
+
+## Code Path
+
+At lines 95-101 of `ExperimentGridView.tsx`, the Badge is rendered with `size="sm"` and `className="shrink-0 rounded-full px-2 py-0.5 font-medium"`. The CVA call produces `px-1 py-0 text-xs` for `size="sm"`. Then tailwind-merge merges in `className`, where `px-2` conflicts with `px-1` and `py-0.5` conflicts with `py-0`. Since `className` is applied last, the final padding resolves to `px-2 py-0.5` from `className`.
+
+## Why Existing Code Does Not Prevent It
+
+This is working as designed for tailwind-merge: later classes win for conflicting Tailwind utilities. The developer intended `size="sm"` to signal a compact badge, but then added explicit padding overrides in `className` that completely negate those padding values. The only remaining contribution from `size="sm"` is `text-xs`, which is identical to `size="default"` (also `text-xs`).
+
+## Impact
+
+This is a clarity/maintainability issue. The rendered output is visually correct (since `className` explicitly sets the desired padding), but the code is misleading: a reader would assume `size="sm"` enforces compact `px-1 py-0` padding, when in reality the badge renders with `px-2 py-0.5`. A future refactor might remove `px-2 py-0.5` from `className` thinking it redundant (since `size="sm"` is specified), inadvertently changing the visual output.
+
+## Step-by-Step Proof
+
+1. `badgeVariants({ variant: "secondary", size: "sm" })` resolves to `"... px-1 py-0 text-xs"`
+2. `cn("... px-1 py-0 text-xs", "shrink-0 rounded-full px-2 py-0.5 font-medium")` is called
+3. tailwind-merge detects `px-2` conflicts with `px-1` and keeps `px-2` (last wins)
+4. tailwind-merge detects `py-0.5` conflicts with `py-0` and keeps `py-0.5` (last wins)
+5. Final classes: `... text-xs shrink-0 rounded-full px-2 py-0.5 font-medium`
+6. `size="sm"` contributed only `text-xs`, identical to `size="default"`
+
+## Fix
+
+**Option A** (simpler): Remove `size="sm"` — the padding is already controlled by `className`.
+**Option B** (more intentional): Remove `px-2 py-0.5` from `className` and rely on `size="sm"` for padding.
+
+</details>
+===== END A0565 =====
+
+===== ITEM A0578 =====
+FILE: internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx
+COMMENT IS ON: lines 147-180, RIGHT (new code) side
+PR DIFF (137 lines, all files):
+diff --git a/internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx b/internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx
+index 9391986bce..e4be9b4865 100644
+--- a/internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx
++++ b/internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx
+@@ -5,6 +5,7 @@ import type {
+ } from "@giselle-sdk/data-type";
+ import clsx from "clsx/lite";
+ import { useNodeGenerations, useWorkflowDesigner } from "giselle-sdk/react";
++import { ArrowDownIcon, ArrowUpIcon, TimerIcon } from "lucide-react";
+ import { useCallback, useEffect, useState } from "react";
+ import { StackBlicksIcon } from "../../../icons";
+ import ClipboardButton from "../../../ui/clipboard-button";
+@@ -48,6 +49,17 @@ function Empty({ onGenerate }: { onGenerate?: () => void }) {
+ 	);
+ }
+ 
++// Helper function to format execution time
++function formatExecutionTime(startedAt: number, completedAt: number): string {
++	const durationMs = completedAt - startedAt;
++	if (durationMs < 60000) {
++		return `${durationMs.toLocaleString()}ms`;
++	}
++	const minutes = Math.floor(durationMs / 60000);
++	const seconds = Math.floor((durationMs % 60000) / 1000);
++	return `${minutes}m ${seconds}s`;
++}
++
+ // Helper function to extract text content from a generation
+ function getGenerationTextContent(generation: Generation): string {
+ 	// For completed generations, use the outputs field
+@@ -132,6 +144,40 @@ export function GenerationPanel({
+ 					{currentGeneration.status === "cancelled" && (
+ 						<p data-header-text>Result</p>
+ 					)}
++					{currentGeneration.status === "completed" &&
++						currentGeneration.usage && (
++							<div className="flex items-center gap-[10px] text-[11px] text-black-400 font-hubot ml-[6px]">
++								{currentGeneration.startedAt &&
++									currentGeneration.completedAt && (
++										<span className="flex items-center gap-[2px]">
++											<TimerIcon className="text-black-400 size-[12px]" />
++											{formatExecutionTime(
++												currentGeneration.startedAt,
++												currentGeneration.completedAt,
++											)}
++										</span>
++									)}
++
++								<span className="flex items-center gap-[2px]">
++									<ArrowUpIcon className="text-black-400 size-[12px]" />
++									{(
++										currentGeneration as unknown as {
++											usage: { promptTokens: number };
++										}
++									).usage.promptTokens.toLocaleString()}
++									t
++								</span>
++								<span className="flex items-center gap-[2px]">
++									<ArrowDownIcon className="text-black-400 size-[12px]" />
++									{(
++										currentGeneration as unknown as {
++											usage: { completionTokens: number };
++										}
++									).usage.completionTokens.toLocaleString()}
++									t
++								</span>
++							</div>
++						)}
+ 				</div>
+ 				{(currentGeneration.status === "completed" ||
+ 					currentGeneration.status === "cancelled") && (
+diff --git a/internal-packages/workflow-designer-ui/src/ui/generation-view.tsx b/internal-packages/workflow-designer-ui/src/ui/generation-view.tsx
+index 731a49d50e..f2764b3a9c 100644
+--- a/internal-packages/workflow-designer-ui/src/ui/generation-view.tsx
++++ b/internal-packages/workflow-designer-ui/src/ui/generation-view.tsx
+@@ -33,6 +33,7 @@ export function GenerationView({
+ 		() => generation.messages?.filter((m) => m.role === "assistant") ?? [],
+ 		[generation],
+ 	);
++
+ 	if (isFailedGeneration(generation)) {
+ 		return generation.error.message;
+ 	}
+@@ -156,6 +157,7 @@ export function GenerationView({
+ 					})}
+ 				</div>
+ 			))}
++
+ 			{generation.status !== "completed" &&
+ 				generation.status !== "cancelled" &&
+ 				// Show the spinner only when there is no reasoning part
+diff --git a/packages/data-type/src/generation/index.ts b/packages/data-type/src/generation/index.ts
+index 240d787d9e..fce9c4ff05 100644
+--- a/packages/data-type/src/generation/index.ts
++++ b/packages/data-type/src/generation/index.ts
+@@ -58,6 +58,13 @@ export const GenerationError = z.object({
+ 	dump: z.any().optional(),
+ });
+ 
++export const GenerationUsage = z.object({
++	promptTokens: z.number(),
++	completionTokens: z.number(),
++	totalTokens: z.number(),
++});
++export type GenerationUsage = z.infer<typeof GenerationUsage>;
++
+ /**
+  * Unified Generation schema with conditional validation based on status
+  */
+@@ -79,6 +86,7 @@ export const Generation = z
+ 		// Optional content fields
+ 		messages: z.array(Message).optional(),
+ 		outputs: z.array(GenerationOutput).optional(),
++		usage: GenerationUsage.optional(),
+ 		error: GenerationError.optional(),
+ 	})
+ 	.refine(
+@@ -191,6 +199,7 @@ export const CompletedGeneration = z.object({
+ 	completedAt: z.number(),
+ 	messages: z.array(Message),
+ 	outputs: z.array(GenerationOutput),
++	usage: GenerationUsage.optional(),
+ });
+ export type CompletedGeneration = z.infer<typeof CompletedGeneration>;
+ 
+diff --git a/packages/giselle-engine/src/core/generations/generate-text.ts b/packages/giselle-engine/src/core/generations/generate-text.ts
+index fa1466390f..433f04373e 100644
+--- a/packages/giselle-engine/src/core/generations/generate-text.ts
++++ b/packages/giselle-engine/src/core/generations/generate-text.ts
+@@ -460,6 +460,7 @@ export async function generateText(args: {
+ 				status: "completed",
+ 				completedAt: Date.now(),
+ 				outputs: generationOutputs,
++				usage: tokenUsage,
+ 				messages: appendResponseMessages({
+ 					messages: [
+ 						{
+
+REVIEW COMMENT:
+_⚠️ Potential issue_
+
+**Fix unsafe type casting for better type safety.**
+
+The current implementation uses unsafe type casting that bypasses TypeScript's type checking and could lead to runtime errors.
+
+
+
+Replace the unsafe type casting with proper type checking:
+
+```diff
+-					{currentGeneration.status === "completed" &&
+-						currentGeneration.usage && (
++					{currentGeneration.status === "completed" &&
++						"usage" in currentGeneration &&
++						currentGeneration.usage && (
+							<div className="flex items-center gap-[10px] text-[11px] text-black-400 font-hubot ml-[6px]">
+								{currentGeneration.startedAt &&
+									currentGeneration.completedAt && (
+										<span className="flex items-center gap-[2px]">
+											<TimerIcon className="text-black-400 size-[12px]" />
+											{formatExecutionTime(
+												currentGeneration.startedAt,
+												currentGeneration.completedAt,
+											)}
+										</span>
+									)}
+
+								<span className="flex items-center gap-[2px]">
+									<ArrowUpIcon className="text-black-400 size-[12px]" />
+-									{(
+-										currentGeneration as unknown as {
+-											usage: { promptTokens: number };
+-										}
+-									).usage.promptTokens.toLocaleString()}
++									{currentGeneration.usage.promptTokens.toLocaleString()}
+									t
+								</span>
+								<span className="flex items-center gap-[2px]">
+									<ArrowDownIcon className="text-black-400 size-[12px]" />
+-									{(
+-										currentGeneration as unknown as {
+-											usage: { completionTokens: number };
+-										}
+-									).usage.completionTokens.toLocaleString()}
++									{currentGeneration.usage.completionTokens.toLocaleString()}
+									t
+								</span>
+							</div>
+						)}
+```
+
+This approach relies on TypeScript's type narrowing after the existence check, eliminating the need for unsafe casting.
+
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+					{currentGeneration.status === "completed" &&
+						"usage" in currentGeneration &&
+						currentGeneration.usage && (
+							<div className="flex items-center gap-[10px] text-[11px] text-black-400 font-hubot ml-[6px]">
+								{currentGeneration.startedAt &&
+									currentGeneration.completedAt && (
+										<span className="flex items-center gap-[2px]">
+											<TimerIcon className="text-black-400 size-[12px]" />
+											{formatExecutionTime(
+												currentGeneration.startedAt,
+												currentGeneration.completedAt,
+											)}
+										</span>
+									)}
+
+								<span className="flex items-center gap-[2px]">
+									<ArrowUpIcon className="text-black-400 size-[12px]" />
+									{currentGeneration.usage.promptTokens.toLocaleString()}
+									t
+								</span>
+								<span className="flex items-center gap-[2px]">
+									<ArrowDownIcon className="text-black-400 size-[12px]" />
+									{currentGeneration.usage.completionTokens.toLocaleString()}
+									t
+								</span>
+							</div>
+						)}
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In
+internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx
+around lines 147 to 180, the code uses unsafe type casting to access usage
+properties on currentGeneration, which bypasses TypeScript's type checking and
+risks runtime errors. To fix this, remove the explicit casts and instead rely on
+TypeScript's type narrowing by checking that currentGeneration.usage exists
+before accessing promptTokens and completionTokens. This ensures safer access
+without unsafe casting.
+```
+
+</details>
+
+<!-- This is an auto-generated comment by CodeRabbit -->
+===== END A0578 =====
+
+===== ITEM A0579 =====
+FILE: packages/github-tool/src/pull-requests.ts
+COMMENT IS ON: lines 35-60, RIGHT (new code) side
+PR DIFF (35 lines, all files):
+diff --git a/packages/github-tool/src/pull-requests.ts b/packages/github-tool/src/pull-requests.ts
+index 70a2bb033a..4b786fc37d 100644
+--- a/packages/github-tool/src/pull-requests.ts
++++ b/packages/github-tool/src/pull-requests.ts
+@@ -31,3 +31,30 @@ export async function getPullRequestDiff(args: {
+ 	);
+ 	return response.data as unknown as string;
+ }
++
++export async function getPullRequestReviewComment(args: {
++	repositoryNodeId: string;
++	commentId: number;
++	authConfig: GitHubAuthConfig;
++}) {
++	const client = octokit(args.authConfig);
++	const repo = await getRepositoryFullname(
++		args.repositoryNodeId,
++		args.authConfig,
++	);
++	if (repo.error || repo.data === undefined) {
++		throw new Error(`Failed to get repository information: ${repo.error}`);
++	}
++	if (repo.data.node?.__typename !== "Repository") {
++		throw new Error(`Invalid repository type: ${repo.data.node?.__typename}`);
++	}
++	const response = await client.request(
++		"GET /repos/{owner}/{repo}/pulls/comments/{comment_id}",
++		{
++			owner: repo.data.node.owner.login,
++			repo: repo.data.node.name,
++			comment_id: args.commentId,
++		},
++	);
++	return response.data;
++}
+
+REVIEW COMMENT:
+_🛠️ Refactor suggestion_
+
+**Good implementation following existing patterns, but consider refactoring to reduce duplication.**
+
+The function correctly implements fetching pull request review comments using the appropriate GitHub API endpoint. However, there's significant code duplication with the existing `getPullRequestDiff` function.
+
+
+
+
+Consider extracting the common repository lookup and validation logic into a helper function:
+
+```diff
++async function getValidatedRepository(repositoryNodeId: string, authConfig: GitHubAuthConfig) {
++	const repo = await getRepositoryFullname(repositoryNodeId, authConfig);
++	if (repo.error || repo.data === undefined) {
++		throw new Error(`Failed to get repository information: ${repo.error}`);
++	}
++	if (repo.data.node?.__typename !== "Repository") {
++		throw new Error(`Invalid repository type: ${repo.data.node?.__typename}`);
++	}
++	return repo.data.node;
++}
+
+ export async function getPullRequestDiff(args: {
+ 	repositoryNodeId: string;
+ 	pullNumber: number;
+ 	authConfig: GitHubAuthConfig;
+ }) {
+ 	const client = octokit(args.authConfig);
+-	const repo = await getRepositoryFullname(
+-		args.repositoryNodeId,
+-		args.authConfig,
+-	);
+-	if (repo.error || repo.data === undefined) {
+-		throw new Error(`Failed to get repository information: ${repo.error}`);
+-	}
+-	if (repo.data.node?.__typename !== "Repository") {
+-		throw new Error(`Invalid repository type: ${repo.data.node?.__typename}`);
+-	}
++	const repository = await getValidatedRepository(args.repositoryNodeId, args.authConfig);
+ 	const response = await client.request(
+ 		"GET /repos/{owner}/{repo}/pulls/{pull_number}",
+ 		{
+-			owner: repo.data.node.owner.login,
+-			repo: repo.data.node.name,
++			owner: repository.owner.login,
++			repo: repository.name,
+ 			pull_number: args.pullNumber,
+ 			headers: {
+ 				accept: "application/vnd.github.v3.diff",
+ 			},
+ 		},
+ 	);
+ 	return response.data as unknown as string;
+ }
+
+ export async function getPullRequestReviewComment(args: {
+ 	repositoryNodeId: string;
+ 	commentId: number;
+ 	authConfig: GitHubAuthConfig;
+ }) {
+ 	const client = octokit(args.authConfig);
+-	const repo = await getRepositoryFullname(
+-		args.repositoryNodeId,
+-		args.authConfig,
+-	);
+-	if (repo.error || repo.data === undefined) {
+-		throw new Error(`Failed to get repository information: ${repo.error}`);
+-	}
+-	if (repo.data.node?.__typename !== "Repository") {
+-		throw new Error(`Invalid repository type: ${repo.data.node?.__typename}`);
+-	}
++	const repository = await getValidatedRepository(args.repositoryNodeId, args.authConfig);
+ 	const response = await client.request(
+ 		"GET /repos/{owner}/{repo}/pulls/comments/{comment_id}",
+ 		{
+-			owner: repo.data.node.owner.login,
+-			repo: repo.data.node.name,
++			owner: repository.owner.login,
++			repo: repository.name,
+ 			comment_id: args.commentId,
+ 		},
+ 	);
+ 	return response.data;
+ }
+```
+
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+// Extract common repository lookup and validation
+async function getValidatedRepository(
+	repositoryNodeId: string,
+	authConfig: GitHubAuthConfig,
+) {
+	const repo = await getRepositoryFullname(repositoryNodeId, authConfig);
+	if (repo.error || repo.data === undefined) {
+		throw new Error(`Failed to get repository information: ${repo.error}`);
+	}
+	if (repo.data.node?.__typename !== "Repository") {
+		throw new Error(`Invalid repository type: ${repo.data.node?.__typename}`);
+	}
+	return repo.data.node;
+}
+
+export async function getPullRequestDiff(args: {
+	repositoryNodeId: string;
+	pullNumber: number;
+	authConfig: GitHubAuthConfig;
+}) {
+	const client = octokit(args.authConfig);
+	const repository = await getValidatedRepository(
+		args.repositoryNodeId,
+		args.authConfig,
+	);
+	const response = await client.request(
+		"GET /repos/{owner}/{repo}/pulls/{pull_number}",
+		{
+			owner: repository.owner.login,
+			repo: repository.name,
+			pull_number: args.pullNumber,
+			headers: {
+				accept: "application/vnd.github.v3.diff",
+			},
+		},
+	);
+	return response.data as unknown as string;
+}
+
+export async function getPullRequestReviewComment(args: {
+	repositoryNodeId: string;
+	commentId: number;
+	authConfig: GitHubAuthConfig;
+}) {
+	const client = octokit(args.authConfig);
+	const repository = await getValidatedRepository(
+		args.repositoryNodeId,
+		args.authConfig,
+	);
+	const response = await client.request(
+		"GET /repos/{owner}/{repo}/pulls/comments/{comment_id}",
+		{
+			owner: repository.owner.login,
+			repo: repository.name,
+			comment_id: args.commentId,
+		},
+	);
+	return response.data;
+}
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In packages/github-tool/src/pull-requests.ts between lines 35 and 60, the
+repository lookup and validation logic is duplicated in
+getPullRequestReviewComment and getPullRequestDiff functions. Refactor by
+extracting this common logic into a separate helper function that takes
+repositoryNodeId and authConfig as parameters and returns the validated
+repository data or throws an error. Then update both functions to call this
+helper to reduce duplication and improve maintainability.
+```
+
+</details>
+
+<!-- This is an auto-generated comment by CodeRabbit -->
+===== END A0579 =====

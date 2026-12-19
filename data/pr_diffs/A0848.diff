@@ -1,0 +1,419 @@
+diff --git a/GuiSubtrans/AboutDialog.py b/GuiSubtrans/AboutDialog.py
+index 650bb49d..fcd7a6d9 100644
+--- a/GuiSubtrans/AboutDialog.py
++++ b/GuiSubtrans/AboutDialog.py
+@@ -67,7 +67,7 @@ def __init__(self, parent=None):
+         license_text.setWordWrap(True)
+ 
+         # Libraries and their versions
+-        libraries = ["srt", "pysubs2", "pyside6", "openai", "google-genai", "anthropic", "regex", "events", "httpx", "requests", "darkdetect", "appdirs", "babel", "python-dotenv"]
++        libraries = ["srt", "pysubs2", "pyside6", "openai", "google-genai", "anthropic", "regex", "blinker", "httpx", "requests", "darkdetect", "appdirs", "babel", "python-dotenv"]
+         library_strings = []
+ 
+         for lib in libraries:
+diff --git a/GuiSubtrans/Commands/TranslateSceneCommand.py b/GuiSubtrans/Commands/TranslateSceneCommand.py
+index 05caae5d..196f2d4f 100644
+--- a/GuiSubtrans/Commands/TranslateSceneCommand.py
++++ b/GuiSubtrans/Commands/TranslateSceneCommand.py
+@@ -56,7 +56,7 @@ def execute(self) -> bool:
+ 
+         self.translator = SubtitleTranslator(options, translation_provider, resume=self.resume)
+ 
+-        self.translator.events.batch_translated += self._on_batch_translated # type: ignore
++        self.translator.events.batch_translated.connect(self._on_batch_translated) # type: ignore
+ 
+         try:
+             scene = project.subtitles.GetScene(self.scene_number)
+@@ -94,7 +94,7 @@ def execute(self) -> bool:
+                 self.terminal = True
+ 
+         if self.translator:
+-            self.translator.events.batch_translated -= self._on_batch_translated # type: ignore
++            self.translator.events.batch_translated.disconnect(self._on_batch_translated) # type: ignore
+ 
+         return True
+ 
+@@ -102,7 +102,7 @@ def on_abort(self):
+         if self.translator:
+             self.translator.StopTranslating()
+ 
+-    def _on_batch_translated(self, batch : SubtitleBatch):
++    def _on_batch_translated(self, _sender, batch : SubtitleBatch):
+         # Update viewmodel as each batch is translated
+         if self.datamodel and batch.translated:
+             update = ModelUpdate()
+diff --git a/LICENSE b/LICENSE
+index ae394287..4cc4d670 100644
+--- a/LICENSE
++++ b/LICENSE
+@@ -332,42 +332,28 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ 
+ ==========================
+-events
++blinker
+ ==========================
+ 
+-Copyright (c) 2017 by Nicola Iarocci and contributors.  See AUTHORS
+-for more details.
++Copyright (c) 2008-2022 Jason Kirtland
+ 
+-Some rights reserved.
+-
+-Redistribution and use in source and binary forms of the software as well
+-as documentation, with or without modification, are permitted provided
+-that the following conditions are met:
+-
+-* Redistributions of source code must retain the above copyright
+-  notice, this list of conditions and the following disclaimer.
+-
+-* Redistributions in binary form must reproduce the above
+-  copyright notice, this list of conditions and the following
+-  disclaimer in the documentation and/or other materials provided
+-  with the distribution.
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
+ 
+-* The names of the contributors may not be used to endorse or
+-  promote products derived from this software without specific
+-  prior written permission.
++The above copyright notice and this permission notice shall be included in
++all copies or substantial portions of the Software.
+ 
+-THIS SOFTWARE AND DOCUMENTATION IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+-CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT
+-NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+-SOFTWARE AND DOCUMENTATION, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+-DAMAGE.
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++THE SOFTWARE.
+ 
+ 
+ ==========================
+diff --git a/PySubtrans/README.md b/PySubtrans/README.md
+index dc522074..c4289198 100644
+--- a/PySubtrans/README.md
++++ b/PySubtrans/README.md
+@@ -128,7 +128,7 @@ By default `init_subtitles` preprocesses and batches subtitles to be ready for t
+ 
+ If you want to validate provider credentials and connection details before starting work, call `init_translation_provider` first and pass the resulting provider into `init_translator`. This pattern lets you fail fast when credentials are missing or incorrect and reuse the same provider instance across multiple translators.
+ 
+-Instantiating your own `SubtitleTranslator` allows you to have more fine-grained control over the translation process, e.g. translating individual scenes or batches. You can subscribe to `events` to receive notifications when individual scenes or batches have been translated to provide realtime feedback or further processing.
++Instantiating your own `SubtitleTranslator` allows you to have more fine-grained control over the translation process, e.g. translating individual scenes or batches. You can subscribe to `events` to receive notifications when individual scenes or batches have been translated to provide realtime feedback or further processing. Event handlers follow the [blinker](https://pythonhosted.org/blinker/) convention, receiving the sender object plus named keyword arguments like `scene` or `batch` that describe the update.
+ 
+ Subtitles must be batched prior to translation.
+ 
+@@ -140,7 +140,7 @@ from PySubtrans import init_options, init_translator, init_translation_provider
+ options = init_options(provider="gemini", api_key="your-key")
+ provider = init_translation_provider("gemini", options)
+ translator = init_translator(options, translation_provider=provider)
+-translator.events.scene_translated += on_scene_translated  # Subscribe to events
++translator.events.scene_translated.connect(on_scene_translated)  # Subscribe to events
+ translator.TranslateSubtitles(subtitles)
+ ```
+ 
+@@ -383,18 +383,18 @@ if not translation_provider.ValidateSettings():
+ translator = SubtitleTranslator(options, translation_provider)
+ 
+ # Set up event handlers for real-time feedback
+-def on_batch_translated(batch):
++def on_batch_translated(sender, batch):
+     print(f"Translated batch {batch.number} in scene {batch.scene} ({batch.size} lines)")
+     if batch.summary:
+         print(f"  Summary: {batch.summary}")
+ 
+-def on_scene_translated(scene):
++def on_scene_translated(sender, scene):
+     print(f"Completed scene {scene.number}: {scene.summary}")
+     print(f"   Total: {scene.linecount} lines in {scene.size} batches")
+ 
+ # Subscribe to translation events
+-translator.events.batch_translated += on_batch_translated
+-translator.events.scene_translated += on_scene_translated
++translator.events.batch_translated.connect(on_batch_translated)
++translator.events.scene_translated.connect(on_scene_translated)
+ 
+ # Execute translation with progress feedback
+ print(f"Starting translation of {subtitles.linecount} lines...")
+diff --git a/PySubtrans/SubtitleProject.py b/PySubtrans/SubtitleProject.py
+index a6167a45..7e76bb45 100644
+--- a/PySubtrans/SubtitleProject.py
++++ b/PySubtrans/SubtitleProject.py
+@@ -414,9 +414,9 @@ def TranslateSubtitles(self, translator : SubtitleTranslator) -> None:
+ 
+         save_translation : bool = self.write_translation and not translator.preview
+ 
+-        translator.events.preprocessed += self._on_preprocessed # type: ignore
+-        translator.events.batch_translated += self._on_batch_translated # type: ignore
+-        translator.events.scene_translated += self._on_scene_translated # type: ignore
++        translator.events.preprocessed.connect(self._on_preprocessed) # type: ignore
++        translator.events.batch_translated.connect(self._on_batch_translated) # type: ignore
++        translator.events.scene_translated.connect(self._on_scene_translated) # type: ignore
+ 
+         try:
+             translator.TranslateSubtitles(self.subtitles)
+@@ -436,9 +436,9 @@ def TranslateSubtitles(self, translator : SubtitleTranslator) -> None:
+             raise
+ 
+         finally:
+-            translator.events.preprocessed -= self._on_preprocessed # type: ignore
+-            translator.events.batch_translated -= self._on_batch_translated # type: ignore
+-            translator.events.scene_translated -= self._on_scene_translated # type: ignore
++            translator.events.preprocessed.disconnect(self._on_preprocessed) # type: ignore
++            translator.events.batch_translated.disconnect(self._on_batch_translated) # type: ignore
++            translator.events.scene_translated.disconnect(self._on_scene_translated) # type: ignore
+ 
+     def TranslateScene(self, translator : SubtitleTranslator, scene_number : int, batch_numbers : list[int]|None = None, line_numbers : list[int]|None = None) -> SubtitleScene|None:
+         """
+@@ -450,8 +450,8 @@ def TranslateScene(self, translator : SubtitleTranslator, scene_number : int, ba
+         if not translator:
+             raise ValueError("No translator supplied")
+ 
+-        translator.events.preprocessed += self._on_preprocessed             # type: ignore
+-        translator.events.batch_translated += self._on_batch_translated     # type: ignore
++        translator.events.preprocessed.connect(self._on_preprocessed)             # type: ignore
++        translator.events.batch_translated.connect(self._on_batch_translated)     # type: ignore
+ 
+         try:
+             scene : SubtitleScene = self.subtitles.GetScene(scene_number)
+@@ -466,23 +466,23 @@ def TranslateScene(self, translator : SubtitleTranslator, scene_number : int, ba
+             pass
+ 
+         finally:
+-            translator.events.preprocessed -= self._on_preprocessed # type: ignore
+-            translator.events.batch_translated -= self._on_batch_translated # type: ignore
++            translator.events.preprocessed.disconnect(self._on_preprocessed) # type: ignore
++            translator.events.batch_translated.disconnect(self._on_batch_translated) # type: ignore
+ 
+ 
+-    def _on_preprocessed(self, scenes) -> None:
++    def _on_preprocessed(self, sender, scenes) -> None:
+         logging.debug("Pre-processing finished")
+-        self.events.preprocessed(scenes)
++        self.events.preprocessed.send(self, scenes=scenes)
+ 
+-    def _on_batch_translated(self, batch) -> None:
++    def _on_batch_translated(self, sender, batch) -> None:
+         logging.debug("Batch translated")
+         self.needs_writing = self.use_project_file
+-        self.events.batch_translated(batch)
++        self.events.batch_translated.send(self, batch=batch)
+ 
+-    def _on_scene_translated(self, scene) -> None:
++    def _on_scene_translated(self, sender, scene) -> None:
+         logging.debug("Scene translated")
+         self.needs_writing = self.use_project_file
+-        self.events.scene_translated(scene)
++        self.events.scene_translated.send(self, scene=scene)
+ 
+     def _set_project_setting(self, setting_name, value):
+         """
+diff --git a/PySubtrans/SubtitleTranslator.py b/PySubtrans/SubtitleTranslator.py
+index 1e6dd6ca..6206850c 100644
+--- a/PySubtrans/SubtitleTranslator.py
++++ b/PySubtrans/SubtitleTranslator.py
+@@ -106,7 +106,7 @@ def TranslateSubtitles(self, subtitles : Subtitles):
+ 
+         logging.info(_("Translating {linecount} lines in {scenecount} scenes").format(linecount=subtitles.linecount, scenecount=subtitles.scenecount))
+ 
+-        self.events.preprocessed(subtitles.scenes)
++        self.events.preprocessed.send(self, scenes=subtitles.scenes)
+ 
+         # Iterate over each subtitle scene and request translation
+         for scene in subtitles.scenes:
+@@ -172,7 +172,7 @@ def TranslateScene(self, subtitles : Subtitles, scene : SubtitleScene, batch_num
+                     return
+ 
+                 # Notify observers the batch was translated
+-                self.events.batch_translated(batch)
++                self.events.batch_translated.send(self, batch=batch)
+ 
+                 if batch.errors:
+                     logging.warning(_("Errors encountered translating scene {scene} batch {batch}").format(scene=batch.scene, batch=batch.number))
+@@ -189,7 +189,7 @@ def TranslateScene(self, subtitles : Subtitles, scene : SubtitleScene, batch_num
+             scene.summary = self._get_best_summary([scene.summary, context.get('scene'), context.get('summary')])
+ 
+             # Notify observers the scene was translated
+-            self.events.scene_translated(scene)
++            self.events.scene_translated.send(self, scene=scene)
+ 
+         except (TranslationAbortedError, TranslationImpossibleError) as e:
+             raise
+diff --git a/PySubtrans/TranslationEvents.py b/PySubtrans/TranslationEvents.py
+index c8a3f00e..e087316e 100644
+--- a/PySubtrans/TranslationEvents.py
++++ b/PySubtrans/TranslationEvents.py
+@@ -1,17 +1,15 @@
+-from events import Events # type: ignore
+-from typing import Any, Protocol
++from blinker import Signal
+ 
+-class EventProtocol(Protocol):
+-    """Protocol for event objects that support both += and function calls"""
+-    def __call__(self, *args: Any) -> None: ...
+-    def __iadd__(self, handler: Any) -> 'EventProtocol': ...
+-    def __isub__(self, handler: Any) -> 'EventProtocol': ...
+ 
+-class TranslationEvents(Events):
+-    __events__ = ( "preprocessed", "batch_translated", "scene_translated" )
++class TranslationEvents:
++    """Container for blinker signals emitted during translation."""
+ 
+-    # Type annotations for dynamic event attributes created by Events base class
+-    preprocessed: EventProtocol
+-    batch_translated: EventProtocol
+-    scene_translated: EventProtocol
++    preprocessed: Signal
++    batch_translated: Signal
++    scene_translated: Signal
++
++    def __init__(self):
++        self.preprocessed = Signal("translation-preprocessed")
++        self.batch_translated = Signal("translation-batch-translated")
++        self.scene_translated = Signal("translation-scene-translated")
+ 
+diff --git a/PySubtrans/UnitTests/test_PySubtrans.py b/PySubtrans/UnitTests/test_PySubtrans.py
+index 07d60784..d2eb35f9 100644
+--- a/PySubtrans/UnitTests/test_PySubtrans.py
++++ b/PySubtrans/UnitTests/test_PySubtrans.py
+@@ -279,7 +279,7 @@ def test_json_workflow_with_events(self) -> None:
+         batch_events = []
+         scene_events = []
+ 
+-        def on_batch_translated(batch):
++        def on_batch_translated(_sender, batch):
+             batch_events.append({
+                 'scene': batch.scene,
+                 'batch': batch.number,
+@@ -287,7 +287,7 @@ def on_batch_translated(batch):
+                 'summary': batch.summary
+             })
+ 
+-        def on_scene_translated(scene):
++        def on_scene_translated(_sender, scene):
+             scene_events.append({
+                 'scene': scene.number,
+                 'summary': scene.summary,
+@@ -296,8 +296,8 @@ def on_scene_translated(scene):
+             })
+ 
+         # Subscribe to events
+-        translator.events.batch_translated += on_batch_translated
+-        translator.events.scene_translated += on_scene_translated
++        translator.events.batch_translated.connect(on_batch_translated)
++        translator.events.scene_translated.connect(on_scene_translated)
+ 
+         # Execute translation
+         translator.TranslateSubtitles(subtitles)
+diff --git a/PySubtrans/UnitTests/test_Translator.py b/PySubtrans/UnitTests/test_Translator.py
+index 47e34d5d..5a42c221 100644
+--- a/PySubtrans/UnitTests/test_Translator.py
++++ b/PySubtrans/UnitTests/test_Translator.py
+@@ -46,8 +46,12 @@ def test_SubtitleTranslator(self):
+                 self.assertEqual(originals.scenes[i].linecount, reference.scenes[i].linecount)
+ 
+             translator = SubtitleTranslator(self.options, translation_provider=provider)
+-            translator.events.batch_translated += lambda batch: self.validate_batch(batch, original=originals, reference=reference)
+-            translator.events.scene_translated += lambda scene: self.validate_scene(scene, original=originals, reference=reference)
++            translator.events.batch_translated.connect(
++                lambda sender, batch, original=originals, reference=reference: self.validate_batch(batch, original=original, reference=reference),
++            )
++            translator.events.scene_translated.connect(
++                lambda sender, scene, original=originals, reference=reference: self.validate_scene(scene, original=original, reference=reference),
++            )
+ 
+             translator.TranslateSubtitles(originals)
+ 
+diff --git a/pyproject.toml b/pyproject.toml
+index 5c98e0ba..282ee06f 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -16,7 +16,7 @@ dependencies = [
+     "regex",
+     "babel",
+     "appdirs",
+-    "events",
++    "blinker",
+     "requests",
+     "setuptools",
+     "httpx",
+diff --git a/readme.md b/readme.md
+index d5a8305f..2bde1c06 100644
+--- a/readme.md
++++ b/readme.md
+@@ -527,7 +527,7 @@ Translation providers:
+ 
+ For the GUI:
+ - pyside6 (https://wiki.qt.io/Qt_for_Python)
+-- events (https://pypi.org/project/Events/)
++- blinker (https://pythonhosted.org/blinker/)
+ - darkdetect (https://github.com/albertosottile/darkdetect)
+ - appdirs (https://github.com/ActiveState/appdirs)
+ 
+diff --git a/scripts/batch-translate.py b/scripts/batch-translate.py
+index ce622aba..576cd7ce 100644
+--- a/scripts/batch-translate.py
++++ b/scripts/batch-translate.py
+@@ -381,29 +381,27 @@ def _attach(self, translator : SubtitleTranslator, file_path : pathlib.Path, pre
+         self._last_batch_summary = ""
+         self._last_scene_label = ""
+         self._last_scene_summary = ""
+-        translator.events.preprocessed += self._on_preprocessed
+-        translator.events.batch_translated += self._on_batch_translated
+-        translator.events.scene_translated += self._on_scene_translated
++        translator.events.preprocessed.connect(self._on_preprocessed)
++        translator.events.batch_translated.connect(self._on_batch_translated)
++        translator.events.scene_translated.connect(self._on_scene_translated)
+ 
+     def _detach(self, translator : SubtitleTranslator) -> None:
+         try:
+-            translator.events.preprocessed -= self._on_preprocessed
+-            translator.events.batch_translated -= self._on_batch_translated
+-            translator.events.scene_translated -= self._on_scene_translated
+-        except ValueError:
+-            pass
++            translator.events.preprocessed.disconnect(self._on_preprocessed)
++            translator.events.batch_translated.disconnect(self._on_batch_translated)
++            translator.events.scene_translated.disconnect(self._on_scene_translated)
+         finally:
+             self._render(final=True)
+             self._current_file = None
+             self._preview = False
+ 
+-    def _on_preprocessed(self, scenes : list) -> None:
++    def _on_preprocessed(self, _sender, scenes : list) -> None:
+         self._total_scenes = len(scenes)
+         self._total_batches = sum(len(scene.batches) for scene in scenes)
+         self._total_lines = sum(scene.linecount for scene in scenes)
+         self._render()
+ 
+-    def _on_batch_translated(self, batch) -> None:
++    def _on_batch_translated(self, _sender, batch) -> None:
+         self._completed_batches += 1
+         self._processed_lines += batch.size
+         self._last_batch_label = f"{batch.scene}.{batch.number}"
+@@ -411,7 +409,7 @@ def _on_batch_translated(self, batch) -> None:
+         logging.info("Translated batch %s: %s", self._last_batch_label, batch.summary or "no summary")
+         self._render()
+ 
+-    def _on_scene_translated(self, scene) -> None:
++    def _on_scene_translated(self, _sender, scene) -> None:
+         self._completed_scenes += 1
+         self._last_scene_label = str(scene.number)
+         self._last_scene_summary = scene.summary or ""

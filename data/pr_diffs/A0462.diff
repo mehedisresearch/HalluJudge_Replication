@@ -1,0 +1,369 @@
+diff --git a/README.md b/README.md
+index 5a6d93f..9e4d75e 100644
+--- a/README.md
++++ b/README.md
+@@ -404,7 +404,7 @@ make ci     # full local CI: lint + test + coverage + package smoke
+ 
+ | Command | What It Does |
+ |:---|:---|
+-| `status [--sparkline]` | Show experiment progress |
++| `status [--sparkline]` | Show experiment progress, runtime profile, and observability boundaries |
+ | `results [--chart primary] [--json]` | Print results table or chart |
+ | `logs [--follow] [--errors]` | View agent logs |
+ | `export` | Export markdown report |
+@@ -500,6 +500,13 @@ agents:                       # per-agent overrides (optional)
+ 
+ </details>
+ 
++### Runtime Profiles & Observability
++
++- `runtime.*` config toggles resolve into explicit profiles (`minimal`, `custom`, `advanced`) for parallel workers.
++- `PaperFarm status` now shows resolved runtime mode/profile, effective worker count, and plugin boundaries.
++- `events.jsonl` is the canonical runtime/control stream; `control.json`, `activity.json`, and `gpu_status.json` are compatibility or derived snapshots.
++- See [Advanced Runtime Profiles & Observability](docs/advanced-runtime-observability.md) for details.
++
+ ---
+ 
+ ## 🏡 Project Structure
+diff --git a/docs/advanced-runtime-observability.md b/docs/advanced-runtime-observability.md
+new file mode 100644
+index 0000000..bdb3b8c
+--- /dev/null
++++ b/docs/advanced-runtime-observability.md
+@@ -0,0 +1,48 @@
++# Advanced Runtime Profiles & Observability
++
++This document defines the `research-v1` boundary between the default serial loop and the advanced parallel runtime.
++
++## Runtime Profiles
++
++Parallel runtime profiles are derived from `config.yaml` (`runtime.*`) and worker count:
++
++- `minimal`: all advanced plugins disabled.
++- `custom`: a subset of advanced plugins enabled.
++- `advanced`: GPU allocation + failure memory + worktree isolation all enabled.
++
++Key toggles:
++
++- `runtime.gpu_allocation`
++- `runtime.failure_memory`
++- `runtime.worktree_isolation`
++- `experiment.max_parallel_workers`
++
++Notes:
++
++- Worker count is resolved through `resolve_parallel_worker_count` and may be clamped (for example, pinned CUDA visibility without internal allocation).
++- `worktree_isolation` is forced on when workers are parallel (`workers > 1`) to keep code workspaces isolated.
++
++## Observability Boundary
++
++Runtime/control observability follows a single-source rule:
++
++- Canonical stream: `.research/events.jsonl`
++- Compatibility/derived snapshots: `.research/control.json`, `.research/activity.json`, `.research/gpu_status.json`
++- Detached execution registrations: `.research/runtime/*.json`
++
++Operationally:
++
++- Consumers should treat `events.jsonl` as the source of truth.
++- Snapshot files are for compatibility, quick reads, and UI conveniences.
++
++## Status Command Output
++
++`open-researcher status` now reports:
++
++- Resolved runtime mode/profile and effective workers
++- Plugin boundary (`gpu_allocation`, `failure_memory`, `worktree_isolation`)
++- Frontier projection target (when resolvable)
++- Canonical event stream health (`event_count`, `last_seq`, parse errors)
++- Snapshot presence and detached runtime registration count
++
++This keeps advanced runtime behavior visible without polluting the default serial mental model.
+diff --git a/docs/repo_inventory.md b/docs/repo_inventory.md
+index ade375b..d011024 100644
+--- a/docs/repo_inventory.md
++++ b/docs/repo_inventory.md
+@@ -31,7 +31,7 @@
+ - `src/open_researcher/parallel_runtime.py`: 并行 experiment worker runtime。
+ - `src/open_researcher/tui/app.py`: 交互式监控 UI。
+ - `src/open_researcher/tui/events.py`: typed event -> TUI 日志渲染。
+-- `src/open_researcher/status_cmd.py`: 汇总 `.research/` 状态并显示进度。
++- `src/open_researcher/status_cmd.py`: 汇总 `.research/` 状态、runtime profile（minimal/custom/advanced）与可观测性边界。
+ - `src/open_researcher/results_cmd.py`: 读取/打印/图表化 `results.tsv`。
+ 
+ ## Config & Data
+@@ -84,3 +84,4 @@ pytest -q
+ - 当前“接口”主要是 CLI、配置文件、状态文件、typed events，不是 HTTP service。
+ - `research-v1` 已经是唯一执行协议，但并行 experiment worker 仍主要复用 `idea_pool.json` 兼容层。
+ - TUI 和 headless 都消费同一套 typed events，graph tracing 在 `research-v1` 下完整可见。
++- `events.jsonl` 是 runtime/control 的 canonical stream；`control/activity/gpu_status` 是兼容或派生快照（见 `docs/advanced-runtime-observability.md`）。
+diff --git a/src/open_researcher/status_cmd.py b/src/open_researcher/status_cmd.py
+index 9af0064..ebb6f59 100644
+--- a/src/open_researcher/status_cmd.py
++++ b/src/open_researcher/status_cmd.py
+@@ -10,6 +10,11 @@
+ from rich.panel import Panel
+ 
+ from open_researcher.config import RESEARCH_PROTOCOL, ResearchConfig, load_config
++from open_researcher.parallel_runtime import (
++    estimate_parallel_frontier_target,
++    resolve_parallel_runtime_profile,
++    resolve_parallel_worker_count,
++)
+ from open_researcher.research_graph import ResearchGraphStore
+ from open_researcher.token_tracking import estimate_cost, load_ledger
+ 
+@@ -171,6 +176,83 @@ def _load_bootstrap_state(research: Path) -> dict | None:
+     }
+ 
+ 
++def _load_runtime_state(research: Path, cfg: ResearchConfig) -> dict:
++    """Resolve runtime profile, worker count, and plugin boundaries."""
++    requested_raw = int(cfg.max_workers or 0)
++    effective_workers, clamp_reason = resolve_parallel_worker_count(cfg)
++    profile = resolve_parallel_runtime_profile(cfg)
++    frontier_target = None
++    frontier_target_error = ""
++    gpu_status_path = research / "gpu_status.json"
++    if not cfg.enable_gpu_allocation or gpu_status_path.exists():
++        try:
++            frontier_target = estimate_parallel_frontier_target(research, cfg)
++        except Exception as exc:  # pragma: no cover - defensive, should be rare.
++            frontier_target_error = str(exc)
++
++    return {
++        "requested_workers": "auto" if requested_raw <= 0 else requested_raw,
++        "effective_workers": effective_workers,
++        "mode": "parallel" if effective_workers > 1 else "serial",
++        "profile_name": profile.name,
++        "plugins": {
++            "gpu_allocation": profile.gpu_allocation,
++            "failure_memory": profile.failure_memory,
++            "worktree_isolation": profile.worktree_isolation,
++        },
++        "clamp_reason": clamp_reason or "",
++        "frontier_projection_target": frontier_target,
++        "frontier_projection_error": frontier_target_error,
++    }
++
++
++def _load_observability_state(research: Path) -> dict:
++    """Summarize canonical event stream and compatibility snapshots."""
++    events_path = research / "events.jsonl"
++    event_count = 0
++    last_seq = None
++    parse_errors = 0
++    if events_path.exists():
++        try:
++            lines = events_path.read_text(encoding="utf-8").splitlines()
++        except OSError:
++            lines = []
++            parse_errors += 1
++        for line in lines:
++            if not line.strip():
++                continue
++            try:
++                payload = json.loads(line)
++            except (json.JSONDecodeError, TypeError):
++                parse_errors += 1
++                continue
++            if not isinstance(payload, dict):
++                parse_errors += 1
++                continue
++            event_count += 1
++            try:
++                seq = int(payload.get("seq"))
++            except (TypeError, ValueError):
++                seq = None
++            if seq is not None and seq > 0:
++                last_seq = seq
++
++    runtime_dir = research / "runtime"
++    runtime_registrations = len(list(runtime_dir.glob("*.json"))) if runtime_dir.exists() else 0
++    return {
++        "events_exists": events_path.exists(),
++        "event_count": event_count,
++        "last_seq": last_seq,
++        "parse_errors": parse_errors,
++        "runtime_registrations": runtime_registrations,
++        "snapshots": [
++            {"name": "control", "exists": (research / "control.json").exists()},
++            {"name": "activity", "exists": (research / "activity.json").exists()},
++            {"name": "gpu_status", "exists": (research / "gpu_status.json").exists()},
++        ],
++    }
++
++
+ def _research_phase_label(state: dict) -> str:
+     bootstrap = state.get("bootstrap")
+     if isinstance(bootstrap, dict) and bootstrap:
+@@ -220,6 +302,8 @@ def parse_research_state(repo_path: Path) -> dict:
+     state["config_error"] = config_error
+     state["graph"] = _load_graph_state(research)
+     state["bootstrap"] = _load_bootstrap_state(research)
++    state["runtime"] = _load_runtime_state(research, cfg)
++    state["observability"] = _load_observability_state(research)
+ 
+     # Parse results
+     results_path = research / "results.tsv"
+@@ -334,6 +418,59 @@ def print_status(repo_path: Path, sparkline: bool = False) -> None:
+         lines.append(f"  Config Error: {state['config_error']}")
+     lines.append("")
+ 
++    runtime = state.get("runtime", {})
++    if runtime:
++        plugins = runtime.get("plugins", {})
++        lines.append("  Runtime Profile:")
++        lines.append(
++            "    "
++            f"Mode: {runtime.get('mode', 'serial')}  "
++            f"Profile: {runtime.get('profile_name', 'unknown')}  "
++            f"Workers: requested={runtime.get('requested_workers', 'auto')} "
++            f"effective={runtime.get('effective_workers', 1)}"
++        )
++        lines.append(
++            "    "
++            f"Plugins: gpu_allocation={'on' if plugins.get('gpu_allocation') else 'off'}  "
++            f"failure_memory={'on' if plugins.get('failure_memory') else 'off'}  "
++            f"worktree_isolation={'on' if plugins.get('worktree_isolation') else 'off'}"
++        )
++        if runtime.get("frontier_projection_target") is not None:
++            lines.append(f"    Frontier projection target: {runtime['frontier_projection_target']}")
++        if runtime.get("clamp_reason"):
++            lines.append(f"    Worker clamp: {runtime['clamp_reason']}")
++        if runtime.get("frontier_projection_error"):
++            lines.append(f"    Runtime profile error: {runtime['frontier_projection_error']}")
++        lines.append("")
++
++    observability = state.get("observability", {})
++    if observability:
++        lines.append("  Observability:")
++        if observability.get("events_exists"):
++            last_seq = observability.get("last_seq")
++            lines.append(
++                "    "
++                f"Canonical stream: .research/events.jsonl  "
++                f"events={observability.get('event_count', 0)}  "
++                f"last_seq={last_seq if last_seq is not None else 'unknown'}"
++            )
++        else:
++            lines.append("    Canonical stream: .research/events.jsonl (missing)")
++        if observability.get("parse_errors"):
++            lines.append(f"    Event parse errors: {observability.get('parse_errors', 0)}")
++        snapshots = observability.get("snapshots", [])
++        if snapshots:
++            lines.append(
++                "    Snapshots: " + "  ".join(
++                    f"{item.get('name', 'unknown')}={'yes' if item.get('exists') else 'no'}" for item in snapshots
++                )
++            )
++        lines.append(
++            f"    Detached runtime registrations: {observability.get('runtime_registrations', 0)}"
++        )
++        lines.append("    Boundary: events.jsonl is canonical; snapshots are compatibility/derived state.")
++        lines.append("")
++
+     graph = state.get("graph")
+     if graph:
+         if graph.get("error"):
+diff --git a/tests/test_status.py b/tests/test_status.py
+index 9c41bd4..143ba00 100644
+--- a/tests/test_status.py
++++ b/tests/test_status.py
+@@ -288,3 +288,96 @@ def test_sparkline_constant():
+     assert len(result) == 3
+     # All same value -> all same char
+     assert result[0] == result[1] == result[2]
++
++
++def test_parse_state_includes_runtime_profile_summary(tmp_path, monkeypatch):
++    research = tmp_path / ".research"
++    research.mkdir()
++    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
++    (research / "config.yaml").write_text(
++        "mode: autonomous\n"
++        "research:\n"
++        "  protocol: research-v1\n"
++        "experiment:\n"
++        "  max_parallel_workers: 4\n"
++        "runtime:\n"
++        "  gpu_allocation: false\n"
++        "  failure_memory: false\n"
++        "  worktree_isolation: true\n"
++    )
++    (research / "results.tsv").write_text(
++        "timestamp\tcommit\tprimary_metric\tmetric_value\tsecondary_metrics\tstatus\tdescription\n"
++    )
++    for name in ["project-understanding.md", "literature.md", "evaluation.md"]:
++        (research / name).write_text("# placeholder\nReal content.\n")
++
++    state = parse_research_state(tmp_path)
++
++    runtime = state["runtime"]
++    assert runtime["mode"] == "parallel"
++    assert runtime["requested_workers"] == 4
++    assert runtime["effective_workers"] == 4
++    assert runtime["profile_name"] == "custom"
++    assert runtime["plugins"]["gpu_allocation"] is False
++    assert runtime["plugins"]["failure_memory"] is False
++    assert runtime["plugins"]["worktree_isolation"] is True
++    assert runtime["frontier_projection_target"] == 4
++
++
++def test_parse_state_includes_observability_summary(tmp_path):
++    research = tmp_path / ".research"
++    research.mkdir()
++    (research / "config.yaml").write_text("research:\n  protocol: research-v1\n")
++    (research / "results.tsv").write_text(
++        "timestamp\tcommit\tprimary_metric\tmetric_value\tsecondary_metrics\tstatus\tdescription\n"
++    )
++    (research / "events.jsonl").write_text(
++        '{"seq":1,"event":"session_started"}\n'
++        "not-json\n"
++        '{"seq":3,"event":"session_finished"}\n'
++    )
++    (research / "control.json").write_text("{}")
++    (research / "activity.json").write_text("{}")
++    runtime_dir = research / "runtime"
++    runtime_dir.mkdir()
++    (runtime_dir / "idea-001__exec-001.json").write_text("{}")
++    (runtime_dir / "idea-002__exec-002.json").write_text("{}")
++
++    state = parse_research_state(tmp_path)
++
++    observability = state["observability"]
++    assert observability["events_exists"] is True
++    assert observability["event_count"] == 2
++    assert observability["last_seq"] == 3
++    assert observability["parse_errors"] == 1
++    assert observability["runtime_registrations"] == 2
++    snapshot_exists = {item["name"]: item["exists"] for item in observability["snapshots"]}
++    assert snapshot_exists == {"control": True, "activity": True, "gpu_status": False}
++
++
++def test_print_status_shows_runtime_profile_and_observability(tmp_path, capsys):
++    research = tmp_path / ".research"
++    research.mkdir()
++    (research / "config.yaml").write_text(
++        "mode: autonomous\n"
++        "research:\n"
++        "  protocol: research-v1\n"
++        "experiment:\n"
++        "  max_parallel_workers: 2\n"
++    )
++    (research / "results.tsv").write_text(
++        "timestamp\tcommit\tprimary_metric\tmetric_value\tsecondary_metrics\tstatus\tdescription\n"
++    )
++    (research / "events.jsonl").write_text('{"seq":1,"event":"session_started"}\n')
++    (research / "control.json").write_text("{}")
++    (research / "activity.json").write_text("{}")
++    for name in ["project-understanding.md", "literature.md", "evaluation.md"]:
++        (research / name).write_text("# placeholder\nReal content.\n")
++
++    print_status(tmp_path)
++    captured = capsys.readouterr()
++
++    assert "Runtime Profile" in captured.out
++    assert "Observability" in captured.out
++    assert "events.jsonl" in captured.out
++    assert "events.jsonl is canonical" in captured.out

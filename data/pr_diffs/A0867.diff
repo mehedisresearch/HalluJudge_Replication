@@ -1,0 +1,39 @@
+diff --git a/pkg/provider/gitlab/gitlab.go b/pkg/provider/gitlab/gitlab.go
+index 6d6ea8c921..f5c40f8b88 100644
+--- a/pkg/provider/gitlab/gitlab.go
++++ b/pkg/provider/gitlab/gitlab.go
+@@ -263,6 +263,9 @@ func (v *Provider) CreateStatus(_ context.Context, event *info.Event, statusOpts
+ 	case "neutral":
+ 		statusOpts.Conclusion = "canceled"
+ 		statusOpts.Title = "stopped"
++	case "cancelled":
++		statusOpts.Conclusion = "canceled"
++		statusOpts.Title = "cancelled validating this commit"
+ 	case "failure":
+ 		statusOpts.Conclusion = "failed"
+ 		statusOpts.Title = "failed"
+diff --git a/pkg/provider/gitlab/gitlab_test.go b/pkg/provider/gitlab/gitlab_test.go
+index e553dcf497..f9647e071d 100644
+--- a/pkg/provider/gitlab/gitlab_test.go
++++ b/pkg/provider/gitlab/gitlab_test.go
+@@ -142,6 +142,20 @@ func TestCreateStatus(t *testing.T) {
+ 				postStr: "has completed",
+ 			},
+ 		},
++		{
++			name:       "cancelled conclusion",
++			wantClient: true,
++			wantErr:    false,
++			args: args{
++				statusOpts: provider.StatusOpts{
++					Conclusion: "cancelled",
++				},
++				event: &info.Event{
++					TriggerTarget: "pull_request",
++				},
++				postStr: "has cancelled",
++			},
++		},
+ 		{
+ 			name:       "gitops comments completed",
+ 			wantClient: true,

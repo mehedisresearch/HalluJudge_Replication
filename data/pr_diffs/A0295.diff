@@ -1,0 +1,304 @@
+diff --git a/.github/workflows/copilot-setup-steps.yml.yml b/.github/workflows/copilot-setup-steps.yml.yml
+index f5f80a5d39..9070ba5c47 100644
+--- a/.github/workflows/copilot-setup-steps.yml.yml
++++ b/.github/workflows/copilot-setup-steps.yml.yml
+@@ -13,7 +13,7 @@ jobs:
+       - name: Checkout code
+         uses: actions/checkout@v4
+ 
+-      - name: Set up .NET 9 SDK
++      - name: Set up .NET 10 SDK
+         uses: actions/setup-dotnet@v4
+         with:
+-          dotnet-version: "9.0.x"
++          dotnet-version: "10.0.x"
+diff --git a/.github/workflows/docker-ca.yml b/.github/workflows/docker-ca.yml
+index e8a737d48d..0a35f9c307 100644
+--- a/.github/workflows/docker-ca.yml
++++ b/.github/workflows/docker-ca.yml
+@@ -48,7 +48,7 @@ jobs:
+       - name: Set up .NET
+         uses: actions/setup-dotnet@v4
+         with:
+-          dotnet-version: 9.0.x
++          dotnet-version: 10.0.x
+ 
+       - name: Publish TLS smoke test app
+         run: dotnet publish test/TlsSmoke/TlsSmoke.csproj -c Release -o artifacts/tls-smoke
+diff --git a/.github/workflows/packages.yml b/.github/workflows/packages.yml
+index b9801c2f02..a310437ee7 100644
+--- a/.github/workflows/packages.yml
++++ b/.github/workflows/packages.yml
+@@ -36,6 +36,7 @@ jobs:
+           dotnet-version: |
+             8.0.x
+             9.0.x
++            10.0.x
+ 
+       - name: Cache NuGet packages
+         uses: actions/cache@v4
+@@ -126,7 +127,7 @@ jobs:
+ 
+       - uses: actions/setup-dotnet@v4
+         with:
+-          dotnet-version: 9.x
++          dotnet-version: 10.x
+ 
+       - name: Compile+Pack
+         run: ./build.sh Compile+Pack --version ${VERSION} --analyseCode true
+diff --git a/.github/workflows/pr.yml b/.github/workflows/pr.yml
+index 8fac46a648..c3c434b406 100644
+--- a/.github/workflows/pr.yml
++++ b/.github/workflows/pr.yml
+@@ -37,7 +37,7 @@ jobs:
+       - uses: actions/setup-dotnet@v4
+         with:
+           dotnet-version: |
+-            9.x
++            10.x
+       - uses: actions/checkout@v4
+       - name: 'Run: Compile, Test'
+         run: ./build.cmd Compile Test
+diff --git a/DOTNET10-SUPPORT.md b/DOTNET10-SUPPORT.md
+new file mode 100644
+index 0000000000..764b007a50
+--- /dev/null
++++ b/DOTNET10-SUPPORT.md
+@@ -0,0 +1,69 @@
++# .NET 10 Support
++
++This repository has been updated to support .NET 10 (LTS) as a target framework.
++
++## Current Status
++
++The codebase has been prepared for .NET 10 targeting:
++
++- **Library projects** (in `src/modules/`): Multi-target `net8.0`, `net9.0`, and `net10.0`
++- **Application projects** (in `src/apps/`): Target `net10.0`
++- **Test projects** (in `test/`): Target `net10.0`
++- **Build system** (`build/_build.csproj`): Targets `net10.0`
++
++## Package Versions
++
++The central package management file (`Directory.Packages.props`) has been updated to prepare for .NET 10:
++- `MicrosoftVersion`: 10.0.0
++- `ResilienceVersion`: 10.0.0
++
++These versions will need to be adjusted to the actual released versions once .NET 10 SDK and runtime packages are available.
++
++## CI/CD
++
++GitHub Actions workflows have been updated to use the .NET 10 SDK:
++- `.github/workflows/pr.yml`: Uses .NET 10.x
++- `.github/workflows/packages.yml`: Multi-SDK setup with 8.0.x, 9.0.x, and 10.0.x
++- `.github/workflows/docker-ca.yml`: Uses .NET 10.x
++- `.github/workflows/copilot-setup-steps.yml.yml`: Uses .NET 10.x
++
++## Building the Project
++
++Once .NET 10 SDK is released and available:
++
++1. Install the .NET 10 SDK from https://dotnet.microsoft.com/download/dotnet/10.0
++2. Build the solution:
++   ```bash
++   dotnet restore
++   dotnet build
++   ```
++
++## Backward Compatibility
++
++The changes maintain full backward compatibility:
++- Libraries continue to support .NET 8.0 and .NET 9.0 through multi-targeting
++- Consumers using .NET 8.0 or .NET 9.0 can still reference and use the Elsa Workflows libraries
++- Only applications and tests have been updated to target .NET 10 exclusively
++
++## Migration Notes
++
++### For Library Consumers
++If you're consuming Elsa Workflows libraries in your application:
++- No changes required if you're using .NET 8.0 or .NET 9.0
++- To use .NET 10, simply upgrade your application's target framework to `net10.0`
++
++### For Contributors
++When .NET 10 becomes available:
++1. Update `Directory.Packages.props` with actual .NET 10 package versions
++2. Test all projects build successfully with the .NET 10 SDK
++3. Run all tests to ensure compatibility
++4. Update documentation as needed
++
++## Related Changes
++
++The following projects have been updated with explicit .NET 10 targets:
++- `src/modules/Elsa.Persistence.EFCore.MySql`
++- `src/extensions/Elsa.Testing.Extensions`
++- All test projects in `test/integration/`, `test/component/`, and `test/performance/`
++
++Note: .NET 7.0 support has been removed from `Elsa.Testing.Extensions` as part of this update, as it is no longer a supported .NET version.
+diff --git a/Directory.Packages.props b/Directory.Packages.props
+index 1c53311718..7f7cce9e4e 100644
+--- a/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -4,8 +4,8 @@
+     <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+   </PropertyGroup>
+   <PropertyGroup>
+-    <MicrosoftVersion>9.0.10</MicrosoftVersion>
+-    <ResilienceVersion>9.10.0</ResilienceVersion>
++    <MicrosoftVersion>10.0.0</MicrosoftVersion>
++    <ResilienceVersion>10.0.0</ResilienceVersion>
+   </PropertyGroup>
+   <ItemGroup>
+     <PackageVersion Include="Antlr4.Runtime.Standard" Version="4.13.1" PrivateAssets="All" />
+diff --git a/build/_build.csproj b/build/_build.csproj
+index c004aa8d92..29a8baf056 100644
+--- a/build/_build.csproj
++++ b/build/_build.csproj
+@@ -2,7 +2,7 @@
+ 
+   <PropertyGroup>
+     <OutputType>Exe</OutputType>
+-    <TargetFramework>net9.0</TargetFramework>
++    <TargetFramework>net10.0</TargetFramework>
+     <RootNamespace />
+     <NoWarn>CS0649;CS0169;CA1050;CA1822;CA2211;IDE1006</NoWarn>
+     <NukeRootDirectory>..</NukeRootDirectory>
+diff --git a/src/Directory.Build.props b/src/Directory.Build.props
+index 84212213ef..6330b17112 100644
+--- a/src/Directory.Build.props
++++ b/src/Directory.Build.props
+@@ -3,7 +3,7 @@
+   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+ 
+   <PropertyGroup Label="TargetFrameworks">
+-    <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
++    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+   </PropertyGroup>
+ 
+   <ItemGroup Label="Files">
+diff --git a/src/apps/Directory.Build.props b/src/apps/Directory.Build.props
+index 50f33a49d1..0d8817302b 100644
+--- a/src/apps/Directory.Build.props
++++ b/src/apps/Directory.Build.props
+@@ -1,6 +1,6 @@
+ <Project>
+     <PropertyGroup>
+-        <TargetFramework>net9.0</TargetFramework>
++        <TargetFramework>net10.0</TargetFramework>
+         <LangVersion>latest</LangVersion>
+         <Nullable>enable</Nullable>
+         <ImplicitUsings>enable</ImplicitUsings>
+diff --git a/src/extensions/Elsa.Testing.Extensions/Elsa.Testing.Extensions.csproj b/src/extensions/Elsa.Testing.Extensions/Elsa.Testing.Extensions.csproj
+index 449cdc2b26..5427b81a0f 100644
+--- a/src/extensions/Elsa.Testing.Extensions/Elsa.Testing.Extensions.csproj
++++ b/src/extensions/Elsa.Testing.Extensions/Elsa.Testing.Extensions.csproj
+@@ -1,7 +1,7 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+ 
+     <PropertyGroup>
+-        <TargetFrameworks>net7.0;net8.0;net9.0</TargetFrameworks>
++        <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+         <Description>
+             Extensions for testing Elsa Workflows in integration tests.
+         </Description>
+@@ -9,9 +9,9 @@
+     </PropertyGroup>
+ 
+     <ItemGroup>
+-        <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="7.0.0" Condition="'$(TargetFramework)' == 'net7.0'" />
+         <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.0" Condition="'$(TargetFramework)' == 'net8.0'" />
+         <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="9.0.0-preview.1.23112.2" Condition="'$(TargetFramework)' == 'net9.0'" />
++        <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Condition="'$(TargetFramework)' == 'net10.0'" />
+     </ItemGroup>
+ 
+     <ItemGroup>
+diff --git a/src/modules/Elsa.Persistence.EFCore.MySql/Elsa.Persistence.EFCore.MySql.csproj b/src/modules/Elsa.Persistence.EFCore.MySql/Elsa.Persistence.EFCore.MySql.csproj
+index 536aa8b07f..9a77def5dc 100644
+--- a/src/modules/Elsa.Persistence.EFCore.MySql/Elsa.Persistence.EFCore.MySql.csproj
++++ b/src/modules/Elsa.Persistence.EFCore.MySql/Elsa.Persistence.EFCore.MySql.csproj
+@@ -1,7 +1,7 @@
+ ﻿<Project Sdk="Microsoft.NET.Sdk">
+ 
+     <PropertyGroup>
+-        <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
++        <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+         <Description>
+             Provides MySQL EF Core migrations for various modules.
+         </Description>
+diff --git a/test/Directory.Build.props b/test/Directory.Build.props
+index b2da2195fa..42bf5fb489 100644
+--- a/test/Directory.Build.props
++++ b/test/Directory.Build.props
+@@ -3,7 +3,7 @@
+     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))"/>
+ 
+     <PropertyGroup>
+-        <TargetFramework>net9.0</TargetFramework>
++        <TargetFramework>net10.0</TargetFramework>
+         <ImplicitUsings>enable</ImplicitUsings>
+         <Nullable>enable</Nullable>
+         <IsPackable>false</IsPackable>
+diff --git a/test/component/Elsa.Workflows.ComponentTests/Elsa.Workflows.ComponentTests.csproj b/test/component/Elsa.Workflows.ComponentTests/Elsa.Workflows.ComponentTests.csproj
+index 4922b31c23..7a9a982ad9 100644
+--- a/test/component/Elsa.Workflows.ComponentTests/Elsa.Workflows.ComponentTests.csproj
++++ b/test/component/Elsa.Workflows.ComponentTests/Elsa.Workflows.ComponentTests.csproj
+@@ -1,7 +1,7 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+ 
+     <PropertyGroup>
+-        <TargetFramework>net9.0</TargetFramework>
++        <TargetFramework>net10.0</TargetFramework>
+         <ImplicitUsings>enable</ImplicitUsings>
+         <Nullable>enable</Nullable>
+ 
+diff --git a/test/integration/Elsa.Activities.IntegrationTests/Elsa.Activities.IntegrationTests.csproj b/test/integration/Elsa.Activities.IntegrationTests/Elsa.Activities.IntegrationTests.csproj
+index aa9c67c89f..4ec22f694b 100644
+--- a/test/integration/Elsa.Activities.IntegrationTests/Elsa.Activities.IntegrationTests.csproj
++++ b/test/integration/Elsa.Activities.IntegrationTests/Elsa.Activities.IntegrationTests.csproj
+@@ -1,7 +1,7 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+ 
+     <PropertyGroup>
+-        <TargetFramework>net9.0</TargetFramework>
++        <TargetFramework>net10.0</TargetFramework>
+         <Include>[Elsa.Workflows.Core]*</Include>
+         <Threshold>25</Threshold>
+     </PropertyGroup>
+diff --git a/test/integration/Elsa.JavaScript.IntegrationTests/Elsa.JavaScript.IntegrationTests.csproj b/test/integration/Elsa.JavaScript.IntegrationTests/Elsa.JavaScript.IntegrationTests.csproj
+index 0c109a83ed..1fea7fffa9 100644
+--- a/test/integration/Elsa.JavaScript.IntegrationTests/Elsa.JavaScript.IntegrationTests.csproj
++++ b/test/integration/Elsa.JavaScript.IntegrationTests/Elsa.JavaScript.IntegrationTests.csproj
+@@ -1,7 +1,7 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+ 
+     <PropertyGroup>
+-        <TargetFramework>net9.0</TargetFramework>
++        <TargetFramework>net10.0</TargetFramework>
+         <Include>[Elsa.Expressions.JavaScript]*</Include>
+     </PropertyGroup>
+ 
+diff --git a/test/integration/Elsa.Resilience.IntegrationTests/Elsa.Resilience.IntegrationTests.csproj b/test/integration/Elsa.Resilience.IntegrationTests/Elsa.Resilience.IntegrationTests.csproj
+index ba05d918fc..120296e226 100644
+--- a/test/integration/Elsa.Resilience.IntegrationTests/Elsa.Resilience.IntegrationTests.csproj
++++ b/test/integration/Elsa.Resilience.IntegrationTests/Elsa.Resilience.IntegrationTests.csproj
+@@ -1,7 +1,7 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup>
+-    <TargetFramework>net9.0</TargetFramework>
++    <TargetFramework>net10.0</TargetFramework>
+     <Include>[Elsa.Resilience]*,[Elsa.Http]*,[Elsa.Workflows.Core]*</Include>
+   </PropertyGroup>
+ 
+diff --git a/test/performance/Elsa.Workflows.PerformanceTests/Elsa.Workflows.PerformanceTests.csproj b/test/performance/Elsa.Workflows.PerformanceTests/Elsa.Workflows.PerformanceTests.csproj
+index 244833891b..1fec3eb247 100644
+--- a/test/performance/Elsa.Workflows.PerformanceTests/Elsa.Workflows.PerformanceTests.csproj
++++ b/test/performance/Elsa.Workflows.PerformanceTests/Elsa.Workflows.PerformanceTests.csproj
+@@ -1,7 +1,7 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+ 
+     <PropertyGroup>
+-        <TargetFramework>net9.0</TargetFramework>
++        <TargetFramework>net10.0</TargetFramework>
+         <ImplicitUsings>enable</ImplicitUsings>
+         <Nullable>enable</Nullable>
+ 

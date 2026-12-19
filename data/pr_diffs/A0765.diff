@@ -1,0 +1,329 @@
+diff --git a/ui/components/app/assets/nfts/nft-details/nft-full-image.tsx b/ui/components/app/assets/nfts/nft-details/nft-full-image.tsx
+index 3222da2a5047..aabd23226eec 100644
+--- a/ui/components/app/assets/nfts/nft-details/nft-full-image.tsx
++++ b/ui/components/app/assets/nfts/nft-details/nft-full-image.tsx
+@@ -133,7 +133,6 @@ export default function NftFullImage() {
+                 src={isImageHosted ? image || imageFromTokenURI : nftImageURL}
+                 alt={nftImageAlt}
+                 name={name ?? ''}
+-                tokenId={tokenId}
+                 networkName={nftChainNetwork?.name ?? ''}
+                 networkSrc={nftChainImage}
+                 isIpfsURL={isIpfsURL}
+diff --git a/ui/components/app/name/name.stories.tsx b/ui/components/app/name/name.stories.tsx
+index c5615c9a65c5..ca97d910fc96 100644
+--- a/ui/components/app/name/name.stories.tsx
++++ b/ui/components/app/name/name.stories.tsx
+@@ -126,7 +126,6 @@ export default {
+  * No name has been saved for the value and type.
+  */
+ export const NoSavedName = {
+-  name: 'No Saved Name',
+   args: {
+     value: ADDRESS_MOCK,
+     type: NameType.ETHEREUM_ADDRESS,
+diff --git a/ui/components/app/snaps/snap-home-page/snap-home-renderer.js b/ui/components/app/snaps/snap-home-page/snap-home-renderer.js
+index 150d6439385b..5cce976ac8ff 100644
+--- a/ui/components/app/snaps/snap-home-page/snap-home-renderer.js
++++ b/ui/components/app/snaps/snap-home-page/snap-home-renderer.js
+@@ -46,7 +46,7 @@ export const SnapHomeRenderer = ({ snapId }) => {
+ 
+   useEffect(() => {
+     return () => interfaceId && dispatch(deleteInterface(interfaceId));
+-  }, [interfaceId]);
++  }, [interfaceId, dispatch]);
+ 
+   useEffect(() => {
+     // Snaps are allowed to redirect to their own pending confirmations (templated or not)
+@@ -62,7 +62,12 @@ export const SnapHomeRenderer = ({ snapId }) => {
+     } else if (snapApproval) {
+       navigate(`${CONFIRM_TRANSACTION_ROUTE}/${snapApproval.id}`);
+     }
+-  }, [unapprovedTemplatedConfirmations, unapprovedConfirmations, navigate]);
++  }, [
++    unapprovedTemplatedConfirmations,
++    unapprovedConfirmations,
++    navigate,
++    snapId,
++  ]);
+ 
+   if (error) {
+     return (
+diff --git a/ui/components/app/snaps/snap-home-page/useSnapHome.js b/ui/components/app/snaps/snap-home-page/useSnapHome.js
+index 8214e7f36c4f..57eb807939a6 100644
+--- a/ui/components/app/snaps/snap-home-page/useSnapHome.js
++++ b/ui/components/app/snaps/snap-home-page/useSnapHome.js
+@@ -43,7 +43,7 @@ export function useSnapHome({ snapId }) {
+     }
+     fetchPage();
+     return () => (cancelled = true);
+-  }, [snapId]);
++  }, [snapId, dispatch]);
+ 
+   return { data, error, loading };
+ }
+diff --git a/ui/components/app/snaps/snap-settings-page/snap-settings-renderer.tsx b/ui/components/app/snaps/snap-settings-page/snap-settings-renderer.tsx
+index 333505a18f9e..aaa4eb54ac38 100644
+--- a/ui/components/app/snaps/snap-settings-page/snap-settings-renderer.tsx
++++ b/ui/components/app/snaps/snap-settings-page/snap-settings-renderer.tsx
+@@ -45,7 +45,7 @@ export const SnapSettingsRenderer: FunctionComponent<
+     return () => {
+       interfaceId && dispatch(deleteInterface(interfaceId));
+     };
+-  }, [interfaceId]);
++  }, [interfaceId, dispatch]);
+ 
+   if (!snapId) {
+     return null;
+diff --git a/ui/components/app/snaps/snap-ui-radio-group/snap-ui-radio-group.tsx b/ui/components/app/snaps/snap-ui-radio-group/snap-ui-radio-group.tsx
+index 8f2e33514b2b..d295227edb54 100644
+--- a/ui/components/app/snaps/snap-ui-radio-group/snap-ui-radio-group.tsx
++++ b/ui/components/app/snaps/snap-ui-radio-group/snap-ui-radio-group.tsx
+@@ -1,14 +1,13 @@
+ import React, { FunctionComponent, useEffect, useState } from 'react';
+ import classnames from 'clsx';
+-import { useSnapInterfaceContext } from '../../../../contexts/snaps';
+-import {
+-  AlignItems,
+-  Display,
+-  FlexDirection,
+-  TextVariant,
+-} from '../../../../helpers/constants/design-system';
+ import {
+   Box,
++  BoxAlignItems,
++  BoxFlexDirection,
++} from '@metamask/design-system-react';
++import { useSnapInterfaceContext } from '../../../../contexts/snaps';
++import { TextVariant } from '../../../../helpers/constants/design-system';
++import {
+   HelpText,
+   HelpTextSeverity,
+   Label,
+@@ -45,8 +44,10 @@ export const SnapUIRadioGroup: FunctionComponent<SnapUIRadioGroupProps> = ({
+   const [value, setValue] = useState(initialValue ?? '');
+ 
+   useEffect(() => {
+-    if (initialValue && value !== initialValue) {
+-      setValue(initialValue);
++    if (initialValue) {
++      setValue((currentValue) =>
++        currentValue === initialValue ? currentValue : initialValue,
++      );
+     }
+   }, [initialValue]);
+ 
+@@ -58,7 +59,11 @@ export const SnapUIRadioGroup: FunctionComponent<SnapUIRadioGroupProps> = ({
+   const displayRadioOptions = (options: SnapUIRadioOption[]) => {
+     return options.map((option: SnapUIRadioOption) => {
+       return (
+-        <Box display={Display.Flex} alignItems={AlignItems.center}>
++        <Box
++          key={option.value}
++          className="flex"
++          alignItems={BoxAlignItems.Center}
++        >
+           <input
+             type="radio"
+             id={option.name}
+@@ -92,11 +97,14 @@ export const SnapUIRadioGroup: FunctionComponent<SnapUIRadioGroupProps> = ({
+ 
+   return (
+     <Box
+-      className={classnames('snap-ui-renderer__radio', {
+-        'snap-ui-renderer__field': label !== undefined,
+-      })}
+-      display={Display.Flex}
+-      flexDirection={FlexDirection.Column}
++      className={classnames(
++        'snap-ui-renderer__radio',
++        {
++          'snap-ui-renderer__field': label !== undefined,
++        },
++        'flex',
++      )}
++      flexDirection={BoxFlexDirection.Column}
+     >
+       {label && <Label htmlFor={name}>{label}</Label>}
+       {displayRadioOptions(props.options)}
+diff --git a/ui/components/component-library/sensitive-text/sensitive-text.tsx b/ui/components/component-library/sensitive-text/sensitive-text.tsx
+index ddabda784fe1..1a3f49589c7b 100644
+--- a/ui/components/component-library/sensitive-text/sensitive-text.tsx
++++ b/ui/components/component-library/sensitive-text/sensitive-text.tsx
+@@ -37,7 +37,7 @@ export const SensitiveText = React.forwardRef<
+ 
+   const fallback = useMemo(
+     () => '•'.repeat(getFallbackLength(adjustedLength)),
+-    [length, getFallbackLength],
++    [adjustedLength, getFallbackLength],
+   );
+ 
+   return (
+diff --git a/ui/components/multichain-accounts/account-details-row/account-details-row.stories.tsx b/ui/components/multichain-accounts/account-details-row/account-details-row.stories.tsx
+index 4e25b41f69aa..b360a3cdf58e 100644
+--- a/ui/components/multichain-accounts/account-details-row/account-details-row.stories.tsx
++++ b/ui/components/multichain-accounts/account-details-row/account-details-row.stories.tsx
+@@ -49,7 +49,6 @@ const Template: StoryFn<typeof AccountDetailsRow> = (args) => (
+ );
+ 
+ export const Default = Template.bind({});
+-Default.storyName = 'Default';
+ 
+ export const WithEditButton = Template.bind({});
+ WithEditButton.args = {
+diff --git a/ui/components/multichain/nft-item/nft-item.tsx b/ui/components/multichain/nft-item/nft-item.tsx
+index e2b2117eb0f2..4846997fb968 100644
+--- a/ui/components/multichain/nft-item/nft-item.tsx
++++ b/ui/components/multichain/nft-item/nft-item.tsx
+@@ -37,7 +37,6 @@ type NftItemProps = {
+   alt: string;
+   src: string | undefined;
+   name?: string;
+-  tokenId?: string;
+   networkName: string;
+   networkSrc?: string;
+   onClick?: () => void;
+diff --git a/ui/components/multichain/notification-detail-nft/notification-detail-nft.stories.tsx b/ui/components/multichain/notification-detail-nft/notification-detail-nft.stories.tsx
+index 2ade81a7cb2f..83ea25dc626d 100644
+--- a/ui/components/multichain/notification-detail-nft/notification-detail-nft.stories.tsx
++++ b/ui/components/multichain/notification-detail-nft/notification-detail-nft.stories.tsx
+@@ -1,5 +1,5 @@
+ import React from 'react';
+-import { Meta } from '@storybook/react';
++import { Meta, StoryFn } from '@storybook/react';
+ import {
+   NotificationDetailNft,
+   NotificationDetailNftProps,
+@@ -11,9 +11,9 @@ export default {
+   component: NotificationDetailNft,
+ } as Meta;
+ 
+-const Template = (args: NotificationDetailNftProps) => (
+-  <NotificationDetailNft {...args} />
+-);
++const Template: StoryFn<NotificationDetailNftProps> = (
++  args: NotificationDetailNftProps,
++) => <NotificationDetailNft {...args} />;
+ 
+ export const DefaultStory = Template.bind({});
+ DefaultStory.args = {
+@@ -21,7 +21,6 @@ DefaultStory.args = {
+     'https://i.seadn.io/s/raw/files/a96f90ec8ebf55a2300c66a0c46d6a16.png?w=500&auto=format',
+   networkSrc:
+     'https://token.api.cx.metamask.io/assets/nativeCurrencyLogos/ethereum.svg',
+-  tokenId: 'NFT ID',
+   tokenName: 'NFT Name',
+   networkName: 'Ethereum',
+ };
+diff --git a/ui/components/multichain/notification-detail-nft/notification-detail-nft.test.tsx b/ui/components/multichain/notification-detail-nft/notification-detail-nft.test.tsx
+index d93e2509e673..da31bdb17305 100644
+--- a/ui/components/multichain/notification-detail-nft/notification-detail-nft.test.tsx
++++ b/ui/components/multichain/notification-detail-nft/notification-detail-nft.test.tsx
+@@ -11,7 +11,6 @@ describe('NotificationDetailNft', () => {
+       'https://i.seadn.io/s/raw/files/a96f90ec8ebf55a2300c66a0c46d6a16.png?w=500&auto=format',
+     networkSrc:
+       'https://token.api.cx.metamask.io/assets/nativeCurrencyLogos/ethereum.svg',
+-    tokenId: 'NFT ID',
+     tokenName: 'NFT Name',
+     networkName: 'Ethereum',
+   };
+diff --git a/ui/components/multichain/notification-detail-nft/notification-detail-nft.tsx b/ui/components/multichain/notification-detail-nft/notification-detail-nft.tsx
+index 881deb00702e..66c20466d012 100644
+--- a/ui/components/multichain/notification-detail-nft/notification-detail-nft.tsx
++++ b/ui/components/multichain/notification-detail-nft/notification-detail-nft.tsx
+@@ -11,7 +11,6 @@ export type NotificationDetailNftProps = {
+   networkName: string;
+   networkSrc: string;
+   tokenName: string;
+-  tokenId: string;
+   tokenSrc: string;
+ };
+ 
+@@ -20,7 +19,6 @@ export type NotificationDetailNftProps = {
+  *
+  * @param props - The component props.
+  * @param props.networkSrc - The URL of the badge icon.
+- * @param props.tokenId - The ID of the NFT.
+  * @param props.tokenName - The name of the NFT.
+  * @param props.tokenSrc - The URL of the NFT icon.
+  * @param props.networkName - The name of the network.
+@@ -28,7 +26,6 @@ export type NotificationDetailNftProps = {
+  */
+ export const NotificationDetailNft: FC<NotificationDetailNftProps> = ({
+   networkSrc,
+-  tokenId,
+   tokenName,
+   tokenSrc,
+   networkName,
+@@ -47,7 +44,6 @@ export const NotificationDetailNft: FC<NotificationDetailNftProps> = ({
+         name={tokenName}
+         alt={tokenName}
+         networkName={networkName}
+-        tokenId={tokenId}
+       />
+     </Box>
+   </Box>
+diff --git a/ui/components/multichain/pages/review-permissions-page/review-permissions-page.tsx b/ui/components/multichain/pages/review-permissions-page/review-permissions-page.tsx
+index e31fc4c185ac..811191bf3c2a 100644
+--- a/ui/components/multichain/pages/review-permissions-page/review-permissions-page.tsx
++++ b/ui/components/multichain/pages/review-permissions-page/review-permissions-page.tsx
+@@ -85,7 +85,7 @@ export const ReviewPermissions = () => {
+       setShowNetworkToast(showPermittedNetworkToastOpen);
+       dispatch(hidePermittedNetworkToast());
+     }
+-  }, [showPermittedNetworkToastOpen]);
++  }, [showPermittedNetworkToastOpen, dispatch]);
+ 
+   const requestAccountsAndChainPermissions = async () => {
+     const requestId = await dispatch(
+diff --git a/ui/hooks/snaps/useSnapSettings.ts b/ui/hooks/snaps/useSnapSettings.ts
+index 94485f328a4a..4b0a702c48ab 100644
+--- a/ui/hooks/snaps/useSnapSettings.ts
++++ b/ui/hooks/snaps/useSnapSettings.ts
+@@ -49,7 +49,7 @@ export function useSnapSettings({ snapId }: { snapId?: string }) {
+     return () => {
+       cancelled = true;
+     };
+-  }, [snapId]);
++  }, [snapId, dispatch]);
+ 
+   return { data, error, loading };
+ }
+diff --git a/ui/pages/confirmations/components/confirm/info/shared/nft-send-heading/nft-send-heading.tsx b/ui/pages/confirmations/components/confirm/info/shared/nft-send-heading/nft-send-heading.tsx
+index eb0b8920d7a6..9529049ebf6b 100644
+--- a/ui/pages/confirmations/components/confirm/info/shared/nft-send-heading/nft-send-heading.tsx
++++ b/ui/pages/confirmations/components/confirm/info/shared/nft-send-heading/nft-send-heading.tsx
+@@ -82,9 +82,6 @@ const NFTSendHeading = () => {
+         // TODO: Fix in https://github.com/MetaMask/metamask-extension/issues/31880
+         // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+         name={assetName || nameFromTokenURI}
+-        // TODO: Fix in https://github.com/MetaMask/metamask-extension/issues/31880
+-        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+-        tokenId={assetTokenId || ''}
+         networkName={currentChain.name ?? ''}
+         networkSrc={
+           CHAIN_ID_TO_NETWORK_IMAGE_URL_MAP[
+diff --git a/ui/pages/notifications/notification-components/erc1155-sent-received/erc1155-sent-received.tsx b/ui/pages/notifications/notification-components/erc1155-sent-received/erc1155-sent-received.tsx
+index 490c6af14a89..b800d5bb913d 100644
+--- a/ui/pages/notifications/notification-components/erc1155-sent-received/erc1155-sent-received.tsx
++++ b/ui/pages/notifications/notification-components/erc1155-sent-received/erc1155-sent-received.tsx
+@@ -120,7 +120,6 @@ export const components: NotificationComponent<ERC1155Notification> = {
+         return (
+           <NotificationDetailNft
+             networkSrc={nativeCurrencyLogo}
+-            tokenId={notification.payload.data.nft?.token_id ?? ''}
+             tokenName={notification.payload.data.nft?.name ?? ''}
+             tokenSrc={notification.payload.data.nft?.image ?? ''}
+             networkName={networkName}
+diff --git a/ui/pages/notifications/notification-components/erc721-sent-received/erc721-sent-received.tsx b/ui/pages/notifications/notification-components/erc721-sent-received/erc721-sent-received.tsx
+index 27434c678ed1..a57914034e49 100644
+--- a/ui/pages/notifications/notification-components/erc721-sent-received/erc721-sent-received.tsx
++++ b/ui/pages/notifications/notification-components/erc721-sent-received/erc721-sent-received.tsx
+@@ -121,7 +121,6 @@ export const components: NotificationComponent<ERC721Notification> = {
+         return (
+           <NotificationDetailNft
+             networkSrc={nativeCurrencyLogo}
+-            tokenId={notification.payload.data.nft.token_id}
+             tokenName={notification.payload.data.nft.name}
+             tokenSrc={notification.payload.data.nft.image}
+             networkName={networkName}

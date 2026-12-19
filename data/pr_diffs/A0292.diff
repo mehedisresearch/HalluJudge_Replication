@@ -1,0 +1,169 @@
+diff --git a/apps/condo/domains/common/utils/graphql.ts b/apps/condo/domains/common/utils/graphql.ts
+new file mode 100644
+index 00000000000..e74439b0079
+--- /dev/null
++++ b/apps/condo/domains/common/utils/graphql.ts
+@@ -0,0 +1,32 @@
++import get from 'lodash/get'
++
++import type { GraphQLError } from 'graphql'
++
++type GraphQLErrorWithExtensions = GraphQLError & { extensions?: Record<string, unknown> }
++
++const isGraphQLErrorWithExtensions = (value: unknown): value is GraphQLErrorWithExtensions => {
++    return typeof value === 'object' && value !== null && 'extensions' in value
++}
++
++const normalizeGraphQLErrorsInput = (error: unknown): unknown[] => {
++    if (!error) return []
++
++    if (Array.isArray(error)) {
++        return error
++    }
++
++    const graphQLErrors = get(error, 'graphQLErrors')
++    if (Array.isArray(graphQLErrors)) {
++        return graphQLErrors
++    }
++
++    return [error]
++}
++
++export const extractGraphQLErrorsWithExtensions = (error: unknown): GraphQLErrorWithExtensions[] => {
++    return normalizeGraphQLErrorsInput(error).filter(isGraphQLErrorWithExtensions)
++}
++
++export type {
++    GraphQLErrorWithExtensions,
++}
+diff --git a/apps/condo/domains/news/components/NewsForm/BaseNewsForm.tsx b/apps/condo/domains/news/components/NewsForm/BaseNewsForm.tsx
+index 6d22c9df81e..eea0a189bfa 100644
+--- a/apps/condo/domains/news/components/NewsForm/BaseNewsForm.tsx
++++ b/apps/condo/domains/news/components/NewsForm/BaseNewsForm.tsx
+@@ -46,6 +46,7 @@ import { LabelWithInfo } from '@condo/domains/common/components/LabelWithInfo'
+ import { useLayoutContext } from '@condo/domains/common/components/LayoutContext'
+ import DatePicker from '@condo/domains/common/components/Pickers/DatePicker'
+ import { useValidations } from '@condo/domains/common/hooks/useValidations'
++import { extractGraphQLErrorsWithExtensions } from '@condo/domains/common/utils/graphql'
+ import { NewsCardGrid } from '@condo/domains/news/components/NewsForm/NewsCardGrid'
+ import SelectSharingAppControl from '@condo/domains/news/components/NewsForm/SelectSharingAppControl'
+ import { CondoNewsItemCard, SharingNewsItemCard } from '@condo/domains/news/components/NewsItemCard'
+@@ -64,6 +65,7 @@ import { Property } from '@condo/domains/property/utils/clientSchema'
+ import { InputStep, SharingAppValuesType } from './InputStep'
+ 
+ import type { NewsItemScopeNoInstanceType } from '../types'
++import type { GraphQLErrorWithExtensions } from '@condo/domains/common/utils/graphql'
+ import type { FormRule as Rule } from 'antd'
+ 
+ 
+@@ -333,6 +335,24 @@ const getAllUnits = (property: IProperty): IBuildingUnit[] => {
+ 
+ const INITIAL_VALUES = {}
+ const CHUNK_SIZE = 50
++const PROFANITY_TYPE_TO_FIELD: Record<string, 'title' | 'body'> = {
++    [PROFANITY_TITLE_DETECTED_MOT_ERF_KER]: 'title',
++    [PROFANITY_BODY_DETECTED_MOT_ERF_KER]: 'body',
++}
++
++const collectBadWordsFromError = (graphQLError: GraphQLErrorWithExtensions): string[] => {
++    const badWords = get(graphQLError, 'extensions.badWords')
++
++    if (!badWords) return []
++
++    const values = Array.isArray(badWords) ? badWords : [badWords]
++
++    return values
++        .filter((value): value is string => typeof value === 'string')
++        .flatMap((value) => value.split(','))
++        .map((word) => word.trim())
++        .filter((word) => word.length > 0)
++}
+ 
+ export const BaseNewsForm: React.FC<BaseNewsFormProps> = ({
+     organizationId,
+@@ -652,7 +672,45 @@ export const BaseNewsForm: React.FC<BaseNewsFormProps> = ({
+             title,
+         }
+ 
+-        const newsItem = await createOrUpdateNewsItem(updatedNewsItemValues)
++        let newsItem
++        try {
++            newsItem = await createOrUpdateNewsItem(updatedNewsItemValues)
++        } catch (error) {
++            const graphQLErrors = extractGraphQLErrorsWithExtensions(error)
++            const profanityFieldErrors = new Map<string, { words: Set<string> }>()
++
++            graphQLErrors.forEach((graphQLError) => {
++                const errorType = get(graphQLError, 'extensions.type') as string | undefined
++                const hasBadWordsExtension = has(graphQLError, 'extensions.badWords')
++
++                if (!hasBadWordsExtension && !errorType) return
++
++                const fieldName = PROFANITY_TYPE_TO_FIELD[errorType || ''] || 'body'
++                const entry = profanityFieldErrors.get(fieldName) || { words: new Set<string>() }
++                collectBadWordsFromError(graphQLError).forEach((word) => entry.words.add(word))
++                profanityFieldErrors.set(fieldName, entry)
++            })
++
++            if (profanityFieldErrors.size > 0) {
++                const defaultProfanityMessage = intl.formatMessage({ id: 'pages.condo.news.profanity.badWords.default' })
++                const formErrors = Array.from(profanityFieldErrors.entries()).map(([fieldName, { words }]) => {
++                    const uniqueBadWords = Array.from(words)
++                    const message = uniqueBadWords.length > 0
++                        ? intl.formatMessage({ id: 'pages.condo.news.profanity.badWords.list' }, { badWords: uniqueBadWords.join(', ') })
++                        : defaultProfanityMessage
++
++                    return { name: fieldName, errors: [message] }
++                })
++
++                newsItemsForm.setFields(formErrors)
++
++                const handledError = new Error('PROFANITY_DETECTED') as Error & { originalError?: unknown }
++                handledError.originalError = error
++                throw handledError
++            }
++
++            throw error
++        }
+         const newsItemId = get(newsItem, 'id')
+ 
+         if (actionName === 'create') {
+diff --git a/apps/condo/lang/en/en.json b/apps/condo/lang/en/en.json
+index f35e6ab9c13..c006c2a3766 100644
+--- a/apps/condo/lang/en/en.json
++++ b/apps/condo/lang/en/en.json
+@@ -2328,6 +2328,8 @@
+   "pages.condo.news.notification.success.button": "Cancel send",
+   "pages.condo.news.notification.success.description": "Sending can be cancelled within 15 seconds",
+   "pages.condo.news.notification.success.title": "News sent",
++  "pages.condo.news.profanity.badWords.default": "Profanity detected in the news text",
++  "pages.condo.news.profanity.badWords.list": "Profanity detected in the news text: {badWords}",
+   "pages.condo.news.preview.condoAppName": "Doma",
+   "pages.condo.news.preview.push": "Push notification",
+   "pages.condo.news.resend": "Resend",
+diff --git a/apps/condo/lang/es/es.json b/apps/condo/lang/es/es.json
+index bc8c8b24f33..2fda0da04cb 100644
+--- a/apps/condo/lang/es/es.json
++++ b/apps/condo/lang/es/es.json
+@@ -2298,6 +2298,8 @@
+   "pages.condo.meter.reportingPeriod.create.inputPostfix": "día de cada mes incluido",
+   "pages.condo.meter.reportingPeriod.create.organizationPeriod": "Para todas las comunidades",
+   "pages.condo.meter.reportingPeriod.create.organizationTooltip": "Este período será válido para todas las casas que no tengan un período con una dirección específica",
++  "pages.condo.news.profanity.badWords.default": "El texto de la noticia contiene lenguaje inapropiado",
++  "pages.condo.news.profanity.badWords.list": "El texto de la noticia contiene lenguaje inapropiado: {badWords}",
+   "pages.condo.meter.reportingPeriod.create.save.button": "Crear período",
+   "pages.condo.meter.reportingPeriod.create.settings.alert": "Vecinos recibirán aviso para limitar plazo de entrega de medidores",
+   "pages.condo.meter.reportingPeriod.create.settings.notStrict.tooltip": "Cuando finalice el período, los residentes podrán tomar lecturas, pero verán un aviso de que se contabilizarán el próximo mes",
+diff --git a/apps/condo/lang/ru/ru.json b/apps/condo/lang/ru/ru.json
+index d430564e964..9bd386f9f6f 100644
+--- a/apps/condo/lang/ru/ru.json
++++ b/apps/condo/lang/ru/ru.json
+@@ -2296,6 +2296,8 @@
+   "pages.condo.meter.reportingPeriod.create.finish": "Конец периода",
+   "pages.condo.meter.reportingPeriod.create.incorrectPeriod": "Конец периода должен быть больше начала периода",
+   "pages.condo.meter.reportingPeriod.create.inputPostfix": "числа каждого месяца включительно",
++  "pages.condo.news.profanity.badWords.default": "В тексте новости есть ненормативная лексика",
++  "pages.condo.news.profanity.badWords.list": "В тексте новости есть ненормативная лексика: {badWords}",
+   "pages.condo.meter.reportingPeriod.create.organizationPeriod": "Выбрать все дома",
+   "pages.condo.meter.reportingPeriod.create.organizationTooltip": "Этот период будет действовать для всех домов, у которых нет периода с определенным адресом",
+   "pages.condo.meter.reportingPeriod.create.save.button": "Создать период",

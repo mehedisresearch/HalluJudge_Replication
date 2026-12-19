@@ -1,0 +1,639 @@
+diff --git a/src/Components/Components/src/BindConverter.cs b/src/Components/Components/src/BindConverter.cs
+index a3e68de026a5..cd0712b6bd0c 100644
+--- a/src/Components/Components/src/BindConverter.cs
++++ b/src/Components/Components/src/BindConverter.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.ComponentModel;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Globalization;
+@@ -1666,7 +1665,7 @@ private static bool ConvertToNullableEnum<T>(object? obj, CultureInfo? _, out T?
+ 
+     private static class FormatterDelegateCache
+     {
+-        private static readonly ConcurrentDictionary<Type, Delegate> _cache = new ConcurrentDictionary<Type, Delegate>();
++        private static readonly IMaybeConcurrentDictionary<Type, Delegate> _cache = MaybeConcurrentDictionary.Create<Type, Delegate>();
+ 
+         static FormatterDelegateCache()
+         {
+@@ -1863,7 +1862,7 @@ static FormatterDelegateCache()
+ 
+     internal static class ParserDelegateCache
+     {
+-        private static readonly ConcurrentDictionary<Type, Delegate> _cache = new ConcurrentDictionary<Type, Delegate>();
++        private static readonly IMaybeConcurrentDictionary<Type, Delegate> _cache = MaybeConcurrentDictionary.Create<Type, Delegate>();
+ 
+         static ParserDelegateCache()
+         {
+diff --git a/src/Components/Components/src/CascadingParameterState.cs b/src/Components/Components/src/CascadingParameterState.cs
+index 2193e49b4766..346be11c325a 100644
+--- a/src/Components/Components/src/CascadingParameterState.cs
++++ b/src/Components/Components/src/CascadingParameterState.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Linq;
+ using System.Reflection;
+@@ -15,7 +14,7 @@ namespace Microsoft.AspNetCore.Components;
+ internal readonly struct CascadingParameterState
+     (in CascadingParameterInfo parameterInfo, ICascadingValueSupplier valueSupplier, object? key)
+ {
+-    private static readonly ConcurrentDictionary<Type, CascadingParameterInfo[]> _cachedInfos = new();
++    private static readonly IMaybeConcurrentDictionary<Type, CascadingParameterInfo[]> _cachedInfos = MaybeConcurrentDictionary.Create<Type, CascadingParameterInfo[]>();
+ 
+     public CascadingParameterInfo ParameterInfo { get; } = parameterInfo;
+     public ICascadingValueSupplier ValueSupplier { get; } = valueSupplier;
+diff --git a/src/Components/Components/src/CascadingValueSource.cs b/src/Components/Components/src/CascadingValueSource.cs
+index eb17138786c6..025138788940 100644
+--- a/src/Components/Components/src/CascadingValueSource.cs
++++ b/src/Components/Components/src/CascadingValueSource.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Runtime.CompilerServices;
+ using Microsoft.AspNetCore.Components.Rendering;
+ 
+@@ -16,7 +15,7 @@ public class CascadingValueSource<TValue> : ICascadingValueSupplier
+     // By *not* making this sealed, people who want to deal with value disposal can subclass this,
+     // add IDisposable, and then do what they want during shutdown
+ 
+-    private readonly ConcurrentDictionary<Dispatcher, List<ComponentState>>? _subscribers;
++    private readonly IMaybeConcurrentDictionary<Dispatcher, List<ComponentState>>? _subscribers;
+     private readonly bool _isFixed;
+     private readonly string? _name;
+ 
+@@ -74,7 +73,7 @@ private CascadingValueSource(bool isFixed)
+ 
+         if (!_isFixed)
+         {
+-            _subscribers = new();
++            _subscribers = MaybeConcurrentDictionary.Create<Dispatcher, List<ComponentState>>();
+         }
+     }
+ 
+@@ -180,7 +179,7 @@ void ICascadingValueSupplier.Unsubscribe(ComponentState subscriber, in Cascading
+             subscribersForDispatcher.Remove(subscriber);
+             if (subscribersForDispatcher.Count == 0)
+             {
+-                _subscribers.Remove(dispatcher, out _);
++                _subscribers.TryRemove(dispatcher, out _);
+             }
+         }
+     }
+diff --git a/src/Components/Components/src/ChangeDetection.cs b/src/Components/Components/src/ChangeDetection.cs
+index 952debeb8f90..1791a0ea49de 100644
+--- a/src/Components/Components/src/ChangeDetection.cs
++++ b/src/Components/Components/src/ChangeDetection.cs
+@@ -1,14 +1,13 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using Microsoft.AspNetCore.Components.HotReload;
+ 
+ namespace Microsoft.AspNetCore.Components;
+ 
+ internal sealed class ChangeDetection
+ {
+-    private static readonly ConcurrentDictionary<Type, bool> _immutableObjectTypesCache = new();
++    private static readonly IMaybeConcurrentDictionary<Type, bool> _immutableObjectTypesCache = MaybeConcurrentDictionary.Create<Type, bool>();
+ 
+     static ChangeDetection()
+     {
+diff --git a/src/Components/Components/src/ComponentFactory.cs b/src/Components/Components/src/ComponentFactory.cs
+index a4b5aaa3224e..ccd379f2890a 100644
+--- a/src/Components/Components/src/ComponentFactory.cs
++++ b/src/Components/Components/src/ComponentFactory.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Reflection;
+ using Microsoft.AspNetCore.Components.HotReload;
+@@ -17,7 +16,7 @@ internal sealed class ComponentFactory
+         AppContext.TryGetSwitch("Microsoft.AspNetCore.Components.Unsupported.DisablePropertyInjection", out var isDisabled) &&
+         isDisabled;
+ 
+-    private static readonly ConcurrentDictionary<Type, IComponentRenderMode?> _cachedComponentTypeRenderModes = new();
++    private static readonly IMaybeConcurrentDictionary<Type, IComponentRenderMode?> _cachedComponentTypeRenderModes = MaybeConcurrentDictionary.Create<Type, IComponentRenderMode?>();
+ 
+     static ComponentFactory()
+     {
+diff --git a/src/Components/Components/src/DefaultComponentActivator.cs b/src/Components/Components/src/DefaultComponentActivator.cs
+index 24b92dcb1056..814ec9e173f2 100644
+--- a/src/Components/Components/src/DefaultComponentActivator.cs
++++ b/src/Components/Components/src/DefaultComponentActivator.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using Microsoft.AspNetCore.Components.HotReload;
+ using Microsoft.Extensions.DependencyInjection;
+@@ -10,7 +9,7 @@ namespace Microsoft.AspNetCore.Components;
+ 
+ internal sealed class DefaultComponentActivator(IServiceProvider serviceProvider) : IComponentActivator
+ {
+-    private static readonly ConcurrentDictionary<Type, ObjectFactory> _cachedComponentTypeInfo = new();
++    private static readonly IMaybeConcurrentDictionary<Type, ObjectFactory> _cachedComponentTypeInfo = MaybeConcurrentDictionary.Create<Type, ObjectFactory>();
+ 
+     static DefaultComponentActivator()
+     {
+diff --git a/src/Components/Components/src/DefaultComponentPropertyActivator.cs b/src/Components/Components/src/DefaultComponentPropertyActivator.cs
+index 3fa29d33903c..6579ad8521c3 100644
+--- a/src/Components/Components/src/DefaultComponentPropertyActivator.cs
++++ b/src/Components/Components/src/DefaultComponentPropertyActivator.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Reflection;
+ using Microsoft.AspNetCore.Components.HotReload;
+@@ -16,7 +15,7 @@ internal sealed class DefaultComponentPropertyActivator : IComponentPropertyActi
+     private const BindingFlags InjectablePropertyBindingFlags
+         = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+ 
+-    private static readonly ConcurrentDictionary<Type, Action<IServiceProvider, IComponent>> _cachedPropertyActivators = new();
++    private static readonly IMaybeConcurrentDictionary<Type, Action<IServiceProvider, IComponent>> _cachedPropertyActivators = MaybeConcurrentDictionary.Create<Type, Action<IServiceProvider, IComponent>>();
+ 
+     static DefaultComponentPropertyActivator()
+     {
+diff --git a/src/Components/Components/src/Microsoft.AspNetCore.Components.csproj b/src/Components/Components/src/Microsoft.AspNetCore.Components.csproj
+index ba3ae6420645..685955b21783 100644
+--- a/src/Components/Components/src/Microsoft.AspNetCore.Components.csproj
++++ b/src/Components/Components/src/Microsoft.AspNetCore.Components.csproj
+@@ -26,6 +26,7 @@
+     <Compile Include="$(SharedSourceRoot)UrlDecoder\UrlDecoder.cs" LinkBase="Shared" />
+     <Compile Include="$(SharedSourceRoot)Metrics\MetricsConstants.cs" LinkBase="Shared" />
+     <Compile Include="$(SharedSourceRoot)Components\ComponentsActivityLinkStore.cs" LinkBase="Shared" />
++    <Compile Include="$(SharedSourceRoot)Components\MaybeConcurrentDictionary.cs" LinkBase="Shared" />
+   </ItemGroup>
+ 
+   <Import Project="Microsoft.AspNetCore.Components.Routing.targets" />
+diff --git a/src/Components/Components/src/PersistentState/PersistentServicesRegistry.cs b/src/Components/Components/src/PersistentState/PersistentServicesRegistry.cs
+index e27e5c2560b0..7ba1555796b1 100644
+--- a/src/Components/Components/src/PersistentState/PersistentServicesRegistry.cs
++++ b/src/Components/Components/src/PersistentState/PersistentServicesRegistry.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Linq;
+@@ -23,7 +22,7 @@ internal sealed class PersistentServicesRegistry
+     private readonly IServiceProvider _serviceProvider;
+     private IPersistentServiceRegistration[] _registrations;
+     private List<(PersistingComponentStateSubscription, RestoringComponentStateSubscription)> _subscriptions = [];
+-    private static readonly ConcurrentDictionary<Type, PropertiesAccessor> _cachedAccessorsByType = new();
++    private static readonly IMaybeConcurrentDictionary<Type, PropertiesAccessor> _cachedAccessorsByType = MaybeConcurrentDictionary.Create<Type, PropertiesAccessor>();
+ 
+     static PersistentServicesRegistry()
+     {
+diff --git a/src/Components/Components/src/PersistentState/PersistentStateValueProviderKeyResolver.cs b/src/Components/Components/src/PersistentState/PersistentStateValueProviderKeyResolver.cs
+index 8de18363342c..61af64e80c6c 100644
+--- a/src/Components/Components/src/PersistentState/PersistentStateValueProviderKeyResolver.cs
++++ b/src/Components/Components/src/PersistentState/PersistentStateValueProviderKeyResolver.cs
+@@ -2,7 +2,6 @@
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+ using System.Buffers;
+-using System.Collections.Concurrent;
+ using System.Diagnostics;
+ using System.Globalization;
+ using System.Security.Cryptography;
+@@ -14,7 +13,7 @@ namespace Microsoft.AspNetCore.Components.Infrastructure;
+ 
+ internal static class PersistentStateValueProviderKeyResolver
+ {
+-    private static readonly ConcurrentDictionary<(string, string, string), byte[]> _keyCache = new();
++    private static readonly IMaybeConcurrentDictionary<(string, string, string), byte[]> _keyCache = MaybeConcurrentDictionary.Create<(string, string, string), byte[]>();
+ 
+     static PersistentStateValueProviderKeyResolver()
+     {
+diff --git a/src/Components/Components/src/PersistentState/PersistentValueProviderComponentSubscription.cs b/src/Components/Components/src/PersistentState/PersistentValueProviderComponentSubscription.cs
+index 35ad18735816..63a711903c9e 100644
+--- a/src/Components/Components/src/PersistentState/PersistentValueProviderComponentSubscription.cs
++++ b/src/Components/Components/src/PersistentState/PersistentValueProviderComponentSubscription.cs
+@@ -2,7 +2,6 @@
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+ using System.Buffers;
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Reflection;
+ using Microsoft.AspNetCore.Components.HotReload;
+@@ -15,8 +14,8 @@ namespace Microsoft.AspNetCore.Components.Infrastructure;
+ 
+ internal partial class PersistentValueProviderComponentSubscription : IDisposable
+ {
+-    private static readonly ConcurrentDictionary<(Type, string), PropertyGetter> _propertyGetterCache = new();
+-    private static readonly ConcurrentDictionary<Type, IPersistentComponentStateSerializer?> _serializerCache = new();
++    private static readonly IMaybeConcurrentDictionary<(Type, string), PropertyGetter> _propertyGetterCache = MaybeConcurrentDictionary.Create<(Type, string), PropertyGetter>();
++    private static readonly IMaybeConcurrentDictionary<Type, IPersistentComponentStateSerializer?> _serializerCache = MaybeConcurrentDictionary.Create<Type, IPersistentComponentStateSerializer?>();
+     private static readonly object _uninitializedSentinel = new();
+ 
+     static PersistentValueProviderComponentSubscription()
+diff --git a/src/Components/Components/src/Reflection/ComponentProperties.cs b/src/Components/Components/src/Reflection/ComponentProperties.cs
+index 353576925963..872ebd4125b4 100644
+--- a/src/Components/Components/src/Reflection/ComponentProperties.cs
++++ b/src/Components/Components/src/Reflection/ComponentProperties.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Linq;
+ using System.Reflection;
+@@ -25,8 +24,8 @@ static ComponentProperties()
+     // Right now it's not possible for a component to define a Parameter and a Cascading Parameter with
+     // the same name. We don't give you a way to express this in code (would create duplicate properties),
+     // and we don't have the ability to represent it in our data structures.
+-    private static readonly ConcurrentDictionary<Type, WritersForType> _cachedWritersByType
+-        = new ConcurrentDictionary<Type, WritersForType>();
++    private static readonly IMaybeConcurrentDictionary<Type, WritersForType> _cachedWritersByType
++        = MaybeConcurrentDictionary.Create<Type, WritersForType>();
+ 
+     public static void ClearCache() => _cachedWritersByType.Clear();
+ 
+@@ -277,12 +276,12 @@ private sealed class WritersForType
+     {
+         private const int MaxCachedWriterLookups = 100;
+         private readonly Dictionary<string, PropertySetter> _underlyingWriters;
+-        private readonly ConcurrentDictionary<string, PropertySetter?> _referenceEqualityWritersCache;
++        private readonly IMaybeConcurrentDictionary<string, PropertySetter?> _referenceEqualityWritersCache;
+ 
+         public WritersForType([DynamicallyAccessedMembers(Component)] Type targetType)
+         {
+             _underlyingWriters = new Dictionary<string, PropertySetter>(StringComparer.OrdinalIgnoreCase);
+-            _referenceEqualityWritersCache = new ConcurrentDictionary<string, PropertySetter?>(ReferenceEqualityComparer.Instance);
++            _referenceEqualityWritersCache = MaybeConcurrentDictionary.Create<string, PropertySetter?>(ReferenceEqualityComparer.Instance);
+ 
+             foreach (var propertyInfo in GetCandidateBindableProperties(targetType))
+             {
+diff --git a/src/Components/Components/src/RenderTree/EventArgsTypeCache.cs b/src/Components/Components/src/RenderTree/EventArgsTypeCache.cs
+index 5b9abafb0bed..13bf4d19dcc5 100644
+--- a/src/Components/Components/src/RenderTree/EventArgsTypeCache.cs
++++ b/src/Components/Components/src/RenderTree/EventArgsTypeCache.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Reflection;
+ using Microsoft.AspNetCore.Components.HotReload;
+ 
+@@ -9,7 +8,7 @@ namespace Microsoft.AspNetCore.Components.RenderTree;
+ 
+ internal static class EventArgsTypeCache
+ {
+-    private static readonly ConcurrentDictionary<MethodInfo, Type> Cache = new ConcurrentDictionary<MethodInfo, Type>();
++    private static readonly IMaybeConcurrentDictionary<MethodInfo, Type> Cache = MaybeConcurrentDictionary.Create<MethodInfo, Type>();
+ 
+     static EventArgsTypeCache()
+     {
+diff --git a/src/Components/Components/src/RouteView.cs b/src/Components/Components/src/RouteView.cs
+index 36560a2aa342..7425875d0f2e 100644
+--- a/src/Components/Components/src/RouteView.cs
++++ b/src/Components/Components/src/RouteView.cs
+@@ -3,7 +3,6 @@
+ 
+ #nullable disable warnings
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Reflection;
+ using Microsoft.AspNetCore.Components.HotReload;
+@@ -18,7 +17,7 @@ namespace Microsoft.AspNetCore.Components;
+ public class RouteView : IComponent
+ {
+     private RenderHandle _renderHandle;
+-    private static readonly ConcurrentDictionary<Type, Type?> _layoutAttributeCache = new();
++    private static readonly IMaybeConcurrentDictionary<Type, Type?> _layoutAttributeCache = MaybeConcurrentDictionary.Create<Type, Type?>();
+ 
+     static RouteView()
+     {
+diff --git a/src/Components/Components/src/Routing/RouteTable.cs b/src/Components/Components/src/Routing/RouteTable.cs
+index f56beec826b9..31c1e7ab3b21 100644
+--- a/src/Components/Components/src/Routing/RouteTable.cs
++++ b/src/Components/Components/src/Routing/RouteTable.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Globalization;
+ using Microsoft.AspNetCore.Components.HotReload;
+@@ -12,7 +11,7 @@ namespace Microsoft.AspNetCore.Components.Routing;
+ internal sealed class RouteTable(TreeRouter treeRouter)
+ {
+     private readonly TreeRouter _router = treeRouter;
+-    private static readonly ConcurrentDictionary<(Type, string), InboundRouteEntry> _routeEntryCache = new();
++    private static readonly IMaybeConcurrentDictionary<(Type, string), InboundRouteEntry> _routeEntryCache = MaybeConcurrentDictionary.Create<(Type, string), InboundRouteEntry>();
+ 
+     static RouteTable()
+     {
+diff --git a/src/Components/Components/src/Routing/RouteTableFactory.cs b/src/Components/Components/src/Routing/RouteTableFactory.cs
+index 0d07baaa531a..8a78d0c81a1c 100644
+--- a/src/Components/Components/src/Routing/RouteTableFactory.cs
++++ b/src/Components/Components/src/Routing/RouteTableFactory.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Reflection;
+ using Microsoft.AspNetCore.Components.Routing;
+@@ -29,7 +28,7 @@ internal class RouteTableFactory
+         return result != 0 ? result : string.Compare(x.RoutePattern.RawText, y.RoutePattern.RawText, StringComparison.OrdinalIgnoreCase);
+     });
+ 
+-    private readonly ConcurrentDictionary<RouteKey, RouteTable> _cache = new();
++    private readonly IMaybeConcurrentDictionary<RouteKey, RouteTable> _cache = MaybeConcurrentDictionary.Create<RouteKey, RouteTable>();
+ 
+     public RouteTable Create(RouteKey routeKey, IServiceProvider serviceProvider)
+     {
+diff --git a/src/Components/Components/src/Routing/UrlValueConstraint.cs b/src/Components/Components/src/Routing/UrlValueConstraint.cs
+index ff5b7f6f9aa1..4300d7aada79 100644
+--- a/src/Components/Components/src/Routing/UrlValueConstraint.cs
++++ b/src/Components/Components/src/Routing/UrlValueConstraint.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Globalization;
+ 
+@@ -14,7 +13,7 @@ internal abstract class UrlValueConstraint
+ {
+     public delegate bool TryParseDelegate<T>(ReadOnlySpan<char> str, [MaybeNullWhen(false)] out T result);
+ 
+-    private static readonly ConcurrentDictionary<Type, UrlValueConstraint> _cachedInstances = new();
++    private static readonly IMaybeConcurrentDictionary<Type, UrlValueConstraint> _cachedInstances = MaybeConcurrentDictionary.Create<Type, UrlValueConstraint>();
+ 
+     public static bool TryGetByTargetType(Type targetType, [MaybeNullWhen(false)] out UrlValueConstraint result)
+     {
+diff --git a/src/Components/Shared/src/RootTypeCache.cs b/src/Components/Shared/src/RootTypeCache.cs
+index 016ab5acd814..e74188a6d30d 100644
+--- a/src/Components/Shared/src/RootTypeCache.cs
++++ b/src/Components/Shared/src/RootTypeCache.cs
+@@ -2,7 +2,9 @@
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+ using Microsoft.AspNetCore.Components.HotReload;
++#if !COMPONENTS
+ using System.Collections.Concurrent;
++#endif
+ using System.Diagnostics.CodeAnalysis;
+ using System.Reflection;
+ 
+@@ -15,7 +17,11 @@ namespace Microsoft.AspNetCore.Components;
+ // A cache for root component types
+ internal sealed class RootTypeCache : IDisposable
+ {
++#if COMPONENTS
++    private readonly IMaybeConcurrentDictionary<Key, Type?> _typeToKeyLookUp = MaybeConcurrentDictionary.Create<Key, Type?>();
++#else
+     private readonly ConcurrentDictionary<Key, Type?> _typeToKeyLookUp = new();
++#endif
+ 
+     public RootTypeCache()
+     {
+diff --git a/src/Components/Web/src/Forms/ExpressionMemberAccessor.cs b/src/Components/Web/src/Forms/ExpressionMemberAccessor.cs
+index e1a81d4f0062..9adde1bbdae4 100644
+--- a/src/Components/Web/src/Forms/ExpressionMemberAccessor.cs
++++ b/src/Components/Web/src/Forms/ExpressionMemberAccessor.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.ComponentModel;
+ using System.ComponentModel.DataAnnotations;
+ using System.Linq.Expressions;
+@@ -12,8 +11,8 @@ namespace Microsoft.AspNetCore.Components.Forms;
+ 
+ internal static class ExpressionMemberAccessor
+ {
+-    private static readonly ConcurrentDictionary<Expression, MemberInfo> _memberInfoCache = new();
+-    private static readonly ConcurrentDictionary<MemberInfo, string> _displayNameCache = new();
++    private static readonly IMaybeConcurrentDictionary<Expression, MemberInfo> _memberInfoCache = MaybeConcurrentDictionary.Create<Expression, MemberInfo>();
++    private static readonly IMaybeConcurrentDictionary<MemberInfo, string> _displayNameCache = MaybeConcurrentDictionary.Create<MemberInfo, string>();
+ 
+     static ExpressionMemberAccessor()
+     {
+diff --git a/src/Components/Web/src/JSComponents/JSComponentInterop.cs b/src/Components/Web/src/JSComponents/JSComponentInterop.cs
+index 9df1c3288f71..714eaba01644 100644
+--- a/src/Components/Web/src/JSComponents/JSComponentInterop.cs
++++ b/src/Components/Web/src/JSComponents/JSComponentInterop.cs
+@@ -1,7 +1,6 @@
+ // Licensed to the .NET Foundation under one or more agreements.
+ // The .NET Foundation licenses this file to you under the MIT license.
+ 
+-using System.Collections.Concurrent;
+ using System.ComponentModel;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Reflection;
+@@ -23,7 +22,7 @@ public class JSComponentInterop
+ {
+     private const string JSFunctionPropertyName = "invoke";
+ 
+-    private static readonly ConcurrentDictionary<Type, ParameterTypeCache> ParameterTypeCaches = new();
++    private static readonly IMaybeConcurrentDictionary<Type, ParameterTypeCache> ParameterTypeCaches = MaybeConcurrentDictionary.Create<Type, ParameterTypeCache>();
+ 
+     static JSComponentInterop()
+     {
+diff --git a/src/Shared/Components/MaybeConcurrentDictionary.cs b/src/Shared/Components/MaybeConcurrentDictionary.cs
+new file mode 100644
+index 000000000000..46b2984d8904
+--- /dev/null
++++ b/src/Shared/Components/MaybeConcurrentDictionary.cs
+@@ -0,0 +1,170 @@
++// Licensed to the .NET Foundation under one or more agreements.
++// The .NET Foundation licenses this file to you under the MIT license.
++
++using System.Collections.Concurrent;
++using System.Diagnostics.CodeAnalysis;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++
++namespace Microsoft.AspNetCore.Components;
++
++/// <summary>
++/// A dictionary that uses <see cref="ConcurrentDictionary{TKey, TValue}"/> when multithreading
++/// is supported, and falls back to a plain <see cref="Dictionary{TKey, TValue}"/> on
++/// single-threaded WASM. This helps the IL trimmer eliminate <see cref="ConcurrentDictionary{TKey, TValue}"/>
++/// and its dependencies from the output when targeting browser environments.
++/// </summary>
++internal interface IMaybeConcurrentDictionary<TKey, TValue> : IDictionary<TKey, TValue>
++    where TKey : notnull
++{
++    /// <summary>
++    /// Gets the value associated with the specified key, or adds a new value using the factory if the key doesn't exist.
++    /// </summary>
++    TValue GetOrAdd(TKey key, Func<TKey, TValue> valueFactory);
++
++    /// <summary>
++    /// Gets the value associated with the specified key, or adds a new value using the factory if the key doesn't exist.
++    /// </summary>
++    TValue GetOrAdd<TArg>(TKey key, Func<TKey, TArg, TValue> valueFactory, TArg factoryArgument);
++
++    /// <summary>
++    /// Attempts to add the specified key and value.
++    /// </summary>
++    /// <returns><c>true</c> if the key/value pair was added; <c>false</c> if the key already exists.</returns>
++    bool TryAdd(TKey key, TValue value);
++
++    /// <summary>
++    /// Attempts to remove and return the value with the specified key.
++    /// </summary>
++    bool TryRemove(TKey key, [MaybeNullWhen(false)] out TValue value);
++}
++
++internal static class MaybeConcurrentDictionary
++{
++    /// <summary>
++    /// Creates a new <see cref="IMaybeConcurrentDictionary{TKey, TValue}"/> appropriate for the current platform.
++    /// On single-threaded WASM, returns a lightweight wrapper around <see cref="Dictionary{TKey, TValue}"/>.
++    /// Otherwise, returns a wrapper around <see cref="ConcurrentDictionary{TKey, TValue}"/>.
++    /// </summary>
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    public static IMaybeConcurrentDictionary<TKey, TValue> Create<TKey, TValue>()
++        where TKey : notnull
++    {
++        if (OperatingSystem.IsBrowser())
++        {
++            return new SingleThreadedDictionary<TKey, TValue>();
++        }
++
++        return new ConcurrentDictionaryWrapper<TKey, TValue>();
++    }
++
++    /// <summary>
++    /// Creates a new <see cref="IMaybeConcurrentDictionary{TKey, TValue}"/> appropriate for the current platform,
++    /// using the specified equality comparer.
++    /// </summary>
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    public static IMaybeConcurrentDictionary<TKey, TValue> Create<TKey, TValue>(IEqualityComparer<TKey> comparer)
++        where TKey : notnull
++    {
++        // TODO use RuntimeFeature.IsMultithreadingSupported when available (dotnet/runtime#124603)
++        if (OperatingSystem.IsBrowser())
++        {
++            return new SingleThreadedDictionary<TKey, TValue>(comparer);
++        }
++
++        return new ConcurrentDictionaryWrapper<TKey, TValue>(comparer);
++    }
++
++    private sealed class SingleThreadedDictionary<TKey, TValue> : Dictionary<TKey, TValue>, IMaybeConcurrentDictionary<TKey, TValue>
++        where TKey : notnull
++    {
++        public SingleThreadedDictionary()
++        {
++        }
++
++        public SingleThreadedDictionary(IEqualityComparer<TKey> comparer) : base(comparer)
++        {
++        }
++
++        public TValue GetOrAdd(TKey key, Func<TKey, TValue> valueFactory)
++        {
++            ref var value = ref CollectionsMarshal.GetValueRefOrAddDefault(this, key, out bool exists);
++            if (!exists)
++            {
++                value = valueFactory(key);
++            }
++
++            return value!;
++        }
++
++        public TValue GetOrAdd<TArg>(TKey key, Func<TKey, TArg, TValue> valueFactory, TArg factoryArgument)
++        {
++            ref var value = ref CollectionsMarshal.GetValueRefOrAddDefault(this, key, out bool exists);
++            if (!exists)
++            {
++                value = valueFactory(key, factoryArgument);
++            }
++
++            return value!;
++        }
++
++        public new bool TryAdd(TKey key, TValue value)
++        {
++            ref var existingValue = ref CollectionsMarshal.GetValueRefOrAddDefault(this, key, out bool exists);
++            if (!exists)
++            {
++                existingValue = value;
++            }
++
++            return !exists;
++        }
++
++        public bool TryRemove(TKey key, [MaybeNullWhen(false)] out TValue value)
++        {
++            return Remove(key, out value);
++        }
++    }
++
++    private sealed class ConcurrentDictionaryWrapper<TKey, TValue> : IMaybeConcurrentDictionary<TKey, TValue>
++        where TKey : notnull
++    {
++        private readonly ConcurrentDictionary<TKey, TValue> _inner;
++
++        public ConcurrentDictionaryWrapper()
++        {
++            _inner = new ConcurrentDictionary<TKey, TValue>();
++        }
++
++        public ConcurrentDictionaryWrapper(IEqualityComparer<TKey> comparer)
++        {
++            _inner = new ConcurrentDictionary<TKey, TValue>(comparer);
++        }
++
++        public TValue this[TKey key]
++        {
++            get => _inner[key];
++            set => _inner[key] = value;
++        }
++
++        public ICollection<TKey> Keys => _inner.Keys;
++        public ICollection<TValue> Values => _inner.Values;
++        public int Count => _inner.Count;
++        public bool IsReadOnly => false;
++
++        public TValue GetOrAdd(TKey key, Func<TKey, TValue> valueFactory) => _inner.GetOrAdd(key, valueFactory);
++        public TValue GetOrAdd<TArg>(TKey key, Func<TKey, TArg, TValue> valueFactory, TArg factoryArgument) => _inner.GetOrAdd(key, valueFactory, factoryArgument);
++        public bool TryAdd(TKey key, TValue value) => _inner.TryAdd(key, value);
++        public bool TryRemove(TKey key, [MaybeNullWhen(false)] out TValue value) => _inner.TryRemove(key, out value);
++        public void Add(TKey key, TValue value) => ((IDictionary<TKey, TValue>)_inner).Add(key, value);
++        public bool ContainsKey(TKey key) => _inner.ContainsKey(key);
++        public bool Remove(TKey key) => _inner.TryRemove(key, out _);
++        public bool TryGetValue(TKey key, [MaybeNullWhen(false)] out TValue value) => _inner.TryGetValue(key, out value);
++        public void Add(KeyValuePair<TKey, TValue> item) => ((ICollection<KeyValuePair<TKey, TValue>>)_inner).Add(item);
++        public void Clear() => _inner.Clear();
++        public bool Contains(KeyValuePair<TKey, TValue> item) => ((ICollection<KeyValuePair<TKey, TValue>>)_inner).Contains(item);
++        public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex) => ((ICollection<KeyValuePair<TKey, TValue>>)_inner).CopyTo(array, arrayIndex);
++        public bool Remove(KeyValuePair<TKey, TValue> item) => ((ICollection<KeyValuePair<TKey, TValue>>)_inner).Remove(item);
++        public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() => _inner.GetEnumerator();
++        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
++    }
++}

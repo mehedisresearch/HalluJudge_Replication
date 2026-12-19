@@ -1,0 +1,179 @@
+diff --git a/homeassistant/components/wiim/__init__.py b/homeassistant/components/wiim/__init__.py
+index e6407467db253e..0c18c6fd060317 100644
+--- a/homeassistant/components/wiim/__init__.py
++++ b/homeassistant/components/wiim/__init__.py
+@@ -2,9 +2,6 @@
+ 
+ from __future__ import annotations
+ 
+-from typing import TYPE_CHECKING
+-from urllib.parse import urlparse
+-
+ from wiim.controller import WiimController
+ from wiim.discovery import async_create_wiim_device
+ from wiim.exceptions import WiimDeviceException, WiimRequestException
+@@ -13,10 +10,10 @@
+ from homeassistant.core import Event, HomeAssistant
+ from homeassistant.exceptions import ConfigEntryNotReady
+ from homeassistant.helpers.aiohttp_client import async_get_clientsession
+-from homeassistant.helpers.network import NoURLAvailableError, get_url
+ 
+ from .const import DATA_WIIM, DOMAIN, LOGGER, PLATFORMS, UPNP_PORT, WiimConfigEntry
+ from .models import WiimData
++from .util import InvalidHomeAssistantURLError, get_homeassistant_local_host
+ 
+ DEFAULT_AVAILABILITY_POLLING_INTERVAL = 60
+ 
+@@ -54,14 +51,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: WiimConfigEntry) -> bool
+     upnp_location = f"http://{host}:{UPNP_PORT}/description.xml"
+ 
+     try:
+-        base_url = get_url(hass, prefer_external=False)
+-    except NoURLAvailableError as err:
++        local_host = get_homeassistant_local_host(hass)
++    except InvalidHomeAssistantURLError as err:
+         raise ConfigEntryNotReady("Failed to determine Home Assistant URL") from err
+ 
+-    local_host = urlparse(base_url).hostname
+-    if TYPE_CHECKING:
+-        assert local_host is not None
+-
+     try:
+         wiim_device = await async_create_wiim_device(
+             upnp_location,
+diff --git a/homeassistant/components/wiim/config_flow.py b/homeassistant/components/wiim/config_flow.py
+index 7283657462479b..4002f6113a7767 100644
+--- a/homeassistant/components/wiim/config_flow.py
++++ b/homeassistant/components/wiim/config_flow.py
+@@ -16,6 +16,7 @@
+ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+ 
+ from .const import DOMAIN, LOGGER, UPNP_PORT
++from .util import InvalidHomeAssistantURLError, get_homeassistant_local_host
+ 
+ STEP_USER_DATA_SCHEMA = vol.Schema({vol.Required(CONF_HOST): str})
+ 
+@@ -48,6 +49,11 @@ async def async_step_user(
+         self, user_input: dict[str, Any] | None = None
+     ) -> ConfigFlowResult:
+         """Handle the initial step when user adds integration manually."""
++        try:
++            get_homeassistant_local_host(self.hass)
++        except InvalidHomeAssistantURLError:
++            return self.async_abort(reason="missing_homeassistant_url")
++
+         errors: dict[str, str] = {}
+         if user_input is not None:
+             host = user_input[CONF_HOST]
+diff --git a/homeassistant/components/wiim/strings.json b/homeassistant/components/wiim/strings.json
+index cb8bff55f0ee25..c3a57c5a048a3e 100644
+--- a/homeassistant/components/wiim/strings.json
++++ b/homeassistant/components/wiim/strings.json
+@@ -3,7 +3,8 @@
+     "abort": {
+       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+       "already_in_progress": "[%key:common::config_flow::abort::already_in_progress%]",
+-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
++      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
++      "missing_homeassistant_url": "Failed to determine Home Assistant URL. Please make sure you have an internal URL set."
+     },
+     "error": {
+       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+diff --git a/homeassistant/components/wiim/util.py b/homeassistant/components/wiim/util.py
+new file mode 100644
+index 00000000000000..cd1a5e335ef71d
+--- /dev/null
++++ b/homeassistant/components/wiim/util.py
+@@ -0,0 +1,28 @@
++"""Utility helpers for the WiiM integration."""
++
++from __future__ import annotations
++
++from urllib.parse import urlparse
++
++from homeassistant.core import HomeAssistant
++from homeassistant.exceptions import HomeAssistantError
++from homeassistant.helpers.network import NoURLAvailableError, get_url
++
++
++class InvalidHomeAssistantURLError(HomeAssistantError):
++    """Error to indicate Home Assistant does not expose a usable URL."""
++
++
++def get_homeassistant_local_host(hass: HomeAssistant) -> str:
++    """Return the Home Assistant hostname that WiiM devices should use."""
++    try:
++        base_url = get_url(hass, prefer_external=False)
++    except NoURLAvailableError as err:
++        raise InvalidHomeAssistantURLError(
++            "Failed to determine Home Assistant URL"
++        ) from err
++
++    if local_host := urlparse(base_url).hostname:
++        return local_host
++
++    raise InvalidHomeAssistantURLError("Failed to determine Home Assistant URL")
+diff --git a/tests/components/wiim/test_config_flow.py b/tests/components/wiim/test_config_flow.py
+index 1edaa204096fa4..2490ebd8fc8d6d 100644
+--- a/tests/components/wiim/test_config_flow.py
++++ b/tests/components/wiim/test_config_flow.py
+@@ -1,7 +1,7 @@
+ """Tests for the WiiM config flow."""
+ 
+ from ipaddress import ip_address
+-from unittest.mock import AsyncMock
++from unittest.mock import AsyncMock, patch
+ 
+ import pytest
+ 
+@@ -9,7 +9,9 @@
+ from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
+ from homeassistant.const import CONF_HOST
+ from homeassistant.core import HomeAssistant
++from homeassistant.core_config import async_process_ha_core_config
+ from homeassistant.data_entry_flow import FlowResultType
++from homeassistant.helpers.network import NoURLAvailableError
+ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+ 
+ from tests.common import MockConfigEntry
+@@ -27,6 +29,15 @@
+ )
+ 
+ 
++@pytest.fixture(autouse=True)
++async def setup_internal_url(hass: HomeAssistant) -> None:
++    """Make sure internal url configured."""
++    await async_process_ha_core_config(
++        hass,
++        {"internal_url": "http://192.168.1.10:8123"},
++    )
++
++
+ @pytest.mark.usefixtures("mock_probe_player", "mock_setup_entry")
+ async def test_user_flow_create_entry(hass: HomeAssistant) -> None:
+     """Test the user flow."""
+@@ -48,6 +59,24 @@ async def test_user_flow_create_entry(hass: HomeAssistant) -> None:
+     assert result["result"].unique_id == "uuid:test-udn-1234"
+ 
+ 
++async def test_user_flow_abort_when_homeassistant_url_missing(
++    hass: HomeAssistant,
++    mock_probe_player: AsyncMock,
++) -> None:
++    """Test the user flow aborts before probing when no URL is available."""
++    with patch(
++        "homeassistant.components.wiim.util.get_url",
++        side_effect=NoURLAvailableError,
++    ):
++        result = await hass.config_entries.flow.async_init(
++            DOMAIN, context={"source": SOURCE_USER}
++        )
++
++    assert result["type"] is FlowResultType.ABORT
++    assert result["reason"] == "missing_homeassistant_url"
++    mock_probe_player.assert_not_called()
++
++
+ @pytest.mark.usefixtures("mock_setup_entry")
+ async def test_user_flow_cannot_connect(
+     hass: HomeAssistant, mock_probe_player: AsyncMock

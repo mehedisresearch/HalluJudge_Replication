@@ -1,0 +1,28 @@
+diff --git a/.config/cspellignorewords.txt b/.config/cspellignorewords.txt
+index 1058d2373fdf0..781d46dab766c 100644
+--- a/.config/cspellignorewords.txt
++++ b/.config/cspellignorewords.txt
+@@ -137,3 +137,5 @@ amazonq
+ Edgi
+ dbtabpanel
+ dbtablist
++unstarted
++publishpackages
+diff --git a/.github/workflows/default.yml b/.github/workflows/default.yml
+index 96f194402f9fd..4ea21c3f0a4d4 100644
+--- a/.github/workflows/default.yml
++++ b/.github/workflows/default.yml
+@@ -37,6 +37,13 @@ concurrency:
+ 
+ jobs:
+   init:
++    # Skip the entire pipeline for changeset release PRs as they only contain version bumps
++    if: |
++      !(
++        github.event_name == 'pull_request' &&
++        github.event.pull_request.title == 'chore(release): version packages' &&
++        startsWith(github.head_ref, 'changeset-release/')
++      )
+     uses: ./.github/workflows/00-init.yml
+     secrets: inherit
+     with:

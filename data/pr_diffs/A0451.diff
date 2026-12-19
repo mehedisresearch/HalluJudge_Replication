@@ -1,0 +1,32 @@
+diff --git a/adminSiteServer/testPageRouter.tsx b/adminSiteServer/testPageRouter.tsx
+index b35dd38b195..bf08634c3be 100644
+--- a/adminSiteServer/testPageRouter.tsx
++++ b/adminSiteServer/testPageRouter.tsx
+@@ -53,10 +53,26 @@ function checkHasComparisonView(comparisonUrl: string): boolean {
+     return true
+ }
+ 
++function getSafeComparisonUrl(comparisonUrl: string | undefined): string {
++    if (comparisonUrl === undefined) return DEFAULT_COMPARISON_URL
++    if (!comparisonUrl.trim()) return ""
++
++    try {
++        const url = new URL(comparisonUrl)
++        if (url.protocol === "http:" || url.protocol === "https:") {
++            return Url.fromURL(comparisonUrl).originAndPath ?? ""
++        }
++    } catch {
++        return ""
++    }
++
++    return ""
++}
++
+ function getViewPropsFromQueryParams(
+     params: Omit<EmbedTestPageQueryParams, "originalUrl">
+ ): Pick<EmbedTestPageProps, "comparisonUrl" | "hasComparisonView"> {
+-    const comparisonUrl = params.comparisonUrl ?? DEFAULT_COMPARISON_URL
++    const comparisonUrl = getSafeComparisonUrl(params.comparisonUrl)
+     const hasComparisonView = checkHasComparisonView(comparisonUrl)
+ 
+     return { comparisonUrl, hasComparisonView }

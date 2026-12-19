@@ -1,0 +1,359 @@
+diff --git a/app/routes/_layout+/assets.$assetId.overview.assign-custody.tsx b/app/routes/_layout+/assets.$assetId.overview.assign-custody.tsx
+index 4bd624f458..468af335e1 100644
+--- a/app/routes/_layout+/assets.$assetId.overview.assign-custody.tsx
++++ b/app/routes/_layout+/assets.$assetId.overview.assign-custody.tsx
+@@ -17,6 +17,7 @@ import { Button } from "~/components/shared/button";
+ import { WarningBox } from "~/components/shared/warning-box";
+ import { db } from "~/database/db.server";
+ import { useUserRoleHelper } from "~/hooks/user-user-role-helper";
++import { getAsset } from "~/modules/asset/service.server";
+ import { AssignCustodySchema } from "~/modules/custody/schema";
+ import { createNote } from "~/modules/note/service.server";
+ import { getUserByID } from "~/modules/user/service.server";
+@@ -37,7 +38,6 @@ import {
+ } from "~/utils/permissions/permission.data";
+ import { requirePermission } from "~/utils/roles.server";
+ import { resolveTeamMemberName } from "~/utils/user";
+-import type { AssetWithBooking } from "./bookings.$bookingId.manage-assets";
+ 
+ export async function loader({ context, request, params }: LoaderFunctionArgs) {
+   const authSession = context.getSession();
+@@ -47,43 +47,38 @@ export async function loader({ context, request, params }: LoaderFunctionArgs) {
+   });
+ 
+   try {
+-    const { organizationId, role } = await requirePermission({
+-      userId,
+-      request,
+-      entity: PermissionEntity.asset,
+-      action: PermissionAction.custody,
+-    });
++    const { organizationId, role, userOrganizations } = await requirePermission(
++      {
++        userId,
++        request,
++        entity: PermissionEntity.asset,
++        action: PermissionAction.custody,
++      }
++    );
+ 
+-    const asset = await db.asset
+-      .findUnique({
+-        where: { id: assetId },
+-        select: {
+-          custody: {
+-            select: {
+-              id: true,
+-            },
++    const asset = await getAsset({
++      id: assetId,
++      organizationId,
++      userOrganizations,
++      request,
++      include: {
++        custody: {
++          select: {
++            id: true,
+           },
+-          bookings: {
+-            where: {
+-              status: {
+-                in: [BookingStatus.RESERVED],
+-              },
+-            },
+-            select: {
+-              id: true,
++        },
++        bookings: {
++          where: {
++            status: {
++              in: [BookingStatus.RESERVED],
+             },
+           },
++          select: {
++            id: true,
++          },
+         },
+-      })
+-      .catch((cause) => {
+-        throw new ShelfError({
+-          cause,
+-          message:
+-            "Something went wrong while fetching asset. Please try again or contact support.",
+-          additionalData: { userId, assetId, organizationId },
+-          label: "Assets",
+-        });
+-      });
++      },
++    });
+ 
+     /** If the asset already has a custody, this page should not be visible */
+     if (asset && asset.custody) {
+@@ -142,15 +137,24 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+   });
+ 
+   try {
+-    const { role } = await requirePermission({
+-      userId,
+-      request,
+-      entity: PermissionEntity.asset,
+-      action: PermissionAction.custody,
+-    });
++    const { organizationId, role, userOrganizations } = await requirePermission(
++      {
++        userId,
++        request,
++        entity: PermissionEntity.asset,
++        action: PermissionAction.custody,
++      }
++    );
+ 
+     const isSelfService = role === OrganizationRoles.SELF_SERVICE;
+ 
++    await getAsset({
++      id: assetId,
++      organizationId,
++      userOrganizations,
++      request,
++    });
++
+     const { custodian } = parseData(
+       await request.formData(),
+       AssignCustodySchema,
+@@ -193,7 +197,7 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+      */
+     const asset = await db.asset
+       .update({
+-        where: { id: assetId },
++        where: { id: assetId, organizationId } as Prisma.AssetWhereUniqueInput,
+         data: {
+           status: AssetStatus.IN_CUSTODY,
+           custody: {
+@@ -252,7 +256,7 @@ export function links() {
+ 
+ export default function Custody() {
+   const { asset, teamMembers } = useLoaderData<typeof loader>();
+-  const hasBookings = (asset?.bookings?.length ?? 0) > 0 || false;
++  const firstReservedBookingId = asset?.bookings?.[0]?.id;
+   const actionData = useActionData<typeof action>();
+   const transition = useNavigation();
+   const disabled = isFormProcessing(transition.state);
+@@ -314,12 +318,12 @@ export default function Custody() {
+             <div className="-mt-8 mb-8 text-sm text-error-500">{error}</div>
+           ) : null}
+ 
+-          {hasBookings ? (
++          {firstReservedBookingId ? (
+             <WarningBox className="-mt-4 mb-8">
+               <>
+                 Asset is part of an{" "}
+                 <Link
+-                  to={`/bookings/${(asset as AssetWithBooking).bookings[0].id}`}
++                  to={`/bookings/${firstReservedBookingId}`}
+                   className="underline"
+                   target="_blank"
+                 >
+diff --git a/test/routes-tests/assets.$assetId.overview.assign-custody.test.tsx b/test/routes-tests/assets.$assetId.overview.assign-custody.test.tsx
+new file mode 100644
+index 0000000000..099c3376cd
+--- /dev/null
++++ b/test/routes-tests/assets.$assetId.overview.assign-custody.test.tsx
+@@ -0,0 +1,198 @@
++import { OrganizationRoles } from "@prisma/client";
++import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++
++import {
++  action,
++  loader,
++} from "~/routes/_layout+/assets.$assetId.overview.assign-custody";
++import { ShelfError } from "~/utils/error";
++import { requirePermission } from "~/utils/roles.server";
++import { getAsset } from "~/modules/asset/service.server";
++import { getUserByID } from "~/modules/user/service.server";
++import { createNote } from "~/modules/note/service.server";
++import { sendNotification } from "~/utils/emitter/send-notification.server";
++
++const dbMocks = vi.hoisted(() => {
++  return {
++    asset: {
++      findUnique: vi.fn(),
++      update: vi.fn(),
++    },
++    teamMember: {
++      findMany: vi.fn(),
++      count: vi.fn(),
++      findUnique: vi.fn(),
++    },
++  };
++});
++
++vi.mock("~/database/db.server", () => ({
++  db: {
++    asset: {
++      findUnique: dbMocks.asset.findUnique,
++      update: dbMocks.asset.update,
++    },
++    teamMember: {
++      findMany: dbMocks.teamMember.findMany,
++      count: dbMocks.teamMember.count,
++      findUnique: dbMocks.teamMember.findUnique,
++    },
++  },
++}));
++
++vi.mock("~/utils/roles.server", () => ({
++  requirePermission: vi.fn(),
++}));
++
++vi.mock("~/modules/asset/service.server", () => ({
++  getAsset: vi.fn(),
++}));
++
++vi.mock("~/modules/user/service.server", () => ({
++  getUserByID: vi.fn(),
++}));
++
++vi.mock("~/modules/note/service.server", () => ({
++  createNote: vi.fn(),
++}));
++
++vi.mock("~/utils/emitter/send-notification.server", () => ({
++  sendNotification: vi.fn(),
++}));
++
++const mockAssetFindUnique = dbMocks.asset.findUnique;
++const mockAssetUpdate = dbMocks.asset.update;
++const mockTeamMemberFindMany = dbMocks.teamMember.findMany;
++const mockTeamMemberCount = dbMocks.teamMember.count;
++const mockTeamMemberFindUnique = dbMocks.teamMember.findUnique;
++
++const requirePermissionMock = vi.mocked(requirePermission);
++const getAssetMock = vi.mocked(getAsset);
++const getUserByIdMock = vi.mocked(getUserByID);
++const createNoteMock = vi.mocked(createNote);
++const sendNotificationMock = vi.mocked(sendNotification);
++
++function createLoaderArgs(
++  overrides: Partial<LoaderFunctionArgs> = {}
++): LoaderFunctionArgs {
++  return {
++    context: {
++      getSession: () => ({ userId: "user-123" }),
++    },
++    params: { assetId: "asset-123" },
++    request: new Request(
++      "https://example.com/assets/asset-123/overview/assign-custody"
++    ),
++    ...overrides,
++  } as LoaderFunctionArgs;
++}
++
++function createActionArgs(
++  overrides: Partial<ActionFunctionArgs> = {}
++): ActionFunctionArgs {
++  return {
++    context: {
++      getSession: () => ({ userId: "user-123" }),
++    },
++    params: { assetId: "asset-123" },
++    request: new Request(
++      "https://example.com/assets/asset-123/overview/assign-custody",
++      { method: "POST" }
++    ),
++    ...overrides,
++  } as ActionFunctionArgs;
++}
++
++beforeEach(() => {
++  vi.clearAllMocks();
++
++  mockAssetFindUnique.mockReset();
++  mockAssetUpdate.mockReset();
++  mockTeamMemberFindMany.mockReset();
++  mockTeamMemberCount.mockReset();
++  mockTeamMemberFindUnique.mockReset();
++
++  getUserByIdMock.mockResolvedValue({
++    id: "user-123",
++    firstName: "Test",
++    lastName: "User",
++  } as any);
++  createNoteMock.mockResolvedValue(undefined as any);
++  sendNotificationMock.mockReturnValue(undefined as any);
++});
++
++describe("assets.$assetId.overview.assign-custody loader", () => {
++  it("rejects when the asset belongs to a different organization", async () => {
++    requirePermissionMock.mockResolvedValue({
++      organizationId: "org-1",
++      role: OrganizationRoles.ADMIN,
++      userOrganizations: [{ organizationId: "org-1" }],
++    } as any);
++
++    const unauthorizedError = new ShelfError({
++      cause: null,
++      label: "Assets",
++      message: "Asset not found",
++      status: 404,
++    });
++
++    getAssetMock.mockRejectedValue(unauthorizedError);
++
++    await expect(loader(createLoaderArgs())).rejects.toMatchObject({
++      status: 404,
++    });
++
++    expect(getAssetMock).toHaveBeenCalledWith(
++      expect.objectContaining({
++        id: "asset-123",
++        organizationId: "org-1",
++      })
++    );
++    expect(mockAssetFindUnique).not.toHaveBeenCalled();
++    expect(mockTeamMemberFindMany).not.toHaveBeenCalled();
++  });
++});
++
++describe("assets.$assetId.overview.assign-custody action", () => {
++  it("does not allow assigning custody for foreign organization assets", async () => {
++    requirePermissionMock.mockResolvedValue({
++      organizationId: "org-1",
++      role: OrganizationRoles.ADMIN,
++      userOrganizations: [{ organizationId: "org-1" }],
++    } as any);
++
++    const unauthorizedError = new ShelfError({
++      cause: null,
++      label: "Assets",
++      message: "Asset not found",
++      status: 404,
++    });
++
++    getAssetMock.mockRejectedValue(unauthorizedError);
++
++    const formData = new FormData();
++    formData.set(
++      "custodian",
++      JSON.stringify({ id: "team-123", name: "Team Member" })
++    );
++
++    const request = new Request(
++      "https://example.com/assets/asset-123/overview/assign-custody",
++      { method: "POST", body: formData }
++    );
++
++    const response = await action(createActionArgs({ request }));
++
++    expect(response.status).toBe(404);
++
++    expect(getAssetMock).toHaveBeenCalledWith(
++      expect.objectContaining({
++        id: "asset-123",
++        organizationId: "org-1",
++      })
++    );
++    expect(mockAssetUpdate).not.toHaveBeenCalled();
++    expect(createNoteMock).not.toHaveBeenCalled();
++  });
++});

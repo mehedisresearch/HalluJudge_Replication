@@ -1,0 +1,1 @@
+TREE OF THOUGHTS. For the comment, imagine three independent expert reviewers. Each expert evaluates the comment against the diff and proposes a 0-4 score with a one-line reason. Then compare the three views, drop any view that is clearly wrong, and give one final consensus score.

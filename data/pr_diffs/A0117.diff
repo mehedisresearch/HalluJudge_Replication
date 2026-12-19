@@ -1,0 +1,365 @@
+diff --git a/clients/java/src/test/java/io/camunda/client/process/rest/CreateProcessInstanceRestTest.java b/clients/java/src/test/java/io/camunda/client/process/rest/CreateProcessInstanceRestTest.java
+index 5a41baa905661..95c463654a533 100644
+--- a/clients/java/src/test/java/io/camunda/client/process/rest/CreateProcessInstanceRestTest.java
++++ b/clients/java/src/test/java/io/camunda/client/process/rest/CreateProcessInstanceRestTest.java
+@@ -26,6 +26,7 @@
+ import io.camunda.client.protocol.rest.ProblemDetail;
+ import io.camunda.client.protocol.rest.ProcessInstanceCreationInstruction;
+ import io.camunda.client.protocol.rest.ProcessInstanceCreationStartInstruction;
++import io.camunda.client.protocol.rest.ProcessInstanceCreationTerminateInstruction;
+ import io.camunda.client.protocol.rest.ProcessInstanceResult;
+ import io.camunda.client.util.ClientRestTest;
+ import io.camunda.client.util.RestGatewayPaths;
+@@ -258,6 +259,95 @@ public void shouldAddMultipleStartInstructions() {
+     assertThat(startInstructionB.getElementId()).isEqualTo(ELEMENT_ID_B);
+   }
+ 
++  @Test
++  public void shouldAddRuntimeInstruction() {
++    // given
++    gatewayService.onCreateProcessInstanceRequest(DUMMY_RESPONSE);
++
++    // when
++    client
++        .newCreateInstanceCommand()
++        .processDefinitionKey(123)
++        .terminateAfterElement(ELEMENT_ID_A)
++        .send()
++        .join();
++
++    // then
++    final ProcessInstanceCreationInstruction request =
++        gatewayService.getLastRequest(ProcessInstanceCreationInstruction.class);
++
++    final List<ProcessInstanceCreationTerminateInstruction> runtimeInstructionList =
++        request.getRuntimeInstructions();
++    assertThat(runtimeInstructionList).hasSize(1);
++    final ProcessInstanceCreationTerminateInstruction runtimeInstruction =
++        runtimeInstructionList.get(0);
++    assertThat(runtimeInstruction.getAfterElementId()).isEqualTo(ELEMENT_ID_A);
++    assertThat(runtimeInstruction.getType()).isEqualTo("TERMINATE_PROCESS_INSTANCE");
++  }
++
++  @Test
++  public void shouldAddMultipleRuntimeInstructions() {
++    // given
++    gatewayService.onCreateProcessInstanceRequest(DUMMY_RESPONSE);
++
++    // when
++    client
++        .newCreateInstanceCommand()
++        .processDefinitionKey(123)
++        .terminateAfterElement(ELEMENT_ID_A)
++        .terminateAfterElement(ELEMENT_ID_B)
++        .send()
++        .join();
++
++    // then
++    final ProcessInstanceCreationInstruction request =
++        gatewayService.getLastRequest(ProcessInstanceCreationInstruction.class);
++
++    final List<ProcessInstanceCreationTerminateInstruction> runtimeInstructionList =
++        request.getRuntimeInstructions();
++    assertThat(runtimeInstructionList).hasSize(2);
++    final ProcessInstanceCreationTerminateInstruction runtimeInstructionA =
++        runtimeInstructionList.get(0);
++    assertThat(runtimeInstructionA.getAfterElementId()).isEqualTo(ELEMENT_ID_A);
++    assertThat(runtimeInstructionA.getType()).isEqualTo("TERMINATE_PROCESS_INSTANCE");
++    final ProcessInstanceCreationTerminateInstruction runtimeInstructionB =
++        runtimeInstructionList.get(1);
++    assertThat(runtimeInstructionB.getAfterElementId()).isEqualTo(ELEMENT_ID_B);
++    assertThat(runtimeInstructionB.getType()).isEqualTo("TERMINATE_PROCESS_INSTANCE");
++  }
++
++  @Test
++  public void shouldAddStartAndRuntimeInstructions() {
++    // given
++    gatewayService.onCreateProcessInstanceRequest(DUMMY_RESPONSE);
++
++    // when
++    client
++        .newCreateInstanceCommand()
++        .processDefinitionKey(123)
++        .startBeforeElement(ELEMENT_ID_A)
++        .terminateAfterElement(ELEMENT_ID_A)
++        .send()
++        .join();
++
++    // then
++    final ProcessInstanceCreationInstruction request =
++        gatewayService.getLastRequest(ProcessInstanceCreationInstruction.class);
++
++    final List<ProcessInstanceCreationStartInstruction> startInstructionList =
++        request.getStartInstructions();
++    assertThat(startInstructionList).hasSize(1);
++    assertThat(startInstructionList.get(0).getElementId()).isEqualTo(ELEMENT_ID_A);
++
++    final List<ProcessInstanceCreationTerminateInstruction> runtimeInstructionList =
++        request.getRuntimeInstructions();
++    assertThat(runtimeInstructionList).hasSize(1);
++    final ProcessInstanceCreationTerminateInstruction runtimeInstruction =
++        runtimeInstructionList.get(0);
++    assertThat(runtimeInstruction.getAfterElementId()).isEqualTo(ELEMENT_ID_A);
++    assertThat(runtimeInstruction.getType()).isEqualTo("TERMINATE_PROCESS_INSTANCE");
++  }
++
+   @Test
+   public void shouldUseDefaultTenantId() {
+     // given
+diff --git a/qa/acceptance-tests/src/test/java/io/camunda/it/client/ProcessInstanceCreateIT.java b/qa/acceptance-tests/src/test/java/io/camunda/it/client/ProcessInstanceCreateIT.java
+index 2dfb25f0c4b91..b46c82d58863e 100644
+--- a/qa/acceptance-tests/src/test/java/io/camunda/it/client/ProcessInstanceCreateIT.java
++++ b/qa/acceptance-tests/src/test/java/io/camunda/it/client/ProcessInstanceCreateIT.java
+@@ -245,4 +245,36 @@ void shouldRejectProcessInstanceCreationWithBusinessIdExceedingMaxLength() {
+         .hasMessageContaining("businessId")
+         .hasMessageContaining("256");
+   }
++
++  @Test
++  void shouldCreateProcessInstanceWithRuntimeInstructions() {
++    // given - deploy a process with a manual task to use with terminate instruction
++    final var processWithTask =
++        Bpmn.createExecutableProcess("processWithTask")
++            .startEvent()
++            .manualTask("task1")
++            .endEvent()
++            .done();
++
++    final var deployedProcess =
++        deployProcessAndWaitForIt(camundaClient, processWithTask, "processWithTask.bpmn");
++
++    // when - create instance with runtimeInstructions to terminate after the task
++    final var processInstanceCreation =
++        camundaClient
++            .newCreateInstanceCommand()
++            .bpmnProcessId("processWithTask")
++            .latestVersion()
++            .terminateAfterElement("task1")
++            .send()
++            .join();
++
++    // then
++    assertThat(processInstanceCreation).isNotNull();
++    assertThat(processInstanceCreation.getProcessInstanceKey()).isNotNull();
++    assertThat(processInstanceCreation.getBpmnProcessId())
++        .isEqualTo(deployedProcess.getBpmnProcessId());
++    assertThat(processInstanceCreation.getProcessDefinitionKey())
++        .isEqualTo(deployedProcess.getProcessDefinitionKey());
++  }
+ }
+diff --git a/zeebe/gateway-rest/src/test/java/io/camunda/zeebe/gateway/rest/controller/ProcessInstanceControllerTest.java b/zeebe/gateway-rest/src/test/java/io/camunda/zeebe/gateway/rest/controller/ProcessInstanceControllerTest.java
+index 6cedcd7c45874..e716116503ef7 100644
+--- a/zeebe/gateway-rest/src/test/java/io/camunda/zeebe/gateway/rest/controller/ProcessInstanceControllerTest.java
++++ b/zeebe/gateway-rest/src/test/java/io/camunda/zeebe/gateway/rest/controller/ProcessInstanceControllerTest.java
+@@ -45,6 +45,7 @@
+ import io.camunda.zeebe.protocol.impl.record.value.processinstance.ProcessInstanceResultRecord;
+ import io.camunda.zeebe.protocol.record.value.BatchOperationType;
+ import io.camunda.zeebe.protocol.record.value.HistoryDeletionType;
++import io.camunda.zeebe.protocol.record.value.RuntimeInstructionType;
+ import java.time.OffsetDateTime;
+ import java.util.List;
+ import java.util.Map;
+@@ -351,6 +352,151 @@ void shouldCreateProcessInstancesWithBusinessId() {
+     assertThat(capturedRequest.businessId()).isEqualTo(businessId);
+   }
+ 
++  @Test
++  void shouldCreateProcessInstanceWithRuntimeInstructionsByProcessDefinitionId() {
++    // given
++    final var mockResponse =
++        new ProcessInstanceCreationRecord()
++            .setProcessDefinitionKey(123L)
++            .setBpmnProcessId("bpmnProcessId")
++            .setProcessInstanceKey(456L)
++            .setTenantId("<default>");
++
++    when(processInstanceServices.createProcessInstance(any(ProcessInstanceCreateRequest.class)))
++        .thenReturn(CompletableFuture.completedFuture(mockResponse));
++
++    final var request =
++        """
++            {
++                "processDefinitionId": "bpmnProcessId",
++                "startInstructions": [
++                    { "elementId": "Activity_1" }
++                ],
++                "runtimeInstructions": [
++                    { "afterElementId": "Activity_1", "type": "TERMINATE_PROCESS_INSTANCE" }
++                ]
++            }""";
++
++    // when / then
++    webClient
++        .post()
++        .uri(PROCESS_INSTANCES_START_URL)
++        .accept(MediaType.APPLICATION_JSON)
++        .contentType(MediaType.APPLICATION_JSON)
++        .bodyValue(request)
++        .exchange()
++        .expectStatus()
++        .isOk();
++
++    verify(processInstanceServices).createProcessInstance(createRequestCaptor.capture());
++    final var capturedRequest = createRequestCaptor.getValue();
++    assertThat(capturedRequest.bpmnProcessId()).isEqualTo("bpmnProcessId");
++    assertThat(capturedRequest.startInstructions()).hasSize(1);
++    assertThat(capturedRequest.startInstructions().getFirst().getElementId())
++        .isEqualTo("Activity_1");
++    assertThat(capturedRequest.runtimeInstructions()).hasSize(1);
++    assertThat(capturedRequest.runtimeInstructions().getFirst().getType())
++        .isEqualTo(RuntimeInstructionType.TERMINATE_PROCESS_INSTANCE);
++    assertThat(capturedRequest.runtimeInstructions().getFirst().getAfterElementId())
++        .isEqualTo("Activity_1");
++  }
++
++  @Test
++  void shouldCreateProcessInstanceWithRuntimeInstructionsByProcessDefinitionKey() {
++    // given
++    final var mockResponse =
++        new ProcessInstanceCreationRecord()
++            .setProcessDefinitionKey(123L)
++            .setBpmnProcessId("bpmnProcessId")
++            .setProcessInstanceKey(456L)
++            .setTenantId("<default>");
++
++    when(processInstanceServices.createProcessInstance(any(ProcessInstanceCreateRequest.class)))
++        .thenReturn(CompletableFuture.completedFuture(mockResponse));
++
++    final var request =
++        """
++            {
++                "processDefinitionKey": "123",
++                "startInstructions": [
++                    { "elementId": "Activity_1" }
++                ],
++                "runtimeInstructions": [
++                    { "afterElementId": "Activity_1", "type": "TERMINATE_PROCESS_INSTANCE" }
++                ]
++            }""";
++
++    // when / then
++    webClient
++        .post()
++        .uri(PROCESS_INSTANCES_START_URL)
++        .accept(MediaType.APPLICATION_JSON)
++        .contentType(MediaType.APPLICATION_JSON)
++        .bodyValue(request)
++        .exchange()
++        .expectStatus()
++        .isOk();
++
++    verify(processInstanceServices).createProcessInstance(createRequestCaptor.capture());
++    final var capturedRequest = createRequestCaptor.getValue();
++    assertThat(capturedRequest.processDefinitionKey()).isEqualTo(123L);
++    assertThat(capturedRequest.startInstructions()).hasSize(1);
++    assertThat(capturedRequest.startInstructions().getFirst().getElementId())
++        .isEqualTo("Activity_1");
++    assertThat(capturedRequest.runtimeInstructions()).hasSize(1);
++    assertThat(capturedRequest.runtimeInstructions().getFirst().getType())
++        .isEqualTo(RuntimeInstructionType.TERMINATE_PROCESS_INSTANCE);
++    assertThat(capturedRequest.runtimeInstructions().getFirst().getAfterElementId())
++        .isEqualTo("Activity_1");
++  }
++
++  @Test
++  void shouldCreateProcessInstanceWithMultipleRuntimeInstructions() {
++    // given
++    final var mockResponse =
++        new ProcessInstanceCreationRecord()
++            .setProcessDefinitionKey(123L)
++            .setBpmnProcessId("bpmnProcessId")
++            .setProcessInstanceKey(456L)
++            .setTenantId("<default>");
++
++    when(processInstanceServices.createProcessInstance(any(ProcessInstanceCreateRequest.class)))
++        .thenReturn(CompletableFuture.completedFuture(mockResponse));
++
++    final var request =
++        """
++            {
++                "processDefinitionId": "bpmnProcessId",
++                "runtimeInstructions": [
++                    { "afterElementId": "Activity_1", "type": "TERMINATE_PROCESS_INSTANCE" },
++                    { "afterElementId": "Activity_2", "type": "TERMINATE_PROCESS_INSTANCE" }
++                ]
++            }""";
++
++    // when / then
++    webClient
++        .post()
++        .uri(PROCESS_INSTANCES_START_URL)
++        .accept(MediaType.APPLICATION_JSON)
++        .contentType(MediaType.APPLICATION_JSON)
++        .bodyValue(request)
++        .exchange()
++        .expectStatus()
++        .isOk();
++
++    verify(processInstanceServices).createProcessInstance(createRequestCaptor.capture());
++    final var capturedRequest = createRequestCaptor.getValue();
++    assertThat(capturedRequest.runtimeInstructions()).hasSize(2);
++    assertThat(capturedRequest.runtimeInstructions().get(0).getType())
++        .isEqualTo(RuntimeInstructionType.TERMINATE_PROCESS_INSTANCE);
++    assertThat(capturedRequest.runtimeInstructions().get(0).getAfterElementId())
++        .isEqualTo("Activity_1");
++    assertThat(capturedRequest.runtimeInstructions().get(1).getType())
++        .isEqualTo(RuntimeInstructionType.TERMINATE_PROCESS_INSTANCE);
++    assertThat(capturedRequest.runtimeInstructions().get(1).getAfterElementId())
++        .isEqualTo("Activity_2");
++  }
++
+   @Test
+   void shouldCreateProcessInstancesWithResultWithProcessDefinitionKey() {
+     // given
+diff --git a/zeebe/qa/integration-tests/src/test/java/io/camunda/zeebe/it/engine/client/command/CreateProcessInstanceTest.java b/zeebe/qa/integration-tests/src/test/java/io/camunda/zeebe/it/engine/client/command/CreateProcessInstanceTest.java
+index bcb2e7655d345..533a793e8f4af 100644
+--- a/zeebe/qa/integration-tests/src/test/java/io/camunda/zeebe/it/engine/client/command/CreateProcessInstanceTest.java
++++ b/zeebe/qa/integration-tests/src/test/java/io/camunda/zeebe/it/engine/client/command/CreateProcessInstanceTest.java
+@@ -378,6 +378,47 @@ public void shouldRejectCreateWithStartInstructions(
+         .hasMessageContaining("[NO_VARIABLE_FOUND] No variable found with name 'missing_var'");
+   }
+ 
++  @ParameterizedTest
++  @ValueSource(booleans = {true})
++  public void shouldCreateWithRuntimeInstructions(final boolean useRest, final TestInfo testInfo) {
++    // given
++    final var testProcessId =
++        "process-runtime-" + testInfo.getTestMethod().get().getName() + "-" + useRest;
++    final var processDefinitionKey =
++        resourcesHelper.deployProcess(
++            Bpmn.createExecutableProcess(testProcessId)
++                .startEvent()
++                .manualTask("task1")
++                .endEvent()
++                .done(),
++            useRest);
++
++    // when
++    final var instance =
++        getCommand(client, useRest)
++            .processDefinitionKey(processDefinitionKey)
++            .terminateAfterElement("task1")
++            .send()
++            .join();
++
++    final var processInstanceKey = instance.getProcessInstanceKey();
++
++    // then
++    assertThat(processInstanceKey).isPositive();
++
++    assertThat(
++            RecordingExporter.processInstanceRecords()
++                .withProcessInstanceKey(processInstanceKey)
++                .limit(testProcessId, ProcessInstanceIntent.ELEMENT_TERMINATED)
++                .withIntent(ProcessInstanceIntent.ELEMENT_TERMINATED))
++        .extracting(Record::getValue)
++        .extracting(
++            ProcessInstanceRecordValue::getBpmnElementType,
++            ProcessInstanceRecordValue::getElementId)
++        .describedAs("Expect that the process is terminated after the task completes")
++        .contains(tuple(BpmnElementType.PROCESS, testProcessId));
++  }
++
+   private CreateProcessInstanceCommandStep1 getCommand(
+       final CamundaClient client, final boolean useRest) {
+     final CreateProcessInstanceCommandStep1 createInstanceCommand =

@@ -1,0 +1,342 @@
+diff --git a/internal-packages/workflow-designer-ui/package.json b/internal-packages/workflow-designer-ui/package.json
+index b7190c27fc..a4663b9759 100644
+--- a/internal-packages/workflow-designer-ui/package.json
++++ b/internal-packages/workflow-designer-ui/package.json
+@@ -36,7 +36,8 @@
+ 		"react-resizable-panels": "catalog:",
+ 		"rehype-raw": "^7.0.0",
+ 		"remark-gfm": "^4.0.1",
+-		"swr": "catalog:"
++		"swr": "catalog:",
++		"zod": "catalog:"
+ 	},
+ 	"devDependencies": {
+ 		"@types/node": "catalog:",
+diff --git a/internal-packages/workflow-designer-ui/src/editor/properties-panel/trigger-node-properties-panel/providers/github-trigger/github-trigger-properties-panel.tsx b/internal-packages/workflow-designer-ui/src/editor/properties-panel/trigger-node-properties-panel/providers/github-trigger/github-trigger-properties-panel.tsx
+index fe0478983a..cb2bd877bb 100644
+--- a/internal-packages/workflow-designer-ui/src/editor/properties-panel/trigger-node-properties-panel/providers/github-trigger/github-trigger-properties-panel.tsx
++++ b/internal-packages/workflow-designer-ui/src/editor/properties-panel/trigger-node-properties-panel/providers/github-trigger/github-trigger-properties-panel.tsx
+@@ -126,6 +126,7 @@ function Installed({
+ 			const formData = new FormData(e.currentTarget);
+ 			switch (eventId) {
+ 				case "github.issue.created":
++				case "github.pull_request.ready_for_review":
+ 					event = {
+ 						id: eventId,
+ 					};
+diff --git a/internal-packages/workflow-designer-ui/src/header/ui/trigger-input-dialog.tsx b/internal-packages/workflow-designer-ui/src/header/ui/trigger-input-dialog.tsx
+index a660cbd1e5..6a81a74142 100644
+--- a/internal-packages/workflow-designer-ui/src/header/ui/trigger-input-dialog.tsx
++++ b/internal-packages/workflow-designer-ui/src/header/ui/trigger-input-dialog.tsx
+@@ -4,7 +4,7 @@ import type {
+ 	GenerationInput,
+ 	TriggerNode,
+ } from "@giselle-sdk/data-type";
+-import { type TriggerProvider, githubTriggers } from "@giselle-sdk/flow";
++import type { TriggerProvider, githubTriggers } from "@giselle-sdk/flow";
+ import { useGenerationRunnerSystem } from "@giselle-sdk/giselle-engine/react";
+ import { buildWorkflowFromNode } from "@giselle-sdk/workflow-utils";
+ import { clsx } from "clsx/lite";
+@@ -18,6 +18,7 @@ import {
+ 	useCallback,
+ 	useMemo,
+ } from "react";
++import type { z } from "zod";
+ import { useTrigger } from "../../hooks/use-trigger";
+ import { triggerNodeDefaultName } from "../../utils";
+ 
+@@ -63,6 +64,74 @@ interface Input {
+ 	required: boolean;
+ }
+ 
++type GithubEventInputMap = {
++	[K in keyof typeof githubTriggers]: {
++		[K2 in keyof z.infer<
++			(typeof githubTriggers)[K]["event"]["payloads"]
++		>]: Omit<Input, "name">;
++	};
++};
++
++// Define the input fields for each GitHub event type
++const githubEventInputs: GithubEventInputMap = {
++	"github.issue.created": {
++		title: {
++			label: "Title",
++			type: "text",
++			required: true,
++		},
++		body: {
++			label: "Body",
++			type: "multiline-text",
++			required: false,
++		},
++	},
++	"github.issue_comment.created": {
++		issueNumber: {
++			label: "Issue Number",
++			type: "number",
++			required: true,
++		},
++		issueTitle: {
++			label: "Issue Title",
++			type: "text",
++			required: true,
++		},
++		issueBody: {
++			label: "Issue Body",
++			type: "multiline-text",
++			required: true,
++		},
++		body: {
++			label: "Issue Comment",
++			type: "multiline-text",
++			required: true,
++		},
++	},
++	"github.pull_request.ready_for_review": {
++		title: {
++			label: "Title",
++			type: "text",
++			required: true,
++		},
++		body: {
++			label: "Body",
++			type: "multiline-text",
++			required: true,
++		},
++		number: {
++			label: "Number",
++			type: "number",
++			required: true,
++		},
++		pullRequestUrl: {
++			label: "Pull request URL",
++			type: "text",
++			required: true,
++		},
++	},
++};
++
+ export function TriggerInputDialog({
+ 	node,
+ }: {
+@@ -72,61 +141,21 @@ export function TriggerInputDialog({
+ 
+ 	const { createGeneration, startGeneration } = useGenerationRunnerSystem();
+ 	const { data } = useWorkflowDesigner();
++
+ 	const inputs = useMemo<Input[]>(() => {
+ 		if (trigger === undefined) {
+ 			return [];
+ 		}
++
+ 		switch (trigger.configuration.provider) {
+ 			case "github": {
+-				const githubTrigger = githubTriggers[trigger.configuration.event.id];
+-				switch (githubTrigger.event.id) {
+-					case "github.issue.created":
+-						return [
+-							{
+-								name: "title",
+-								label: "Title",
+-								type: "text",
+-								required: true,
+-							},
+-							{
+-								name: "body",
+-								label: "Body",
+-								type: "multiline-text",
+-								required: false,
+-							},
+-						];
+-					case "github.issue_comment.created":
+-						return [
+-							{
+-								name: "issueNumber",
+-								label: "Issue Number",
+-								type: "number",
+-								required: true,
+-							},
+-							{
+-								name: "issueTitle",
+-								label: "Issue Title",
+-								type: "text",
+-								required: true,
+-							},
+-							{
+-								name: "issueBody",
+-								label: "Issue Body",
+-								type: "multiline-text",
+-								required: true,
+-							},
+-							{
+-								name: "body",
+-								label: "Issue Comment",
+-								type: "multiline-text",
+-								required: true,
+-							},
+-						];
+-					default: {
+-						const _exhaustiveCheck: never = githubTrigger.event;
+-						throw new Error(`Unhandled event id: ${_exhaustiveCheck}`);
+-					}
+-				}
++				const inputDefs = githubEventInputs[trigger.configuration.event.id];
++				return Object.entries(inputDefs).map(([name, def]) => ({
++					name,
++					label: def.label,
++					type: def.type,
++					required: def.required,
++				}));
+ 			}
+ 			case "manual": {
+ 				return trigger.configuration.event.parameters.map((parameter) => ({
+diff --git a/packages/data-type/src/flow/trigger/github.ts b/packages/data-type/src/flow/trigger/github.ts
+index 1ae37d97f1..034c4b1d9b 100644
+--- a/packages/data-type/src/flow/trigger/github.ts
++++ b/packages/data-type/src/flow/trigger/github.ts
+@@ -13,9 +13,14 @@ const IssueCommentCreated = z.object({
+ 	}),
+ });
+ 
++const PullRequestReadyForReview = z.object({
++	id: z.literal("github.pull_request.ready_for_review"),
++});
++
+ export const GitHubFlowTriggerEvent = z.discriminatedUnion("id", [
+ 	IssueCreated,
+ 	IssueCommentCreated,
++	PullRequestReadyForReview,
+ ]);
+ export type GitHubFlowTriggerEvent = z.infer<typeof GitHubFlowTriggerEvent>;
+ 
+diff --git a/packages/flow/src/trigger/github.ts b/packages/flow/src/trigger/github.ts
+index 187b81aee8..2bc9e348bc 100644
+--- a/packages/flow/src/trigger/github.ts
++++ b/packages/flow/src/trigger/github.ts
+@@ -35,9 +35,25 @@ export const githubIssueCommentCreatedTrigger = {
+ 	},
+ } as const satisfies GitHubTrigger;
+ 
++export const githubPullRequestReadyForReviewTrigger = {
++	provider,
++	event: {
++		id: "github.pull_request.ready_for_review",
++		label: "Pull Request Ready for Review",
++		payloads: z.object({
++			title: z.string(),
++			body: z.string(),
++			number: z.number(),
++			pullRequestUrl: z.string(),
++		}),
++	},
++} as const satisfies GitHubTrigger;
++
+ export const triggers = {
+ 	[githubIssueCreatedTrigger.event.id]: githubIssueCreatedTrigger,
+ 	[githubIssueCommentCreatedTrigger.event.id]: githubIssueCommentCreatedTrigger,
++	[githubPullRequestReadyForReviewTrigger.event.id]:
++		githubPullRequestReadyForReviewTrigger,
+ } as const;
+ 
+ export type TriggerEventId = keyof typeof triggers;
+@@ -48,6 +64,8 @@ export function triggerIdToLabel(triggerId: TriggerEventId) {
+ 			return githubIssueCreatedTrigger.event.label;
+ 		case "github.issue_comment.created":
+ 			return githubIssueCommentCreatedTrigger.event.label;
++		case "github.pull_request.ready_for_review":
++			return githubPullRequestReadyForReviewTrigger.event.label;
+ 		default: {
+ 			const exhaustiveCheck: never = triggerId;
+ 			throw new Error(`Unknown trigger ID: ${exhaustiveCheck}`);
+diff --git a/packages/giselle-engine/src/core/github/handle-webhook.ts b/packages/giselle-engine/src/core/github/handle-webhook.ts
+index 429d8c6c41..7112a8f816 100644
+--- a/packages/giselle-engine/src/core/github/handle-webhook.ts
++++ b/packages/giselle-engine/src/core/github/handle-webhook.ts
+@@ -209,6 +209,45 @@ function buildTriggerInputs(args: {
+ 				githubTrigger.event.payloads.keyof().options,
+ 				trigger.configuration.event.conditions.callsign,
+ 			);
++		case "github.pull_request.ready_for_review": {
++			if (githubEvent.type !== GitHubEventType.PULL_REQUEST_READY_FOR_REVIEW) {
++				return null;
++			}
++			const triggerInputs: GenerationInput[] = [];
++			for (const payload of githubTrigger.event.payloads.keyof().options) {
++				switch (payload) {
++					case "title":
++						triggerInputs.push({
++							name: "title",
++							value: githubEvent.payload.pull_request.title,
++						});
++						break;
++					case "body":
++						triggerInputs.push({
++							name: "body",
++							value: githubEvent.payload.pull_request.body ?? "",
++						});
++						break;
++					case "number":
++						triggerInputs.push({
++							name: "number",
++							value: githubEvent.payload.pull_request.number.toString(),
++						});
++						break;
++					case "pullRequestUrl":
++						triggerInputs.push({
++							name: "pullRequesturl",
++							value: githubEvent.payload.pull_request.html_url,
++						});
++						break;
++					default: {
++						const _exhaustiveCheck: never = payload;
++						throw new Error(`Unhandled payload id: ${_exhaustiveCheck}`);
++					}
++				}
++			}
++			return triggerInputs;
++		}
+ 		default: {
+ 			const _exhaustiveCheck: never = githubTrigger.event;
+ 			throw new Error(`Unhandled event id: ${_exhaustiveCheck}`);
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 22898a1a22..d2555d09cb 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -283,7 +283,7 @@ importers:
+         version: 12.4.1(@types/react@19.1.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+       geist:
+         specifier: 1.3.1
+-        version: 1.3.1(next@15.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0))
++        version: 1.3.1(next@15.3.0(@babel/core@7.26.7)(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0))
+       giselle-sdk:
+         specifier: workspace:^
+         version: link:../../packages/giselle-sdk
+@@ -536,7 +536,7 @@ importers:
+         version: 6.7.1
+       geist:
+         specifier: 1.3.1
+-        version: 1.3.1(next@15.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0))
++        version: 1.3.1(next@15.3.0(@babel/core@7.26.7)(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0))
+       giselle-sdk:
+         specifier: workspace:*
+         version: link:../../packages/giselle-sdk
+@@ -769,6 +769,9 @@ importers:
+       swr:
+         specifier: 'catalog:'
+         version: 2.2.5(react@19.1.0)
++      zod:
++        specifier: 'catalog:'
++        version: 3.24.1
+     devDependencies:
+       '@types/node':
+         specifier: 'catalog:'
+@@ -14844,7 +14847,7 @@ snapshots:
+       - encoding
+       - supports-color
+ 
+-  geist@1.3.1(next@15.3.0(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)):
++  geist@1.3.1(next@15.3.0(@babel/core@7.26.7)(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)):
+     dependencies:
+       next: 15.3.0(@babel/core@7.26.7)(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+ 

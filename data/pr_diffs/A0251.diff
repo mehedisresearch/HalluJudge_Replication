@@ -1,0 +1,287 @@
+diff --git a/maven/core-unittests/src/test/java/com/codename1/test/ComponentBasicsTest.java b/maven/core-unittests/src/test/java/com/codename1/test/ComponentBasicsTest.java
+new file mode 100644
+index 00000000000..f589ecbbcf4
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/test/ComponentBasicsTest.java
+@@ -0,0 +1,96 @@
++package com.codename1.test;
++
++import com.codename1.ui.Button;
++import com.codename1.ui.CheckBox;
++import com.codename1.ui.Label;
++import com.codename1.ui.RadioButton;
++import com.codename1.ui.Slider;
++import com.codename1.ui.TextArea;
++import com.codename1.ui.TextField;
++
++import org.junit.jupiter.api.Test;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++public class ComponentBasicsTest {
++    @Test
++    void componentPropertyMutations() {
++        Label label = new Label("Hello");
++        label.setName("greetingLabel");
++        label.setUIID("MyLabel");
++        label.setVisible(false);
++        label.setEnabled(false);
++        label.setFocusable(true);
++        label.setRTL(true);
++        label.setDraggable(true);
++
++        assertEquals("greetingLabel", label.getName());
++        assertEquals("MyLabel", label.getUIID());
++        assertFalse(label.isVisible());
++        assertFalse(label.isEnabled());
++        assertTrue(label.isFocusable());
++        assertTrue(label.isRTL());
++        assertTrue(label.isDraggable());
++    }
++
++    @Test
++    void buttonToggleConfiguration() {
++        Button button = new Button("Tap");
++        button.setToggle(true);
++        button.setText("Updated");
++        button.setGap(5);
++        button.setUIID("ActionButton");
++
++        assertTrue(button.isToggle());
++        assertEquals("Updated", button.getText());
++        assertEquals(5, button.getGap());
++        assertEquals("ActionButton", button.getUIID());
++    }
++
++    @Test
++    void checkBoxAndRadioSelection() {
++        CheckBox checkBox = new CheckBox("Accept");
++        assertFalse(checkBox.isSelected());
++        checkBox.setSelected(true);
++        assertTrue(checkBox.isSelected());
++
++        RadioButton radioButton = new RadioButton("Choice A");
++        radioButton.setGroup("choices");
++        radioButton.setSelected(true);
++
++        assertTrue(radioButton.isSelected());
++        assertEquals("choices", radioButton.getGroup());
++    }
++
++    @Test
++    void textFieldEditingAndHints() {
++        TextField textField = new TextField();
++        textField.setText("123");
++        textField.setConstraint(TextArea.NUMERIC);
++        textField.setEditable(true);
++        textField.setHint("Enter numbers");
++
++        assertEquals("123", textField.getText());
++        assertEquals(TextArea.NUMERIC, textField.getConstraint());
++        assertTrue(textField.isEditable());
++        assertEquals("Enter numbers", textField.getHint());
++    }
++
++    @Test
++    void sliderRangeConfiguration() {
++        Slider slider = new Slider();
++        slider.setMinValue(0);
++        slider.setMaxValue(100);
++        slider.setProgress(40);
++        slider.setEditable(true);
++        slider.setIncrements(5);
++        slider.setVertical(true);
++
++        assertEquals(0, slider.getMinValue());
++        assertEquals(100, slider.getMaxValue());
++        assertEquals(40, slider.getProgress());
++        assertTrue(slider.isEditable());
++        assertEquals(5, slider.getIncrements());
++        assertTrue(slider.isVertical());
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/test/ContainerAndLayoutTest.java b/maven/core-unittests/src/test/java/com/codename1/test/ContainerAndLayoutTest.java
+new file mode 100644
+index 00000000000..e908b66916f
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/test/ContainerAndLayoutTest.java
+@@ -0,0 +1,98 @@
++package com.codename1.test;
++
++import com.codename1.ui.Button;
++import com.codename1.ui.Component;
++import com.codename1.ui.Container;
++import com.codename1.ui.Dialog;
++import com.codename1.ui.Form;
++import com.codename1.ui.Label;
++import com.codename1.ui.layouts.BorderLayout;
++import com.codename1.ui.layouts.BoxLayout;
++import com.codename1.ui.layouts.FlowLayout;
++import com.codename1.ui.layouts.Layout;
++
++import org.junit.jupiter.api.Test;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++public class ContainerAndLayoutTest {
++    @Test
++    void containerAddRemoveMaintainsOrder() {
++        Container container = new Container(BoxLayout.y());
++        Label first = new Label("First");
++        Button second = new Button("Second");
++        Label third = new Label("Third");
++
++        container.add(first);
++        container.add(second);
++        container.add(third);
++
++        assertEquals(3, container.getComponentCount());
++        assertSame(first, container.getComponentAt(0));
++        assertSame(second, container.getComponentAt(1));
++        assertSame(third, container.getComponentAt(2));
++        assertTrue(container.contains(second));
++
++        container.removeComponent(second);
++        assertEquals(2, container.getComponentCount());
++        assertSame(third, container.getComponentAt(1));
++        assertFalse(container.contains(second));
++    }
++
++    @Test
++    void borderLayoutStoresConstraints() {
++        Container border = new Container(new BorderLayout());
++        Label north = new Label("North");
++        Label center = new Label("Center");
++        Label east = new Label("East");
++
++        border.add(BorderLayout.NORTH, north);
++        border.add(BorderLayout.CENTER, center);
++        border.add(BorderLayout.EAST, east);
++
++        Layout layout = border.getLayout();
++        assertTrue(layout instanceof BorderLayout);
++        assertEquals(BorderLayout.NORTH, layout.getComponentConstraint(north));
++        assertEquals(BorderLayout.CENTER, layout.getComponentConstraint(center));
++        assertEquals(BorderLayout.EAST, layout.getComponentConstraint(east));
++    }
++
++    @Test
++    void flowLayoutAlignmentAndFillRows() {
++        FlowLayout layout = new FlowLayout(Component.CENTER, Component.BOTTOM);
++        layout.setAlign(Component.RIGHT);
++        layout.setValign(Component.CENTER);
++        layout.setFillRows(true);
++
++        assertEquals(Component.RIGHT, layout.getAlign());
++        assertEquals(Component.CENTER, layout.getValign());
++        assertTrue(layout.isFillRows());
++    }
++
++    @Test
++    void formScrollableFlagsAndTitle() {
++        Form form = new Form("Initial", new BorderLayout());
++        form.setTitle("Updated Title");
++        form.setScrollableY(false);
++        form.setScrollableX(true);
++        form.setLayout(BoxLayout.y());
++
++        assertEquals("Updated Title", form.getTitle());
++        assertFalse(form.isScrollableY());
++        assertTrue(form.isScrollableX());
++        assertTrue(form.getLayout() instanceof BoxLayout);
++    }
++
++    @Test
++    void dialogContentPaneConfiguration() {
++        Dialog dialog = new Dialog("Prefs", new BorderLayout());
++        dialog.setAutoDispose(false);
++        dialog.setDisposeWhenPointerOutOfBounds(true);
++        dialog.setDialogUIID("SettingsDialog");
++
++        assertFalse(dialog.isAutoDispose());
++        assertTrue(dialog.isDisposeWhenPointerOutOfBounds());
++        assertEquals("SettingsDialog", dialog.getDialogUIID());
++        assertTrue(dialog.getContentPane().getLayout() instanceof BorderLayout);
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/test/TabsAndListsTest.java b/maven/core-unittests/src/test/java/com/codename1/test/TabsAndListsTest.java
+new file mode 100644
+index 00000000000..f39103a29c8
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/test/TabsAndListsTest.java
+@@ -0,0 +1,75 @@
++package com.codename1.test;
++
++import com.codename1.ui.ComboBox;
++import com.codename1.ui.Component;
++import com.codename1.ui.Label;
++import com.codename1.ui.List;
++import com.codename1.ui.Tabs;
++import com.codename1.ui.list.DefaultListModel;
++import com.codename1.ui.list.ListModel;
++
++import org.junit.jupiter.api.Test;
++
++import java.util.Vector;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++public class TabsAndListsTest {
++    @Test
++    void tabsSelectionTracksComponents() {
++        Tabs tabs = new Tabs();
++        Component first = new Label("First");
++        Component second = new Label("Second");
++        tabs.addTab("One", first);
++        tabs.addTab("Two", second);
++
++        assertEquals(2, tabs.getTabCount());
++        assertSame(first, tabs.getTabComponentAt(0));
++        assertSame(second, tabs.getTabComponentAt(1));
++
++        tabs.setSelectedIndex(1);
++        assertEquals(1, tabs.getSelectedIndex());
++        assertSame(second, tabs.getSelectedComponent());
++    }
++
++    @Test
++    void listSelectionReflectsModel() {
++        DefaultListModel<String> model = new DefaultListModel<>("Alpha", "Beta", "Gamma");
++        List<String> list = new List<>(model);
++        list.setSelectedIndex(2);
++
++        assertEquals(3, model.getSize());
++        assertEquals(2, list.getSelectedIndex());
++        assertEquals("Gamma", list.getSelectedItem());
++
++        model.removeItem(1);
++        assertEquals(2, model.getSize());
++        assertEquals("Gamma", model.getItemAt(1));
++
++        list.setSelectedIndex(1);
++        assertEquals("Gamma", list.getSelectedItem());
++    }
++
++    @Test
++    void comboBoxModelOperations() {
++        Vector<String> values = new Vector<>();
++        values.add("Red");
++        values.add("Green");
++        ComboBox<String> comboBox = new ComboBox<>(values);
++        comboBox.addItem("Blue");
++
++        ListModel<String> model = comboBox.getModel();
++        assertEquals(3, model.getSize());
++        assertEquals("Red", model.getItemAt(0));
++        assertEquals("Blue", model.getItemAt(2));
++
++        if (model instanceof DefaultListModel) {
++            DefaultListModel<String> defaultModel = (DefaultListModel<String>) model;
++            defaultModel.removeItem(1);
++            assertEquals(2, defaultModel.getSize());
++            assertEquals("Blue", defaultModel.getItemAt(1));
++        } else {
++            fail("ComboBox should expose a DefaultListModel by default");
++        }
++    }
++}

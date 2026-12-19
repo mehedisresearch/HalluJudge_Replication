@@ -1,0 +1,614 @@
+diff --git a/doc/source/tutorials/database.rst b/doc/source/tutorials/database.rst
+index 5ea4827684..b5d718683c 100644
+--- a/doc/source/tutorials/database.rst
++++ b/doc/source/tutorials/database.rst
+@@ -103,28 +103,41 @@ required database plugins for your database available. It usually is a
+ separate package and typically **not** installed by default.
+ 
+ It is important to understand how rsyslogd talks to the database. In
+-rsyslogd, there is the concept of "templates". Basically, a template is
+-a string that includes some replacement characters, which are called
+-"properties" in rsyslog. Properties are accessed via the "`Property
+-Replacer <http://www.rsyslog.com/doc-property_replacer.html>`_\ ".
+-Simply said, you access properties by including their name between
+-percent signs inside the template. For example, if the syslog message is
+-"Test", the template "%msg%" would be expanded to "Test". Rsyslogd
+-supports sending template text as an SQL statement to the database. As
+-such, the template must be a valid SQL statement. There is no limit in
+-what the statement might be, but there are some obvious and not so
+-obvious choices. For example, a template "drop table xxx" is possible,
+-but does not make an awful lot of sense. In practice, you will always
+-use an "insert" statement inside the template.
++rsyslogd, there is the concept of "templates". A template is a list of
++text fragments and message properties. When rendered, the
++:doc:`property replacer <../configuration/property_replacer>` expands the
++property references and rsyslog concatenates them with the literal text.
++For example, a template that contains only the ``msg`` property will be
++expanded to the syslog message content. Rsyslogd supports sending the
++resulting text as an SQL statement to the database. As such, the
++template must be a valid SQL statement. There is no limit in what the
++statement might be, but there are some obvious and not so obvious
++choices. For example, a template "drop table xxx" is possible, but does
++not make an awful lot of sense. In practice, you will always use an
++"insert" statement inside the template.
+ 
+ An example: if you would just like to store the msg part of the full
+ syslog message, you have probably created a table "syslog" with a single
+-column "message". In such a case, a good template would be "insert into
+-syslog(message) values ('%msg%')". With the example above, that would be
+-expanded to "insert into syslog(message) values('Test')". This expanded
+-string is then sent to the database. It's that easy, no special magic.
+-The only thing you must ensure is that your template expands to a proper
+-SQL statement and that this statement matches your database design.
++column "message". In such a case, a Rainerscript list template might look
++like this:
++
++.. code-block:: rsyslog
++
++   template(
++       name="sqlInsertMessage"
++       type="list"
++   ) {
++       constant(value="insert into syslog(message) values ('")
++       property(name="msg" sql="on")
++       constant(value="')")
++   }
++
++When rendered for a message with the content "Test" the template above
++expands to ``insert into syslog(message) values('Test')``. The action
++then sends that SQL statement to the database. It's that easy, no
++special magic. The only thing you must ensure is that your template
++expands to a proper SQL statement and that this statement matches your
++database design.
+ 
+ Does that mean you need to create database schema yourself and also must
+ fully understand rsyslogd's properties? No, that's not needed. Because
+@@ -163,70 +176,93 @@ sequences for that encoding.
+ 
+ Database support in rsyslog is integrated via loadable plugin modules.
+ To use the database functionality, the database plugin must be enabled
+-in the config file BEFORE the first database table action is used. This
+-is done by placing the
+-
+-    ``$ModLoad ommysql``
+-
+-directive at the beginning of /etc/rsyslog.conf for MySQL and
+-
+-    ``$ModLoad ompgsql``
+-
+-for PostgreSQL.
+-
+-For other databases, use their plugin name (e.g. omoracle).
+-
+-Next, we need to tell rsyslogd to write data to the database. As we use
+-the default schema, we do NOT need to define a template for this. We can
+-use the hardcoded one (rsyslogd handles the proper template linking). So
+-all we need to do e.g. for MySQL is add a simple selector line to
+-/etc/rsyslog.conf:
+-
+-    ``*.*       :ommysql:database-server,database-name,database-userid,database-password``
+-
+-Again, other databases have other selector names, e.g. ":ompgsql:"
+-instead of ":ommysql:". See the output plugin's documentation for
+-details.
+-
+-In many cases, the database will run on the local machine. In this case,
+-you can simply use "127.0.0.1" for *database-server*. This can be
+-especially advisable, if you do not need to expose the database to any
+-process outside of the local machine. In this case, you can simply bind
+-it to 127.0.0.1, which provides a quite secure setup. Of course, rsyslog
+-also supports remote database instances. In that case, use the remote
+-server name (e.g. mydb.example.com) or IP-address. The *database-name*
+-by default is "Syslog". If you have modified the default, use your name
+-here. *Database-userid* and *-password* are the credentials used to
+-connect to the database. As they are stored in clear text in
+-rsyslog.conf, that user should have only the least possible privileges.
+-It is sufficient to grant it INSERT privileges to the systemevents
+-table, only. As a side note, it is strongly advisable to make the
+-rsyslog.conf file readable by root only - if you make it world-readable,
+-everybody could obtain the password (and eventually other vital
+-information from it). In our example, let's assume you have created a
+-database user named "syslogwriter" with a password of "topsecret" (just
+-to say it bluntly: such a password is NOT a good idea...). If your
+-database is on the local machine, your rsyslog.conf line might look like
+-in this sample:
+-
+-    ``*.*       :ommysql:127.0.0.1,Syslog,syslogwriter,topsecret``
+-
+-Save rsyslog.conf, restart rsyslogd - and you should see syslog messages
+-being stored in the "systemevents" table!
+-
+-The example line stores every message to the database. Especially if you
+-have a high traffic volume, you will probably limit the amount of
++in the config file **before** the first database table action is used.
++With Rainerscript this is done via a ``module()`` statement. For MariaDB
++or MySQL place the following near the top of ``/etc/rsyslog.conf``:
++
++.. code-block:: rsyslog
++
++   module(load="ommysql")
++
++For PostgreSQL replace the module name with ``ompgsql``. For other
++databases, use the plugin that matches your database backend (for
++example ``omlibdbi`` when routing through libdbi).
++
++Next, instruct rsyslog to write data to the database. When you use the
++default schema you do **not** need to define a custom template. The
++built-in template is selected automatically. The Rainerscript fragment
++below forwards every received message to a MariaDB/MySQL database:
++
++.. code-block:: rsyslog
++
++   action(
++       type="ommysql"
++       server="database-server"
++       db="database-name"
++       uid="database-userid"
++       pwd="database-password"
++   )
++
++The parameters map 1:1 to the plugin options described in the
++:doc:`../configuration/modules/ommysql` documentation. For PostgreSQL
++use ``type="ompgsql"`` and the equivalent parameter names. In many
++cases, the database will run on the local machine. In this case, you can
++simply use ``127.0.0.1`` for ``server``. This can be especially
++advisable, if you do not need to expose the database to any process
++outside of the local machine. In this case, you can simply bind it to
++127.0.0.1, which provides a quite secure setup. Of course, rsyslog also
++supports remote database instances. In that case, use the remote server
++name (e.g. ``mydb.example.com``) or IP-address.
++
++The ``db`` parameter defaults to ``Syslog``. If you have modified the
++default, use your database name. ``uid`` and ``pwd`` are the credentials
++used to connect to the database. As they are stored in clear text in the
++configuration file, that user should have only the least possible
++privileges. It is sufficient to grant it ``INSERT`` privileges to the
++``systemevents`` table only. As a side note, it is strongly advisable to
++make ``/etc/rsyslog.conf`` readable by root only - if you make it
++world-readable, everybody could obtain the password (and eventually
++other vital information from it). In our example, let's assume you have
++created a database user named ``syslogwriter`` with a password of
++``topsecret`` (just to say it bluntly: such a password is NOT a good
++idea...). If your database is on the local machine, your configuration
++could look like this:
++
++.. code-block:: rsyslog
++
++   action(
++       type="ommysql"
++       server="127.0.0.1"
++       db="Syslog"
++       uid="syslogwriter"
++       pwd="topsecret"
++   )
++
++Save the configuration and restart rsyslogd - you should see syslog
++messages being stored in the ``systemevents`` table!
++
++The example action stores every message to the database. Especially if
++you have a high traffic volume, you will probably limit the amount of
+ messages being logged. This is easy to accomplish: the "write database"
+-action is just a regular selector line. As such, you can apply normal
+-selector-line filtering. If, for example, you are only interested in
+-messages from the mail subsystem, you can use the following selector
+-line:
+-
+-    ``mail.*       :ommysql:127.0.0.1,syslog,syslogwriter,topsecret``
+-
+-Review the
+-`rsyslog.conf <http://www.rsyslog.com/doc-rsyslog_conf.html>`_
+-documentation for details on selector lines and their filtering.
++action can be wrapped by Rainerscript filtering. If, for example, you
++are only interested in messages from the mail subsystem, you can use the
++following construct:
++
++.. code-block:: rsyslog
++
++   if prifilt("mail.*") then {
++       action(
++           type="ommysql"
++           server="127.0.0.1"
++           db="Syslog"
++           uid="syslogwriter"
++           pwd="topsecret"
++       )
++   }
++
++See :doc:`../rainerscript/control_structures` and
++:doc:`../rainerscript/functions/rs-prifilt` for the available filtering
++primitives.
+ 
+ **You have now completed everything necessary to store syslog messages
+ to the a database.** If you would like to try out a front-end, you might
+@@ -250,10 +286,9 @@ for an extended period of time, an immediate retry does not help.
+ Message loss in this scenario can easily be prevented with rsyslog. All
+ you need to do is run the database writer in queued mode. This is now
+ described in a generic way and I do not intend to duplicate it here. So
+-please be sure to read "`Handling a massive syslog database insert rate
+-with
+-Rsyslog <http://www.rsyslog.com/doc-rsyslog_high_database_rate.html>`_\ ",
+-which describes the scenario and also includes configuration examples.
++please be sure to read :doc:`high_database_rate`, which describes the
++scenario and also includes configuration examples that build on
++:doc:`../rainerscript/queue_parameters`.
+ 
+ Conclusion
+ ----------
+diff --git a/doc/source/tutorials/log_rotation_fix_size.rst b/doc/source/tutorials/log_rotation_fix_size.rst
+index d2d15700cc..a117efaf2f 100644
+--- a/doc/source/tutorials/log_rotation_fix_size.rst
++++ b/doc/source/tutorials/log_rotation_fix_size.rst
+@@ -19,27 +19,29 @@ your logs at a given size. The following sample is based on rsyslog
+ illustrating a simple but effective log rotation with a maximum size
+ condition.
+ 
+-Use Output Channels for fixed-length syslog files
+--------------------------------------------------
++Use Rainerscript rotation parameters for fixed-length syslog files
++------------------------------------------------------------------
+ 
+ Lets assume you do not want to spend more than 100 MB hard disc space
+-for you logs. With rsyslog you can configure Output Channels to achieve
+-this. Putting the following directive
+-
+-::
+-
+-    # start log rotation via outchannel
+-    # outchannel definition
+-    $outchannel log_rotation,/var/log/log_rotation.log, 52428800,/home/me/./log_rotation_script 
+-    #  activate the channel and log everything to it 
+-    *.* :omfile:$log_rotation
+-    # end log rotation via outchannel
+-
+-to rsyslog.conf instruct rsyslog to log everything to the destination
+-file '/var/log/log\_rotation.log' until the give file size of 50 MB is
+-reached. If the max file size is reached it will perform an action. In
+-our case it executes the script /home/me/log\_rotation\_script which
+-contains a single command:
++for you logs. With rsyslog you can configure the
++``rotation.sizeLimit`` and ``rotation.sizeLimitCommand`` parameters of
++the :doc:`omfile action <../configuration/modules/omfile>` to achieve
++this. The Rainerscript fragment below writes all messages to a file and
++rotates it once the size limit is exceeded.
++
++.. code-block:: rsyslog
++
++    action(
++        type="omfile"
++        file="/var/log/log_rotation.log"
++        rotation.sizeLimit="52428800"        # 50 MiB per file
++        rotation.sizeLimitCommand="/home/me/log_rotation_script"
++        template="RSYSLOG_TraditionalFileFormat"
++    )
++
++When the configured limit is reached, rsyslog executes the command
++specified in ``rotation.sizeLimitCommand``. In our case it runs
++``/home/me/log_rotation_script`` which contains a single command:
+ 
+ ::
+ 
+@@ -47,8 +49,18 @@ contains a single command:
+ 
+ This moves the original log to a kind of backup log file. After the
+ action was successfully performed rsyslog creates a new
+-/var/log/log\_rotation.log file and fill it up with new logs. So the
+-latest logs are always in log\_rotation.log.
++``/var/log/log_rotation.log`` file and fills it with new logs. So the
++latest logs are always in ``log_rotation.log``. The two rotation
++parameters are documented in
++:doc:`../reference/parameters/omfile-rotation-sizelimit` and
++:doc:`../reference/parameters/omfile-rotation-sizelimitcommand`.
++
++.. note::
++
++   Older examples use the ``$outchannel`` directive. That syntax maps to
++   the same rotation parameters shown above but is kept solely for
++   backward compatibility. New configurations should always use
++   Rainerscript objects and attributes.
+ 
+ Conclusion
+ ----------
+diff --git a/doc/source/tutorials/recording_pri.rst b/doc/source/tutorials/recording_pri.rst
+index 8bc0f9d8ec..8ed6c6e527 100644
+--- a/doc/source/tutorials/recording_pri.rst
++++ b/doc/source/tutorials/recording_pri.rst
+@@ -21,17 +21,22 @@ subsystem) while the severity provides a glimpse of how important the
+ message might be (e.g. error or informational). Be careful with these
+ values: they are in no way consistent across applications (especially
+ severity). However, they still form the basis of most filtering in
+-syslog.conf. For example, the directive (aka "selector line)
++syslog.conf. For example, the directive (aka "selector line)"
++historically looked like ``mail.* /var/log/mail.log``. Rainerscript
++expresses the same idea more explicitly via the
++:doc:`prifilt() <../rainerscript/functions/rs-prifilt>` function:
+ 
+-::
++.. code-block:: rsyslog
+ 
+-  mail.* /var/log/mail.log
++   if prifilt("mail.*") then {
++       action(type="omfile" file="/var/log/mail.log")
++   }
+ 
+-means that messages with the mail facility should be stored to
+-/var/log/mail.log, no matter which severity indicator they have (that is
+-telling us the asterisk). If you set up complex conditions, it can be
+-annoying to find out which PRI value a specific syslog message has. Most
+-stock syslogds do not provide any way to record them.
++Messages with the mail facility are stored to ``/var/log/mail.log``, no
++matter which severity indicator they have (that is telling us the
++asterisk). If you set up complex conditions, it can be annoying to find
++out which PRI value a specific syslog message has. Most stock syslogds
++do not provide any way to record them.
+ 
+ How is it done?
+ ---------------
+@@ -40,19 +45,37 @@ With `rsyslog <http://www.rsyslog.com/>`_, PRI recording is simple. All
+ you need is the correct template. Even if you do not use rsyslog on a
+ regular basis, it might be a handy tool for finding out the priority.
+ 
+-Rsyslog provides a flexible system to specify the output formats. It is
+-template-based. A template with the traditional syslog format looks as
+-follows:
+-
+-::
+-
+-  $template TraditionalFormat,"%timegenerated% %HOSTNAME% %syslogtag%%msg:::drop-last-lf%\n"
+-
+-The part in quotes is the output formats. Things between percent-signs
+-are so-called `messages properties <property_replacer.html>`_. They are
+-replaced with the respective content from the syslog message when output
+-is written. Everything outside of the percent signs is literal text,
+-which is simply written as specified.
++Rsyslog provides a flexible system to specify the output formats. Modern
++Rainerscript configurations prefer list templates: each template is
++composed of ``property()`` and ``constant()`` statements that are
++expanded by the :doc:`property replacer <../configuration/property_replacer>`
++before the final text is emitted. A template with the traditional syslog
++format looks as follows:
++
++.. code-block:: rsyslog
++
++   template(
++       name="TraditionalFormat"
++       type="list"
++   ) {
++       property(name="timegenerated" dateFormat="rfc3164")
++       constant(value=" ")
++       property(name="hostname")
++       constant(value=" ")
++       property(name="syslogtag")
++       property(name="msg" dropLastLf="on")
++       constant(value="\n")
++   }
++
++The :doc:`../configuration/templates` documentation walks through the
++available template types and modifiers in more detail.
++
++Each ``property()`` statement pulls in a message property (for example,
++``msg`` or ``hostname``) and can apply :doc:`property replacer
++<../configuration/property_replacer>` options such as ``dropLastLf``. The
++``constant()`` statements inject literal text such as spaces or newline
++characters. Rsyslog concatenates the list entries in the order they are
++defined.
+ 
+ Thankfully, rsyslog provides message properties for the priority. These
+ are called "PRI", "syslogfacility" and "syslogpriority" (case is
+@@ -64,28 +87,37 @@ article, I assume that you run version 1.13.4 or higher.
+ Recording the priority is now a simple matter of adding the respective
+ field to the template. It now looks like this:
+ 
+-::
+-
+-  $template TraditionalFormatWithPRI,"%pri-text%: %timegenerated% %HOSTNAME% %syslogtag%%msg:::drop-last-lf%\n"
++.. code-block:: rsyslog
++
++   template(
++       name="TraditionalFormatWithPRI"
++       type="list"
++   ) {
++       property(name="pri-text")
++       constant(value=": ")
++       property(name="timegenerated" dateFormat="rfc3164")
++       constant(value=" ")
++       property(name="hostname")
++       constant(value=" ")
++       property(name="syslogtag")
++       property(name="msg" dropLastLf="on")
++       constant(value="\n")
++   }
+ 
+ Now we have the right template - but how to write it to a file? You
+ probably have a line like this in your syslog.conf:
+ 
+-::
+-
+-  *.* -/var/log/messages.log
+-
+-It does not specify a template. Consequently, rsyslog uses the
+-traditional format. In order to use some other format, simply specify
+-the template after the semicolon:
+-
+-::
++.. code-block:: rsyslog
+ 
+-  *.* -/var/log/messages.log;TraditionalFormatWithPRI
++   action(
++       type="omfile"
++       file="/var/log/messages.log"
++       template="TraditionalFormatWithPRI"
++   )
+ 
+ That's all you need to do. There is one common pitfall: you need to
+-define the template before you use it in a selector line. Otherwise, you
+-will receive an error.
++define the template before you use it in an action. Otherwise, you will
++receive an error.
+ 
+ Once you have applied the changes, you need to restart rsyslogd. It will
+ then pick the new configuration.
+@@ -96,15 +128,16 @@ What if I do not want rsyslogd to be the standard syslogd?
+ If you do not want to switch to rsyslog, you can still use it as a setup
+ aid. A little bit of configuration is required.
+ 
+-#. Download, make and install rsyslog
+-#. copy your syslog.conf over to rsyslog.conf
+-#. add the template described above to it; select the file that should
+-   use it
+-#. stop your regular syslog daemon for the time being
+-#. run rsyslogd (you may even do this interactively by calling it with
+-   the -n additional option from a shell)
+-#. stop rsyslogd (press ctrl-c when running interactively)
+-#. restart your regular syslogd
++#. Download, make and install rsyslog.
++#. Copy your existing configuration to a test file (for example,
++   ``/etc/rsyslog-pri.conf``).
++#. Add the template and action described above to it; select the file
++   that should use it.
++#. Stop your regular syslog daemon for the time being.
++#. Run rsyslogd (you may even do this interactively by calling it with
++   the ``-n`` additional option from a shell).
++#. Stop rsyslogd (press ctrl-c when running interactively).
++#. Restart your regular syslogd.
+ 
+ That's it - you can now review the priorities.
+ 
+diff --git a/doc/source/tutorials/reliable_forwarding.rst b/doc/source/tutorials/reliable_forwarding.rst
+index a434ff1aad..9b6c34ae68 100644
+--- a/doc/source/tutorials/reliable_forwarding.rst
++++ b/doc/source/tutorials/reliable_forwarding.rst
+@@ -64,25 +64,33 @@ simple config file, you forward anything you receive to a remote server
+ and have buffering applied automatically when it goes down. This must be
+ done on the client machine.
+ 
+-.. code-block:: linux-config
+-
+-    $ModLoad imuxsock # local message reception
+-    $WorkDirectory /rsyslog/work # default location for work (spool) files
+-    $ActionQueueType LinkedList # use asynchronous processing
+-    $ActionQueueFileName srvrfwd # set file name, also enables disk mode
+-    $ActionResumeRetryCount -1 # infinite retries on insert failure
+-    $ActionQueueSaveOnShutdown on # save in-memory data if rsyslog shuts down 
+-    *.* @@server:port
+-
+-The port given above is optional. It may not be specified, in which case
+-you only provide the server name. The "$ActionQueueFileName" is used to
+-create queue files, should need arise. This value must be unique inside
+-rsyslog.conf. No two rules must use the same queue file. Also, for
+-obvious reasons, it must only contain those characters that can be used
+-inside a valid file name. Rsyslog possibly adds some characters in front
+-and/or at the end of that name when it creates files. So that name
+-should not be at the file size name length limit (which should not be a
+-problem these days).
++.. code-block:: rsyslog
++
++    module(load="imuxsock")            # local message reception
++    global(workDirectory="/rsyslog/work")
++
++    action(
++        type="omfwd"
++        target="loghost.example.net"
++        port="10514"                    # example port, optional
++        protocol="tcp"
++        action.resumeRetryCount="-1"     # infinite retries on insert failure
++        queue.type="LinkedList"          # use asynchronous processing
++        queue.filename="srvrfwd"         # enables disk assistance
++        queue.saveOnShutdown="on"        # persist data if rsyslog shuts down
++    )
++
++The port given above is optional. It may be omitted, in which case you
++only provide the host name. The ``queue.filename`` is used to create
++disk-assisted queue files, should need arise. This value must be unique
++inside the configuration. No two actions must use the same queue file.
++Also, for obvious reasons, it must only contain those characters that
++can be used inside a valid file name. Rsyslog possibly adds some
++characters in front and/or at the end of that name when it creates
++files. So that name should not be at the file size name length limit
++(which should not be a problem these days). See
++:doc:`../rainerscript/queue_parameters` for the full list of queue
++options.
+ 
+ Please note that actual spool files are only created if the remote
+ server is down **and** there is no more space in the in-memory queue. By
+@@ -114,36 +122,59 @@ your system.
+ 
+ A sample for forwarding to two hosts looks like this:
+ 
+-.. code-block:: linux-config
++.. code-block:: rsyslog
++
++    module(load="imuxsock")
++    global(workDirectory="/rsyslog/work")
+ 
+-    $ModLoad imuxsock # local message reception
+-    $WorkDirectory /rsyslog/work # default location for work (spool) files
+-    
+     # start forwarding rule 1
+-    $ActionQueueType LinkedList # use asynchronous processing
+-    $ActionQueueFileName srvrfwd1 # set file name, also enables disk mode
+-    $ActionResumeRetryCount -1 # infinite retries on insert failure
+-    $ActionQueueSaveOnShutdown on # save in-memory data if rsyslog shuts down
+-    *.* @@server1:port
++    action(
++        type="omfwd"
++        target="west-loghost.example.net"
++        port="10514"
++        protocol="tcp"
++        action.resumeRetryCount="-1"
++        queue.type="LinkedList"
++        queue.filename="srvrfwd1"
++        queue.saveOnShutdown="on"
++    )
+     # end forwarding rule 1
+-    
++
+     # start forwarding rule 2
+-    $ActionQueueType LinkedList # use asynchronous processing
+-    $ActionQueueFileName srvrfwd2 # set file name, also enables disk mode
+-    $ActionResumeRetryCount -1 # infinite retries on insert failure
+-    $ActionQueueSaveOnShutdown on # save in-memory data if rsyslog shuts down
+-    *.* @@server2
++    action(
++        type="omfwd"
++        target="east-loghost.example.net"
++        protocol="tcp"
++        action.resumeRetryCount="-1"
++        queue.type="LinkedList"
++        queue.filename="srvrfwd2"
++        queue.saveOnShutdown="on"
++    )
+     # end forwarding rule 2
+ 
+-Note the filename used for the first rule it is "srvrfwd1" and for the
+-second it is "srvrfwd2". I have used a server without port name in the
+-second forwarding rule. This was just to illustrate how this can be
+-done. You can also specify a port there (or drop the port from server1).
++Note the filename used for the first rule it is ``srvrfwd1`` and for the
++second it is ``srvrfwd2``. The second forwarding rule omits the
++``port`` parameter to illustrate how rsyslog falls back to the default
++port defined by the output module. You can also specify an explicit
++port there (or drop the port from the first example).
+ 
+ When there are multiple action queues, they all work independently.
+-Thus, if server1 goes down, server2 still receives data in real-time.
+-The client will **not** block and wait for server1 to come back online.
+-Similarly, server1's operation will not be affected by server2's state.
++Thus, if ``west-loghost.example.net`` goes down,
++``east-loghost.example.net`` still receives data in real-time. The
++client will **not** block and wait for the first server to come back
++online. Similarly, ``west-loghost.example.net``\'s operation will not be
++affected by the state of ``east-loghost.example.net``.
++
++See Also
++--------
++
++- :doc:`high_database_rate` for a more in-depth discussion of tuning
++  disk-assisted queues when writing to slow destinations such as
++  databases.
++- :doc:`failover_syslog_server` for a pattern that combines reliable
++  forwarding with multiple fallback targets.
++- :doc:`../concepts/queues` for a conceptual overview of the queueing
++  subsystem that underpins these configurations.
+ 
+ Some Final Words on Reliability ...
+ -----------------------------------

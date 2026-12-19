@@ -1,0 +1,69 @@
+diff --git a/play/src/front/Phaser/Entity/RemotePlayer.ts b/play/src/front/Phaser/Entity/RemotePlayer.ts
+index d32eab63560..a660486a7ae 100644
+--- a/play/src/front/Phaser/Entity/RemotePlayer.ts
++++ b/play/src/front/Phaser/Entity/RemotePlayer.ts
+@@ -82,6 +82,11 @@ export class RemotePlayer extends Character implements ActivatableInterface {
+         return this.visitCardUrl;
+     }
+ 
++    public setChatID(chatID: string | undefined): void {
++        this.chatID = chatID;
++        this.setClickable(this.getDefaultWokaMenuActions().length > 0);
++    }
++
+     public registerWokaMenuAction(action: WokaMenuAction): void {
+         wokaMenuStore.addAction({
+             ...action,
+diff --git a/play/src/front/Phaser/Game/GameScene.ts b/play/src/front/Phaser/Game/GameScene.ts
+index cfe4402c457..4b47d50649b 100644
+--- a/play/src/front/Phaser/Game/GameScene.ts
++++ b/play/src/front/Phaser/Game/GameScene.ts
+@@ -1426,6 +1426,9 @@ export class GameScene extends DirtyScene {
+         if (update.updated.availabilityStatus) {
+             character.setAvailabilityStatus(update.player.availabilityStatus);
+         }
++        if (update.updated.chatID) {
++            character.setChatID(update.player.chatID);
++        }
+         if (update.updated.outlineColor) {
+             if (update.player.outlineColor === undefined) {
+                 character.removeApiOutlineColor();
+diff --git a/play/src/front/Phaser/Game/RemotePlayersRepository.ts b/play/src/front/Phaser/Game/RemotePlayersRepository.ts
+index 97763bfaa24..3628b977a72 100644
+--- a/play/src/front/Phaser/Game/RemotePlayersRepository.ts
++++ b/play/src/front/Phaser/Game/RemotePlayersRepository.ts
+@@ -17,6 +17,7 @@ export type PlayerDetailsUpdate = {
+         outlineColor: boolean;
+         showVoiceIndicator: boolean;
+         availabilityStatus: boolean;
++        chatID: boolean;
+         sayMessage: boolean;
+     };
+ };
+@@ -55,6 +56,7 @@ export class RemotePlayersRepository {
+                     availabilityStatus: true,
+                     outlineColor: true,
+                     showVoiceIndicator: true,
++                    chatID: true,
+                     sayMessage: true,
+                 },
+                 player,
+@@ -116,6 +118,7 @@ export class RemotePlayersRepository {
+                     availabilityStatus: false,
+                     outlineColor: false,
+                     showVoiceIndicator: false,
++                    chatID: false,
+                     sayMessage: false,
+                 },
+                 player,
+@@ -143,6 +146,10 @@ export class RemotePlayersRepository {
+             player.availabilityStatus = details.availabilityStatus;
+             updateStruct.updated.availabilityStatus = true;
+         }
++        if (details.chatID !== undefined) {
++            player.chatID = details.chatID ?? undefined;
++            updateStruct.updated.chatID = true;
++        }
+         if (details.setVariable !== undefined) {
+             const value = RoomConnection.unserializeVariable(details.setVariable.value);
+             player.variables.set(details.setVariable.name, value);

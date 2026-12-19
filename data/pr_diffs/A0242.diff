@@ -1,0 +1,1036 @@
+diff --git a/app/components/assets/bulk-download-qr-dialog.tsx b/app/components/assets/bulk-download-qr-dialog.tsx
+index 003f7ec8f4..b65ba517ac 100644
+--- a/app/components/assets/bulk-download-qr-dialog.tsx
++++ b/app/components/assets/bulk-download-qr-dialog.tsx
+@@ -79,7 +79,7 @@ export default function BulkDownloadQrDialog({
+     if (!apiResponse) return;
+ 
+     try {
+-      const { assets, qrIdDisplayPreference } = apiResponse;
++      const { assets, qrIdDisplayPreference, showShelfBranding } = apiResponse;
+ 
+       const zip = new JSZip();
+       const qrFolder = zip.folder("qr-codes");
+@@ -92,6 +92,7 @@ export default function BulkDownloadQrDialog({
+             title={asset.title}
+             qrIdDisplayPreference={qrIdDisplayPreference}
+             sequentialId={asset.sequentialId}
++            showShelfBranding={showShelfBranding}
+           />
+         )
+       );
+diff --git a/app/components/code-preview/code-preview-dialog.tsx b/app/components/code-preview/code-preview-dialog.tsx
+index be6b45568a..db6d5b86e3 100644
+--- a/app/components/code-preview/code-preview-dialog.tsx
++++ b/app/components/code-preview/code-preview-dialog.tsx
+@@ -45,6 +45,7 @@ export const CodePreviewDialog = forwardRef<
+       value: string;
+     }>;
+     sequentialId?: string | null;
++    showShelfBranding?: boolean;
+   }>({
+     api: `/api/${item.type === "asset" ? "assets" : "kits"}/${
+       item.id
+@@ -116,6 +117,7 @@ export const CodePreviewDialog = forwardRef<
+                     sequentialId={
+                       item.type === "asset" ? item.sequentialId : undefined
+                     }
++                    showShelfBranding={data?.showShelfBranding}
+                   />
+                 </Card>
+               </When>
+diff --git a/app/components/code-preview/code-preview.tsx b/app/components/code-preview/code-preview.tsx
+index 93063e6506..9c50334bea 100644
+--- a/app/components/code-preview/code-preview.tsx
++++ b/app/components/code-preview/code-preview.tsx
+@@ -7,6 +7,7 @@ import { BarcodeDisplay } from "~/components/barcode/barcode-display";
+ import { Button } from "~/components/shared/button";
+ import { useCurrentOrganization } from "~/hooks/use-current-organization";
+ import { useUserRoleHelper } from "~/hooks/user-user-role-helper";
++import { resolveShowShelfBranding } from "~/utils/branding";
+ import { useBarcodePermissions } from "~/utils/permissions/use-barcode-permissions";
+ import { slugify } from "~/utils/slugify";
+ import { tw } from "~/utils/tw";
+@@ -58,6 +59,7 @@ interface CodePreviewProps {
+   selectedBarcodeId?: string;
+   onRefetchData?: () => void; // Callback to refetch data when barcode is added
+   sequentialId?: string | null;
++  showShelfBranding?: boolean;
+ }
+ 
+ export const CodePreview = ({
+@@ -71,12 +73,17 @@ export const CodePreview = ({
+   selectedBarcodeId,
+   onRefetchData,
+   sequentialId,
++  showShelfBranding,
+ }: CodePreviewProps) => {
+   const captureDivRef = useRef<HTMLImageElement>(null);
+   const downloadBtnRef = useRef<HTMLAnchorElement>(null);
+   const { canUseBarcodes } = useBarcodePermissions();
+   const { isBaseOrSelfService } = useUserRoleHelper();
+   const organization = useCurrentOrganization();
++  const resolvedShowShelfBranding = resolveShowShelfBranding(
++    showShelfBranding,
++    organization?.showShelfBranding
++  );
+   const [isAddBarcodeDialogOpen, setIsAddBarcodeDialogOpen] = useState(false);
+ 
+   // Build available codes list
+@@ -263,12 +270,14 @@ export const CodePreview = ({
+             title={item.name}
+             qrIdDisplayPreference={organization?.qrIdDisplayPreference}
+             sequentialId={sequentialId}
++            showShelfBranding={resolvedShowShelfBranding}
+           />
+         ) : selectedCode?.type === "barcode" ? (
+           <BarcodeLabel
+             ref={captureDivRef}
+             data={selectedCode.barcodeData}
+             title={item.name}
++            showShelfBranding={resolvedShowShelfBranding}
+           />
+         ) : null}
+       </div>
+@@ -320,11 +329,18 @@ interface QrLabelProps {
+   title: string;
+   qrIdDisplayPreference?: string;
+   sequentialId?: string | null;
++  showShelfBranding?: boolean;
+ }
+ 
+ export const QrLabel = React.forwardRef<HTMLDivElement, QrLabelProps>(
+   function QrLabel(props, ref) {
+-    const { data, title, qrIdDisplayPreference, sequentialId } = props ?? {};
++    const {
++      data,
++      title,
++      qrIdDisplayPreference,
++      sequentialId,
++      showShelfBranding = true,
++    } = props ?? {};
+     return (
+       <div
+         style={{
+@@ -368,10 +384,12 @@ export const QrLabel = React.forwardRef<HTMLDivElement, QrLabelProps>(
+               ? sequentialId
+               : data?.qr?.id}
+           </div>
+-          <div>
+-            Powered by{" "}
+-            <span style={{ fontWeight: 600, color: "black" }}>shelf.nu</span>
+-          </div>
++          {showShelfBranding ? (
++            <div>
++              Powered by{" "}
++              <span style={{ fontWeight: 600, color: "black" }}>shelf.nu</span>
++            </div>
++          ) : null}
+         </div>
+       </div>
+     );
+@@ -385,11 +403,12 @@ interface BarcodeLabelProps {
+     value: string;
+   };
+   title: string;
++  showShelfBranding?: boolean;
+ }
+ 
+ export const BarcodeLabel = React.forwardRef<HTMLDivElement, BarcodeLabelProps>(
+   function BarcodeLabel(props, ref) {
+-    const { data, title } = props ?? {};
++    const { data, title, showShelfBranding = true } = props ?? {};
+ 
+     if (!data) return null;
+ 
+@@ -459,10 +478,12 @@ export const BarcodeLabel = React.forwardRef<HTMLDivElement, BarcodeLabelProps>(
+               )}
+             </div>
+           </div>
+-          <div>
+-            Powered by{" "}
+-            <span style={{ fontWeight: 600, color: "black" }}>shelf.nu</span>
+-          </div>
++          {showShelfBranding ? (
++            <div>
++              Powered by{" "}
++              <span style={{ fontWeight: 600, color: "black" }}>shelf.nu</span>
++            </div>
++          ) : null}
+         </div>
+       </div>
+     );
+diff --git a/app/components/workspace/edit-form.tsx b/app/components/workspace/edit-form.tsx
+index a49e72097b..53a42f1bff 100644
+--- a/app/components/workspace/edit-form.tsx
++++ b/app/components/workspace/edit-form.tsx
+@@ -26,6 +26,7 @@ import { CrispButton } from "../marketing/crisp";
+ import { Button } from "../shared/button";
+ import { Card } from "../shared/card";
+ import { Spinner } from "../shared/spinner";
++import When from "../when/when";
+ 
+ /** Pass props of the values to be used as default for the form fields */
+ interface Props {
+@@ -46,6 +47,13 @@ export const EditGeneralWorkspaceSettingsFormSchema = (
+     logo: z.any().optional(),
+     currency: z.custom<Currency>(),
+     qrIdDisplayPreference: z.custom<QrIdDisplayPreference>(),
++    showShelfBranding: z
++      .union([z.literal("on"), z.literal("off"), z.undefined()])
++      .transform((value) => {
++        if (value === undefined) return undefined;
++        return value === "on";
++      })
++      .optional(),
+   });
+ 
+ export const WorkspaceEditForms = ({
+@@ -71,7 +79,8 @@ const WorkspaceGeneralEditForms = ({
+   qrIdDisplayPreference,
+   className,
+ }: Props) => {
+-  const { organization, isPersonalWorkspace } = useLoaderData<typeof loader>();
++  const { organization, isPersonalWorkspace, canHideShelfBranding } =
++    useLoaderData<typeof loader>();
+ 
+   let schema = EditGeneralWorkspaceSettingsFormSchema(isPersonalWorkspace);
+   const zo = useZorm("NewQuestionWizardScreen", schema);
+@@ -182,6 +191,34 @@ const WorkspaceGeneralEditForms = ({
+           </FormRow>
+         </div>
+ 
++        <When truthy={canHideShelfBranding}>
++          <FormRow
++            rowLabel={"Label branding"}
++            className={"border-b-0"}
++            subHeading={
++              <p>
++                Control whether the “Powered by Shelf.nu” footer appears on QR
++                and barcode labels.
++              </p>
++            }
++          >
++            <div className="flex items-center gap-3">
++              <Switch
++                name={zo.fields.showShelfBranding()}
++                defaultChecked={organization.showShelfBranding ?? true}
++              />
++              <div>
++                <label className="text-base font-medium text-gray-700">
++                  Display Shelf branding on labels
++                </label>
++                <p className="text-[14px] text-gray-600">
++                  Toggle Shelf branding on downloadable QR and barcode labels.
++                </p>
++              </div>
++            </div>
++          </FormRow>
++        </When>
++
+         <div className="text-right">
+           <Button
+             type="submit"
+diff --git a/app/database/schema.prisma b/app/database/schema.prisma
+index cdb46742e2..6915cc9994 100644
+--- a/app/database/schema.prisma
++++ b/app/database/schema.prisma
+@@ -670,6 +670,9 @@ model Organization {
+   // QR code display preference - which ID to show on QR code labels
+   qrIdDisplayPreference QrIdDisplayPreference @default(QR_ID)
+ 
++  // Branding preference for downloadable labels
++  showShelfBranding Boolean @default(true)
++
+   // Indexes for foreign keys
+   @@index([userId])
+   @@index([ssoDetailsId])
+@@ -754,6 +757,7 @@ model TierLimit {
+   canImportAssets  Boolean  @default(false)
+   canExportAssets  Boolean  @default(false)
+   canImportNRM     Boolean  @default(false)
++  canHideShelfBranding Boolean @default(false)
+   maxCustomFields  Int      @default(0)
+   maxOrganizations Int      @default(1)
+   createdAt        DateTime @default(now())
+@@ -768,6 +772,7 @@ model CustomTierLimit {
+   canImportAssets  Boolean  @default(true)
+   canExportAssets  Boolean  @default(true)
+   canImportNRM     Boolean  @default(true)
++  canHideShelfBranding Boolean @default(true)
+   maxCustomFields  Int      @default(1000)
+   maxOrganizations Int      @default(1)
+   isEnterprise     Boolean  @default(false) // Set this to true for enterprise users. It is used to control some visuals in the app
+diff --git a/app/modules/organization/service.server.ts b/app/modules/organization/service.server.ts
+index 001c891beb..42cdf4f2cf 100644
+--- a/app/modules/organization/service.server.ts
++++ b/app/modules/organization/service.server.ts
+@@ -243,6 +243,7 @@ export async function updateOrganization({
+   ssoDetails,
+   hasSequentialIdsMigrated,
+   qrIdDisplayPreference,
++  showShelfBranding,
+ }: Pick<Organization, "id"> & {
+   currency?: Organization["currency"];
+   name?: string;
+@@ -255,6 +256,7 @@ export async function updateOrganization({
+   };
+   hasSequentialIdsMigrated?: Organization["hasSequentialIdsMigrated"];
+   qrIdDisplayPreference?: Organization["qrIdDisplayPreference"];
++  showShelfBranding?: Organization["showShelfBranding"];
+ }) {
+   try {
+     const data = {
+@@ -264,6 +266,9 @@ export async function updateOrganization({
+       ...(hasSequentialIdsMigrated !== undefined && {
+         hasSequentialIdsMigrated,
+       }),
++      ...(typeof showShelfBranding === "boolean" && {
++        showShelfBranding,
++      }),
+       ...(ssoDetails && {
+         ssoDetails: {
+           update: ssoDetails,
+@@ -336,6 +341,7 @@ const ORGANIZATION_SELECT_FIELDS = {
+   barcodesEnabled: true,
+   hasSequentialIdsMigrated: true,
+   qrIdDisplayPreference: true,
++  showShelfBranding: true,
+ };
+ 
+ export type OrganizationFromUser = Prisma.OrganizationGetPayload<{
+diff --git a/app/routes/_layout+/account-details.workspace.$workspaceId.edit.tsx b/app/routes/_layout+/account-details.workspace.$workspaceId.edit.tsx
+index 54a7a05b23..49ba051060 100644
+--- a/app/routes/_layout+/account-details.workspace.$workspaceId.edit.tsx
++++ b/app/routes/_layout+/account-details.workspace.$workspaceId.edit.tsx
+@@ -31,7 +31,9 @@ import {
+   updateOrganization,
+   updateOrganizationPermissions,
+ } from "~/modules/organization/service.server";
++import { getOrganizationTierLimit } from "~/modules/tier/service.server";
+ import { appendToMetaTitle } from "~/utils/append-to-meta-title";
++import { resolveShowShelfBranding } from "~/utils/branding";
+ import { DEFAULT_MAX_IMAGE_UPLOAD_SIZE } from "~/utils/constants";
+ import { sendNotification } from "~/utils/emitter/send-notification.server";
+ import { makeShelfError, ShelfError } from "~/utils/error";
+@@ -48,6 +50,7 @@ import {
+   PermissionEntity,
+ } from "~/utils/permissions/permission.data";
+ import { requirePermission } from "~/utils/roles.server";
++import { canHideShelfBranding } from "~/utils/subscription.server";
+ 
+ export async function loader({ context, request, params }: LoaderFunctionArgs) {
+   const authSession = context.getSession();
+@@ -61,7 +64,7 @@ export async function loader({ context, request, params }: LoaderFunctionArgs) {
+   );
+ 
+   try {
+-    await requirePermission({
++    const { organizations } = await requirePermission({
+       userId,
+       request,
+       entity: PermissionEntity.workspace,
+@@ -100,6 +103,13 @@ export async function loader({ context, request, params }: LoaderFunctionArgs) {
+       organizationId: organization.id,
+     });
+ 
++    const tierLimit = await getOrganizationTierLimit({
++      organizationId: organization.id,
++      organizations,
++    });
++
++    const canHideBranding = canHideShelfBranding(tierLimit);
++
+     const header: HeaderData = {
+       title: `Edit | ${organization.name}`,
+     };
+@@ -111,6 +121,7 @@ export async function loader({ context, request, params }: LoaderFunctionArgs) {
+         curriences: Object.keys(Currency),
+         isPersonalWorkspace: organization.type === OrganizationType.PERSONAL,
+         admins,
++        canHideShelfBranding: canHideBranding,
+       })
+     );
+   } catch (cause) {
+@@ -142,7 +153,7 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+   try {
+     assertIsPost(request);
+ 
+-    const { role } = await requirePermission({
++    const { role, organizations } = await requirePermission({
+       userId,
+       request,
+       entity: PermissionEntity.workspace,
+@@ -179,6 +190,13 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+         });
+       });
+ 
++    const tierLimit = await getOrganizationTierLimit({
++      organizationId: organization.id,
++      organizations,
++    });
++
++    const canHideBranding = canHideShelfBranding(tierLimit);
++
+     const clonedRequest = request.clone();
+     const formData = await clonedRequest.formData();
+ 
+@@ -204,7 +222,17 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+           additionalData: { userId, organizationId: id },
+         });
+ 
+-        const { name, currency, qrIdDisplayPreference } = payload;
++        const { name, currency, qrIdDisplayPreference, showShelfBranding } =
++          payload;
++
++        let nextShowShelfBranding = resolveShowShelfBranding(
++          showShelfBranding,
++          organization.showShelfBranding
++        );
++
++        if (!canHideBranding) {
++          nextShowShelfBranding = true;
++        }
+ 
+         const formDataFile = await unstable_parseMultipartFormData(
+           request,
+@@ -222,6 +250,7 @@ export async function action({ context, request, params }: ActionFunctionArgs) {
+           userId: authSession.userId,
+           currency,
+           qrIdDisplayPreference,
++          showShelfBranding: nextShowShelfBranding,
+         });
+ 
+         sendNotification({
+diff --git a/app/routes/_layout+/settings.general.tsx b/app/routes/_layout+/settings.general.tsx
+index a2b9a65716..9c0feed97a 100644
+--- a/app/routes/_layout+/settings.general.tsx
++++ b/app/routes/_layout+/settings.general.tsx
+@@ -38,6 +38,7 @@ import {
+ } from "~/modules/organization/service.server";
+ import { getOrganizationTierLimit } from "~/modules/tier/service.server";
+ import { appendToMetaTitle } from "~/utils/append-to-meta-title";
++import { resolveShowShelfBranding } from "~/utils/branding";
+ import { DEFAULT_MAX_IMAGE_UPLOAD_SIZE } from "~/utils/constants";
+ import { sendNotification } from "~/utils/emitter/send-notification.server";
+ import { ShelfError, makeShelfError } from "~/utils/error";
+@@ -47,7 +48,10 @@ import {
+   PermissionEntity,
+ } from "~/utils/permissions/permission.data";
+ import { requirePermission } from "~/utils/roles.server";
+-import { canExportAssets } from "~/utils/subscription.server";
++import {
++  canExportAssets,
++  canHideShelfBranding,
++} from "~/utils/subscription.server";
+ import { tw } from "~/utils/tw";
+ 
+ export async function loader({ context, request }: LoaderFunctionArgs) {
+@@ -117,11 +121,14 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
+       title: "General",
+     };
+ 
++    const canHideBranding = canHideShelfBranding(tierLimit);
++
+     return json(
+       data({
+         header,
+         organization: currentOrganization,
+         canExportAssets: canExportAssets(tierLimit),
++        canHideShelfBranding: canHideBranding,
+         user,
+         curriences: Object.keys(Currency),
+         isPersonalWorkspace:
+@@ -150,13 +157,20 @@ export async function action({ context, request }: ActionFunctionArgs) {
+   const { userId } = authSession;
+ 
+   try {
+-    const { organizationId, currentOrganization, role } =
++    const { organizationId, currentOrganization, role, organizations } =
+       await requirePermission({
+         userId: authSession.userId,
+         request,
+         entity: PermissionEntity.generalSettings,
+         action: PermissionAction.update,
+       });
++
++    const tierLimit = await getOrganizationTierLimit({
++      organizationId,
++      organizations,
++    });
++
++    const canHideBranding = canHideShelfBranding(tierLimit);
+     const clonedRequest = request.clone();
+     const formData = await clonedRequest.formData();
+ 
+@@ -182,7 +196,8 @@ export async function action({ context, request }: ActionFunctionArgs) {
+           additionalData: { userId, organizationId },
+         });
+ 
+-        const { name, currency, id, qrIdDisplayPreference } = payload;
++        const { name, currency, id, qrIdDisplayPreference, showShelfBranding } =
++          payload;
+ 
+         /** User is allowed to edit his/her current organization only not other organizations. */
+         if (currentOrganization.id !== id) {
+@@ -193,6 +208,15 @@ export async function action({ context, request }: ActionFunctionArgs) {
+           });
+         }
+ 
++        let nextShowShelfBranding = resolveShowShelfBranding(
++          showShelfBranding,
++          currentOrganization.showShelfBranding
++        );
++
++        if (!canHideBranding) {
++          nextShowShelfBranding = true;
++        }
++
+         const formDataFile = await unstable_parseMultipartFormData(
+           request,
+           unstable_createMemoryUploadHandler({
+@@ -209,6 +233,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
+           userId: authSession.userId,
+           currency,
+           qrIdDisplayPreference,
++          showShelfBranding: nextShowShelfBranding,
+         });
+ 
+         sendNotification({
+diff --git a/app/routes/api+/assets.$assetId.generate-code-obj.ts b/app/routes/api+/assets.$assetId.generate-code-obj.ts
+index 3cc4f03e12..9a1491f5f9 100644
+--- a/app/routes/api+/assets.$assetId.generate-code-obj.ts
++++ b/app/routes/api+/assets.$assetId.generate-code-obj.ts
+@@ -19,12 +19,13 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
+   });
+ 
+   try {
+-    const { organizationId, userOrganizations } = await requirePermission({
+-      userId,
+-      request,
+-      entity: PermissionEntity.qr,
+-      action: PermissionAction.read,
+-    });
++    const { organizationId, userOrganizations, currentOrganization } =
++      await requirePermission({
++        userId,
++        request,
++        entity: PermissionEntity.qr,
++        action: PermissionAction.read,
++      });
+ 
+     const [qrObj, asset] = await Promise.all([
+       generateQrObj({
+@@ -54,6 +55,7 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
+         qrObj,
+         barcodes: asset.barcodes,
+         sequentialId: asset.sequentialId,
++        showShelfBranding: currentOrganization.showShelfBranding,
+       })
+     );
+   } catch (cause) {
+diff --git a/app/routes/api+/assets.get-assets-for-bulk-qr-download.ts b/app/routes/api+/assets.get-assets-for-bulk-qr-download.ts
+index 84a02cb7c5..2be93b9fc9 100644
+--- a/app/routes/api+/assets.get-assets-for-bulk-qr-download.ts
++++ b/app/routes/api+/assets.get-assets-for-bulk-qr-download.ts
+@@ -25,6 +25,7 @@ export type BulkQrDownloadLoaderData = {
+     };
+   }>;
+   qrIdDisplayPreference: string;
++  showShelfBranding: boolean;
+ };
+ 
+ /**
+@@ -99,6 +100,7 @@ export async function loader({ context, request }: ActionFunctionArgs) {
+       data({
+         assets: assetsWithQrObj,
+         qrIdDisplayPreference: currentOrganization.qrIdDisplayPreference,
++        showShelfBranding: currentOrganization.showShelfBranding,
+       })
+     );
+   } catch (cause) {
+diff --git a/app/routes/api+/kits.$kitId.generate-code-obj.ts b/app/routes/api+/kits.$kitId.generate-code-obj.ts
+index 218a8dafa1..14152cc8d0 100644
+--- a/app/routes/api+/kits.$kitId.generate-code-obj.ts
++++ b/app/routes/api+/kits.$kitId.generate-code-obj.ts
+@@ -15,12 +15,13 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
+   const { kitId } = getParams(params, z.object({ kitId: z.string() }));
+ 
+   try {
+-    const { organizationId, userOrganizations } = await requirePermission({
+-      userId,
+-      request,
+-      entity: PermissionEntity.qr,
+-      action: PermissionAction.read,
+-    });
++    const { organizationId, userOrganizations, currentOrganization } =
++      await requirePermission({
++        userId,
++        request,
++        entity: PermissionEntity.qr,
++        action: PermissionAction.read,
++      });
+ 
+     const [qrObj, kit] = await Promise.all([
+       generateQrObj({
+@@ -45,7 +46,13 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
+       }),
+     ]);
+ 
+-    return json(data({ qrObj, barcodes: kit.barcodes }));
++    return json(
++      data({
++        qrObj,
++        barcodes: kit.barcodes,
++        showShelfBranding: currentOrganization.showShelfBranding,
++      })
++    );
+   } catch (cause) {
+     const reason = makeShelfError(cause, { userId, kitId });
+     return json(error(reason), { status: reason.status });
+diff --git a/app/utils/branding.ts b/app/utils/branding.ts
+new file mode 100644
+index 0000000000..5de2e0d5e1
+--- /dev/null
++++ b/app/utils/branding.ts
+@@ -0,0 +1,22 @@
++/**
++ * Resolves whether Shelf branding should be displayed on labels.
++ *
++ * @param override - Explicit preference coming from the current render context.
++ * @param organizationDefault - The stored organization preference, if available.
++ * @returns `true` when branding should be shown, defaulting to `true` when no
++ * preference is provided.
++ */
++export const resolveShowShelfBranding = (
++  override?: boolean,
++  organizationDefault?: boolean
++): boolean => {
++  if (typeof override === "boolean") {
++    return override;
++  }
++
++  if (typeof organizationDefault === "boolean") {
++    return organizationDefault;
++  }
++
++  return true;
++};
+diff --git a/app/utils/subscription.server.ts b/app/utils/subscription.server.ts
+index c48719f268..e4572d54d6 100644
+--- a/app/utils/subscription.server.ts
++++ b/app/utils/subscription.server.ts
+@@ -33,6 +33,21 @@ export const canExportAssets = (
+   return tierLimit?.canExportAssets || false;
+ };
+ 
++/**
++ * Determines whether the current organization's tier allows hiding Shelf
++ * branding on printable labels.
++ *
++ * @param tierLimit - The tier limits associated with the organization.
++ * @returns `true` if branding can be hidden or premium features are disabled.
++ */
++export const canHideShelfBranding = (
++  tierLimit: { canHideShelfBranding: boolean } | null | undefined
++) => {
++  if (!premiumIsEnabled) return true;
++  if (!tierLimit) return false;
++  return tierLimit.canHideShelfBranding;
++};
++
+ export async function assertUserCanExportAssets({
+   organizationId,
+   organizations,
+diff --git a/test/components/code-preview/labels.test.tsx b/test/components/code-preview/labels.test.tsx
+new file mode 100644
+index 0000000000..90268d2d45
+--- /dev/null
++++ b/test/components/code-preview/labels.test.tsx
+@@ -0,0 +1,69 @@
++import { render, screen } from "@testing-library/react";
++import { describe, expect, it, vi } from "vitest";
++
++vi.mock("lottie-react", () => ({
++  default: () => null,
++}));
++
++import { BarcodeLabel, QrLabel } from "~/components/code-preview/code-preview";
++
++describe("QrLabel", () => {
++  const baseProps = {
++    title: "Camera",
++    data: {
++      qr: {
++        id: "qr-123",
++        src: "data:image/png;base64,AAA",
++        size: "small",
++      },
++    },
++  } as const;
++
++  it("shows Shelf branding by default", () => {
++    render(<QrLabel {...(baseProps as any)} />);
++
++    expect(screen.getByText(/Powered by/i)).toBeInTheDocument();
++  });
++
++  it("hides Shelf branding when requested", () => {
++    render(
++      <QrLabel
++        {...({
++          ...baseProps,
++          showShelfBranding: false,
++        } as any)}
++      />
++    );
++
++    expect(screen.queryByText(/Powered by/i)).not.toBeInTheDocument();
++  });
++});
++
++describe("BarcodeLabel", () => {
++  const baseProps = {
++    title: "Camera",
++    data: {
++      type: "EAN13",
++      value: "1234567890123",
++    },
++  } as const;
++
++  it("shows Shelf branding by default", () => {
++    render(<BarcodeLabel {...(baseProps as any)} />);
++
++    expect(screen.getByText(/Powered by/i)).toBeInTheDocument();
++  });
++
++  it("hides Shelf branding when requested", () => {
++    render(
++      <BarcodeLabel
++        {...({
++          ...baseProps,
++          showShelfBranding: false,
++        } as any)}
++      />
++    );
++
++    expect(screen.queryByText(/Powered by/i)).not.toBeInTheDocument();
++  });
++});
+diff --git a/test/routes-tests/_layout+/settings.general.test.tsx b/test/routes-tests/_layout+/settings.general.test.tsx
+new file mode 100644
+index 0000000000..21bee7c162
+--- /dev/null
++++ b/test/routes-tests/_layout+/settings.general.test.tsx
+@@ -0,0 +1,225 @@
++import { Currency, OrganizationRoles, OrganizationType } from "@prisma/client";
++import { json } from "@remix-run/node";
++import { describe, expect, it, vi, beforeEach } from "vitest";
++
++import { db } from "~/database/db.server";
++import {
++  getOrganizationAdmins,
++  updateOrganization,
++} from "~/modules/organization/service.server";
++import { getOrganizationTierLimit } from "~/modules/tier/service.server";
++import { action, loader } from "~/routes/_layout+/settings.general";
++import { requirePermission } from "~/utils/roles.server";
++import {
++  canExportAssets,
++  canHideShelfBranding,
++} from "~/utils/subscription.server";
++
++vi.mock("@remix-run/node", async () => {
++  const actual =
++    await vi.importActual<typeof import("@remix-run/node")>("@remix-run/node");
++
++  return {
++    ...actual,
++    json: vi.fn((data) => data),
++    redirect: vi.fn((url) => ({ redirect: url })),
++    unstable_createMemoryUploadHandler: vi.fn(() => ({})),
++    unstable_parseMultipartFormData: vi.fn(async () => new FormData()),
++  };
++});
++
++vi.mock("~/database/db.server", () => ({
++  db: {
++    user: {
++      findUniqueOrThrow: vi.fn(),
++    },
++  },
++}));
++
++vi.mock("~/modules/organization/service.server", () => ({
++  getOrganizationAdmins: vi.fn(),
++  transferOwnership: vi.fn(),
++  updateOrganization: vi.fn(),
++  updateOrganizationPermissions: vi.fn(),
++}));
++
++vi.mock("~/modules/tier/service.server", () => ({
++  getOrganizationTierLimit: vi.fn(),
++}));
++
++vi.mock("~/utils/roles.server", () => ({
++  requirePermission: vi.fn(),
++}));
++
++vi.mock("~/utils/subscription.server", () => ({
++  canExportAssets: vi.fn(),
++  canHideShelfBranding: vi.fn(),
++}));
++
++vi.mock("~/utils/emitter/send-notification.server", () => ({
++  sendNotification: vi.fn(),
++}));
++
++const jsonMock = vi.mocked(json);
++const dbMock = db as unknown as {
++  user: {
++    findUniqueOrThrow: ReturnType<typeof vi.fn>;
++  };
++};
++const getOrganizationTierLimitMock = vi.mocked(getOrganizationTierLimit);
++const getOrganizationAdminsMock = vi.mocked(getOrganizationAdmins);
++const updateOrganizationMock = vi.mocked(updateOrganization);
++const requirePermissionMock = vi.mocked(requirePermission);
++const canExportAssetsMock = vi.mocked(canExportAssets);
++const canHideShelfBrandingMock = vi.mocked(canHideShelfBranding);
++
++const mockContext = {
++  getSession: () => ({ userId: "user-1" }),
++  setSession: vi.fn(),
++  destroySession: vi.fn(),
++  commitSession: vi.fn(),
++  isAuthenticated: true,
++  appVersion: "test",
++} as any;
++
++function baseOrganization() {
++  return {
++    id: "org-1",
++    name: "Test Org",
++    type: OrganizationType.TEAM,
++    currency: Currency.USD,
++    qrIdDisplayPreference: "QR_ID" as const,
++    showShelfBranding: true,
++    enabledSso: false,
++    userId: "owner-1",
++    imageId: null,
++    updatedAt: new Date(),
++    ssoDetails: null,
++    workspaceDisabled: false,
++    selfServiceCanSeeCustody: false,
++    selfServiceCanSeeBookings: false,
++    baseUserCanSeeCustody: false,
++    baseUserCanSeeBookings: false,
++    barcodesEnabled: false,
++    hasSequentialIdsMigrated: false,
++    owner: { id: "owner-1", email: "owner@example.com" },
++  };
++}
++
++describe("settings.general loader", () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++
++    requirePermissionMock.mockResolvedValue({
++      organizationId: "org-1",
++      organizations: [baseOrganization()],
++      currentOrganization: baseOrganization(),
++      role: OrganizationRoles.OWNER,
++      isSelfServiceOrBase: false,
++      userOrganizations: [],
++      canSeeAllBookings: true,
++      canSeeAllCustody: true,
++      canUseBarcodes: false,
++    } as any);
++
++    dbMock.user.findUniqueOrThrow.mockResolvedValue({
++      firstName: "Carlos",
++      userOrganizations: [],
++    });
++
++    getOrganizationTierLimitMock.mockResolvedValue({
++      id: "tier_1",
++      createdAt: new Date(),
++      updatedAt: new Date(),
++      canImportAssets: true,
++      canExportAssets: true,
++      canImportNRM: true,
++      canHideShelfBranding: true,
++      maxCustomFields: 0,
++      maxOrganizations: 1,
++    } as any);
++
++    getOrganizationAdminsMock.mockResolvedValue([]);
++    canExportAssetsMock.mockReturnValue(true);
++    canHideShelfBrandingMock.mockReturnValue(true);
++  });
++
++  it("includes canHideShelfBranding in the loader payload", async () => {
++    await loader({
++      context: mockContext,
++      request: new Request("http://localhost/settings/general"),
++      params: {},
++    });
++
++    expect(canHideShelfBrandingMock).toHaveBeenCalledWith(
++      expect.objectContaining({
++        canHideShelfBranding: true,
++      })
++    );
++
++    expect(jsonMock).toHaveBeenCalledWith(
++      expect.objectContaining({
++        canHideShelfBranding: true,
++      })
++    );
++  });
++});
++
++describe("settings.general action", () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++
++    requirePermissionMock.mockResolvedValue({
++      organizationId: "org-1",
++      currentOrganization: baseOrganization(),
++      role: OrganizationRoles.OWNER,
++      organizations: [baseOrganization()],
++      isSelfServiceOrBase: false,
++      userOrganizations: [],
++      canSeeAllBookings: true,
++      canSeeAllCustody: true,
++      canUseBarcodes: false,
++    } as any);
++
++    getOrganizationTierLimitMock.mockResolvedValue({
++      id: "tier_1",
++      createdAt: new Date(),
++      updatedAt: new Date(),
++      canImportAssets: true,
++      canExportAssets: true,
++      canImportNRM: true,
++      canHideShelfBranding: false,
++      maxCustomFields: 0,
++      maxOrganizations: 1,
++    } as any);
++    canHideShelfBrandingMock.mockReturnValue(false);
++  });
++
++  it("forces Shelf branding to stay enabled when the tier does not allow hiding", async () => {
++    const formData = new FormData();
++    formData.append("intent", "general");
++    formData.append("id", "org-1");
++    formData.append("name", "Test Org");
++    formData.append("currency", Currency.USD);
++    formData.append("qrIdDisplayPreference", "QR_ID");
++    formData.append("showShelfBranding", "off");
++
++    const request = new Request("http://localhost/settings/general", {
++      method: "POST",
++      body: formData,
++    });
++
++    await action({ context: mockContext, request, params: {} });
++
++    expect(canHideShelfBrandingMock).toHaveBeenCalledWith(
++      expect.objectContaining({
++        canHideShelfBranding: false,
++      })
++    );
++
++    expect(updateOrganizationMock).toHaveBeenCalledWith(
++      expect.objectContaining({ showShelfBranding: true })
++    );
++    expect(jsonMock).not.toHaveBeenCalled();
++  });
++});
+diff --git a/test/utils/branding.test.ts b/test/utils/branding.test.ts
+new file mode 100644
+index 0000000000..55b9e90bc8
+--- /dev/null
++++ b/test/utils/branding.test.ts
+@@ -0,0 +1,19 @@
++import { describe, expect, it } from "vitest";
++
++import { resolveShowShelfBranding } from "~/utils/branding";
++
++describe("resolveShowShelfBranding", () => {
++  it("returns the override when it is explicitly provided", () => {
++    expect(resolveShowShelfBranding(true, false)).toBe(true);
++    expect(resolveShowShelfBranding(false, true)).toBe(false);
++  });
++
++  it("falls back to the organization default when override is undefined", () => {
++    expect(resolveShowShelfBranding(undefined, false)).toBe(false);
++    expect(resolveShowShelfBranding(undefined, true)).toBe(true);
++  });
++
++  it("defaults to true when both override and organization default are undefined", () => {
++    expect(resolveShowShelfBranding(undefined, undefined)).toBe(true);
++  });
++});
+diff --git a/test/utils/subscription.server.test.ts b/test/utils/subscription.server.test.ts
+new file mode 100644
+index 0000000000..04b48662e9
+--- /dev/null
++++ b/test/utils/subscription.server.test.ts
+@@ -0,0 +1,55 @@
++import { describe, expect, it, vi } from "vitest";
++
++async function loadSubscriptionModule(enablePremium: boolean) {
++  vi.resetModules();
++  vi.doMock("~/modules/tier/service.server", () => ({
++    getOrganizationTierLimit: vi.fn(),
++    getUserTierLimit: vi.fn(),
++  }));
++  vi.doMock("~/modules/custom-field/service.server", () => ({
++    countActiveCustomFields: vi.fn(),
++  }));
++  vi.doMock("~/modules/user/service.server", () => ({
++    getUserByID: vi.fn(),
++  }));
++  vi.doMock("~/database/db.server", () => ({
++    db: {},
++  }));
++
++  vi.doMock("~/config/shelf.config", () => ({
++    config: {
++      enablePremiumFeatures: enablePremium,
++    },
++  }));
++
++  const subscriptionModule = await import("~/utils/subscription.server");
++
++  return subscriptionModule;
++}
++
++describe("canHideShelfBranding", () => {
++  it("returns false when premium is enabled but the tier does not allow hiding", async () => {
++    const { canHideShelfBranding } = await loadSubscriptionModule(true);
++
++    expect(canHideShelfBranding({ canHideShelfBranding: false })).toBe(false);
++  });
++
++  it("returns true when premium is enabled and the tier allows hiding", async () => {
++    const { canHideShelfBranding } = await loadSubscriptionModule(true);
++
++    expect(canHideShelfBranding({ canHideShelfBranding: true })).toBe(true);
++  });
++
++  it("returns false when premium is enabled but the tier limit is missing", async () => {
++    const { canHideShelfBranding } = await loadSubscriptionModule(true);
++
++    expect(canHideShelfBranding(null)).toBe(false);
++    expect(canHideShelfBranding(undefined)).toBe(false);
++  });
++
++  it("always returns true when premium features are disabled", async () => {
++    const { canHideShelfBranding } = await loadSubscriptionModule(false);
++
++    expect(canHideShelfBranding({ canHideShelfBranding: false })).toBe(true);
++  });
++});

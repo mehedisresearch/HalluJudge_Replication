@@ -1,0 +1,684 @@
+diff --git a/data/graph.js b/data/graph.js
+index 990d9fe6ff..33f4c02d91 100644
+--- a/data/graph.js
++++ b/data/graph.js
+@@ -589,8 +589,11 @@ var OTGraph = {
+                 { text: 'Temperatures', left: '1%', top: '64%', textStyle: { fontSize: 12, fontWeight: 'bold' } }
+             ],
+             // Legend specifically for temperature panel (shows all temp series with colors)
++            // Dynamically build legend data to include Dallas sensors
+             legend: {
+-                data: ['Control SetPoint', 'Boiler Temp', 'Return Temp', 'Room SetPoint', 'Room Temp', 'Outside Temp'],
++                data: this.seriesConfig
++                    .filter(function(c) { return c.gridIndex === 4; }) // Only temperature grid series
++                    .map(function(c) { return c.label; }),
+                 top: '62%',
+                 left: '15%',
+                 orient: 'horizontal',
+diff --git a/data/index.css b/data/index.css
+index 5d31bb8d5f..f1fb632070 100644
+--- a/data/index.css
++++ b/data/index.css
+@@ -1036,145 +1036,26 @@ body.disable-interaction {
+   color: red;
+ }
+ 
+-/* Sensor Label Modal Styles */
+-.modal-overlay {
+-  position: fixed;
+-  top: 0;
+-  left: 0;
+-  width: 100%;
+-  height: 100%;
+-  background-color: rgba(0, 0, 0, 0.5);
+-  z-index: 10000;
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-}
+-
+-.modal-dialog {
+-  background-color: white;
+-  border-radius: 8px;
+-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+-  max-width: 500px;
+-  width: 90%;
+-  max-height: 90vh;
+-  overflow-y: auto;
+-}
+-
+-.modal-header {
+-  padding: 16px 20px;
+-  border-bottom: 1px solid #dee2e6;
+-  display: flex;
+-  justify-content: space-between;
+-  align-items: center;
+-}
+-
+-.modal-header h3 {
+-  margin: 0;
+-  font-size: 1.25rem;
+-  color: #333;
++/* Dallas Sensor Label Edit Icon */
++.sensor-edit-icon {
++  font-size: 0.85em;
++  margin-left: 4px;
++  opacity: 0.8;
+ }
+ 
+-.modal-close {
+-  background: none;
+-  border: none;
+-  font-size: 1.5rem;
+-  line-height: 1;
++.otmoncolumn1.editable-label {
+   cursor: pointer;
+-  color: #6c757d;
+-  padding: 0;
+-  width: 30px;
+-  height: 30px;
+-}
+-
+-.modal-close:hover {
+-  color: #000;
+-}
+-
+-.modal-body {
+-  padding: 20px;
+-}
+-
+-.modal-body p {
+-  margin: 0 0 15px 0;
+-  color: #666;
+ }
+ 
+-.modal-body label {
+-  display: block;
+-  margin-bottom: 8px;
+-  font-weight: bold;
+-  color: #333;
+-}
+-
+-.modal-body input[type="text"] {
++.sensor-label-inline-editor {
+   width: 100%;
+-  padding: 8px 12px;
+-  border: 1px solid #ced4da;
+-  border-radius: 4px;
+-  font-size: 1rem;
++  max-width: 220px;
++  font: inherit;
++  padding: 2px 6px;
++  border-radius: 3px;
+   box-sizing: border-box;
+-}
+-
+-.modal-body input[type="text"]:focus {
+-  outline: none;
+-  border-color: #80bdff;
+-  box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+-}
+-
+-.modal-error {
+-  margin-top: 10px;
+-  padding: 8px 12px;
+-  background-color: #f8d7da;
+-  border: 1px solid #f5c6cb;
+-  border-radius: 4px;
+-  color: #721c24;
+-  font-size: 0.9rem;
+-}
+-
+-.modal-footer {
+-  padding: 12px 20px;
+-  border-top: 1px solid #dee2e6;
+-  display: flex;
+-  justify-content: flex-end;
+-  gap: 10px;
+-}
+-
+-.modal-footer button {
+-  padding: 8px 16px;
+-  border: none;
+-  border-radius: 4px;
+-  font-size: 1rem;
+-  cursor: pointer;
+-  transition: background-color 0.2s;
+-}
+-
+-.btn-cancel {
+-  background-color: #6c757d;
+-  color: white;
+-}
+-
+-.btn-cancel:hover {
+-  background-color: #5a6268;
+-}
+-
+-.btn-save {
+-  background-color: #007bff;
+-  color: white;
+-}
+-
+-.btn-save:hover {
+-  background-color: #0056b3;
+-}
+-
+-/* Dallas Sensor Label Edit Icon */
+-.sensor-edit-icon {
+-  font-size: 0.85em;
+-  margin-left: 4px;
+-  opacity: 0.7;
+-  transition: opacity 0.2s;
+-}
+-
+-.otmoncolumn1:hover .sensor-edit-icon {
+-  opacity: 1;
++  color: #212529;
++  background: #fff;
++  border: 1px solid #007bff;
+ }
+ 
+diff --git a/data/index.html b/data/index.html
+index 640a62e90b..6f58df0870 100644
+--- a/data/index.html
++++ b/data/index.html
+@@ -228,26 +228,6 @@ <h3>OpenTherm Monitor</h3>
+     <!-- Pin to bottom left corner -->
+     <div id="message" class="bottom left-0"></div>
+   
+-    <!-- Sensor Label Edit Modal -->
+-    <div id="sensorLabelModal" class="modal-overlay" style="display: none;">
+-      <div class="modal-dialog">
+-        <div class="modal-header">
+-          <h3>Edit Sensor Label</h3>
+-          <button type="button" class="modal-close" onclick="closeSensorLabelModal()">&times;</button>
+-        </div>
+-        <div class="modal-body">
+-          <p><strong>Sensor Address:</strong> <span id="modalSensorAddress"></span></p>
+-          <label for="modalSensorLabel">Custom Label (max 16 characters):</label>
+-          <input type="text" id="modalSensorLabel" maxlength="16" />
+-          <div id="modalError" class="modal-error" style="display: none;"></div>
+-        </div>
+-        <div class="modal-footer">
+-          <button type="button" class="btn-cancel" onclick="closeSensorLabelModal()">Cancel</button>
+-          <button type="button" class="btn-save" onclick="saveSensorLabelFromModal()">Save</button>
+-        </div>
+-      </div>
+-    </div>
+-  
+     <script>
+        window.onload=initMainPage;
+     </script>
+diff --git a/data/index.js b/data/index.js
+index 90936a73d6..5f1dad8bb0 100644
+--- a/data/index.js
++++ b/data/index.js
+@@ -2551,6 +2551,20 @@ function refreshOTmonitor() {
+         otMonPage.appendChild(otMonTable);
+       }
+ 
++      // Helper function to format Dallas sensor temperature values
++      function formatDallasSensorValue(name, value) {
++        // Check if this is a Dallas sensor (16 hex chars)
++        if (name && typeof name === 'string' && 
++            name.length === 16 && /^[0-9A-Fa-f]{16}$/.test(name)) {
++          // Check if value is numeric (temperature)
++          var numValue = parseFloat(value);
++          if (!isNaN(numValue)) {
++            return numValue.toFixed(1);
++          }
++        }
++        return value;
++      }
++
+       for (let i in data) {
+         // Support for new Map-based JSON (less redundant):
+         // If data is an object map, 'i' is the key (name).
+@@ -2586,17 +2600,18 @@ function refreshOTmonitor() {
+             }
+             
+             // Add click handler to allow editing label
+-            fldDiv.style.cursor = 'pointer';
++            fldDiv.classList.add('editable-label');
+             fldDiv.title = 'Click to edit label (Address: ' + data[i].name + ')';
+-            fldDiv.onclick = (function(addr) {
+-              return function() { editSensorLabel(addr); };
+-            })(data[i].name);
+-            
++            fldDiv.onclick = (function(addr, node) {
++              return function(evt) { openInlineSensorLabelEditor(addr, node, evt); };
++            })(data[i].name, fldDiv);
++
+             // Create label text and edit icon
+             var labelText = document.createElement('span');
++            labelText.setAttribute('class', 'sensor-label-text');
+             labelText.textContent = displayName;
+             fldDiv.appendChild(labelText);
+-            
++
+             var editIcon = document.createElement('span');
+             editIcon.setAttribute('class', 'sensor-edit-icon');
+             editIcon.textContent = ' ✏️';
+@@ -2613,7 +2628,7 @@ function refreshOTmonitor() {
+           valDiv.setAttribute("id", "otmon_" + data[i].name);
+           if (data[i].value === "On") valDiv.innerHTML = "<span class='state-on'></span>";
+           else if (data[i].value === "Off") valDiv.innerHTML = "<span class='state-off'></span>";
+-          else valDiv.textContent = data[i].value;
++          else valDiv.textContent = formatDallasSensorValue(data[i].name, data[i].value);
+           rowDiv.appendChild(valDiv);
+           //--- Unit  ---
+           var unitDiv = document.createElement("div");
+@@ -2640,7 +2655,7 @@ function refreshOTmonitor() {
+           epoch.value = data[i].epoch;
+           if (data[i].value === "On") update.innerHTML = "<span class='state-on'></span>";
+           else if (data[i].value === "Off") update.innerHTML = "<span class='state-off'></span>";
+-          else update.textContent = data[i].value;
++          else update.textContent = formatDallasSensorValue(data[i].name, data[i].value);
+           //if (update.style.visibility == 'visible') update.textContent = data[i].value;
+ 
+         }
+@@ -3881,109 +3896,114 @@ function loadPersistentUI() {
+ }
+ 
+ //============================================================================
+-// Edit sensor label functionality - Non-blocking modal dialog
++// Edit sensor label functionality - inline non-blocking editor
+ //============================================================================
+-var currentSensorAddress = null; // Track which sensor is being edited
++var activeSensorLabelEditor = null;
+ 
+-function editSensorLabel(address) {
+-  if (!address || address.length !== 16) return;
+-  
+-  currentSensorAddress = address;
+-  
+-  // Get current label
+-  var currentLabel = address; // Default to hex address
++function openInlineSensorLabelEditor(address, targetNode, evt) {
++  if (!address || address.length !== 16 || !targetNode) return;
++  if (evt) {
++    evt.preventDefault();
++    evt.stopPropagation();
++  }
++
++  closeInlineSensorLabelEditor();
++
++  var labelTextNode = targetNode.querySelector('.sensor-label-text');
++  var currentLabel = address;
+   var labelKey = address + '_label';
+-  
+-  // Try to get current label from last API response (stored in global data)
+   if (typeof data !== 'undefined' && data[labelKey] && data[labelKey].value) {
+     currentLabel = data[labelKey].value;
+   }
+-  
+-  // Populate modal
+-  var modal = document.getElementById('sensorLabelModal');
+-  var addressSpan = document.getElementById('modalSensorAddress');
+-  var labelInput = document.getElementById('modalSensorLabel');
+-  var errorDiv = document.getElementById('modalError');
+-  
+-  if (!modal || !addressSpan || !labelInput || !errorDiv) {
+-    console.error('Modal elements not found');
+-    return;
++
++  var input = document.createElement('input');
++  input.type = 'text';
++  input.maxLength = 16;
++  input.className = 'sensor-label-inline-editor';
++  input.value = currentLabel;
++  input.title = 'Enter new label and press Enter to save';
++
++  if (labelTextNode) {
++    targetNode.replaceChild(input, labelTextNode);
++  } else {
++    targetNode.insertBefore(input, targetNode.firstChild);
+   }
+-  
+-  addressSpan.textContent = address;
+-  labelInput.value = currentLabel;
+-  errorDiv.style.display = 'none';
+-  
+-  // Show modal
+-  modal.style.display = 'flex';
+-  
+-  // Focus input field
+-  setTimeout(function() {
+-    labelInput.focus();
+-    labelInput.select();
+-  }, 100);
+-  
+-  // Handle Enter key to save
+-  labelInput.onkeydown = function(e) {
++
++  activeSensorLabelEditor = {
++    address: address,
++    container: targetNode,
++    input: input,
++    originalText: currentLabel
++  };
++
++  input.focus();
++  input.select();
++
++  input.addEventListener('keydown', function(e) {
+     if (e.key === 'Enter') {
+-      saveSensorLabelFromModal();
++      e.preventDefault();
++      saveInlineSensorLabel();
+     } else if (e.key === 'Escape') {
+-      closeSensorLabelModal();
++      e.preventDefault();
++      closeInlineSensorLabelEditor(true);
+     }
+-  };
++  });
++
++  input.addEventListener('blur', function() {
++    if (activeSensorLabelEditor && activeSensorLabelEditor.input === input) {
++      saveInlineSensorLabel();
++    }
++  });
+ }
+ 
+-function closeSensorLabelModal() {
+-  var modal = document.getElementById('sensorLabelModal');
+-  var errorDiv = document.getElementById('modalError');
+-  
+-  if (modal) {
+-    modal.style.display = 'none';
+-  }
+-  
+-  if (errorDiv) {
+-    errorDiv.style.display = 'none';
++function closeInlineSensorLabelEditor(cancelOnly) {
++  if (!activeSensorLabelEditor) return;
++
++  var editor = activeSensorLabelEditor;
++  var container = editor.container;
++  var input = editor.input;
++  var text = cancelOnly ? editor.originalText : (input ? input.value.trim() : editor.originalText);
++  if (!text) text = editor.address;
++
++  var labelText = document.createElement('span');
++  labelText.setAttribute('class', 'sensor-label-text');
++  labelText.textContent = text;
++
++  if (container && input && input.parentNode === container) {
++    container.replaceChild(labelText, input);
+   }
+-  
+-  currentSensorAddress = null;
++
++  activeSensorLabelEditor = null;
+ }
+ 
+-function saveSensorLabelFromModal() {
+-  if (!currentSensorAddress) return;
+-  
+-  var labelInput = document.getElementById('modalSensorLabel');
+-  var errorDiv = document.getElementById('modalError');
+-  
+-  if (!labelInput || !errorDiv) return;
+-  
+-  var newLabel = labelInput.value.trim();
+-  
+-  // Validate
+-  if (newLabel.length === 0) {
+-    errorDiv.textContent = 'Label cannot be empty';
+-    errorDiv.style.display = 'block';
++function saveInlineSensorLabel() {
++  if (!activeSensorLabelEditor) return;
++
++  var editor = activeSensorLabelEditor;
++  var input = editor.input;
++  if (!input) {
++    closeInlineSensorLabelEditor(true);
+     return;
+   }
+-  
++
++  var newLabel = input.value.trim();
++  if (newLabel.length === 0) {
++    newLabel = editor.address;
++  }
++
+   if (newLabel.length > 16) {
+     newLabel = newLabel.substring(0, 16);
+   }
+-  
+-  // Disable buttons during save
+-  var saveBtn = document.querySelector('.btn-save');
+-  var cancelBtn = document.querySelector('.btn-cancel');
+-  
+-  if (saveBtn) saveBtn.disabled = true;
+-  if (cancelBtn) cancelBtn.disabled = true;
+-  
+-  // Send update to server
++
++  input.disabled = true;
++
+   fetch(APIGW + 'v1/sensors/label', {
+     method: 'POST',
+     headers: {
+       'Content-Type': 'application/json'
+     },
+     body: JSON.stringify({
+-      address: currentSensorAddress,
++      address: editor.address,
+       label: newLabel
+     })
+   })
+@@ -3994,28 +4014,27 @@ function saveSensorLabelFromModal() {
+     return response.json();
+   })
+   .then(function(json) {
+-    if (json.success) {
+-      console.log('Sensor label updated:', newLabel);
+-      // Close modal
+-      closeSensorLabelModal();
+-      // Refresh the display to show new label
+-      refreshOTmonitor();
+-    } else {
+-      errorDiv.textContent = 'Failed to update label: ' + (json.error || 'Unknown error');
+-      errorDiv.style.display = 'block';
+-      // Re-enable buttons
+-      if (saveBtn) saveBtn.disabled = false;
+-      if (cancelBtn) cancelBtn.disabled = false;
++    if (!json.success) {
++      throw new Error(json.error || 'Unknown error');
++    }
++
++    if (typeof data !== 'undefined') {
++      var labelKey = editor.address + '_label';
++      if (!data[labelKey]) {
++        data[labelKey] = { name: labelKey, unit: '', epoch: 1 };
++      }
++      data[labelKey].value = newLabel;
+     }
++
++    closeInlineSensorLabelEditor();
++    refreshOTmonitor();
+   })
+   .catch(function(error) {
+     console.error('Error updating sensor label:', error);
+-    errorDiv.textContent = 'Failed to update label: ' + error.message;
+-    errorDiv.style.display = 'block';
+-    // Re-enable buttons
+-    if (saveBtn) saveBtn.disabled = false;
+-    if (cancelBtn) cancelBtn.disabled = false;
++    if (input) {
++      input.disabled = false;
++      input.focus();
++      input.select();
++    }
+   });
+ }
+-
+-
+diff --git a/data/index_dark.css b/data/index_dark.css
+index 357534ff79..72c351a2bf 100644
+--- a/data/index_dark.css
++++ b/data/index_dark.css
+@@ -1038,147 +1038,26 @@ body.disable-interaction {
+   color: red;
+ }
+ 
+-/* Sensor Label Modal Styles (Dark Theme) */
+-.modal-overlay {
+-  position: fixed;
+-  top: 0;
+-  left: 0;
+-  width: 100%;
+-  height: 100%;
+-  background-color: rgba(0, 0, 0, 0.7);
+-  z-index: 10000;
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-}
+-
+-.modal-dialog {
+-  background-color: #2a2a2a;
+-  border-radius: 8px;
+-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+-  max-width: 500px;
+-  width: 90%;
+-  max-height: 90vh;
+-  overflow-y: auto;
+-}
+-
+-.modal-header {
+-  padding: 16px 20px;
+-  border-bottom: 1px solid #444;
+-  display: flex;
+-  justify-content: space-between;
+-  align-items: center;
+-}
+-
+-.modal-header h3 {
+-  margin: 0;
+-  font-size: 1.25rem;
+-  color: #e0e0e0;
++/* Dallas Sensor Label Edit Icon (Dark Theme) */
++.sensor-edit-icon {
++  font-size: 0.85em;
++  margin-left: 4px;
++  opacity: 0.8;
+ }
+ 
+-.modal-close {
+-  background: none;
+-  border: none;
+-  font-size: 1.5rem;
+-  line-height: 1;
++.otmoncolumn1.editable-label {
+   cursor: pointer;
+-  color: #aaa;
+-  padding: 0;
+-  width: 30px;
+-  height: 30px;
+-}
+-
+-.modal-close:hover {
+-  color: #fff;
+-}
+-
+-.modal-body {
+-  padding: 20px;
+ }
+ 
+-.modal-body p {
+-  margin: 0 0 15px 0;
+-  color: #aaa;
+-}
+-
+-.modal-body label {
+-  display: block;
+-  margin-bottom: 8px;
+-  font-weight: bold;
+-  color: #e0e0e0;
+-}
+-
+-.modal-body input[type="text"] {
++.sensor-label-inline-editor {
+   width: 100%;
+-  padding: 8px 12px;
+-  border: 1px solid #555;
+-  border-radius: 4px;
+-  font-size: 1rem;
++  max-width: 220px;
++  font: inherit;
++  padding: 2px 6px;
++  border-radius: 3px;
+   box-sizing: border-box;
+-  background-color: #1e1e1e;
+-  color: #e0e0e0;
+-}
+-
+-.modal-body input[type="text"]:focus {
+-  outline: none;
+-  border-color: #4a90e2;
+-  box-shadow: 0 0 0 0.2rem rgba(74, 144, 226, 0.25);
+-}
+-
+-.modal-error {
+-  margin-top: 10px;
+-  padding: 8px 12px;
+-  background-color: #4a2020;
+-  border: 1px solid #6a3030;
+-  border-radius: 4px;
+-  color: #ff6b6b;
+-  font-size: 0.9rem;
+-}
+-
+-.modal-footer {
+-  padding: 12px 20px;
+-  border-top: 1px solid #444;
+-  display: flex;
+-  justify-content: flex-end;
+-  gap: 10px;
+-}
+-
+-.modal-footer button {
+-  padding: 8px 16px;
+-  border: none;
+-  border-radius: 4px;
+-  font-size: 1rem;
+-  cursor: pointer;
+-  transition: background-color 0.2s;
+-}
+-
+-.btn-cancel {
+-  background-color: #555;
+   color: #e0e0e0;
+-}
+-
+-.btn-cancel:hover {
+-  background-color: #666;
+-}
+-
+-.btn-save {
+-  background-color: #4a90e2;
+-  color: white;
+-}
+-
+-.btn-save:hover {
+-  background-color: #357abd;
+-}
+-
+-/* Dallas Sensor Label Edit Icon (Dark Theme) */
+-.sensor-edit-icon {
+-  font-size: 0.85em;
+-  margin-left: 4px;
+-  opacity: 0.7;
+-  transition: opacity 0.2s;
+-}
+-
+-.otmoncolumn1:hover .sensor-edit-icon {
+-  opacity: 1;
++  background: #1e1e1e;
++  border: 1px solid #4a90e2;
+ }
+ 

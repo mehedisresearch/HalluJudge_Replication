@@ -1,0 +1,88 @@
+diff --git a/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts b/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
+index 207fc6c387..a94fc8e597 100644
+--- a/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
++++ b/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
+@@ -81,6 +81,7 @@ describe('checkSchemaChanges', () => {
+       .from('projects')
+       .insert({
+         name: 'Test Project for Schema Changes Test',
++        organization_id: '99999999-9999-9999-9999-999999999999',
+         updated_at: now,
+       })
+       .select()
+diff --git a/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts b/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
+index 0b389f5736..70cd4b1a00 100644
+--- a/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
++++ b/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
+@@ -7,6 +7,7 @@ describe('getProjects', () => {
+     const supabase = await createClient()
+     await supabase.from('projects').insert({
+       name: 'Test Project',
++      organization_id: '99999999-9999-9999-9999-999999999999',
+       updated_at: new Date().toISOString(),
+     })
+ 
+diff --git a/frontend/internal-packages/db/schema/schema.sql b/frontend/internal-packages/db/schema/schema.sql
+index bfbcbbf0cd..af65c34e41 100644
+--- a/frontend/internal-packages/db/schema/schema.sql
++++ b/frontend/internal-packages/db/schema/schema.sql
+@@ -1344,7 +1344,7 @@ CREATE TABLE IF NOT EXISTS "public"."projects" (
+     "name" "text" NOT NULL,
+     "created_at" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+     "updated_at" timestamp(3) with time zone NOT NULL,
+-    "organization_id" "uuid"
++    "organization_id" "uuid" NOT NULL
+ );
+ 
+ 
+diff --git a/frontend/internal-packages/db/supabase/database.types.ts b/frontend/internal-packages/db/supabase/database.types.ts
+index c2e9bfd3f3..316b829fbc 100644
+--- a/frontend/internal-packages/db/supabase/database.types.ts
++++ b/frontend/internal-packages/db/supabase/database.types.ts
+@@ -892,21 +892,21 @@ export type Database = {
+           created_at: string
+           id: string
+           name: string
+-          organization_id: string | null
++          organization_id: string
+           updated_at: string
+         }
+         Insert: {
+           created_at?: string
+           id?: string
+           name: string
+-          organization_id?: string | null
++          organization_id: string
+           updated_at: string
+         }
+         Update: {
+           created_at?: string
+           id?: string
+           name?: string
+-          organization_id?: string | null
++          organization_id?: string
+           updated_at?: string
+         }
+         Relationships: [
+diff --git a/frontend/internal-packages/db/supabase/migrations/20250722073422_fix_projects_organization_id_not_null.sql b/frontend/internal-packages/db/supabase/migrations/20250722073422_fix_projects_organization_id_not_null.sql
+new file mode 100644
+index 0000000000..a0a8d4c6ca
+--- /dev/null
++++ b/frontend/internal-packages/db/supabase/migrations/20250722073422_fix_projects_organization_id_not_null.sql
+@@ -0,0 +1,16 @@
++BEGIN;
++
++DO $$
++BEGIN
++  IF EXISTS (
++    SELECT 1 FROM public.projects 
++    WHERE organization_id IS NULL
++  ) THEN
++    RAISE EXCEPTION 'Found projects with NULL organization_id. Please fix data before applying this migration.';
++  END IF;
++END $$;
++
++ALTER TABLE public.projects 
++ALTER COLUMN organization_id SET NOT NULL;
++
++COMMIT;

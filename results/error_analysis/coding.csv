@@ -1,0 +1,51 @@
+cid,category,note
+A0301,outside_diff,Relies on callers (events-workflow.tsx) and backend ref rules in other files
+A0165,external_behavior,False claim about how Terraform remote-exec runs inline commands
+A0247,local_bug,Truncation bug fully visible in the changed code
+A0306,outside_diff,Relies on _handle_initialize behaviour not in the diff
+A0228,local_bug,Entitlement value and wiring visible; adds standard platform knowledge
+A0292,local_bug,Logic flaw visible; names one error type (WRONG_SEND_DATE) not in the diff
+A0210,outside_diff,Relies on default match branch and upstream passes not in the diff
+A0451,external_behavior,Relies on Express query parsing behaviour
+A0179,external_behavior,Relies on GitHub fork permission rules and a trigger not in the diff
+A0212,external_behavior,Relies on actions/checkout behaviour for forks
+A0355,outside_diff,Relies on get_git_status_inner in unseen code
+A0308,outside_diff,Relies on compose service and Dockerfile not in the diff
+A0441,local_bug,Bug visible in the diff (calls .then on a sync result)
+A0312,outside_diff,Relies on a report UI file that reads the old field
+A0442,local_bug,Same comment as A0441 posted twice
+A0329,outside_diff,Relies on another workflow file (helm-release.yaml)
+A0468,local_bug,Blazor lifecycle issue visible in the diff
+A0414,outside_diff,Relies on job conditions not in the diff
+A0146,outside_diff,Claims a shared response is used elsewhere in the file
+A0079,outside_diff,Relies on push triggers and branches not in the diff
+A0080,style_design,Scope remark: doc change unrelated to PR goal
+A0155,style_design,Design suggestion on a visible constant
+A0119,outside_diff,Relies on HasAnyAvailableOperations filter in unseen code
+A0153,outside_diff,Assumes a shallow copy made in unseen code
+A0011,style_design,Suggests local variables in a shell function
+A0030,process_meta,Relies on repo policy and PR description
+A0017,style_design,Hedged suggestion to drop a setup step
+A0010,local_bug,Missing set -e is visible in the script
+A0921,misread_intent,Treats same-model speculative entry as an error; intent not visible
+A0880,style_design,Doc wording fix consistent with the diff text
+A0910,outside_diff,Claims later test checks use a stale value not in the diff
+A0882,local_bug,Fragile string matching visible in the diff
+A0867,style_design,Refactor suggestion to merge two similar cases
+A0868,style_design,Doc wording fix grounded in code
+A0922,style_design,Hedged concern about CI resources
+A0740,local_bug,In-place sort on memoized array visible in the diff
+A0741,local_bug,New object fallback breaks memoization; visible
+A0745,external_behavior,Relies on Fuse library return type and unseen consumers
+A0808,local_bug,Spread order issue visible; also refers to the PR goal
+A0968,style_design,Column type advice; other entities appear in the diff
+A0984,external_behavior,Claim about what a website is
+A0948,external_behavior,Race condition depends on unseen threading model
+A0610,misread_intent,Wrong grammar premise (predicate adjective)
+A0609,style_design,Naming suggestion; tool template adds 'addressed in commits' note
+A0578,local_bug,Unsafe cast visible in the diff
+A0687,local_bug,Misspelled key visible in the diff
+A0926,misread_intent,Misreads test intent; fix would break the test
+A0560,process_meta,Relies on changelog and an earlier PR
+A1006,process_meta,Relies on CI test results not in the PR diff
+A0814,style_design,Conditional foreign key suggestion

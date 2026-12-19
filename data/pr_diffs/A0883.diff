@@ -1,0 +1,921 @@
+diff --git a/docs/content/docs/install/github_webhook.md b/docs/content/docs/install/github_webhook.md
+index 5fdab1f01f..09118e481b 100644
+--- a/docs/content/docs/install/github_webhook.md
++++ b/docs/content/docs/install/github_webhook.md
+@@ -13,14 +13,17 @@ API](https://docs.github.com/en/rest/guides/getting-started-with-the-checks-api)
+ therefore the status of
+ the tasks will be added as a Comment on the PullRequest and not through the **Checks** Tab.
+ 
+-GitOps comments (i.e., /retest /ok-to-test) with GitHub webhook are
+-not supported. If you need to restart the CI, you will need to generate a new
+-commit. You can make it quick with this command line snippet (adjust branchname to the name of
+-the branch):
++## GitOps Comments Support
+ 
+-```console
+-git commit --amend -a --no-edit && git push --force-with-lease origin branchname
+-```
++GitOps comments (such as `/retest`, `/test`, `/ok-to-test`, `/cancel`) are now supported with GitHub webhooks!
++You can trigger pipelines manually by commenting on Pull Requests with these commands:
++
++- `/retest` - Reruns all failed PipelineRuns
++- `/test <pipelinerun-name>` - Runs a specific PipelineRun
++- `/ok-to-test` - Allows testing PRs from external contributors (for maintainers)
++- `/cancel` - Cancels running PipelineRuns
++
++See the [GitOps Commands documentation](/docs/guide/gitops_commands) for more details on available commands.
+ 
+ ## Create GitHub Personal Access Token
+ 
+@@ -53,11 +56,11 @@ The permissions needed are:
+ Depending on the Repository access scope, the token will need different
+ permissions. For public repositories, the scope needed is:
+ 
+-* `public_repo` scope
++- `public_repo` scope
+ 
+ For private repositories, the scope needed is:
+ 
+-* The whole `repo` scope
++- The whole `repo` scope
+ 
+ {{< hint info >}}
+ You can click directly on this link to prefill the permissions needed:
+@@ -78,7 +81,7 @@ There are two ways to create the `Repository` and configure the webhook:
+ 
+ ### Create a `Repository` and configure webhook using the `tkn pac` tool
+ 
+-* Use the [`tkn pac create repo`](/docs/guide/cli) command to
++- Use the [`tkn pac create repo`](/docs/guide/cli) command to
+   configure a webhook and create the `Repository` CR.
+ 
+   You need to have a personal access token created with the `admin:repo_hook` scope. `tkn pac` will use this token to configure the
+@@ -113,40 +116,40 @@ $ tkn pac create repo
+ 
+ ### Create a `Repository` and configure webhook manually
+ 
+-* Go to your repository or organization **Settings** --> **Webhooks** and click on the **Add webhook** button.
++- Go to your repository or organization **Settings** --> **Webhooks** and click on the **Add webhook** button.
+ 
+-  * Set the **Payload URL** to the Pipelines-as-Code controller public URL. On OpenShift, you can get the public URL of the Pipelines-as-Code controller like this:
++  - Set the **Payload URL** to the Pipelines-as-Code controller public URL. On OpenShift, you can get the public URL of the Pipelines-as-Code controller like this:
+ 
+     ```shell
+     echo https://$(oc get route -n pipelines-as-code pipelines-as-code-controller -o jsonpath='{.spec.host}')
+     ```
+ 
+-  * Choose Content type as **application/json**
++  - Choose Content type as **application/json**
+ 
+-  * Add a Webhook secret or generate a random one with this command (and note it; we will need it later):
++  - Add a Webhook secret or generate a random one with this command (and note it; we will need it later):
+ 
+     ```shell
+     head -c 30 /dev/random | base64
+     ```
+ 
+-  * Click "Let me select individual events" and select these events:
+-    * Commit comments
+-    * Issue comments
+-    * Pull request
+-    * Pushes
++  - Click "Let me select individual events" and select these events:
++    - Commit comments
++    - Issue comments
++    - Pull request
++    - Pushes
+ 
+     {{< hint info >}}
+     [Refer to this screenshot](/images/pac-direct-webhook-create.png) to verify you have properly configured the webhook.
+     {{< /hint >}}
+ 
+-  * Click on **Add webhook**
++  - Click on **Add webhook**
+ 
+-* You can now create a [`Repository CRD`](/docs/guide/repositorycrd).
++- You can now create a [`Repository CRD`](/docs/guide/repositorycrd).
+   It will have:
+ 
+   A reference to a Kubernetes **Secret** containing the Personal token as generated previously and another reference to a Kubernetes **Secret** to validate the webhook payload as set previously in your webhook configuration.
+ 
+-* Create the `Secret` with the personal token and webhook secret in the `target-namespace` (where you are planning to run your pipeline CI):
++- Create the `Secret` with the personal token and webhook secret in the `target-namespace` (where you are planning to run your pipeline CI):
+ 
+   ```shell
+   kubectl -n target-namespace create secret generic github-webhook-config \
+@@ -154,7 +157,7 @@ $ tkn pac create repo
+     --from-literal webhook.secret="SECRET_AS_SET_IN_WEBHOOK_CONFIGURATION"
+   ```
+ 
+-* Create the `Repository CRD` referencing everything:
++- Create the `Repository CRD` referencing everything:
+ 
+   ```yaml
+   ---
+@@ -178,11 +181,11 @@ $ tkn pac create repo
+ 
+ ## GitHub Webhook Notes
+ 
+-* Pipelines-as-Code always assumes that the `Secret` is in the same namespace where the `Repository` has been created.
++- Pipelines-as-Code always assumes that the `Secret` is in the same namespace where the `Repository` has been created.
+ 
+ ## Add Webhook Secret
+ 
+-* For an existing `Repository`, if the webhook secret has been deleted (or you want to add a new webhook to project settings) for GitHub,
++- For an existing `Repository`, if the webhook secret has been deleted (or you want to add a new webhook to project settings) for GitHub,
+   use the `tkn pac webhook add` command to add a webhook to project repository settings, as well as update the `webhook.secret`
+   key in the existing `Secret` object without updating the `Repository`.
+ 
+@@ -210,7 +213,7 @@ There are two ways to update the provider token for the existing `Repository`:
+ 
+ ### Update using tkn pac CLI
+ 
+-* Use the [`tkn pac webhook update-token`](/docs/guide/cli) command which
++- Use the [`tkn pac webhook update-token`](/docs/guide/cli) command which
+   will update provider token for the existing `Repository` CR.
+ 
+ Below is the sample format for `tkn pac webhook update-token`:
+diff --git a/pkg/params/info/events.go b/pkg/params/info/events.go
+index 7c24ef26e0..f612436395 100644
+--- a/pkg/params/info/events.go
++++ b/pkg/params/info/events.go
+@@ -80,6 +80,11 @@ type Event struct {
+ 	// GitLab
+ 	SourceProjectID int
+ 	TargetProjectID int
++
++	// NeedsEnrichment indicates this event requires API calls to complete parsing.
++	// This is set to true when initial parsing is done without a GitHub client (webhook mode)
++	// and needs to be enriched after the Repository CR is matched and client is initialized
++	NeedsEnrichment bool
+ }
+ 
+ type State struct {
+diff --git a/pkg/pipelineascode/match.go b/pkg/pipelineascode/match.go
+index ba706ba76f..7929ec2acb 100644
+--- a/pkg/pipelineascode/match.go
++++ b/pkg/pipelineascode/match.go
+@@ -14,6 +14,7 @@ import (
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/opscomments"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/triggertype"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider/github"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/resolve"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/secrets"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/templates"
+@@ -71,6 +72,29 @@ func (p *PacRun) verifyRepoAndUser(ctx context.Context) (*v1alpha1.Repository, e
+ 		return repo, err
+ 	}
+ 
++	// Enrich event if needed (for webhook mode where initial parsing was done without API access)
++	// At the moment, this only helps IssueCommentEvent to add all required information needed for
++	// processing the event for app installation as well as webhook integration.
++	if p.event.NeedsEnrichment {
++		p.logger.Info("Enriching event with API calls now that client is initialized")
++		enrichedEvent, err := p.vcx.EnrichEvent(ctx, p.event)
++		if err != nil {
++			return repo, fmt.Errorf("failed to enrich event: %w", err)
++		}
++		p.event = enrichedEvent
++	}
++
++	if p.event.InstallationID > 0 {
++		token, err := github.ScopeTokenToListOfRepos(ctx, p.vcx, p.pacInfo, repo, p.run, p.event, p.eventEmitter, p.logger)
++		if err != nil {
++			return nil, err
++		}
++		// If Global and Repo level configurations are not provided then lets not override the provider token.
++		if token != "" {
++			p.event.Provider.Token = token
++		}
++	}
++
+ 	// Get the SHA commit info, we want to get the URL and commit title
+ 	if p.event.SHA == "" || p.event.SHATitle == "" || p.event.SHAURL == "" {
+ 		if err = p.vcx.GetCommitInfo(ctx, p.event); err != nil {
+diff --git a/pkg/provider/bitbucketcloud/bitbucket.go b/pkg/provider/bitbucketcloud/bitbucket.go
+index 99dcbb993a..edce0b0262 100644
+--- a/pkg/provider/bitbucketcloud/bitbucket.go
++++ b/pkg/provider/bitbucketcloud/bitbucket.go
+@@ -63,6 +63,12 @@ func (v *Provider) SetPacInfo(pacInfo *info.PacOpts) {
+ 	v.pacInfo = pacInfo
+ }
+ 
++// EnrichEvent completes event parsing.
++// For Bitbucket Cloud, no additional enrichment is needed as all data comes from the webhook payload.
++func (v *Provider) EnrichEvent(_ context.Context, event *info.Event) (*info.Event, error) {
++	return event, nil
++}
++
+ const taskStatusTemplate = `{{range $taskrun := .TaskRunList }} | **{{ formatCondition $taskrun.PipelineRunTaskRunStatus.Status.Conditions }}** | {{ $taskrun.ConsoleLogURL }} | *{{ formatDuration $taskrun.PipelineRunTaskRunStatus.Status.StartTime $taskrun.PipelineRunTaskRunStatus.Status.CompletionTime }}* |
+ {{ end }}`
+ 
+diff --git a/pkg/provider/bitbucketdatacenter/bitbucketdatacenter.go b/pkg/provider/bitbucketdatacenter/bitbucketdatacenter.go
+index 31f246b962..0c85f38435 100644
+--- a/pkg/provider/bitbucketdatacenter/bitbucketdatacenter.go
++++ b/pkg/provider/bitbucketdatacenter/bitbucketdatacenter.go
+@@ -63,6 +63,12 @@ func (v *Provider) SetPacInfo(pacInfo *info.PacOpts) {
+ 	v.pacInfo = pacInfo
+ }
+ 
++// EnrichEvent completes event parsing.
++// For Bitbucket Datacenter, no additional enrichment is needed as all data comes from the webhook payload.
++func (v *Provider) EnrichEvent(_ context.Context, event *info.Event) (*info.Event, error) {
++	return event, nil
++}
++
+ func (v *Provider) CheckPolicyAllowing(_ context.Context, _ *info.Event, _ []string) (bool, string) {
+ 	return false, ""
+ }
+diff --git a/pkg/provider/gitea/gitea.go b/pkg/provider/gitea/gitea.go
+index 2f0d106e83..4b95a2d76d 100644
+--- a/pkg/provider/gitea/gitea.go
++++ b/pkg/provider/gitea/gitea.go
+@@ -113,6 +113,12 @@ func (v *Provider) SetPacInfo(pacInfo *info.PacOpts) {
+ 	v.pacInfo = pacInfo
+ }
+ 
++// EnrichEvent completes event parsing.
++// For Gitea, no additional enrichment is needed as all data comes from the webhook payload.
++func (v *Provider) EnrichEvent(_ context.Context, event *info.Event) (*info.Event, error) {
++	return event, nil
++}
++
+ // GetTaskURI TODO: Implement ME.
+ func (v *Provider) GetTaskURI(_ context.Context, _ *info.Event, _ string) (bool, string, error) {
+ 	return false, "", nil
+diff --git a/pkg/provider/github/acl_test.go b/pkg/provider/github/acl_test.go
+index 7f3cbf6e8f..8f5f50cde0 100644
+--- a/pkg/provider/github/acl_test.go
++++ b/pkg/provider/github/acl_test.go
+@@ -488,7 +488,15 @@ func TestOkToTestCommentSHA(t *testing.T) {
+ 
+ 			payload := fmt.Sprintf(`{"action": "created", "repository": {"name": "repo", "owner": {"login": "owner"}}, "sender": {"login": %q}, "issue": {"pull_request": {"html_url": "https://github.com/owner/repo/pull/1"}}, "comment": {"body": %q}}`,
+ 				tt.runevent.Sender, tt.commentBody)
+-			_, err := gprovider.ParsePayload(ctx, gprovider.Run, &http.Request{Header: http.Header{"X-Github-Event": []string{"issue_comment"}}}, payload)
++			event, err := gprovider.ParsePayload(ctx, gprovider.Run, &http.Request{Header: http.Header{"X-Github-Event": []string{"issue_comment"}}}, payload)
++			if err != nil && !tt.wantErr {
++				t.Errorf("ParsePayload() error = %v, wantErr %v", err, tt.wantErr)
++				return
++			}
++			// For issue comments, we need to enrich the event to complete validation
++			if err == nil && event != nil && event.NeedsEnrichment {
++				_, err = gprovider.EnrichEvent(ctx, event)
++			}
+ 			if (err != nil) != tt.wantErr {
+ 				t.Errorf("aclCheck() error = %v, wantErr %v", err, tt.wantErr)
+ 				return
+diff --git a/pkg/provider/github/parse_payload.go b/pkg/provider/github/parse_payload.go
+index 763198347c..bc3d35e091 100644
+--- a/pkg/provider/github/parse_payload.go
++++ b/pkg/provider/github/parse_payload.go
+@@ -277,14 +277,16 @@ func (v *Provider) processEvent(ctx context.Context, event *info.Event, eventInt
+ 		}
+ 		return v.handleCheckSuites(ctx, gitEvent)
+ 	case *github.IssueCommentEvent:
+-		if v.ghClient == nil {
+-			return nil, fmt.Errorf("no github client has been initialized, " +
+-				"exiting... (hint: did you forget setting a secret on your repo?)")
+-		}
++		// We don't check for github client for issue comment type here to allow gitops comments
++		// support for webhook integrations without affecting any other event types.
++		// Instead of processing the event completely here (for github app installations),
++		// we use `NeedsEnrichment` flag to fetch all event details and pull request info at a
++		// later stage when github client has been initialised for the webhook flow as well.
+ 		if gitEvent.GetAction() != "created" {
+ 			return nil, fmt.Errorf("only newly created comment is supported, received: %s", gitEvent.GetAction())
+ 		}
+-		processedEvent, err = v.handleIssueCommentEvent(ctx, gitEvent)
++		// Extract basic info without API calls
++		processedEvent, err = v.handleIssueCommentEvent(gitEvent)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -489,12 +491,13 @@ const (
+ 	errSHANotMatch           = "the SHA provided in the `/ok-to-test` comment (`%s`) does not match the pull request's HEAD SHA (`%s`)"
+ )
+ 
+-func (v *Provider) handleIssueCommentEvent(ctx context.Context, event *github.IssueCommentEvent) (*info.Event, error) {
++func (v *Provider) handleIssueCommentEvent(event *github.IssueCommentEvent) (*info.Event, error) {
+ 	action := "recheck"
+ 	runevent := info.NewEvent()
+ 	runevent.Organization = event.GetRepo().GetOwner().GetLogin()
+ 	runevent.Repository = event.GetRepo().GetName()
+ 	runevent.Sender = event.GetSender().GetLogin()
++	runevent.URL = event.GetRepo().GetHTMLURL()
+ 	// Always set the trigger target as pull_request on issue comment events
+ 	runevent.TriggerTarget = triggertype.PullRequest
+ 	if !event.GetIssue().IsPullRequest() {
+@@ -511,54 +514,17 @@ func (v *Provider) handleIssueCommentEvent(ctx context.Context, event *github.Is
+ 	if err != nil {
+ 		return info.NewEvent(), err
+ 	}
++	// Store the comment body for later enrichment
++	runevent.TriggerComment = event.GetComment().GetBody()
+ 
+-	v.Logger.Infof("issue_comment: pipelinerun %s on %s/%s#%d has been requested", action, runevent.Organization, runevent.Repository, runevent.PullRequestNumber)
+-	pr, err := v.getPullRequest(ctx, runevent)
+-	if err != nil {
+-		return nil, err
+-	}
+-
+-	commentBody := event.GetComment().GetBody()
+-	if opscomments.IsOkToTestComment(commentBody) && v.pacInfo.RequireOkToTestSHA {
+-		shaFromCommentRaw := opscomments.GetSHAFromOkToTestComment(commentBody)
+-		if shaFromCommentRaw == "" {
+-			v.Logger.Errorf(errSHANotProvided)
+-			if err := v.CreateComment(ctx, runevent, fmt.Sprintf(errSHANotProvidedComment, pr.SHA), ""); err != nil {
+-				v.Logger.Errorf("failed to create comment: %v", err)
+-			}
+-			return info.NewEvent(), errors.New(errSHANotProvided)
+-		}
+-		shaFromComment := strings.ToLower(shaFromCommentRaw)
+-		prSHALower := strings.ToLower(pr.SHA)
+-		shaLen := len(shaFromCommentRaw)
+-
+-		// Validate SHA-1 based on length:
+-		// - Short SHAs (< 40 chars): must be a prefix of PR HEAD SHA
+-		// - Full SHA-1 (40 chars): must match exactly
+-		if shaLen < 40 {
+-			// Short SHA: verify it's a valid prefix
+-			if !strings.HasPrefix(prSHALower, shaFromComment) {
+-				msg := fmt.Sprintf(errSHAPrefixMismatch, shaFromCommentRaw, pr.SHA)
+-				v.Logger.Errorf(msg)
+-				if err := v.CreateComment(ctx, runevent, msg, ""); err != nil {
+-					v.Logger.Errorf("failed to create comment: %v", err)
+-				}
+-				return info.NewEvent(), fmt.Errorf(errSHAPrefixMismatch, shaFromCommentRaw, pr.SHA)
+-			}
+-		} else if shaLen == 40 {
+-			// Full SHA-1: verify exact match
+-			if prSHALower != shaFromComment {
+-				msg := fmt.Sprintf(errSHANotMatch, shaFromCommentRaw, pr.SHA)
+-				v.Logger.Errorf(msg)
+-				if err := v.CreateComment(ctx, runevent, msg, ""); err != nil {
+-					v.Logger.Errorf("failed to create comment: %v", err)
+-				}
+-				return info.NewEvent(), fmt.Errorf(errSHANotMatch, shaFromCommentRaw, pr.SHA)
+-			}
+-		}
+-	}
++	v.Logger.Infof(
++		"issue_comment: pipelinerun %s on %s/%s#%d has been requested",
++		action, runevent.Organization, runevent.Repository, runevent.PullRequestNumber,
++	)
++	// Mark that enrichment is needed
++	runevent.NeedsEnrichment = true
+ 
+-	return pr, nil
++	return runevent, nil
+ }
+ 
+ func (v *Provider) handleCommitCommentEvent(ctx context.Context, event *github.CommitCommentEvent) (*info.Event, error) {
+@@ -651,3 +617,89 @@ func (v *Provider) handleCommitCommentEvent(ctx context.Context, event *github.C
+ 	v.Logger.Infof("github commit_comment: pipelinerun %s on %s/%s#%s has been requested", action, runevent.Organization, runevent.Repository, runevent.SHA)
+ 	return runevent, nil
+ }
++
++// EnrichEvent completes event parsing using GitHub API calls.
++// This is called after the Repository CR is matched and the GitHub client is initialized.
++// It fetches PR details and performs validation that requires API access.
++func (v *Provider) EnrichEvent(ctx context.Context, event *info.Event) (*info.Event, error) {
++	// If enrichment is not needed, return the event as is.
++	if !event.NeedsEnrichment {
++		return event, nil
++	}
++
++	// Ensure client is initialized before enrichment
++	if v.ghClient == nil {
++		return nil, fmt.Errorf("cannot enrich event for %s/%s PR #%d: github client not initialized",
++			event.Organization, event.Repository, event.PullRequestNumber)
++	}
++
++	// For issue comments on pull requests, fetch PR details
++	if event.TriggerTarget == triggertype.PullRequest && event.PullRequestNumber > 0 {
++		v.Logger.Infof("Enriching issue_comment event for %s/%s#%d",
++			event.Organization, event.Repository, event.PullRequestNumber)
++
++		// Fetch full PR details using GitHub API
++		pr, err := v.getPullRequest(ctx, event)
++		if err != nil {
++			return nil, fmt.Errorf("failed to get PR details during enrichment: %w", err)
++		}
++
++		// Validate /ok-to-test SHA requirement if applicable
++		if opscomments.IsOkToTestComment(event.TriggerComment) && v.pacInfo.RequireOkToTestSHA {
++			if err := v.validateOkToTestSHA(ctx, event, pr); err != nil {
++				return nil, err
++			}
++		}
++
++		event.NeedsEnrichment = false
++		v.Logger.Infof("Event enrichment completed successfully for PR #%d", event.PullRequestNumber)
++		return pr, nil
++	}
++
++	// For other event types, just mark as enriched
++	event.NeedsEnrichment = false
++	return event, nil
++}
++
++// validateOkToTestSHA validates the SHA provided in /ok-to-test comments.
++func (v *Provider) validateOkToTestSHA(ctx context.Context, runevent, pr *info.Event) error {
++	shaFromCommentRaw := opscomments.GetSHAFromOkToTestComment(runevent.TriggerComment)
++	if shaFromCommentRaw == "" {
++		v.Logger.Errorf(errSHANotProvided)
++		if err := v.CreateComment(ctx, runevent, fmt.Sprintf(errSHANotProvidedComment, pr.SHA), ""); err != nil {
++			v.Logger.Errorf("failed to create comment: %v", err)
++		}
++		return errors.New(errSHANotProvided)
++	}
++
++	shaFromComment := strings.ToLower(shaFromCommentRaw)
++	prSHALower := strings.ToLower(pr.SHA)
++	shaLen := len(shaFromCommentRaw)
++
++	// Validate SHA-1 based on length:
++	// - Short SHAs (< 40 chars): must be a prefix of PR HEAD SHA
++	// - Full SHA-1 (40 chars): must match exactly
++	if shaLen < 40 {
++		// Short SHA: verify it's a valid prefix
++		if !strings.HasPrefix(prSHALower, shaFromComment) {
++			msg := fmt.Sprintf(errSHAPrefixMismatch, shaFromCommentRaw, pr.SHA)
++			v.Logger.Errorf(msg)
++			if err := v.CreateComment(ctx, runevent, msg, ""); err != nil {
++				v.Logger.Errorf("failed to create comment: %v", err)
++			}
++			return fmt.Errorf(errSHAPrefixMismatch, shaFromCommentRaw, pr.SHA)
++		}
++	} else if shaLen == 40 {
++		// Full SHA-1: verify exact match
++		if prSHALower != shaFromComment {
++			msg := fmt.Sprintf(errSHANotMatch, shaFromCommentRaw, pr.SHA)
++			v.Logger.Errorf(msg)
++			if err := v.CreateComment(ctx, runevent, msg, ""); err != nil {
++				v.Logger.Errorf("failed to create comment: %v", err)
++			}
++			return fmt.Errorf(errSHANotMatch, shaFromCommentRaw, pr.SHA)
++		}
++	}
++
++	return nil
++}
+diff --git a/pkg/provider/github/parse_payload_test.go b/pkg/provider/github/parse_payload_test.go
+index 924628239c..0e1f1c17ad 100644
+--- a/pkg/provider/github/parse_payload_test.go
++++ b/pkg/provider/github/parse_payload_test.go
+@@ -419,11 +419,15 @@ func TestParsePayLoad(t *testing.T) {
+ 			payloadEventStruct: github.CheckRunEvent{Action: github.Ptr("created")},
+ 		},
+ 		{
+-			name:               "bad/issue comment retest only with github apps",
+-			wantErrString:      "no github client has been initialized",
+-			eventType:          "issue_comment",
+-			triggerTarget:      "pull_request",
+-			payloadEventStruct: github.IssueCommentEvent{Action: github.Ptr("created")},
++			name:          "bad/issue comment with incomplete payload",
++			wantErrString: "issue comment is not coming from a pull_request",
++			eventType:     "issue_comment",
++			triggerTarget: "pull_request",
++			payloadEventStruct: github.IssueCommentEvent{
++				Action: github.Ptr("created"),
++				Issue:  &github.Issue{},
++				Repo:   sampleRepo,
++			},
+ 		},
+ 		{
+ 			name:               "bad/issue comment not coming from pull request",
+@@ -1040,6 +1044,11 @@ func TestParsePayLoad(t *testing.T) {
+ 				return
+ 			}
+ 			assert.Assert(t, ret != nil)
++			// For issue comments, we need to enrich the event to get PR details
++			if tt.eventType == "issue_comment" && ret.NeedsEnrichment {
++				ret, err = gprovider.EnrichEvent(ctx, ret)
++				assert.NilError(t, err)
++			}
+ 			assert.Equal(t, tt.shaRet, ret.SHA)
+ 			if tt.eventType == triggertype.PullRequest.String() {
+ 				assert.Equal(t, "my first PR", ret.PullRequestTitle)
+@@ -1215,3 +1224,283 @@ func TestAppTokenGeneration(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestEnrichEvent(t *testing.T) {
++	tests := []struct {
++		name          string
++		event         *info.Event
++		githubClient  bool
++		requireSHA    bool
++		mockAPIs      map[string]func(rw http.ResponseWriter, r *http.Request)
++		wantErr       bool
++		wantErrString string
++		wantSHA       string
++	}{
++		{
++			name: "event does not need enrichment",
++			event: &info.Event{
++				NeedsEnrichment: false,
++				Organization:    "testorg",
++				Repository:      "testrepo",
++			},
++			githubClient: true,
++			wantErr:      false,
++		},
++		{
++			name: "enrichment without github client",
++			event: &info.Event{
++				NeedsEnrichment:   true,
++				Organization:      "testorg",
++				Repository:        "testrepo",
++				PullRequestNumber: 42,
++				TriggerTarget:     triggertype.PullRequest,
++			},
++			githubClient:  false,
++			wantErr:       true,
++			wantErrString: "cannot enrich event",
++		},
++		{
++			name: "enrich issue comment event successfully",
++			event: &info.Event{
++				NeedsEnrichment:   true,
++				Organization:      "testorg",
++				Repository:        "testrepo",
++				PullRequestNumber: 42,
++				TriggerTarget:     triggertype.PullRequest,
++				TriggerComment:    "/retest",
++			},
++			githubClient: true,
++			mockAPIs: map[string]func(rw http.ResponseWriter, r *http.Request){
++				"/repos/testorg/testrepo/pulls/42": func(rw http.ResponseWriter, _ *http.Request) {
++					pr := &github.PullRequest{
++						Number: github.Ptr(42),
++						Head: &github.PullRequestBranch{
++							SHA: github.Ptr("abc123def456"),
++							Ref: github.Ptr("feature-branch"),
++							Repo: &github.Repository{
++								Owner: &github.User{Login: github.Ptr("testorg")},
++								Name:  github.Ptr("testrepo"),
++							},
++						},
++						Base: &github.PullRequestBranch{
++							Ref: github.Ptr("main"),
++						},
++					}
++					bjeez, err := json.Marshal(pr)
++					if err != nil {
++						rw.WriteHeader(http.StatusInternalServerError)
++						return
++					}
++					fmt.Fprint(rw, string(bjeez))
++				},
++			},
++			wantErr: false,
++			wantSHA: "abc123def456",
++		},
++		{
++			name: "PR not found during enrichment",
++			event: &info.Event{
++				NeedsEnrichment:   true,
++				Organization:      "testorg",
++				Repository:        "testrepo",
++				PullRequestNumber: 404,
++				TriggerTarget:     triggertype.PullRequest,
++				TriggerComment:    "/retest",
++			},
++			githubClient: true,
++			mockAPIs: map[string]func(rw http.ResponseWriter, r *http.Request){
++				"/repos/testorg/testrepo/pulls/404": func(rw http.ResponseWriter, _ *http.Request) {
++					rw.WriteHeader(http.StatusNotFound)
++					fmt.Fprint(rw, `{"message": "Not Found"}`)
++				},
++			},
++			wantErr:       true,
++			wantErrString: "failed to get PR details during enrichment",
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			ctx, _ := rtesting.SetupFakeContext(t)
++
++			var provider *Provider
++			if tt.githubClient {
++				fakeclient, mux, _, teardown := ghtesthelper.SetupGH()
++				defer teardown()
++
++				// Register API endpoints
++				for pattern, handler := range tt.mockAPIs {
++					mux.HandleFunc(pattern, handler)
++				}
++
++				logger, _ := logger.GetLogger()
++				provider = &Provider{
++					ghClient: fakeclient,
++					Logger:   logger,
++					pacInfo: &info.PacOpts{
++						Settings: settings.Settings{
++							RequireOkToTestSHA: tt.requireSHA,
++						},
++					},
++				}
++			} else {
++				logger, _ := logger.GetLogger()
++				provider = &Provider{
++					Logger: logger,
++					pacInfo: &info.PacOpts{
++						Settings: settings.Settings{
++							RequireOkToTestSHA: tt.requireSHA,
++						},
++					},
++				}
++			}
++
++			enrichedEvent, err := provider.EnrichEvent(ctx, tt.event)
++
++			if tt.wantErr {
++				assert.ErrorContains(t, err, tt.wantErrString)
++				return
++			}
++
++			assert.NilError(t, err)
++			assert.Assert(t, enrichedEvent != nil)
++			// After enrichment, NeedsEnrichment should be false or event returned as-is
++			if tt.event.NeedsEnrichment {
++				assert.Equal(t, enrichedEvent.NeedsEnrichment, false)
++			}
++			if tt.wantSHA != "" {
++				assert.Equal(t, enrichedEvent.SHA, tt.wantSHA)
++			}
++		})
++	}
++}
++
++func TestValidateOkToTestSHA(t *testing.T) {
++	tests := []struct {
++		name          string
++		runevent      *info.Event
++		pr            *info.Event
++		requireSHA    bool
++		mockAPIs      map[string]func(rw http.ResponseWriter, r *http.Request)
++		wantErr       bool
++		wantErrString string
++	}{
++		{
++			name: "valid short SHA (7 chars) - prefix match",
++			runevent: &info.Event{
++				TriggerComment:    "/ok-to-test abc123d",
++				Organization:      "testorg",
++				Repository:        "testrepo",
++				PullRequestNumber: 42,
++			},
++			pr: &info.Event{
++				SHA: "abc123def456789abcdef0123456789abcdef01",
++			},
++			wantErr: false,
++		},
++		{
++			name: "case insensitive SHA matching with short prefix",
++			runevent: &info.Event{
++				TriggerComment:    "/ok-to-test ABC123D",
++				Organization:      "testorg",
++				Repository:        "testrepo",
++				PullRequestNumber: 42,
++			},
++			pr: &info.Event{
++				SHA: "abc123def456789abcdef0123456789abcdef01",
++			},
++			wantErr: false,
++		},
++		{
++			name: "invalid short SHA - not a prefix",
++			runevent: &info.Event{
++				TriggerComment:    "/ok-to-test fffffff",
++				Organization:      "testorg",
++				Repository:        "testrepo",
++				PullRequestNumber: 42,
++			},
++			pr: &info.Event{
++				SHA: "abc123def456789abcdef0123456789abcdef01",
++			},
++			mockAPIs: map[string]func(rw http.ResponseWriter, r *http.Request){
++				"/repos/testorg/testrepo/issues/42/comments": func(rw http.ResponseWriter, _ *http.Request) {
++					fmt.Fprint(rw, "{}")
++				},
++			},
++			wantErr:       true,
++			wantErrString: "is not a prefix of the pull request's HEAD SHA",
++		},
++		{
++			name: "invalid full SHA - no match",
++			runevent: &info.Event{
++				TriggerComment:    "/ok-to-test 1234567890123456789012345678901234567890",
++				Organization:      "testorg",
++				Repository:        "testrepo",
++				PullRequestNumber: 42,
++			},
++			pr: &info.Event{
++				SHA: "abc123def456789abcdef0123456789abcdef01",
++			},
++			mockAPIs: map[string]func(rw http.ResponseWriter, r *http.Request){
++				"/repos/testorg/testrepo/issues/42/comments": func(rw http.ResponseWriter, _ *http.Request) {
++					fmt.Fprint(rw, "{}")
++				},
++			},
++			wantErr:       true,
++			wantErrString: "does not match the pull request's HEAD SHA",
++		},
++		{
++			name: "missing SHA in comment",
++			runevent: &info.Event{
++				TriggerComment:    "/ok-to-test",
++				Organization:      "testorg",
++				Repository:        "testrepo",
++				PullRequestNumber: 42,
++			},
++			pr: &info.Event{
++				SHA: "abc123def456789abcdef0123456789abcdef01",
++			},
++			mockAPIs: map[string]func(rw http.ResponseWriter, r *http.Request){
++				"/repos/testorg/testrepo/issues/42/comments": func(rw http.ResponseWriter, _ *http.Request) {
++					fmt.Fprint(rw, "{}")
++				},
++			},
++			wantErr:       true,
++			wantErrString: "a SHA is required",
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			ctx, _ := rtesting.SetupFakeContext(t)
++
++			fakeclient, mux, _, teardown := ghtesthelper.SetupGH()
++			defer teardown()
++
++			// Register API endpoints
++			for pattern, handler := range tt.mockAPIs {
++				mux.HandleFunc(pattern, handler)
++			}
++
++			logger, _ := logger.GetLogger()
++			provider := &Provider{
++				ghClient: fakeclient,
++				Logger:   logger,
++				pacInfo: &info.PacOpts{
++					Settings: settings.Settings{
++						RequireOkToTestSHA: true,
++					},
++				},
++			}
++
++			err := provider.validateOkToTestSHA(ctx, tt.runevent, tt.pr)
++
++			if tt.wantErr {
++				assert.ErrorContains(t, err, tt.wantErrString)
++				return
++			}
++
++			assert.NilError(t, err)
++		})
++	}
++}
+diff --git a/pkg/provider/gitlab/gitlab.go b/pkg/provider/gitlab/gitlab.go
+index bf9c0cfd9c..0f592a398a 100644
+--- a/pkg/provider/gitlab/gitlab.go
++++ b/pkg/provider/gitlab/gitlab.go
+@@ -88,6 +88,12 @@ func (v *Provider) SetPacInfo(pacInfo *info.PacOpts) {
+ 	v.pacInfo = pacInfo
+ }
+ 
++// EnrichEvent completes event parsing. For GitLab, no additional enrichment is needed
++// as all data comes from the webhook payload.
++func (v *Provider) EnrichEvent(_ context.Context, event *info.Event) (*info.Event, error) {
++	return event, nil
++}
++
+ func (v *Provider) CreateComment(_ context.Context, event *info.Event, commit, updateMarker string) error {
+ 	if v.gitlabClient == nil {
+ 		return fmt.Errorf("no gitlab client has been initialized")
+diff --git a/pkg/provider/interface.go b/pkg/provider/interface.go
+index 41e1410c47..79031b63c7 100644
+--- a/pkg/provider/interface.go
++++ b/pkg/provider/interface.go
+@@ -32,6 +32,7 @@ type Interface interface {
+ 	Validate(ctx context.Context, params *params.Run, event *info.Event) error
+ 	Detect(*http.Request, string, *zap.SugaredLogger) (bool, bool, *zap.SugaredLogger, string, error)
+ 	ParsePayload(context.Context, *params.Run, *http.Request, string) (*info.Event, error)
++	EnrichEvent(context.Context, *info.Event) (*info.Event, error)
+ 	IsAllowed(context.Context, *info.Event) (bool, error)
+ 	IsAllowedOwnersFile(context.Context, *info.Event) (bool, error)
+ 	CreateStatus(context.Context, *info.Event, StatusOpts) error
+diff --git a/pkg/test/provider/testwebvcs.go b/pkg/test/provider/testwebvcs.go
+index d310b0e6d6..5c8b28fb51 100644
+--- a/pkg/test/provider/testwebvcs.go
++++ b/pkg/test/provider/testwebvcs.go
+@@ -141,3 +141,7 @@ func (v *TestProviderImp) CreateToken(_ context.Context, _ []string, _ *info.Eve
+ func (v *TestProviderImp) GetTemplate(commentType provider.CommentType) string {
+ 	return provider.GetHTMLTemplate(commentType)
+ }
++
++func (v *TestProviderImp) EnrichEvent(_ context.Context, _ *info.Event) (*info.Event, error) {
++	return &info.Event{}, nil
++}
+diff --git a/test/github_webhook_issue_comment_test.go b/test/github_webhook_issue_comment_test.go
+new file mode 100644
+index 0000000000..c77ca35f49
+--- /dev/null
++++ b/test/github_webhook_issue_comment_test.go
+@@ -0,0 +1,91 @@
++//go:build e2e
++
++package test
++
++import (
++	"context"
++	"fmt"
++	"testing"
++	"time"
++
++	"github.com/google/go-github/v74/github"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/triggertype"
++	tgithub "github.com/openshift-pipelines/pipelines-as-code/test/pkg/github"
++	twait "github.com/openshift-pipelines/pipelines-as-code/test/pkg/wait"
++	"gotest.tools/v3/assert"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++)
++
++func setupTestWebhookPipeline(t *testing.T, comment string) {
++	t.Helper()
++
++	ctx := context.Background()
++	g := &tgithub.PRTest{
++		Label:     fmt.Sprintf("Github webhook %s comment", comment),
++		YamlFiles: []string{"testdata/pipelinerun.yaml"},
++		Webhook:   true,
++	}
++	g.RunPullRequest(ctx, t)
++	defer g.TearDown(ctx, t)
++
++	// Wait for initial PR to be processed
++	time.Sleep(5 * time.Second)
++
++	_, _, err := g.Provider.Client().Issues.CreateComment(ctx,
++		g.Options.Organization,
++		g.Options.Repo,
++		g.PRNumber,
++		&github.IssueComment{Body: github.Ptr(comment)})
++	assert.NilError(t, err)
++
++	// Verify pipeline runs are created
++	sopt := twait.SuccessOpt{
++		Title:           g.CommitTitle,
++		OnEvent:         triggertype.PullRequest.String(),
++		TargetNS:        g.TargetNamespace,
++		NumberofPRMatch: 1,
++		SHA:             g.SHA,
++	}
++	twait.Succeeded(ctx, t, g.Cnx, g.Options, sopt)
++}
++
++// TestGithubWebhookIssueCommentRetest tests /retest GitOps command via webhook.
++func TestGithubWebhookIssueCommentRetest(t *testing.T) {
++	setupTestWebhookPipeline(t, "/retest")
++}
++
++// TestGithubWebhookIssueCommentTestSpecific tests /test <pipeline> GitOps command via webhook.
++func TestGithubWebhookIssueCommentTestSpecific(t *testing.T) {
++	setupTestWebhookPipeline(t, "/test pipelinerun")
++}
++
++// TestGithubWebhookIssueCommentCancel tests /cancel GitOps command via webhook.
++func TestGithubWebhookIssueCommentCancel(t *testing.T) {
++	ctx := context.Background()
++	g := &tgithub.PRTest{
++		Label:     "Github webhook /cancel",
++		YamlFiles: []string{"testdata/pipelinerun.yaml"},
++		Webhook:   true,
++	}
++	g.RunPullRequest(ctx, t)
++	defer g.TearDown(ctx, t)
++
++	// Wait for initial PR to be processed
++	time.Sleep(5 * time.Second)
++
++	// g.SendIssueCommentWebhook(ctx, t, "/cancel")
++	_, _, err := g.Provider.Client().Issues.CreateComment(ctx,
++		g.Options.Organization,
++		g.Options.Repo,
++		g.PRNumber,
++		&github.IssueComment{Body: github.Ptr("/cancel")})
++	assert.NilError(t, err)
++
++	// For /cancel, we just verify the webhook was processed
++	// (it would cancel existing runs, not create new ones)
++	time.Sleep(10 * time.Second)
++
++	prs, err := g.Cnx.Clients.Tekton.TektonV1().PipelineRuns(g.TargetNamespace).List(ctx, metav1.ListOptions{})
++	assert.NilError(t, err)
++	g.Logger.Infof("Number of PipelineRuns after /cancel webhook: %d", len(prs.Items))
++}

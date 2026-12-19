@@ -1,0 +1,33 @@
+diff --git a/src/prefect/client/schemas/objects.py b/src/prefect/client/schemas/objects.py
+index 3f82b59f3a5b..9c05e6143689 100644
+--- a/src/prefect/client/schemas/objects.py
++++ b/src/prefect/client/schemas/objects.py
+@@ -132,6 +132,7 @@ class DeploymentStatus(AutoEnum):
+ 
+     READY = AutoEnum.auto()
+     NOT_READY = AutoEnum.auto()
++    DISABLED = AutoEnum.auto()
+ 
+ 
+ class WorkQueueStatus(AutoEnum):
+diff --git a/tests/client/schemas/test_deployments.py b/tests/client/schemas/test_deployments.py
+new file mode 100644
+index 000000000000..ed221ad291d9
+--- /dev/null
++++ b/tests/client/schemas/test_deployments.py
+@@ -0,0 +1,15 @@
++from prefect.client.schemas.objects import DeploymentStatus
++from prefect.client.schemas.responses import DeploymentResponse
++
++
++def test_deployment_response_accepts_disabled_status():
++    """DeploymentResponse accepts DISABLED status for Cloud compatibility."""
++    response = DeploymentResponse.model_validate(
++        {
++            "id": "00000000-0000-0000-0000-000000000000",
++            "name": "test",
++            "flow_id": "00000000-0000-0000-0000-000000000001",
++            "status": "DISABLED",
++        }
++    )
++    assert response.status == DeploymentStatus.DISABLED

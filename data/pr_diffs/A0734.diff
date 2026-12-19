@@ -1,0 +1,745 @@
+diff --git a/.claude/settings.json b/.claude/settings.json
+new file mode 100644
+index 0000000..5279885
+--- /dev/null
++++ b/.claude/settings.json
+@@ -0,0 +1,24 @@
++{
++  "permissions": {
++    "allow": [
++      "WebFetch(domain:githubstatus.com)",
++      "WebFetch(domain:github.com)"
++    ]
++  },
++  "enabledPlugins": {
++    "pyright-lsp@claude-plugins-official": true
++  },
++  "sandbox": {
++    "enabled": true,
++    "autoAllowBashIfSandboxed": true,
++    "network": {
++      "allowUnixSockets": [
++        "/var/run/docker.sock"
++      ],
++      "allowLocalBinding": true
++    },
++    "excludedCommands": [
++      "docker"
++    ]
++  }
++}
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 4ea655d..487086c 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,11 @@
+ # CHANGELOG
+ 
++## 2.0a
++
++* Modernize for Python 3.9, now that it's available in Debian Bullseye oldoldstable, the earliest LTS-supported Debian release. Now uses type hints, f-strings; walrus operator.
++* Logging uses lazy evaluation.
++* Add initial Claude Code settings and AI contribution policy.
++
+ ## 1.10 (2025-12-28)
+ 
+ * Add `--filter` option to filter which events are downloaded. (#6)
+diff --git a/CLAUDE.md b/CLAUDE.md
+new file mode 100644
+index 0000000..a43c503
+--- /dev/null
++++ b/CLAUDE.md
+@@ -0,0 +1,97 @@
++# CLAUDE.md
++
++## Project Overview
++
++BlackVue Sync is a single-file Python utility that synchronizes recordings from BlackVue dashcams to a local directory over HTTP. The project emphasizes simplicity and portability with zero third-party dependencies, packaged both as a standalone script and a Docker container.
++
++This project is on GitHub: <https://github.com/acolomba/blackvuesync>
++
++## Claude Code
++
++- Prefer using the LSP plugin over textual search.
++- When a sandbox operation fails, stop to ask the user. Avoid disabling the sandbox.
++
++## Development Setup
++
++### Code Formatting
++
++```bash
++# Format code with Black
++black blackvuesync.py test/blackvuesync_test.py
++```
++
++## Architecture
++
++### Single-File Design
++
++The entire application is contained in `blackvuesync.py` - a self-contained script with no external dependencies. This design prioritizes portability and ease of deployment.
++
++### Core Flow
++
++1. **Lock acquisition**: Uses file locking (`fcntl`) to prevent concurrent runs on the same destination
++2. **Destination preparation**: Creates directories, removes outdated recordings based on retention policy
++3. **Dashcam communication**: HTTP requests to `blackvue_vod.cgi` endpoint to list recordings
++4. **Recording parsing**: Filename-based extraction of metadata (date, type, direction)
++5. **Download with resume**: Uses temporary dotfiles (`.filename.mp4`) for partial downloads
++6. **Cleanup**: Removes temp files and empty grouping directories
++
++### Recording Types
++
++The filename regex (`filename_re`) parses BlackVue recording filenames to extract:
++- **Timestamp**: `YYYYMMDD_HHMMSS`
++- **Type**: N=Normal, E=Event, P=Parking, M=Manual, I=Impact, O=Overspeed, A=Acceleration, T=Cornering, B=Braking, R/X/G=Geofence
++- **Direction**: F=Front, R=Rear, I=Interior
++- **Upload flag**: L=Live, S=Substream (optional)
++
++Each recording consists of multiple files: `.mp4` (video), `.thm` (thumbnail), `.3gf` (accelerometer), `.gps` (GPS data).
++
++### Grouping
++
++Recordings can be organized into date-based directories (`--grouping`):
++- `daily`: YYYY-MM-DD
++- `weekly`: YYYY-MM-DD (Monday of week)
++- `monthly`: YYYY-MM
++- `yearly`: YYYY
++
++Grouping speeds up loading in BlackVue Viewer and keeps directories manageable.
++
++### Logging
++
++Two logger hierarchies:
++- `logger`: Root logger, respects verbosity and quiet flags
++- `cron_logger`: Remains active in cron mode for Normal/Manual recordings and errors
++
++## Testing
++
++### Test Structure
++
++- `test/blackvuesync_test.py`: Pytest-based unit tests for parsing, grouping, filtering
++- `test/blackvue_emu/`: HTTP server emulator that mimics BlackVue dashcam responses
++- `test/run_integration_tests.sh`: Orchestrates full integration test suite
++
++## Important Constraints
++
++### Python Version
++
++Requires Python 3.9+ for modern type hints (`str | None`, walrus operator `:=`).
++
++### No External Dependencies
++
++The script deliberately uses only Python standard library. When adding features, maintain this constraint for portability.
++
++### Backwards Compatibility
++
++Recording filename patterns must remain compatible with existing BlackVue firmware. The filename regex is based on official BlackVue documentation.
++
++### File Locking
++
++Lock files are stored in the destination directory (`.blackvuesync.lock`). The destination must be on a local filesystem (not NFS) for `fcntl.lockf()` to work correctly.
++
++## Docker-Specific Notes
++
++The Docker image (`Dockerfile`):
++- Uses Alpine Linux for minimal size
++- Runs as `dashcam` user (UID/GID set via `PUID`/`PGID` env vars)
++- Internal cron job runs every 15 minutes (see `crontab` file)
++- `entrypoint.sh` handles user switching and cron setup
++- `blackvuesync.sh` wrapper translates env vars to CLI args
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+new file mode 100644
+index 0000000..435f589
+--- /dev/null
++++ b/CONTRIBUTING.md
+@@ -0,0 +1,14 @@
++# Contributing
++
++## General
++
++This project welcomes new [issues](https://github.com/acolomba/blackvuesync/issues) and [pull requests](https://github.com/acolomba/blackvuesync/pulls).
++
++## Responsible AI contributions
++
++The use of generative AI is welcome, provided these conditions are met:
++
++- **Human ownership:** You as a human are responsible for the contents of your contribution.
++- **Human oversight and expertise:** Please review, validate and revise issues and pull requests with your own expertise so that they reflect your personal understanding and voice.
++
++This AI contributino policy is loosely based on the one in the [Microsoft Open Source CoC](https://opensource.microsoft.com/codeofconduct/).
+diff --git a/README.md b/README.md
+index 650c441..40f2b11 100644
+--- a/README.md
++++ b/README.md
+@@ -22,7 +22,7 @@ A typical setup would be a periodic cron job or a Docker container running on a
+ 
+ ### Software
+ 
+-* [Python](https://www.python.org/) 3.5+ or [Docker](https://docs.docker.com/).
++* [Python](https://www.python.org/) 3.9+ or [Docker](https://docs.docker.com/).
+ * Sufficient disk space on a file system local to the script. Plan for about 5GB/hr per camera.
+ * [BlackVue Viewer](https://blackvue.com/kr/download/) or a media player to view the recordings.
+ 
+diff --git a/blackvuesync.py b/blackvuesync.py
+index 4b9a372..d74a4c4 100755
+--- a/blackvuesync.py
++++ b/blackvuesync.py
+@@ -1,5 +1,7 @@
+ #!/usr/bin/env python3
+ 
++from __future__ import annotations
++
+ # Copyright 2018-2025 Alessandro Colomba (https://github.com/acolomba)
+ #
+ # Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+@@ -15,11 +17,11 @@
+ # COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ # OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ 
+-__version__ = "1.11a"
++__version__ = "2.0a"
+ 
+ import argparse
+ import datetime
+-from collections import namedtuple
++from dataclasses import dataclass
+ import errno
+ import fcntl
+ import glob
+@@ -93,12 +95,10 @@ def flush_logs():
+ today = datetime.date.today()
+ 
+ 
+-def calc_cutoff_date(keep):
++def calc_cutoff_date(keep: str) -> datetime.date:
+     """given a retention period, calculates the date before which files should be deleted"""
+ 
+-    keep_match = re.fullmatch(keep_re, keep)
+-
+-    if keep_match is None:
++    if (keep_match := re.fullmatch(keep_re, keep)) is None:
+         raise RuntimeError("KEEP must be in the format <number>[dw]")
+ 
+     keep_range = int(keep_match.group("range"))
+@@ -114,15 +114,21 @@ def calc_cutoff_date(keep):
+         keep_range_timedelta = datetime.timedelta(weeks=keep_range)
+     else:
+         # this indicates a coding error
+-        raise RuntimeError("unknown KEEP unit : %s" % keep_unit)
++        raise RuntimeError(f"unknown KEEP unit : {keep_unit}")
+ 
+     return today - keep_range_timedelta
+ 
+ 
+ # represents a recording from the dashcam; the dashcam serves the list of video recording filenames (front and rear)
+-Recording = namedtuple(
+-    "Recording", "filename base_filename group_name datetime type direction"
+-)
++@dataclass
++class Recording:
++    filename: str
++    base_filename: str
++    group_name: str | None
++    datetime: datetime.datetime
++    type: str
++    direction: str
++
+ 
+ # dashcam recording filename regular expression
+ #
+@@ -154,11 +160,9 @@ def calc_cutoff_date(keep):
+ )
+ 
+ 
+-def to_recording(filename, grouping):
++def to_recording(filename: str, grouping: str | None) -> Recording | None:
+     """extracts recording information from a filename"""
+-    filename_match = re.fullmatch(filename_re, filename)
+-
+-    if filename_match is None:
++    if (filename_match := re.fullmatch(filename_re, filename)) is None:
+         return None
+ 
+     year = int(filename_match.group("year"))
+@@ -188,19 +192,18 @@ def to_recording(filename, grouping):
+ file_line_re = re.compile(r"n:/Record/(?P<filename>.*\.mp4),s:1000000\r\n")
+ 
+ 
+-def get_filenames(file_lines):
++def get_filenames(file_lines: list[str]) -> list[str]:
+     """extracts the recording filenames from the lines returned by the dashcam index page"""
+     filenames = []
+     for file_line in file_lines:
+-        file_line_match = re.fullmatch(file_line_re, file_line)
+         # the first line is "v:1.00", which won't match, so we skip it
+-        if file_line_match:
++        if file_line_match := re.fullmatch(file_line_re, file_line):
+             filenames.append(file_line_match.group("filename"))
+ 
+     return filenames
+ 
+ 
+-def get_dashcam_filenames(base_url):
++def get_dashcam_filenames(base_url: str) -> list[str]:
+     """gets the recording filenames from the dashcam"""
+     try:
+         url = urllib.parse.urljoin(base_url, "blackvue_vod.cgi")
+@@ -210,8 +213,7 @@ def get_dashcam_filenames(base_url):
+         response_status_code = response.getcode()
+         if response_status_code != 200:
+             raise RuntimeError(
+-                "Error response from : %s ; status code : %s"
+-                % (base_url, response_status_code)
++                f"Error response from : {base_url} ; status code : {response_status_code}"
+             )
+ 
+         charset = response.info().get_param("charset", "UTF-8")
+@@ -223,24 +225,23 @@ def get_dashcam_filenames(base_url):
+             isinstance(e.reason, TimeoutError)
+             or e.reason.errno in dashcam_unavailable_errno_codes
+         ):
+-            raise UserWarning("Dashcam unavailable : %s" % e)
++            raise UserWarning(f"Dashcam unavailable : {e}")
+         raise RuntimeError(
+-            "Cannot obtain list of recordings from dashcam at address : %s; error : %s"
+-            % (base_url, e)
++            f"Cannot obtain list of recordings from dashcam at address : {base_url}; error : {e}"
+         )
+     except socket.timeout as e:
+         raise UserWarning(
+-            "Timeout communicating with dashcam at address : %s; error : %s"
+-            % (base_url, e)
++            f"Timeout communicating with dashcam at address : {base_url}; error : {e}"
+         )
+     except http.client.RemoteDisconnected as e:
+         raise UserWarning(
+-            "Dashcam disconnected without a response; address : %s; error : %s"
+-            % (base_url, e)
++            f"Dashcam disconnected without a response; address : {base_url}; error : {e}"
+         )
+ 
+ 
+-def get_group_name(recording_datetime, grouping):
++def get_group_name(
++    recording_datetime: datetime.datetime, grouping: str | None
++) -> str | None:
+     """determines the group name for a given recording according to the indicated grouping"""
+     if grouping == "daily":
+         return recording_datetime.date().isoformat()
+@@ -264,7 +265,7 @@ def get_group_name(recording_datetime, grouping):
+ speed_units = [(1000000, "Mbps"), (1000, "Kbps"), (1, "bps")]
+ 
+ 
+-def to_natural_speed(speed_bps):
++def to_natural_speed(speed_bps: int) -> tuple[int, str]:
+     """returns a natural representation of a given download speed in bps as an scalar+unit tuple (base 10)"""
+     for speed_unit in speed_units:
+         speed_unit_multiplier, speed_unit_name = speed_unit
+@@ -274,7 +275,7 @@ def to_natural_speed(speed_bps):
+     return 0, "bps"
+ 
+ 
+-def get_filepath(destination, group_name, filename):
++def get_filepath(destination: str, group_name: str | None, filename: str) -> str:
+     """constructs a path for a recording file from the destination, group name and filename (or glob pattern)"""
+     if group_name:
+         return os.path.join(destination, group_name, filename)
+@@ -282,7 +283,9 @@ def get_filepath(destination, group_name, filename):
+         return os.path.join(destination, filename)
+ 
+ 
+-def download_file(base_url, filename, destination, group_name):
++def download_file(
++    base_url: str, filename: str, destination: str, group_name: str | None
++) -> tuple[bool, int | None]:
+     """downloads a file from the dashcam to the destination directory; returns whether data was transferred"""
+     # if we have a group name, we may not have ensured it exists yet
+     if group_name:
+@@ -295,7 +298,7 @@ def download_file(base_url, filename, destination, group_name):
+         logger.debug("Ignoring already downloaded file : %s", filename)
+         return False, None
+ 
+-    temp_filepath = os.path.join(destination, ".%s" % filename)
++    temp_filepath = os.path.join(destination, f".{filename}")
+     if os.path.exists(temp_filepath):
+         logger.debug("Found incomplete download : %s", temp_filepath)
+ 
+@@ -304,7 +307,7 @@ def download_file(base_url, filename, destination, group_name):
+         return True, None
+ 
+     try:
+-        url = urllib.parse.urljoin(base_url, "Record/%s" % filename)
++        url = urllib.parse.urljoin(base_url, f"Record/{filename}")
+ 
+         start = time.perf_counter()
+         try:
+@@ -317,11 +320,8 @@ def download_file(base_url, filename, destination, group_name):
+         os.rename(temp_filepath, destination_filepath)
+ 
+         speed_bps = int(10.0 * float(size) / elapsed_s) if size else None
+-        logger.debug(
+-            "Downloaded file : %s%s",
+-            filename,
+-            " (%s%s)" % to_natural_speed(speed_bps) if speed_bps else "",
+-        )
++        speed_str = " (%d%s)" % to_natural_speed(speed_bps) if speed_bps else ""
++        logger.debug("Downloaded file : %s%s", filename, speed_str)
+ 
+         return True, speed_bps
+     except urllib.error.URLError as e:
+@@ -332,12 +332,11 @@ def download_file(base_url, filename, destination, group_name):
+         return False, None
+     except socket.timeout as e:
+         raise UserWarning(
+-            "Timeout communicating with dashcam at address : %s; error : %s"
+-            % (base_url, e)
++            f"Timeout communicating with dashcam at address : {base_url}; error : {e}"
+         )
+ 
+ 
+-def download_recording(base_url, recording, destination):
++def download_recording(base_url: str, recording: Recording, destination: str) -> None:
+     """downloads the set of recordings, including gps data, for the given filename from the dashcam to the destination
+     directory"""
+     # first checks that we have enough room left
+@@ -346,8 +345,7 @@ def download_recording(base_url, recording, destination):
+ 
+     if disk_used_percent > max_disk_used_percent:
+         raise RuntimeError(
+-            "Not enough disk space left. Max used disk space percentage allowed : %s%%"
+-            % max_disk_used_percent
++            f"Not enough disk space left. Max used disk space percentage allowed : {max_disk_used_percent}%"
+         )
+ 
+     # whether any file of a recording (video, thumbnail, gps, accel.) was downloaded
+@@ -361,10 +359,8 @@ def download_recording(base_url, recording, destination):
+     any_downloaded |= downloaded
+ 
+     # downloads the thumbnail file
+-    thm_filename = "%s_%s%s.thm" % (
+-        recording.base_filename,
+-        recording.type,
+-        recording.direction,
++    thm_filename = (
++        f"{recording.base_filename}_{recording.type}{recording.direction}.thm"
+     )
+     downloaded, _ = download_file(
+         base_url, thm_filename, destination, recording.group_name
+@@ -372,14 +368,14 @@ def download_recording(base_url, recording, destination):
+     any_downloaded |= downloaded
+ 
+     # downloads the accelerometer data
+-    tgf_filename = "%s_%s.3gf" % (recording.base_filename, recording.type)
++    tgf_filename = f"{recording.base_filename}_{recording.type}.3gf"
+     downloaded, _ = download_file(
+         base_url, tgf_filename, destination, recording.group_name
+     )
+     any_downloaded |= downloaded
+ 
+     # downloads the gps data for normal, event and manual recordings
+-    gps_filename = "%s_%s.gps" % (recording.base_filename, recording.type)
++    gps_filename = f"{recording.base_filename}_{recording.type}.gps"
+     downloaded, _ = download_file(
+         base_url, gps_filename, destination, recording.group_name
+     )
+@@ -391,17 +387,19 @@ def download_recording(base_url, recording, destination):
+         recording_logger = cron_logger if recording.type in ("N", "M") else logger
+ 
+         if not dry_run:
++            speed_str = " (%d%s)" % to_natural_speed(speed_bps) if speed_bps else ""
+             recording_logger.info(
+                 "Downloaded recording : %s (%s%s)%s",
+                 recording.base_filename,
+                 recording.type,
+                 recording.direction,
+-                " (%s%s)" % to_natural_speed(speed_bps) if speed_bps else "",
++                speed_str,
+             )
+         else:
+             recording_logger.info(
+-                "DRY RUN Would download recording : %s (%s)",
++                "DRY RUN Would download recording : %s (%s%s)",
+                 recording.base_filename,
++                recording.type,
+                 recording.direction,
+             )
+ 
+@@ -445,7 +443,7 @@ def manual_event_sort_key(recording):
+         sort_key = manual_event_sort_key
+     else:
+         # this indicates a coding error
+-        raise RuntimeError("unknown recording priority : %s" % recording_priority)
++        raise RuntimeError(f"unknown recording priority : {recording_priority}")
+ 
+     recordings.sort(key=sort_key)
+ 
+@@ -459,10 +457,14 @@ def manual_event_sort_key(recording):
+     "yearly": "[0-9][0-9][0-9][0-9]",
+ }
+ 
++
+ # represents a recording downloaded to the destination; matches all files (video front/rear, gps, etc.)
+-DownloadedRecording = namedtuple(
+-    "DownloadedRecording", "base_filename group_name datetime"
+-)
++@dataclass
++class DownloadedRecording:
++    base_filename: str
++    group_name: str | None
++    datetime: datetime.datetime
++
+ 
+ # downloaded recording filename regular expression
+ downloaded_filename_re = re.compile(
+@@ -472,11 +474,11 @@ def manual_event_sort_key(recording):
+ )
+ 
+ 
+-def to_downloaded_recording(filename, grouping):
++def to_downloaded_recording(
++    filename: str, grouping: str | None
++) -> DownloadedRecording | None:
+     """extracts destination recording information from a filename"""
+-    filename_match = re.match(downloaded_filename_re, filename)
+-
+-    if filename_match is None:
++    if (filename_match := re.match(downloaded_filename_re, filename)) is None:
+         return None
+ 
+     year = int(filename_match.group("year"))
+@@ -547,9 +549,7 @@ def get_filtered_recordings(recordings, recording_filter):
+     return (
+         recordings
+         if recording_filter is None
+-        else [
+-            x for x in recordings if "%s%s" % (x.type, x.direction) in recording_filter
+-        ]
++        else [x for x in recordings if f"{x.type}{x.direction}" in recording_filter]
+     )
+ 
+ 
+@@ -562,16 +562,16 @@ def ensure_destination(destination):
+ 
+     # destination exists, tests if directory
+     if not os.path.isdir(destination):
+-        raise RuntimeError("download destination is not a directory : %s" % destination)
++        raise RuntimeError(f"download destination is not a directory : {destination}")
+ 
+     # destination is a directory, tests if writable
+     if not os.access(destination, os.W_OK):
+         raise RuntimeError(
+-            "download destination directory not writable : %s" % destination
++            f"download destination directory not writable : {destination}"
+         )
+ 
+ 
+-def prepare_destination(destination, grouping):
++def prepare_destination(destination: str, grouping: str | None) -> None:
+     """prepares the destination, ensuring it's valid and removing excess recordings"""
+     # optionally removes outdated recordings
+     if cutoff_date:
+@@ -590,7 +590,7 @@ def prepare_destination(destination, grouping):
+             )
+ 
+             outdated_recording_glob = (
+-                "%s_[NEPMIOATBRXG]*.*" % outdated_recording.base_filename
++                f"{outdated_recording.base_filename}_[NEPMIOATBRXG]*.*"
+             )
+             outdated_filepath_glob = get_filepath(
+                 destination, outdated_recording.group_name, outdated_recording_glob
+@@ -602,11 +602,17 @@ def prepare_destination(destination, grouping):
+                 os.remove(outdated_filepath)
+ 
+ 
+-def sync(address, destination, grouping, download_priority, recording_filter):
++def sync(
++    address: str,
++    destination: str,
++    grouping: str | None,
++    download_priority: str,
++    recording_filter: tuple[str, ...] | None,
++) -> None:
+     """synchronizes the recordings at the dashcam address with the destination directory"""
+     prepare_destination(destination, grouping)
+ 
+-    base_url = "http://%s" % address
++    base_url = f"http://{address}"
+     dashcam_filenames = get_dashcam_filenames(base_url)
+     dashcam_recordings = [to_recording(x, grouping) for x in dashcam_filenames]
+ 
+@@ -634,7 +640,7 @@ def is_empty_directory(dirpath):
+ temp_filename_glob = ".[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]_[NEPMIOATBRXG]*.*"
+ 
+ 
+-def clean_destination(destination, grouping):
++def clean_destination(destination: str, grouping: str | None) -> None:
+     """removes temporary artifacts from the destination directory"""
+     # removes temporary files from interrupted downloads
+     temp_filepath_glob = os.path.join(destination, temp_filename_glob)
+@@ -642,7 +648,7 @@ def clean_destination(destination, grouping):
+ 
+     for temp_filepath in temp_filepaths:
+         if not dry_run:
+-            logger.debug("Removing temporary file : %s" % temp_filepath)
++            logger.debug("Removing temporary file : %s", temp_filepath)
+             os.remove(temp_filepath)
+         else:
+             logger.debug("DRY RUN Would remove temporary file : %s", temp_filepath)
+@@ -657,7 +663,7 @@ def clean_destination(destination, grouping):
+         for group_filepath in group_filepaths:
+             if is_empty_directory(group_filepath):
+                 if not dry_run:
+-                    logger.debug("Removing grouping directory : %s" % group_filepath)
++                    logger.debug("Removing grouping directory : %s", group_filepath)
+                     shutil.rmtree(group_filepath)
+                 else:
+                     logger.debug(
+@@ -689,7 +695,7 @@ def lock(destination):
+         return lf_fd
+     except IOError:
+         raise UserWarning(
+-            "Another instance is already running for destination : %s" % destination
++            f"Another instance is already running for destination : {destination}"
+         )
+ 
+ 
+@@ -797,7 +803,7 @@ def parse_args():
+         "--version",
+         action="version",
+         default=__version__,
+-        version="%%(prog)s %s" % __version__,
++        version=f"%(prog)s {__version__}",
+         help="shows the version and exits",
+     )
+ 
+diff --git a/test/blackvue_emu/blackvue_emu.py b/test/blackvue_emu/blackvue_emu.py
+index 3ed897d..b4a3cf2 100644
+--- a/test/blackvue_emu/blackvue_emu.py
++++ b/test/blackvue_emu/blackvue_emu.py
+@@ -2,17 +2,25 @@
+ 
+ import flask
+ 
+-from collections import namedtuple
++from collections.abc import Generator
++from dataclasses import dataclass
+ import datetime
+ import re
+ 
+ 
+ app = flask.Flask(__name__)
+ 
++
+ # represents a recording: filename and metadata
+-Recording = namedtuple(
+-    "Recording", "filename base_filename datetime type direction extension"
+-)
++@dataclass
++class Recording:
++    filename: str
++    base_filename: str
++    datetime: datetime.datetime
++    type: str
++    direction: str
++    extension: str
++
+ 
+ # dashcam filename pattern
+ filename_re = re.compile(
+@@ -26,11 +34,9 @@
+ )
+ 
+ 
+-def to_recording(filename):
++def to_recording(filename: str) -> Recording | None:
+     """extracts recording information from a filename"""
+-    filename_match = re.fullmatch(filename_re, filename)
+-
+-    if filename_match is None:
++    if (filename_match := re.fullmatch(filename_re, filename)) is None:
+         return None
+ 
+     year = int(filename_match.group("year"))
+@@ -56,7 +62,9 @@ def to_recording(filename):
+     )
+ 
+ 
+-def generate_recording_filenames(day_range=3, day_offset=0):
++def generate_recording_filenames(
++    day_range: int = 3, day_offset: int = 0
++) -> Generator[str, None, None]:
+     """procedurally generates deterministic recording filenames"""
+     today = datetime.date.today() - datetime.timedelta(day_offset)
+ 
+@@ -64,53 +72,38 @@ def generate_recording_filenames(day_range=3, day_offset=0):
+         for hour in [9, 18]:
+             for minutes in range(10, 25, 3):
+                 for direction in ["F", "R"]:
+-                    yield "%04d%02d%02d_%02d%02d%02d_N%s.mp4" % (
+-                        date.year,
+-                        date.month,
+-                        date.day,
+-                        hour,
+-                        minutes,
+-                        0,
+-                        direction,
+-                    )
++                    yield f"{date.year:04d}{date.month:02d}{date.day:02d}_{hour:02d}{minutes:02d}00_N{direction}.mp4"
+             for minutes in range(11, 25, 3):
+                 for direction in ["F", "R"]:
+-                    yield "%04d%02d%02d_%02d%02d%02d_E%s.mp4" % (
+-                        date.year,
+-                        date.month,
+-                        date.day,
+-                        hour,
+-                        minutes,
+-                        0,
+-                        direction,
+-                    )
++                    yield f"{date.year:04d}{date.month:02d}{date.day:02d}_{hour:02d}{minutes:02d}00_E{direction}.mp4"
+             for minutes in range(13, 25, 3):
+                 for direction in ["F", "R"]:
+-                    yield "%04d%02d%02d_%02d%02d%02d_A%sL.mp4" % (
+-                        date.year,
+-                        date.month,
+-                        date.day,
+-                        hour,
+-                        minutes,
+-                        0,
+-                        direction,
+-                    )
++                    yield f"{date.year:04d}{date.month:02d}{date.day:02d}_{hour:02d}{minutes:02d}00_A{direction}L.mp4"
+ 
+ 
+ @app.route("/blackvue_vod.cgi", methods=["GET"])
+-def vod():
++def vod() -> str:
+     """returns the index of recordings"""
+     filenames = [filename for filename in generate_recording_filenames()]
+     return flask.render_template("vod.txt", filenames=filenames)
+ 
+ 
+ @app.route("/Record/<filename>", methods=["GET"])
+-def record(filename):
++def record(filename: str) -> flask.Response:
+     """serves any file associated to recordings, as long as the name is valid"""
+-    recording = to_recording(filename)
+-
+-    if recording:
+-        filepath = "files/mock.%s" % recording.extension
++    if recording := to_recording(filename):
++        filepath = f"files/mock.{recording.extension}"
+         return flask.send_file(filepath)
+     else:
+         return flask.abort(404)
++
++
++if __name__ == "__main__":
++    import argparse
++
++    parser = argparse.ArgumentParser(description="BlackVue dashcam emulator")
++    parser.add_argument(
++        "--port", type=int, default=5000, help="Port to run on (default: 5000)"
++    )
++    args = parser.parse_args()
++    app.run(host="0.0.0.0", port=args.port)

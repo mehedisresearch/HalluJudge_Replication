@@ -1,0 +1,13 @@
+diff --git a/infra/terraform/modules/tunnel/ssh_tunnel.sh b/infra/terraform/modules/tunnel/ssh_tunnel.sh
+index b2fde86606f..390fb55c75d 100755
+--- a/infra/terraform/modules/tunnel/ssh_tunnel.sh
++++ b/infra/terraform/modules/tunnel/ssh_tunnel.sh
+@@ -6,7 +6,7 @@ TUNNEL_DEBUG=0
+ 
+ input="$(< /dev/stdin)"
+ 
+-if [ -n "$TUNNEL_DEBUG" ] ; then
++if [ "${TUNNEL_DEBUG:-0}" -ne 0 ]; then
+   exec 2>/tmp/tunnel_logs
+   set -x
+   env >&2

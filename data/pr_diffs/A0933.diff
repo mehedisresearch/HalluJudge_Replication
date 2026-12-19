@@ -1,0 +1,1140 @@
+diff --git a/src/bun.js/bindings/v8/V8Array.cpp b/src/bun.js/bindings/v8/V8Array.cpp
+index 089b445808d6..87b4b3626450 100644
+--- a/src/bun.js/bindings/v8/V8Array.cpp
++++ b/src/bun.js/bindings/v8/V8Array.cpp
+@@ -1,27 +1,153 @@
+ #include "V8Array.h"
+ 
+ #include "V8HandleScope.h"
++#include "V8EscapableHandleScope.h"
++#include "V8Context.h"
+ #include "v8_compatibility_assertions.h"
++#include "JavaScriptCore/JSArray.h"
++#include "JavaScriptCore/ArrayConstructor.h"
++#include "JavaScriptCore/ObjectConstructor.h"
++#include "JavaScriptCore/JSCJSValue.h"
++#include "JavaScriptCore/ThrowScope.h"
++#include "JavaScriptCore/IteratorOperations.h"
++#include "JavaScriptCore/ArgList.h"
+ 
+ ASSERT_V8_TYPE_LAYOUT_MATCHES(v8::Array)
+ 
+ using JSC::ArrayAllocationProfile;
+ using JSC::JSArray;
++using JSC::JSGlobalObject;
+ using JSC::JSValue;
++using JSC::MarkedArgumentBuffer;
+ 
+ namespace v8 {
+ 
++// Array::New with elements and length
+ Local<Array> Array::New(Isolate* isolate, Local<Value>* elements, size_t length)
+ {
+-    V8_UNIMPLEMENTED();
+-    // TODO fix for v8 layout
+     Zig::GlobalObject* globalObject = isolate->globalObject();
+-    JSArray* array = JSC::constructArray(globalObject,
+-        static_cast<ArrayAllocationProfile*>(nullptr),
+-        reinterpret_cast<JSValue*>(elements),
+-        (unsigned int)length);
+-    // RETURN_IF_EXCEPTION
+-    return isolate->currentHandleScope()->createLocal<Array>(isolate->vm(), array);
++    auto& vm = isolate->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    if (length == 0) {
++        JSArray* array = JSC::constructEmptyArray(globalObject, nullptr);
++        RETURN_IF_EXCEPTION(scope, Local<Array>());
++        return isolate->currentHandleScope()->createLocal<Array>(vm, array);
++    }
++
++    MarkedArgumentBuffer args;
++
++    // Add each element to the arguments buffer
++    for (size_t i = 0; i < length; i++) {
++        JSValue elementValue = elements[i]->localToJSValue();
++        args.append(elementValue);
++    }
++
++    // Construct array using the buffer
++    JSArray* array = JSC::constructArray(globalObject, static_cast<ArrayAllocationProfile*>(nullptr), args);
++    RETURN_IF_EXCEPTION(scope, Local<Array>());
++
++    return isolate->currentHandleScope()->createLocal<Array>(vm, array);
++}
++
++// Array::New with just length
++Local<Array> Array::New(Isolate* isolate, int length)
++{
++    Zig::GlobalObject* globalObject = isolate->globalObject();
++    auto& vm = isolate->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    int realLength = length > 0 ? length : 0;
++    JSArray* array = JSC::constructEmptyArray(globalObject, nullptr, static_cast<unsigned>(realLength));
++    RETURN_IF_EXCEPTION(scope, Local<Array>());
++
++    return isolate->currentHandleScope()->createLocal<Array>(vm, array);
++}
++
++// Array::New with callback
++MaybeLocal<Array> Array::New(Local<Context> context, size_t length,
++    std::function<MaybeLocal<v8::Value>()> next_value_callback)
++{
++    Isolate* isolate = context->GetIsolate();
++    Zig::GlobalObject* globalObject = context->globalObject();
++    auto& vm = isolate->vm();
++
++    EscapableHandleScope handleScope(isolate);
++
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    MarkedArgumentBuffer args;
++
++    // Fill array using callback
++    for (size_t i = 0; i < length; i++) {
++        MaybeLocal<v8::Value> maybeValue = next_value_callback();
++        Local<v8::Value> value;
++        if (!maybeValue.ToLocal(&value)) {
++            // Callback signaled error/exception
++            return MaybeLocal<Array>();
++        }
++
++        JSValue elementValue = value->localToJSValue();
++        args.append(elementValue);
++    }
++
++    // Construct array using the buffer
++    JSArray* array = JSC::constructArray(globalObject, static_cast<ArrayAllocationProfile*>(nullptr), args);
++    RETURN_IF_EXCEPTION(scope, MaybeLocal<Array>());
++
++    Local<Array> result = handleScope.createLocal<Array>(vm, array);
++    return handleScope.Escape(result);
++}
++
++// Get array length
++uint32_t Array::Length() const
++{
++    const JSArray* jsArray = localToObjectPointer<JSArray>();
++    return static_cast<uint32_t>(jsArray->length());
++}
++
++// Cast implementation
++void Array::CheckCast(Value* obj)
++{
++    // Verify that the object is actually an array
++    if (!obj) {
++        RELEASE_ASSERT_NOT_REACHED();
++    }
++
++    JSValue jsValue = obj->localToJSValue();
++    if (!jsValue || !JSC::jsDynamicCast<JSArray*>(jsValue)) {
++        RELEASE_ASSERT_NOT_REACHED();
++    }
++}
++
++// Iterate implementation using manual iteration
++Maybe<void> Array::Iterate(Local<Context> context, IterationCallback callback, void* callback_data)
++{
++    const JSArray* jsArray = localToObjectPointer<JSArray>();
++    Zig::GlobalObject* globalObject = context->globalObject();
++    auto& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    HandleScope handleScope(context->GetIsolate());
++
++    // Manual iteration to support early exit
++    for (unsigned index = 0; index < jsArray->length(); ++index) {
++        JSValue element = jsArray->getIndex(globalObject, index);
++        RETURN_IF_EXCEPTION(scope, Nothing<void>());
++
++        Local<Value> localElement = handleScope.createLocal<Value>(vm, element);
++        CallbackResult result = callback(index, localElement, callback_data);
++
++        switch (result) {
++        case CallbackResult::kException:
++            return Nothing<void>();
++        case CallbackResult::kBreak:
++            return JustVoid(); // Early exit without error
++        case CallbackResult::kContinue:
++            break;
++        }
++    }
++
++    return JustVoid();
+ }
+ 
+ } // namespace v8
+diff --git a/src/bun.js/bindings/v8/V8Array.h b/src/bun.js/bindings/v8/V8Array.h
+index 3e673b030892..ac039be367af 100644
+--- a/src/bun.js/bindings/v8/V8Array.h
++++ b/src/bun.js/bindings/v8/V8Array.h
+@@ -5,12 +5,54 @@
+ #include "V8Local.h"
+ #include "V8Isolate.h"
+ #include "V8Value.h"
++#include "V8Context.h"
++#include "V8MaybeLocal.h"
++#include <functional>
+ 
+ namespace v8 {
+ 
+ class Array : public Object {
+ public:
++    // Get the length of the array
++    BUN_EXPORT uint32_t Length() const;
++
++    // Creates a JavaScript array with the given length. If the length
++    // is negative the returned array will have length 0.
++    BUN_EXPORT static Local<Array> New(Isolate* isolate, int length = 0);
++
++    // Creates a JavaScript array out of a Local<Value> array in C++
++    // with a known length.
+     BUN_EXPORT static Local<Array> New(Isolate* isolate, Local<Value>* elements, size_t length);
++
++    // Creates a JavaScript array from a provided callback.
++    BUN_EXPORT static MaybeLocal<Array> New(
++        Local<Context> context, size_t length,
++        std::function<MaybeLocal<v8::Value>()> next_value_callback);
++
++    // Cast a Value to Array (with optional type checking)
++    inline static Array* Cast(Value* value) {
++#ifdef V8_ENABLE_CHECKS
++        CheckCast(value);
++#endif
++        return static_cast<Array*>(value);
++    }
++
++    enum class CallbackResult {
++        kException,
++        kBreak,
++        kContinue,
++    };
++    using IterationCallback = CallbackResult (*)(uint32_t index,
++                                                 Local<Value> element,
++                                                 void* data);
++
++    // Iterates over array elements efficiently
++    BUN_EXPORT Maybe<void> Iterate(Local<Context> context, IterationCallback callback,
++                      void* callback_data);
++
++private:
++    Array();
++    BUN_EXPORT static void CheckCast(Value* obj);
+ };
+ 
+ } // namespace v8
+diff --git a/src/bun.js/bindings/v8/V8EscapableHandleScope.h b/src/bun.js/bindings/v8/V8EscapableHandleScope.h
+index 75f44470c17d..205f56c8e29b 100644
+--- a/src/bun.js/bindings/v8/V8EscapableHandleScope.h
++++ b/src/bun.js/bindings/v8/V8EscapableHandleScope.h
+@@ -8,6 +8,14 @@ class EscapableHandleScope : public EscapableHandleScopeBase {
+ public:
+     BUN_EXPORT EscapableHandleScope(Isolate* isolate);
+     BUN_EXPORT ~EscapableHandleScope();
++
++    template<class T>
++    Local<T> Escape(Local<T> value)
++    {
++        if (value.IsEmpty()) return value;
++        uintptr_t* escapedSlot = EscapeSlot(value.tagged().asRawPtrLocation());
++        return Local<T>(reinterpret_cast<TaggedPointer*>(escapedSlot));
++    }
+ };
+ 
+ static_assert(sizeof(EscapableHandleScope) == 32, "EscapableHandleScope has wrong layout");
+diff --git a/src/bun.js/bindings/v8/V8Local.h b/src/bun.js/bindings/v8/V8Local.h
+index 24bdfaafa100..f13ffabaa868 100644
+--- a/src/bun.js/bindings/v8/V8Local.h
++++ b/src/bun.js/bindings/v8/V8Local.h
+@@ -30,7 +30,7 @@ class Local final {
+         return Local<U>(m_location);
+     }
+ 
+-    TaggedPointer tagged() const
++    TaggedPointer& tagged() const
+     {
+         return *m_location;
+     }
+diff --git a/src/bun.js/bindings/v8/V8Maybe.h b/src/bun.js/bindings/v8/V8Maybe.h
+index 5e71a2502768..e15a946c7a8f 100644
+--- a/src/bun.js/bindings/v8/V8Maybe.h
++++ b/src/bun.js/bindings/v8/V8Maybe.h
+@@ -30,4 +30,23 @@ inline Maybe<T> Just(const T& t)
+     return Maybe<T>(t);
+ }
+ 
++template<>
++class Maybe<void> {
++public:
++    Maybe()
++        : m_hasValue(false)
++    {
++    }
++    explicit Maybe(bool hasValue)
++        : m_hasValue(hasValue)
++    {
++    }
++    bool m_hasValue;
++};
++
++inline Maybe<void> JustVoid()
++{
++    return Maybe<void>(true);
++}
++
+ } // namespace v8
+diff --git a/src/bun.js/bindings/v8/V8MaybeLocal.h b/src/bun.js/bindings/v8/V8MaybeLocal.h
+index 13b71acee267..052bf771b5ff 100644
+--- a/src/bun.js/bindings/v8/V8MaybeLocal.h
++++ b/src/bun.js/bindings/v8/V8MaybeLocal.h
+@@ -16,6 +16,23 @@ class MaybeLocal {
+     }
+ 
+     bool IsEmpty() const { return m_local.IsEmpty(); }
++    
++    // Extract the Local<T> value if not empty
++    bool ToLocal(Local<T>* out) const {
++        if (IsEmpty()) {
++            *out = nullptr;  // V8 assigns nullptr when empty
++            return false;
++        }
++        *out = m_local;
++        return true;
++    }
++    
++    // Get the Local<T> value (should only be called if not empty)
++    Local<T> ToLocalChecked() const {
++        // V8 crashes if called on empty MaybeLocal
++        RELEASE_ASSERT(!IsEmpty());
++        return m_local;
++    }
+ 
+ private:
+     Local<T> m_local;
+diff --git a/src/bun.js/bindings/v8/V8Object.cpp b/src/bun.js/bindings/v8/V8Object.cpp
+index 01495323502e..596a0432d93a 100644
+--- a/src/bun.js/bindings/v8/V8Object.cpp
++++ b/src/bun.js/bindings/v8/V8Object.cpp
+@@ -62,6 +62,64 @@ Maybe<bool> Object::Set(Local<Context> context, Local<Value> key, Local<Value> v
+     return Just(true);
+ }
+ 
++Maybe<bool> Object::Set(Local<Context> context, uint32_t index, Local<Value> value)
++{
++    Zig::GlobalObject* globalObject = context->globalObject();
++    JSObject* object = localToObjectPointer<JSObject>();
++    JSValue v = value->localToJSValue();
++    auto& vm = JSC::getVM(globalObject);
++
++    auto scope = DECLARE_CATCH_SCOPE(vm);
++
++    // TODO: investigate if we should use the return value
++    bool success = object->putByIndex(object, globalObject, index, v, false);
++    (void)success;
++    if (scope.exception()) [[unlikely]] {
++        scope.clearException();
++        return Nothing<bool>();
++    }
++
++    return Just(true);
++}
++
++MaybeLocal<Value> Object::Get(Local<Context> context, Local<Value> key)
++{
++    Zig::GlobalObject* globalObject = context->globalObject();
++    JSObject* object = localToObjectPointer<JSObject>();
++    JSValue k = key->localToJSValue();
++    auto& vm = JSC::getVM(globalObject);
++
++    auto scope = DECLARE_CATCH_SCOPE(vm);
++
++    Identifier identifier = k.toPropertyKey(globalObject);
++    RETURN_IF_EXCEPTION(scope, MaybeLocal<Value>());
++
++    JSValue result = object->get(globalObject, identifier);
++    if (scope.exception()) [[unlikely]] {
++        return MaybeLocal<Value>();
++    }
++
++    HandleScope* handleScope = globalObject->V8GlobalInternals()->currentHandleScope();
++    return handleScope->createLocal<Value>(vm, result);
++}
++
++MaybeLocal<Value> Object::Get(Local<Context> context, uint32_t index)
++{
++    Zig::GlobalObject* globalObject = context->globalObject();
++    JSObject* object = localToObjectPointer<JSObject>();
++    auto& vm = JSC::getVM(globalObject);
++
++    auto scope = DECLARE_CATCH_SCOPE(vm);
++
++    JSValue result = object->get(globalObject, index);
++    if (scope.exception()) [[unlikely]] {
++        return MaybeLocal<Value>();
++    }
++
++    HandleScope* handleScope = globalObject->V8GlobalInternals()->currentHandleScope();
++    return handleScope->createLocal<Value>(vm, result);
++}
++
+ void Object::SetInternalField(int index, Local<Data> data)
+ {
+     auto* fields = getInternalFieldsContainer(this);
+diff --git a/src/bun.js/bindings/v8/V8Object.h b/src/bun.js/bindings/v8/V8Object.h
+index 9351f44220bc..ce75794464c2 100644
+--- a/src/bun.js/bindings/v8/V8Object.h
++++ b/src/bun.js/bindings/v8/V8Object.h
+@@ -7,6 +7,7 @@
+ #include "V8Maybe.h"
+ #include "V8Context.h"
+ #include "V8Data.h"
++#include "V8MaybeLocal.h"
+ 
+ namespace v8 {
+ 
+@@ -14,6 +15,14 @@ class Object : public Value {
+ public:
+     BUN_EXPORT static Local<Object> New(Isolate* isolate);
+     BUN_EXPORT Maybe<bool> Set(Local<Context> context, Local<Value> key, Local<Value> value);
++    BUN_EXPORT Maybe<bool> Set(Local<Context> context, uint32_t index, Local<Value> value);
++    
++    // Get property by key
++    BUN_EXPORT MaybeLocal<Value> Get(Local<Context> context, Local<Value> key);
++    
++    // Get property by index (for arrays)
++    BUN_EXPORT MaybeLocal<Value> Get(Local<Context> context, uint32_t index);
++    
+     BUN_EXPORT void SetInternalField(int index, Local<Data> data);
+     // usually inlined
+     BUN_EXPORT Local<Data> GetInternalField(int index);
+diff --git a/src/bun.js/bindings/v8/V8Value.cpp b/src/bun.js/bindings/v8/V8Value.cpp
+index 68499be9b51e..c8b645aa743c 100644
+--- a/src/bun.js/bindings/v8/V8Value.cpp
++++ b/src/bun.js/bindings/v8/V8Value.cpp
+@@ -71,6 +71,20 @@ Maybe<uint32_t> Value::Uint32Value(Local<Context> context) const
+     return Nothing<uint32_t>();
+ }
+ 
++bool Value::StrictEquals(Local<Value> that) const
++{
++    JSC::JSValue thisValue = localToJSValue();
++    JSC::JSValue thatValue = that->localToJSValue();
++    auto* globalObject = v8::Isolate::GetCurrent()->globalObject();
++    auto& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++
++    bool result = JSC::JSValue::strictEqual(globalObject, thisValue, thatValue);
++    RETURN_IF_EXCEPTION(scope, false);
++
++    return result;
++}
++
+ bool Value::FullIsTrue() const
+ {
+     return localToJSValue().isTrue();
+diff --git a/src/bun.js/bindings/v8/V8Value.h b/src/bun.js/bindings/v8/V8Value.h
+index 9cf7a1b86c3d..adc2327cc6c9 100644
+--- a/src/bun.js/bindings/v8/V8Value.h
++++ b/src/bun.js/bindings/v8/V8Value.h
+@@ -15,6 +15,9 @@ class Value : public Data {
+     BUN_EXPORT bool IsUint32() const;
+     BUN_EXPORT bool IsFunction() const;
+     BUN_EXPORT Maybe<uint32_t> Uint32Value(Local<Context> context) const;
++    
++    // Comparison methods
++    BUN_EXPORT bool StrictEquals(Local<Value> that) const;
+ 
+     // usually inlined:
+     BUN_EXPORT bool IsUndefined() const;
+diff --git a/src/napi/napi.zig b/src/napi/napi.zig
+index 649c8210df4d..a719a0a865eb 100644
+--- a/src/napi/napi.zig
++++ b/src/napi/napi.zig
+@@ -1796,6 +1796,9 @@ const V8API = if (!bun.Environment.isWindows) struct {
+     pub extern fn _ZNK2v88External5ValueEv() *anyopaque;
+     pub extern fn _ZN2v86Object3NewEPNS_7IsolateE() *anyopaque;
+     pub extern fn _ZN2v86Object3SetENS_5LocalINS_7ContextEEENS1_INS_5ValueEEES5_() *anyopaque;
++    pub extern fn _ZN2v86Object3SetENS_5LocalINS_7ContextEEEjNS1_INS_5ValueEEE() *anyopaque;
++    pub extern fn _ZN2v86Object3GetENS_5LocalINS_7ContextEEENS1_INS_5ValueEEE() *anyopaque;
++    pub extern fn _ZN2v86Object3GetENS_5LocalINS_7ContextEEEj() *anyopaque;
+     pub extern fn _ZN2v86Object16SetInternalFieldEiNS_5LocalINS_4DataEEE() *anyopaque;
+     pub extern fn _ZN2v86Object20SlowGetInternalFieldEi() *anyopaque;
+     pub extern fn _ZN2v811HandleScope12CreateHandleEPNS_8internal7IsolateEm() *anyopaque;
+@@ -1812,6 +1815,8 @@ const V8API = if (!bun.Environment.isWindows) struct {
+     pub extern fn _ZN2v824EscapableHandleScopeBaseC2EPNS_7IsolateE() *anyopaque;
+     pub extern fn _ZN2v88internal35IsolateFromNeverReadOnlySpaceObjectEm() *anyopaque;
+     pub extern fn _ZN2v85Array3NewEPNS_7IsolateEPNS_5LocalINS_5ValueEEEm() *anyopaque;
++    pub extern fn _ZN2v85Array3NewEPNS_7IsolateEi() *anyopaque;
++    pub extern fn _ZNK2v85Array6LengthEv() *anyopaque;
+     pub extern fn _ZN2v88Function7SetNameENS_5LocalINS_6StringEEE() *anyopaque;
+     pub extern fn _ZNK2v85Value9IsBooleanEv() *anyopaque;
+     pub extern fn _ZNK2v87Boolean5ValueEv() *anyopaque;
+@@ -1831,6 +1836,7 @@ const V8API = if (!bun.Environment.isWindows) struct {
+     pub extern fn _ZNK2v85Value6IsTrueEv() *anyopaque;
+     pub extern fn _ZNK2v85Value7IsFalseEv() *anyopaque;
+     pub extern fn _ZNK2v85Value8IsStringEv() *anyopaque;
++    pub extern fn _ZNK2v85Value12StrictEqualsENS_5LocalIS0_EE() *anyopaque;
+     pub extern fn _ZN2v87Boolean3NewEPNS_7IsolateEb() *anyopaque;
+     pub extern fn _ZN2v86Object16GetInternalFieldEi() *anyopaque;
+     pub extern fn _ZN2v87Context10GetIsolateEv() *anyopaque;
+@@ -1870,6 +1876,9 @@ const V8API = if (!bun.Environment.isWindows) struct {
+     pub extern fn @"?Value@External@v8@@QEBAPEAXXZ"() *anyopaque;
+     pub extern fn @"?New@Object@v8@@SA?AV?$Local@VObject@v8@@@2@PEAVIsolate@2@@Z"() *anyopaque;
+     pub extern fn @"?Set@Object@v8@@QEAA?AV?$Maybe@_N@2@V?$Local@VContext@v8@@@2@V?$Local@VValue@v8@@@2@1@Z"() *anyopaque;
++    pub extern fn @"?Set@Object@v8@@QEAA?AV?$Maybe@_N@2@V?$Local@VContext@v8@@@2@IV?$Local@VValue@v8@@@2@@Z"() *anyopaque;
++    pub extern fn @"?Get@Object@v8@@QEAA?AV?$MaybeLocal@VValue@v8@@@2@V?$Local@VContext@v8@@@2@V?$Local@VValue@v8@@@2@@Z"() *anyopaque;
++    pub extern fn @"?Get@Object@v8@@QEAA?AV?$MaybeLocal@VValue@v8@@@2@V?$Local@VContext@v8@@@2@I@Z"() *anyopaque;
+     pub extern fn @"?SetInternalField@Object@v8@@QEAAXHV?$Local@VData@v8@@@2@@Z"() *anyopaque;
+     pub extern fn @"?SlowGetInternalField@Object@v8@@AEAA?AV?$Local@VData@v8@@@2@H@Z"() *anyopaque;
+     pub extern fn @"?CreateHandle@HandleScope@v8@@KAPEA_KPEAVIsolate@internal@2@_K@Z"() *anyopaque;
+@@ -1885,6 +1894,8 @@ const V8API = if (!bun.Environment.isWindows) struct {
+     pub extern fn @"??0EscapableHandleScopeBase@v8@@QEAA@PEAVIsolate@1@@Z"() *anyopaque;
+     pub extern fn @"?IsolateFromNeverReadOnlySpaceObject@internal@v8@@YAPEAVIsolate@12@_K@Z"() *anyopaque;
+     pub extern fn @"?New@Array@v8@@SA?AV?$Local@VArray@v8@@@2@PEAVIsolate@2@PEAV?$Local@VValue@v8@@@2@_K@Z"() *anyopaque;
++    pub extern fn @"?New@Array@v8@@SA?AV?$Local@VArray@v8@@@2@PEAVIsolate@2@H@Z"() *anyopaque;
++    pub extern fn @"?Length@Array@v8@@QEBAIXZ"() *anyopaque;
+     pub extern fn @"?SetName@Function@v8@@QEAAXV?$Local@VString@v8@@@2@@Z"() *anyopaque;
+     pub extern fn @"?IsBoolean@Value@v8@@QEBA_NXZ"() *anyopaque;
+     pub extern fn @"?Value@Boolean@v8@@QEBA_NXZ"() *anyopaque;
+@@ -1902,6 +1913,7 @@ const V8API = if (!bun.Environment.isWindows) struct {
+     pub extern fn @"?IsTrue@Value@v8@@QEBA_NXZ"() *anyopaque;
+     pub extern fn @"?IsFalse@Value@v8@@QEBA_NXZ"() *anyopaque;
+     pub extern fn @"?IsString@Value@v8@@QEBA_NXZ"() *anyopaque;
++    pub extern fn @"?StrictEquals@Value@v8@@QEBA_NV?$Local@VValue@v8@@@2@@Z"() *anyopaque;
+     pub extern fn @"?New@Boolean@v8@@SA?AV?$Local@VBoolean@v8@@@2@PEAVIsolate@2@_N@Z"() *anyopaque;
+     pub extern fn @"?GetInternalField@Object@v8@@QEAA?AV?$Local@VData@v8@@@2@H@Z"() *anyopaque;
+     pub extern fn @"?GetIsolate@Context@v8@@QEAAPEAVIsolate@2@XZ"() *anyopaque;
+diff --git a/src/symbols.def b/src/symbols.def
+index ed8dce0cff16..460198126fc2 100644
+--- a/src/symbols.def
++++ b/src/symbols.def
+@@ -588,6 +588,10 @@ EXPORTS
+   ?Value@External@v8@@QEBAPEAXXZ
+   ?New@Object@v8@@SA?AV?$Local@VObject@v8@@@2@PEAVIsolate@2@@Z
+   ?Set@Object@v8@@QEAA?AV?$Maybe@_N@2@V?$Local@VContext@v8@@@2@V?$Local@VValue@v8@@@2@1@Z
++  ?Set@Object@v8@@QEAA?AV?$Maybe@_N@2@V?$Local@VContext@v8@@@2@IV?$Local@VValue@v8@@@2@@Z
++  ?Get@Object@v8@@QEAA?AV?$MaybeLocal@VValue@v8@@@2@V?$Local@VContext@v8@@@2@V?$Local@VValue@v8@@@2@@Z
++  ?Get@Object@v8@@QEAA?AV?$MaybeLocal@VValue@v8@@@2@V?$Local@VContext@v8@@@2@I@Z
++  ?StrictEquals@Value@v8@@QEBA_NV?$Local@VValue@v8@@@2@@Z
+   ?SetInternalField@Object@v8@@QEAAXHV?$Local@VData@v8@@@2@@Z
+   ?SlowGetInternalField@Object@v8@@AEAA?AV?$Local@VData@v8@@@2@H@Z
+   ?CreateHandle@HandleScope@v8@@KAPEA_KPEAVIsolate@internal@2@_K@Z
+@@ -603,6 +607,8 @@ EXPORTS
+   ??0EscapableHandleScopeBase@v8@@QEAA@PEAVIsolate@1@@Z
+   ?IsolateFromNeverReadOnlySpaceObject@internal@v8@@YAPEAVIsolate@12@_K@Z
+   ?New@Array@v8@@SA?AV?$Local@VArray@v8@@@2@PEAVIsolate@2@PEAV?$Local@VValue@v8@@@2@_K@Z
++  ?New@Array@v8@@SA?AV?$Local@VArray@v8@@@2@PEAVIsolate@2@H@Z
++  ?Length@Array@v8@@QEBAIXZ
+   ?SetName@Function@v8@@QEAAXV?$Local@VString@v8@@@2@@Z
+   ?IsBoolean@Value@v8@@QEBA_NXZ
+   ?Value@Boolean@v8@@QEBA_NXZ
+diff --git a/src/symbols.dyn b/src/symbols.dyn
+index bd733b5ede57..53246607cd1e 100644
+--- a/src/symbols.dyn
++++ b/src/symbols.dyn
+@@ -19,11 +19,16 @@
+     __ZN2v824EscapableHandleScopeBase10EscapeSlotEPm;
+     __ZN2v824EscapableHandleScopeBaseC2EPNS_7IsolateE;
+     __ZN2v85Array3NewEPNS_7IsolateEPNS_5LocalINS_5ValueEEEm;
+-    __ZN2v86Number3NewEPNS_7IsolateEd;
++__ZN2v85Array3NewEPNS_7IsolateEi;
++__ZNK2v85Array6LengthEv;
++__ZN2v86Number3NewEPNS_7IsolateEd;
+     __ZN2v86Object16GetInternalFieldEi;
+     __ZN2v86Object16SetInternalFieldEiNS_5LocalINS_4DataEEE;
+     __ZN2v86Object20SlowGetInternalFieldEi;
++    __ZN2v86Object3GetENS_5LocalINS_7ContextEEEj;
++    __ZN2v86Object3GetENS_5LocalINS_7ContextEEENS1_INS_5ValueEEE;
+     __ZN2v86Object3NewEPNS_7IsolateE;
++    __ZN2v86Object3SetENS_5LocalINS_7ContextEEEjNS1_INS_5ValueEEE;
+     __ZN2v86Object3SetENS_5LocalINS_7ContextEEENS1_INS_5ValueEEES5_;
+     __ZN2v86String11NewFromUtf8EPNS_7IsolateEPKcNS_13NewStringTypeEi;
+     __ZN2v86String14NewFromOneByteEPNS_7IsolateEPKhNS_13NewStringTypeEi;
+@@ -44,6 +49,7 @@
+     __ZNK2v85Value11FullIsFalseEv;
+     __ZNK2v85Value11IsUndefinedEv;
+     __ZNK2v85Value11Uint32ValueENS_5LocalINS_7ContextEEE;
++    __ZNK2v85Value12StrictEqualsENS_5LocalIS0_EE;
+     __ZNK2v85Value17IsNullOrUndefinedEv;
+     __ZNK2v85Value6IsNullEv;
+     __ZNK2v85Value6IsTrueEv;
+diff --git a/src/symbols.txt b/src/symbols.txt
+index 56f7a8f68bf3..d6f2d9e5f425 100644
+--- a/src/symbols.txt
++++ b/src/symbols.txt
+@@ -18,11 +18,16 @@ __ZN2v820EscapableHandleScopeD2Ev
+ __ZN2v824EscapableHandleScopeBase10EscapeSlotEPm
+ __ZN2v824EscapableHandleScopeBaseC2EPNS_7IsolateE
+ __ZN2v85Array3NewEPNS_7IsolateEPNS_5LocalINS_5ValueEEEm
++__ZN2v85Array3NewEPNS_7IsolateEi
++__ZNK2v85Array6LengthEv
+ __ZN2v86Number3NewEPNS_7IsolateEd
+ __ZN2v86Object16GetInternalFieldEi
+ __ZN2v86Object16SetInternalFieldEiNS_5LocalINS_4DataEEE
+ __ZN2v86Object20SlowGetInternalFieldEi
++__ZN2v86Object3GetENS_5LocalINS_7ContextEEEj
++__ZN2v86Object3GetENS_5LocalINS_7ContextEEENS1_INS_5ValueEEE
+ __ZN2v86Object3NewEPNS_7IsolateE
++__ZN2v86Object3SetENS_5LocalINS_7ContextEEEjNS1_INS_5ValueEEE
+ __ZN2v86Object3SetENS_5LocalINS_7ContextEEENS1_INS_5ValueEEES5_
+ __ZN2v86String11NewFromUtf8EPNS_7IsolateEPKcNS_13NewStringTypeEi
+ __ZN2v86String14NewFromOneByteEPNS_7IsolateEPKhNS_13NewStringTypeEi
+@@ -43,6 +48,7 @@ __ZNK2v85Value10IsFunctionEv
+ __ZNK2v85Value11FullIsFalseEv
+ __ZNK2v85Value11IsUndefinedEv
+ __ZNK2v85Value11Uint32ValueENS_5LocalINS_7ContextEEE
++__ZNK2v85Value12StrictEqualsENS_5LocalIS0_EE
+ __ZNK2v85Value17IsNullOrUndefinedEv
+ __ZNK2v85Value6IsNullEv
+ __ZNK2v85Value6IsTrueEv
+diff --git a/test/v8/v8-module/main.cpp b/test/v8/v8-module/main.cpp
+index eceb77184331..47655914e251 100644
+--- a/test/v8/v8-module/main.cpp
++++ b/test/v8/v8-module/main.cpp
+@@ -275,8 +275,8 @@ void test_v8_object(const FunctionCallbackInfo<Value> &info) {
+   LOG_EXPR(set_status.IsJust());
+   LOG_EXPR(set_status.FromJust());
+ 
+-  // Local<Value> retval = obj->Get(context, key).ToLocalChecked();
+-  // LOG_EXPR(describe(isolate, retval));
++  Local<Value> retval = obj->Get(context, key).ToLocalChecked();
++  LOG_EXPR(describe(isolate, retval));
+ 
+   return ok(info);
+ }
+@@ -602,6 +602,462 @@ void test_uv_os_getppid(const FunctionCallbackInfo<Value> &info) {
+   return ok(info);
+ }
+ 
++void test_v8_object_get_by_key(const FunctionCallbackInfo<Value> &info) {
++  printf("Testing Object::Get(context, key)...\n");
++
++  Isolate *isolate = info.GetIsolate();
++  Local<Context> context = isolate->GetCurrentContext();
++
++  // Create an object and set multiple properties
++  Local<Object> obj = Object::New(isolate);
++
++  // Test string property
++  auto str_key = String::NewFromUtf8(isolate, "stringProp").ToLocalChecked();
++  auto str_val = String::NewFromUtf8(isolate, "test_value").ToLocalChecked();
++  Maybe<bool> set_result = obj->Set(context, str_key, str_val);
++  LOG_EXPR(set_result.FromJust());
++
++  // Test number property
++  auto num_key = String::NewFromUtf8(isolate, "numberProp").ToLocalChecked();
++  auto num_val = Number::New(isolate, 42.5);
++  set_result = obj->Set(context, num_key, num_val);
++  LOG_EXPR(set_result.FromJust());
++
++  // Test boolean property
++  auto bool_key = String::NewFromUtf8(isolate, "boolProp").ToLocalChecked();
++  auto bool_val = Boolean::New(isolate, true);
++  set_result = obj->Set(context, bool_key, bool_val);
++  LOG_EXPR(set_result.FromJust());
++
++  // Get the properties back using Object::Get(context, key)
++  MaybeLocal<Value> str_result = obj->Get(context, str_key);
++  if (str_result.IsEmpty()) {
++    return fail(info, "Object::Get returned empty for string property");
++  }
++  Local<Value> str_retrieved = str_result.ToLocalChecked();
++  LOG_EXPR(describe(isolate, str_retrieved));
++
++  MaybeLocal<Value> num_result = obj->Get(context, num_key);
++  if (num_result.IsEmpty()) {
++    return fail(info, "Object::Get returned empty for number property");
++  }
++  Local<Value> num_retrieved = num_result.ToLocalChecked();
++  LOG_EXPR(describe(isolate, num_retrieved));
++
++  MaybeLocal<Value> bool_result = obj->Get(context, bool_key);
++  if (bool_result.IsEmpty()) {
++    return fail(info, "Object::Get returned empty for boolean property");
++  }
++  Local<Value> bool_retrieved = bool_result.ToLocalChecked();
++  LOG_EXPR(describe(isolate, bool_retrieved));
++
++  // Verify values are strictly equal
++  if (!str_retrieved->StrictEquals(str_val)) {
++    return fail(info, "String property not strictly equal after Get");
++  }
++  if (!num_retrieved->StrictEquals(num_val)) {
++    return fail(info, "Number property not strictly equal after Get");
++  }
++  if (!bool_retrieved->StrictEquals(bool_val)) {
++    return fail(info, "Boolean property not strictly equal after Get");
++  }
++
++  printf("✅ Object::Get(context, key) test passed\n");
++  return ok(info);
++}
++
++void test_v8_object_get_by_index(const FunctionCallbackInfo<Value> &info) {
++  printf("Testing Object::Get(context, index)...\n");
++
++  Isolate *isolate = info.GetIsolate();
++  Local<Context> context = isolate->GetCurrentContext();
++
++  // Create an array and set elements at various indices
++  Local<Array> arr = Array::New(isolate, 5);
++
++  // Set elements at different indices
++  auto val0 = String::NewFromUtf8(isolate, "index_0").ToLocalChecked();
++  auto val2 = Number::New(isolate, 123.45);
++  auto val4 = Boolean::New(isolate, false);
++
++  Maybe<bool> set_result = arr->Set(context, 0, val0);
++  LOG_EXPR(set_result.FromJust());
++  set_result = arr->Set(context, 2, val2);
++  LOG_EXPR(set_result.FromJust());
++  set_result = arr->Set(context, 4, val4);
++  LOG_EXPR(set_result.FromJust());
++
++  // Get elements back using Object::Get(context, index)
++  MaybeLocal<Value> result0 = arr->Get(context, 0);
++  if (result0.IsEmpty()) {
++    return fail(info, "Object::Get returned empty for index 0");
++  }
++  Local<Value> retrieved0 = result0.ToLocalChecked();
++  LOG_EXPR(describe(isolate, retrieved0));
++
++  MaybeLocal<Value> result1 = arr->Get(context, 1); // Should be undefined
++  if (result1.IsEmpty()) {
++    return fail(info, "Object::Get returned empty for index 1");
++  }
++  Local<Value> retrieved1 = result1.ToLocalChecked();
++  LOG_EXPR(describe(isolate, retrieved1));
++
++  MaybeLocal<Value> result2 = arr->Get(context, 2);
++  if (result2.IsEmpty()) {
++    return fail(info, "Object::Get returned empty for index 2");
++  }
++  Local<Value> retrieved2 = result2.ToLocalChecked();
++  LOG_EXPR(describe(isolate, retrieved2));
++
++  MaybeLocal<Value> result4 = arr->Get(context, 4);
++  if (result4.IsEmpty()) {
++    return fail(info, "Object::Get returned empty for index 4");
++  }
++  Local<Value> retrieved4 = result4.ToLocalChecked();
++  LOG_EXPR(describe(isolate, retrieved4));
++
++  // Verify values are correct
++  if (!retrieved0->StrictEquals(val0)) {
++    return fail(info, "Index 0 value not strictly equal after Get");
++  }
++  if (!retrieved1->IsUndefined()) {
++    return fail(info, "Index 1 should be undefined");
++  }
++  if (!retrieved2->StrictEquals(val2)) {
++    return fail(info, "Index 2 value not strictly equal after Get");
++  }
++  if (!retrieved4->StrictEquals(val4)) {
++    return fail(info, "Index 4 value not strictly equal after Get");
++  }
++
++  printf("✅ Object::Get(context, index) test passed\n");
++  return ok(info);
++}
++
++void test_v8_strict_equals(const FunctionCallbackInfo<Value> &info) {
++  printf("Testing Value::StrictEquals()...\n");
++
++  Isolate *isolate = info.GetIsolate();
++
++  // Test number equality
++  auto num1 = Number::New(isolate, 123.45);
++  auto num2 = Number::New(isolate, 123.45);
++  auto num3 = Number::New(isolate, 67.89);
++
++  LOG_EXPR(num1->StrictEquals(num2)); // Should be true
++  LOG_EXPR(num1->StrictEquals(num3)); // Should be false
++
++  if (!num1->StrictEquals(num2)) {
++    return fail(info, "Same numbers should be strictly equal");
++  }
++  if (num1->StrictEquals(num3)) {
++    return fail(info, "Different numbers should not be strictly equal");
++  }
++
++  // Test string equality
++  auto str1 = String::NewFromUtf8(isolate, "hello").ToLocalChecked();
++  auto str2 = String::NewFromUtf8(isolate, "hello").ToLocalChecked();
++  auto str3 = String::NewFromUtf8(isolate, "world").ToLocalChecked();
++
++  LOG_EXPR(str1->StrictEquals(str2)); // Should be true
++  LOG_EXPR(str1->StrictEquals(str3)); // Should be false
++
++  if (!str1->StrictEquals(str2)) {
++    return fail(info, "Same strings should be strictly equal");
++  }
++  if (str1->StrictEquals(str3)) {
++    return fail(info, "Different strings should not be strictly equal");
++  }
++
++  // Test boolean equality
++  auto bool1 = Boolean::New(isolate, true);
++  auto bool2 = Boolean::New(isolate, true);
++  auto bool3 = Boolean::New(isolate, false);
++
++  LOG_EXPR(bool1->StrictEquals(bool2)); // Should be true
++  LOG_EXPR(bool1->StrictEquals(bool3)); // Should be false
++
++  if (!bool1->StrictEquals(bool2)) {
++    return fail(info, "Same booleans should be strictly equal");
++  }
++  if (bool1->StrictEquals(bool3)) {
++    return fail(info, "Different booleans should not be strictly equal");
++  }
++
++  // Test different types are not equal
++  LOG_EXPR(num1->StrictEquals(str1)); // Should be false
++
++  if (num1->StrictEquals(str1)) {
++    return fail(info, "Number and string should not be strictly equal");
++  }
++
++  // Test null and undefined
++  auto null_val = Null(isolate);
++  auto undef_val = Undefined(isolate);
++
++  LOG_EXPR(null_val->StrictEquals(undef_val)); // Should be false
++
++  if (null_val->StrictEquals(undef_val)) {
++    return fail(info, "null and undefined should not be strictly equal");
++  }
++
++  // Test same null/undefined values
++  auto null_val2 = Null(isolate);
++  auto undef_val2 = Undefined(isolate);
++
++  LOG_EXPR(null_val->StrictEquals(null_val2));   // Should be true
++  LOG_EXPR(undef_val->StrictEquals(undef_val2)); // Should be true
++
++  if (!null_val->StrictEquals(null_val2)) {
++    return fail(info, "null values should be strictly equal");
++  }
++  if (!undef_val->StrictEquals(undef_val2)) {
++    return fail(info, "undefined values should be strictly equal");
++  }
++
++  printf("✅ Value::StrictEquals() test passed\n");
++  return ok(info);
++}
++
++// Test Array::New with just length parameter
++void test_v8_array_new_with_length(const FunctionCallbackInfo<Value> &info) {
++  printf("Testing Array::New(isolate, length)...\n");
++  Isolate *isolate = info.GetIsolate();
++
++  // Test creating array with length 0
++  Local<Array> empty_array = Array::New(isolate, 0);
++  LOG_EXPR(empty_array->Length());
++  if (empty_array->Length() != 0) {
++    return fail(info, "Empty array should have length 0");
++  }
++
++  // Test creating array with positive length
++  Local<Array> array_with_length = Array::New(isolate, 10);
++  LOG_EXPR(array_with_length->Length());
++  if (array_with_length->Length() != 10) {
++    return fail(info, "Array should have length 10");
++  }
++
++  // Check that all elements are undefined
++  Local<Context> context = isolate->GetCurrentContext();
++  for (uint32_t i = 0; i < 10; i++) {
++    Local<Value> element = array_with_length->Get(context, i).ToLocalChecked();
++    if (!element->IsUndefined()) {
++      return fail(info, "Array elements should be undefined initially");
++    }
++  }
++
++  // Test negative length (should be treated as 0)
++  Local<Array> array_negative = Array::New(isolate, -5);
++  LOG_EXPR(array_negative->Length());
++  if (array_negative->Length() != 0) {
++    return fail(info, "Array with negative length should have length 0");
++  }
++
++  printf("✅ Array::New(isolate, length) test passed\n");
++  return ok(info);
++}
++
++// Test Array::Length method
++void test_v8_array_length(const FunctionCallbackInfo<Value> &info) {
++  printf("Testing Array::Length()...\n");
++  Isolate *isolate = info.GetIsolate();
++  Local<Context> context = isolate->GetCurrentContext();
++
++  // Create arrays with different lengths and verify
++  Local<Array> arr1 = Array::New(isolate, 0);
++  Local<Array> arr2 = Array::New(isolate, 5);
++  Local<Array> arr3 = Array::New(isolate, 100);
++
++  LOG_EXPR(arr1->Length());
++  LOG_EXPR(arr2->Length());
++  LOG_EXPR(arr3->Length());
++
++  if (arr1->Length() != 0) {
++    return fail(info, "Array 1 should have length 0");
++  }
++  if (arr2->Length() != 5) {
++    return fail(info, "Array 2 should have length 5");
++  }
++  if (arr3->Length() != 100) {
++    return fail(info, "Array 3 should have length 100");
++  }
++
++  // Test with array created from elements
++  Local<Value> elements[3] = {Number::New(isolate, 1), Number::New(isolate, 2),
++                              Number::New(isolate, 3)};
++  Local<Array> arr_from_elements = Array::New(isolate, elements, 3);
++  LOG_EXPR(arr_from_elements->Length());
++
++  if (arr_from_elements->Length() != 3) {
++    return fail(info, "Array from elements should have length 3");
++  }
++
++  printf("✅ Array::Length() test passed\n");
++  return ok(info);
++}
++
++// Test Array::Iterate method
++void test_v8_array_iterate(const FunctionCallbackInfo<Value> &info) {
++  printf("Testing Array::Iterate()...\n");
++  Isolate *isolate = info.GetIsolate();
++  Local<Context> context = isolate->GetCurrentContext();
++
++  // Create an array with known values
++  Local<Value> elements[5] = {
++      Number::New(isolate, 10),
++      String::NewFromUtf8(isolate, "hello").ToLocalChecked(),
++      Boolean::New(isolate, true), Null(isolate), Number::New(isolate, 42)};
++  Local<Array> array = Array::New(isolate, elements, 5);
++
++  // Test normal iteration
++  struct IterationData {
++    int count;
++    bool values_match;
++    Local<Value> *expected_values;
++  } iter_data = {0, true, elements};
++
++  Maybe<bool> result = array->Iterate(
++      context,
++      [](uint32_t index, Local<Value> element,
++         void *data) -> Array::CallbackResult {
++        IterationData *iter_data = static_cast<IterationData *>(data);
++        printf("Iterating index %u\n", index);
++
++        if (index != iter_data->count) {
++          iter_data->values_match = false;
++          return Array::CallbackResult::kException;
++        }
++
++        if (!element->StrictEquals(iter_data->expected_values[index])) {
++          iter_data->values_match = false;
++          return Array::CallbackResult::kException;
++        }
++
++        iter_data->count++;
++        return Array::CallbackResult::kContinue;
++      },
++      &iter_data);
++
++  if (result.IsNothing() || !result.ToChecked()) {
++    return fail(info, "Array iteration failed");
++  }
++
++  if (iter_data.count != 5) {
++    return fail(info, "Should have iterated over all 5 elements");
++  }
++
++  if (!iter_data.values_match) {
++    return fail(info, "Array elements did not match expected values");
++  }
++
++  // Test early exit with kBreak
++  struct BreakData {
++    int count;
++  } break_data = {0};
++
++  result = array->Iterate(
++      context,
++      [](uint32_t index, Local<Value> element,
++         void *data) -> Array::CallbackResult {
++        BreakData *break_data = static_cast<BreakData *>(data);
++        break_data->count++;
++
++        if (index == 2) {
++          return Array::CallbackResult::kBreak; // Exit early
++        }
++
++        return Array::CallbackResult::kContinue;
++      },
++      &break_data);
++
++  if (result.IsNothing() || !result.ToChecked()) {
++    return fail(info, "Array iteration with break failed");
++  }
++
++  LOG_EXPR(break_data.count);
++  if (break_data.count != 3) { // Should have processed indices 0, 1, 2
++    return fail(info, "Should have stopped at index 2");
++  }
++
++  printf("✅ Array::Iterate() test passed\n");
++  return ok(info);
++}
++
++// Test MaybeLocal functionality
++void test_v8_maybe_local(const FunctionCallbackInfo<Value> &info) {
++  printf("Testing MaybeLocal...\n");
++  Isolate *isolate = info.GetIsolate();
++  Local<Context> context = isolate->GetCurrentContext();
++
++  // Test with Array::New callback that can fail
++  size_t counter = 0;
++
++  // Test successful creation
++  MaybeLocal<Array> maybe_array =
++      Array::New(context, 3, [&counter, isolate]() -> MaybeLocal<Value> {
++        counter++;
++        return Number::New(isolate, counter * 10);
++      });
++
++  if (maybe_array.IsEmpty()) {
++    return fail(info, "Array creation should have succeeded");
++  }
++
++  Local<Array> array = maybe_array.ToLocalChecked();
++  LOG_EXPR(array->Length());
++
++  if (array->Length() != 3) {
++    return fail(info, "Array should have length 3");
++  }
++
++  // Verify elements
++  for (uint32_t i = 0; i < 3; i++) {
++    Local<Value> element = array->Get(context, i).ToLocalChecked();
++    double expected = (i + 1) * 10.0;
++    if (!element->IsNumber() || element.As<Number>()->Value() != expected) {
++      return fail(info, "Array element has wrong value");
++    }
++  }
++
++  // Test ToLocal pattern
++  counter = 0;
++  MaybeLocal<Array> maybe_array2 =
++      Array::New(context, 2, [&counter, isolate]() -> MaybeLocal<Value> {
++        counter++;
++        return String::NewFromUtf8(isolate, counter == 1 ? "first" : "second");
++      });
++
++  Local<Array> array2;
++  if (!maybe_array2.ToLocal(&array2)) {
++    return fail(info, "ToLocal should have succeeded");
++  }
++
++  LOG_EXPR(array2->Length());
++  if (array2->Length() != 2) {
++    return fail(info, "Array2 should have length 2");
++  }
++
++  // Test empty MaybeLocal
++  MaybeLocal<Array> empty_maybe;
++  if (!empty_maybe.IsEmpty()) {
++    return fail(info, "Empty MaybeLocal should be empty");
++  }
++
++  Local<Array> empty_result;
++  if (empty_maybe.ToLocal(&empty_result)) {
++    return fail(info, "ToLocal on empty MaybeLocal should return false");
++  }
++
++  // Verify that empty_result was set to nullptr
++  if (!empty_result.IsEmpty()) {
++    return fail(info, "ToLocal should set output to nullptr when empty");
++  }
++
++  printf("✅ MaybeLocal test passed\n");
++  return ok(info);
++}
++
+ void initialize(Local<Object> exports, Local<Value> module,
+                 Local<Context> context) {
+   NODE_SET_METHOD(exports, "test_v8_native_call", test_v8_native_call);
+@@ -633,6 +1089,16 @@ void initialize(Local<Object> exports, Local<Value> module,
+                   test_v8_escapable_handle_scope);
+   NODE_SET_METHOD(exports, "test_uv_os_getpid", test_uv_os_getpid);
+   NODE_SET_METHOD(exports, "test_uv_os_getppid", test_uv_os_getppid);
++  NODE_SET_METHOD(exports, "test_v8_object_get_by_key",
++                  test_v8_object_get_by_key);
++  NODE_SET_METHOD(exports, "test_v8_object_get_by_index",
++                  test_v8_object_get_by_index);
++  NODE_SET_METHOD(exports, "test_v8_strict_equals", test_v8_strict_equals);
++  NODE_SET_METHOD(exports, "test_v8_array_new_with_length",
++                  test_v8_array_new_with_length);
++  NODE_SET_METHOD(exports, "test_v8_array_length", test_v8_array_length);
++  NODE_SET_METHOD(exports, "test_v8_array_iterate", test_v8_array_iterate);
++  NODE_SET_METHOD(exports, "test_v8_maybe_local", test_v8_maybe_local);
+ 
+   // without this, node hits a UAF deleting the Global
+   node::AddEnvironmentCleanupHook(context->GetIsolate(),
+diff --git a/test/v8/v8.test.ts b/test/v8/v8.test.ts
+index 353bcdab87e2..7b6424d3c160 100644
+--- a/test/v8/v8.test.ts
++++ b/test/v8/v8.test.ts
+@@ -177,16 +177,36 @@ describe.todoIf(isBroken && isMusl)("node:v8", () => {
+     });
+   });
+ 
++  describe("Value", () => {
++    it("can compare values using StrictEquals", async () => {
++      await checkSameOutput("test_v8_strict_equals", []);
++    });
++  });
++
+   describe("Object", () => {
+     it("can create an object and set properties", async () => {
+       await checkSameOutput("test_v8_object", []);
+     });
++    it("can get properties by key using Object::Get(context, key)", async () => {
++      await checkSameOutput("test_v8_object_get_by_key", []);
++    });
++    it("can get array elements by index using Object::Get(context, index)", async () => {
++      await checkSameOutput("test_v8_object_get_by_index", []);
++    });
+   });
+   describe("Array", () => {
+-    // v8::Array::New is broken as it still tries to reinterpret locals as JSValues
+-    it.skip("can create an array from a C array of Locals", async () => {
++    it("can create an array from a C array of Locals", async () => {
+       await checkSameOutput("test_v8_array_new", []);
+     });
++    it("can create an array with a specific length", async () => {
++      await checkSameOutput("test_v8_array_new_with_length", []);
++    });
++    it("correctly reports array length", async () => {
++      await checkSameOutput("test_v8_array_length", []);
++    });
++    it("can iterate over array elements with callbacks", async () => {
++      await checkSameOutput("test_v8_array_iterate", []);
++    });
+   });
+ 
+   describe("ObjectTemplate", () => {
+@@ -247,6 +267,12 @@ describe.todoIf(isBroken && isMusl)("node:v8", () => {
+     });
+   });
+ 
++  describe("MaybeLocal", () => {
++    it("correctly handles ToLocal and ToLocalChecked operations", async () => {
++      await checkSameOutput("test_v8_maybe_local", []);
++    });
++  });
++
+   describe("uv_os_getpid", () => {
+     it.skipIf(isWindows)("returns the same result as getpid on POSIX", async () => {
+       await checkSameOutput("test_uv_os_getpid", []);

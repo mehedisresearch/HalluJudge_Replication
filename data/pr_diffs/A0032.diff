@@ -1,0 +1,168 @@
+diff --git a/astrbot/core/message/components.py b/astrbot/core/message/components.py
+index 43e3bf0e30e..2cb123403fd 100644
+--- a/astrbot/core/message/components.py
++++ b/astrbot/core/message/components.py
+@@ -152,6 +152,8 @@ async def convert_to_file_path(self) -> str:
+             return os.path.abspath(file_path)
+         if self.file.startswith("base64://"):
+             bs64_data = self.file.removeprefix("base64://")
++            if not bs64_data:
++                raise ValueError(f"Base64 data is empty for record: {self.file}")
+             image_bytes = base64.b64decode(bs64_data)
+             temp_dir = os.path.join(get_astrbot_data_path(), "temp")
+             file_path = os.path.join(temp_dir, f"{uuid.uuid4()}.jpg")
+@@ -184,6 +186,8 @@ async def convert_to_base64(self) -> str:
+         else:
+             raise Exception(f"not a valid file: {self.file}")
+         bs64_data = bs64_data.removeprefix("base64://")
++        if not bs64_data:
++            raise ValueError(f"Base64 data is empty for record: {self.file}")
+         return bs64_data
+ 
+     async def register_to_file_service(self) -> str:
+@@ -441,6 +445,8 @@ async def convert_to_file_path(self) -> str:
+             return os.path.abspath(image_file_path)
+         if url.startswith("base64://"):
+             bs64_data = url.removeprefix("base64://")
++            if not bs64_data:
++                raise ValueError(f"Base64 data is empty for image: {url}")
+             image_bytes = base64.b64decode(bs64_data)
+             temp_dir = os.path.join(get_astrbot_data_path(), "temp")
+             image_file_path = os.path.join(temp_dir, f"{uuid.uuid4()}.jpg")
+@@ -474,6 +480,8 @@ async def convert_to_base64(self) -> str:
+         else:
+             raise Exception(f"not a valid file: {url}")
+         bs64_data = bs64_data.removeprefix("base64://")
++        if not bs64_data:
++            raise ValueError(f"Base64 data is empty for image: {url}")
+         return bs64_data
+ 
+     async def register_to_file_service(self) -> str:
+diff --git a/astrbot/core/pipeline/process_stage/method/llm_request.py b/astrbot/core/pipeline/process_stage/method/llm_request.py
+index d1cffc43f02..ac95ad5fb55 100644
+--- a/astrbot/core/pipeline/process_stage/method/llm_request.py
++++ b/astrbot/core/pipeline/process_stage/method/llm_request.py
+@@ -414,8 +414,12 @@ async def process(
+             # req.func_tool = self.ctx.plugin_manager.context.get_llm_tool_manager()
+             for comp in event.message_obj.message:
+                 if isinstance(comp, Image):
+-                    image_path = await comp.convert_to_file_path()
+-                    req.image_urls.append(image_path)
++                    try:
++                        image_path = await comp.convert_to_file_path()
++                        req.image_urls.append(image_path)
++                    except ValueError as e:
++                        logger.warning(f"跳过无效图片: {e}")
++                        continue
+ 
+             conversation = await self._get_session_conv(event)
+             req.conversation = conversation
+diff --git a/astrbot/core/provider/sources/openai_source.py b/astrbot/core/provider/sources/openai_source.py
+index 1020075afdf..0ea51702a1c 100644
+--- a/astrbot/core/provider/sources/openai_source.py
++++ b/astrbot/core/provider/sources/openai_source.py
+@@ -589,7 +589,11 @@ async def assemble_context(
+     async def encode_image_bs64(self, image_url: str) -> str:
+         """将图片转换为 base64"""
+         if image_url.startswith("base64://"):
+-            return image_url.replace("base64://", "data:image/jpeg;base64,")
++            base64_data = image_url.replace("base64://", "")
++            if not base64_data:
++                logger.warning(f"Base64 data is empty for image_url: {image_url}")
++                return ""
++            return "data:image/jpeg;base64," + base64_data
+         with open(image_url, "rb") as f:
+             image_bs64 = base64.b64encode(f.read()).decode("utf-8")
+             return "data:image/jpeg;base64," + image_bs64
+diff --git a/tests/test_image_validation.py b/tests/test_image_validation.py
+new file mode 100644
+index 00000000000..6147475280f
+--- /dev/null
++++ b/tests/test_image_validation.py
+@@ -0,0 +1,86 @@
++"""Test image component validation for empty base64 data."""
++
++import pytest
++
++from astrbot.core.message.components import Image, Record
++
++
++class TestImageValidation:
++    """Test Image component validation for empty base64 data."""
++
++    @pytest.mark.asyncio
++    async def test_empty_base64_in_convert_to_file_path(self):
++        """Test that empty base64 data raises ValueError in convert_to_file_path."""
++        # Create an Image with empty base64 data
++        image = Image(file="base64://")
++
++        # Should raise ValueError when trying to convert to file path
++        with pytest.raises(ValueError, match="Base64 data is empty for image"):
++            await image.convert_to_file_path()
++
++    @pytest.mark.asyncio
++    async def test_empty_base64_in_convert_to_base64(self):
++        """Test that empty base64 data raises ValueError in convert_to_base64."""
++        # Create an Image with empty base64 data
++        image = Image(file="base64://")
++
++        # Should raise ValueError when trying to convert to base64
++        with pytest.raises(ValueError, match="Base64 data is empty for image"):
++            await image.convert_to_base64()
++
++    @pytest.mark.asyncio
++    async def test_valid_base64_in_convert_to_file_path(self, tmp_path):
++        """Test that valid base64 data works correctly in convert_to_file_path."""
++        import os
++
++        from astrbot.core.utils.astrbot_path import get_astrbot_data_path
++
++        # Ensure temp directory exists
++        temp_dir = os.path.join(get_astrbot_data_path(), "temp")
++        os.makedirs(temp_dir, exist_ok=True)
++
++        # Create a small valid base64 image (1x1 transparent PNG)
++        valid_base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+P+/HgAFhAJ/wlseKgAAAABJRU5ErkJggg=="
++        image = Image(file=f"base64://{valid_base64}")
++
++        # Should successfully convert to file path
++        file_path = await image.convert_to_file_path()
++        assert file_path is not None
++        assert isinstance(file_path, str)
++        assert len(file_path) > 0
++
++    @pytest.mark.asyncio
++    async def test_valid_base64_in_convert_to_base64(self):
++        """Test that valid base64 data works correctly in convert_to_base64."""
++        # Create a small valid base64 image
++        valid_base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+P+/HgAFhAJ/wlseKgAAAABJRU5ErkJggg=="
++        image = Image(file=f"base64://{valid_base64}")
++
++        # Should successfully convert to base64
++        result = await image.convert_to_base64()
++        assert result is not None
++        assert result == valid_base64
++
++
++class TestRecordValidation:
++    """Test Record component validation for empty base64 data."""
++
++    @pytest.mark.asyncio
++    async def test_empty_base64_in_convert_to_file_path(self):
++        """Test that empty base64 data raises ValueError in convert_to_file_path."""
++        # Create a Record with empty base64 data
++        record = Record(file="base64://")
++
++        # Should raise ValueError when trying to convert to file path
++        with pytest.raises(ValueError, match="Base64 data is empty for record"):
++            await record.convert_to_file_path()
++
++    @pytest.mark.asyncio
++    async def test_empty_base64_in_convert_to_base64(self):
++        """Test that empty base64 data raises ValueError in convert_to_base64."""
++        # Create a Record with empty base64 data
++        record = Record(file="base64://")
++
++        # Should raise ValueError when trying to convert to base64
++        with pytest.raises(ValueError, match="Base64 data is empty for record"):
++            await record.convert_to_base64()

@@ -1,0 +1,17 @@
+diff --git a/web/src/features/experiments/components/table/ExperimentGridView.tsx b/web/src/features/experiments/components/table/ExperimentGridView.tsx
+index 7560a39f9a82..ea3382a602cc 100644
+--- a/web/src/features/experiments/components/table/ExperimentGridView.tsx
++++ b/web/src/features/experiments/components/table/ExperimentGridView.tsx
+@@ -92,7 +92,11 @@ export const ExperimentGridView = ({
+               {expName}
+             </span>
+             {isBaseline && useExperimentColors && (
+-              <Badge variant="outline" className="shrink-0 text-xs">
++              <Badge
++                variant="secondary"
++                size="sm"
++                className="shrink-0 px-2 py-0.5 font-medium"
++              >
+                 Baseline
+               </Badge>
+             )}

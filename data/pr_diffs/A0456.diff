@@ -1,0 +1,191 @@
+diff --git a/README.md b/README.md
+index 4db7841b3f..143155fa6b 100644
+--- a/README.md
++++ b/README.md
+@@ -932,6 +932,16 @@ The following tools can be assigned to agents via overrides:
+ 
+ ## Recent Changes
+ 
++### v6.22 — Curator Background Analysis + Session State Persistence
++
++This release adds the optional Curator system for phase-level intelligence and fixes session snapshot persistence for task workflow states.
++
++- **Curator system**: New optional background analysis system (`curator.enabled = false` by default). After each phase, collects events, checks compliance, and writes drift reports to `.swarm/drift-report-phase-N.json`. Three integration points: init on first phase, phase analysis after each phase, and drift injection into architect context at phase start.
++- **Drift reports**: `runCriticDriftCheck` compares planned vs. actual decisions and writes structured drift reports with alignment scores (`ALIGNED` / `MINOR_DRIFT` / `MAJOR_DRIFT` / `OFF_SPEC`). Latest drift summary is prepended to the architect's knowledge context each phase.
++- **Issue #81 fix — taskWorkflowStates persistence**: Session snapshots now correctly serialize and restore the per-task state machine. Invalid state values are filtered to `idle` on deserialization. `reconcileTaskStatesFromPlan` seeds task states from `plan.json` on snapshot load (completed → `tests_run`, in-progress → `coder_delegated`).
++
++See the [Curator section](#curator) above for configuration details and the [v6.22 release notes](docs/releases/v6.22.0.md) for the full change list.
++
+ ### v6.21 — Gate Enforcement Hardening
+ 
+ This release replaces soft advisory warnings with hard runtime blocks and adds structural compliance tooling for all model tiers.
+@@ -1103,8 +1113,6 @@ OpenCode Swarm v6.16+ ships with language profiles for 11 languages across three
+ 
+ ---
+ 
+-## Roadmap
+-
+ ## Curator
+ 
+ The Curator is an optional background analysis system that runs after each phase. It is **disabled by default** (`curator.enabled = false`) and never blocks execution — all Curator operations are wrapped in try/catch.
+@@ -1152,15 +1160,13 @@ Drift reports are written to `.swarm/drift-report-phase-N.json` after each phase
+ 
+ ### Issue #81 Hotfix — taskWorkflowStates Persistence
+ 
+-v6.21 includes a fix for session snapshot persistence of per-task workflow states:
++v6.22 includes a fix for session snapshot persistence of per-task workflow states:
+ 
+ - **`SerializedAgentSession.taskWorkflowStates`**: Task workflow states are now serialized as `Record<string, string>` in session snapshots and deserialized back to a `Map` on load. Invalid state values are filtered out and default to `idle`.
+ - **`reconcileTaskStatesFromPlan`**: On snapshot load, task states are reconciled against the current plan — tasks marked `completed` in the plan are seeded to `tests_run` state, and `in_progress` tasks are seeded to `coder_delegated` if currently `idle`. This is best-effort and never throws.
+ 
+ See [CHANGELOG.md](CHANGELOG.md) for shipped features.
+ 
+-Upcoming: v6.22 focuses on further context optimization and agent coordination improvements.
+-
+ ---
+ 
+ ## FAQ
+@@ -1184,6 +1190,7 @@ Run `/swarm reset --confirm`.
+ 
+ ## Documentation
+ 
++- [Documentation Index](docs/index.md)
+ - [Getting Started](docs/getting-started.md)
+ - [Architecture Deep Dive](docs/architecture.md)
+ - [Design Rationale](docs/design-rationale.md)
+diff --git a/docs/configuration.md b/docs/configuration.md
+index f1e31ff7ac..48d8993989 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -49,4 +49,4 @@ Run:
+ /swarm config
+ ```
+ 
+-For a full configuration reference, see the [README](../README.md#quick-start).
++For a full configuration reference, see the [README](../README.md#full-configuration-reference).
+diff --git a/docs/index.md b/docs/index.md
+new file mode 100644
+index 0000000000..ea6f82be61
+--- /dev/null
++++ b/docs/index.md
+@@ -0,0 +1,59 @@
++# OpenCode Swarm Documentation
++
++This index covers all documentation available for OpenCode Swarm.
++
++## For new users
++
++| Document | What it covers |
++|----------|---------------|
++| [Getting Started](getting-started.md) | First-run workflow, common questions, and how to restart |
++| [Installation Guide](installation.md) | Install steps, model configuration, and multiple-swarm setup |
++| [Installation: Linux + Docker](installation-linux-docker.md) | Step-by-step for native Linux, native Windows, and Windows via Docker Desktop |
++| [Installation: LLM Operator](installation-llm-operator.md) | Machine-executable install and validation runbook for LLM-driven setup |
++
++## For day-to-day use
++
++| Document | What it covers |
++|----------|---------------|
++| [Configuration Reference](configuration.md) | Config file locations, minimal example, and all config keys |
++| [Pre-Swarm Planning Guide](planning.md) | How to plan tasks before running the swarm, task field reference, multi-model planning, and the built-in spec pipeline |
++| [Swarm Briefing for LLMs](swarm-briefing.md) | Pipeline steps, task format, state machine, and scope enforcement — written for an LLM acting as plan author |
++
++## Architecture and design
++
++| Document | What it covers |
++|----------|---------------|
++| [Architecture Deep Dive](architecture.md) | Control model, agent roles, full execution flow, and mode labels |
++| [Design Rationale](design-rationale.md) | The "why" behind every major design decision from serial execution to quality gates |
++
++## Release history
++
++| Release | Highlights |
++|---------|-----------|
++| [v6.22.0](releases/v6.22.0.md) | Curator background analysis system, Issue #81 session state persistence fix |
++| [v6.19.1](releases/v6.19.1.md) | Patch release |
++| [v6.19.0](releases/v6.19.0.md) | Critic sounding board, adversarial hardening, escalation discipline, intent reconstruction |
++| [v6.18.1](releases/v6.18.1.md) | Patch release |
++| [v6.18.0](releases/v6.18.0.md) | Release notes |
++| [v6.17.3](releases/v6.17.3.md) | Patch release |
++| [v6.17.2](releases/v6.17.2.md) | Patch release |
++| [v6.17.1](releases/v6.17.1.md) | Patch release |
++| [v6.17.0](releases/v6.17.0.md) | Release notes |
++| [v6.16.1](releases/v6.16.1.md) | Patch release |
++| [v6.16.0](releases/v6.16.0.md) | Language-aware prompt injection, multi-language support |
++| [v6.15.0](releases/v6.15.0.md) | Release notes |
++
++For the full version-by-version changelog, see [CHANGELOG.md](../CHANGELOG.md).
++
++## Internal / development docs
++
++These documents are for contributors working on the swarm codebase itself.
++
++| Document | What it covers |
++|----------|---------------|
++| [dev/phase0-execution-plan.md](dev/phase0-execution-plan.md) | Stage 0 baseline recon and design freeze for v6.9.0 quality tooling |
++| [dev/phase0-tool-architecture.md](dev/phase0-tool-architecture.md) | Tool contract, evidence schema, and CI-gate intake for v6.9.0 |
++| [dev/v6-9-roadmap.md](dev/v6-9-roadmap.md) | Stages 1-8 implementation plan for v6.9.0 quality/anti-slop tooling |
++| [dev/v6.9.0-release-checklist.md](dev/v6.9.0-release-checklist.md) | Pre-release verification checklist for v6.9.0 |
++| [dev/sme-engagement-plan.md](dev/sme-engagement-plan.md) | SME consultation schedule for v6.9.0 implementation |
++| [dev/stage1-plan.md](dev/stage1-plan.md) through [dev/stage8-plan.md](dev/stage8-plan.md) | Per-stage implementation plans for v6.9.0 |
+diff --git a/docs/installation-linux-docker.md b/docs/installation-linux-docker.md
+index 37aec7628e..886f3270fc 100644
+--- a/docs/installation-linux-docker.md
++++ b/docs/installation-linux-docker.md
+@@ -1,6 +1,6 @@
+ # OpenCode Swarm Installation (Linux, Native Windows, and Docker Desktop)
+ 
+-This guide covers a full install for `opencode-swarm` v6.8 on:
++This guide covers a full install for `opencode-swarm` on:
+ - Native Linux
+ - Native Windows (PowerShell)
+ - Windows via Docker Desktop (Linux container)
+@@ -135,7 +135,7 @@ Inside OpenCode:
+ /swarm config
+ ```
+ 
+-Then ask architect to use v6.8 tools:
++Then ask architect to use the analysis tools:
+ 
+ ```text
+ @mega_architect run todo_extract and complexity_hotspots for this repo
+diff --git a/docs/installation-llm-operator.md b/docs/installation-llm-operator.md
+index 3013121cb2..44215986b1 100644
+--- a/docs/installation-llm-operator.md
++++ b/docs/installation-llm-operator.md
+@@ -4,7 +4,7 @@ Use this guide when an LLM is installing `opencode-swarm` for a user through Ope
+ 
+ ## Goal
+ 
+-Install, configure, and validate `opencode-swarm` v6.8 with all new tools enabled:
++Install, configure, and validate `opencode-swarm` with all tools enabled:
+ - `todo_extract`
+ - `evidence_check`
+ - `pkg_audit`
+@@ -123,7 +123,7 @@ Start OpenCode in the project and run:
+ Success criteria:
+ - swarm commands execute without plugin errors
+ 
+-### Step A6: Verify v6.8 tools
++### Step A6: Verify tools
+ 
+ Ask architect:
+ 
+@@ -265,7 +265,7 @@ Return PASS only if all are true:
+ - [ ] swarm config file exists and parses
+ - [ ] `/swarm status` works
+ - [ ] `@mega_architect` is callable
+-- [ ] v6.8 tools callable (`todo_extract`, `evidence_check`, `pkg_audit`, `complexity_hotspots`, `schema_drift` when applicable)
++- [ ] Tools callable (`todo_extract`, `evidence_check`, `pkg_audit`, `complexity_hotspots`, `schema_drift` when applicable)
+ - [ ] Background automation enabled by default (`plan_sync: true`, `evidence_auto_summaries: true`)
+ 
+ ## Final Output Template (for the LLM)
+@@ -282,7 +282,7 @@ Checks:
+ - OpenCode plugin registration: PASS|FAIL
+ - Swarm config presence: PASS|FAIL
+ - /swarm status: PASS|FAIL
+-- v6.8 tools callable: PASS|FAIL
++- Tools callable: PASS|FAIL
+ - Background automation defaults: PASS|FAIL
+ 
+ Notes:

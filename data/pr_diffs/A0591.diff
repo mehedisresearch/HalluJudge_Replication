@@ -1,0 +1,57 @@
+diff --git a/apps/studio.giselles.ai/app/(main)/apps/actions.ts b/apps/studio.giselles.ai/app/(main)/apps/actions.ts
+index bc7f742962..649fa48cfb 100644
+--- a/apps/studio.giselles.ai/app/(main)/apps/actions.ts
++++ b/apps/studio.giselles.ai/app/(main)/apps/actions.ts
+@@ -67,10 +67,14 @@ export async function copyAgent(
+ 		}
+ 
+ 		const newAgentId = `agnt_${createId()}` as AgentId;
+-		const workspace = await giselleEngine.copyWorkspace(agent.workspaceId);
++		const newName = `Copy of ${agent.name ?? agentId}`;
++		const workspace = await giselleEngine.copyWorkspace(
++			agent.workspaceId,
++			newName,
++		);
+ 		await db.insert(agents).values({
+ 			id: newAgentId,
+-			name: `Copy of ${agent.name ?? agentId}`,
++			name: newName,
+ 			teamDbId: team.dbId,
+ 			creatorDbId: user.dbId,
+ 			graphUrl: agent.graphUrl, // TODO: This field is not used in the new playground and will be removed in the future
+diff --git a/packages/giselle-engine/src/core/index.ts b/packages/giselle-engine/src/core/index.ts
+index 1940618f00..31555542ee 100644
+--- a/packages/giselle-engine/src/core/index.ts
++++ b/packages/giselle-engine/src/core/index.ts
+@@ -65,8 +65,8 @@ export function GiselleEngine(config: GiselleEngineConfig) {
+ 		callbacks: config.callbacks,
+ 	};
+ 	return {
+-		copyWorkspace: async (workspaceId: WorkspaceId) => {
+-			return await copyWorkspace({ context, workspaceId });
++		copyWorkspace: async (workspaceId: WorkspaceId, name?: string) => {
++			return await copyWorkspace({ context, workspaceId, name });
+ 		},
+ 		createWorkspace: async () => {
+ 			return await createWorkspace({ context });
+diff --git a/packages/giselle-engine/src/core/workspaces/copy-workspace.ts b/packages/giselle-engine/src/core/workspaces/copy-workspace.ts
+index fb59664138..072e2125fc 100644
+--- a/packages/giselle-engine/src/core/workspaces/copy-workspace.ts
++++ b/packages/giselle-engine/src/core/workspaces/copy-workspace.ts
+@@ -9,6 +9,7 @@ import { copyFiles, getWorkspace, setWorkspace } from "./utils";
+ export async function copyWorkspace(args: {
+ 	context: GiselleEngineContext;
+ 	workspaceId: WorkspaceId;
++	name?: string;
+ }) {
+ 	const sourceWorkspace = await getWorkspace({
+ 		storage: args.context.storage,
+@@ -19,7 +20,7 @@ export async function copyWorkspace(args: {
+ 
+ 	const workspaceCopy: Workspace = {
+ 		...newWorkspace,
+-		name: `Copy of ${sourceWorkspace.name ?? ""}`,
++		name: args.name ?? `Copy of ${sourceWorkspace.name ?? ""}`,
+ 		nodes: sourceWorkspace.nodes,
+ 		connections: sourceWorkspace.connections,
+ 		ui: sourceWorkspace.ui,

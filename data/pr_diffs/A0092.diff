@@ -1,0 +1,222 @@
+diff --git a/src/NuGetTrends.Scheduler.Tests/CatalogLeafProcessorTests.cs b/src/NuGetTrends.Scheduler.Tests/CatalogLeafProcessorTests.cs
+index 3b6fdaa4..d53b77bc 100644
+--- a/src/NuGetTrends.Scheduler.Tests/CatalogLeafProcessorTests.cs
++++ b/src/NuGetTrends.Scheduler.Tests/CatalogLeafProcessorTests.cs
+@@ -468,6 +468,61 @@ public async Task ProcessPackageDetailsAsync_NewPackage_PopulatesPackageIdLowere
+             "PackageIdLowered should be populated in individual processing path");
+     }
+ 
++    /// <summary>
++    /// Tests that ProcessPackageDetailsBatchAsync throws InvalidOperationException
++    /// when PackageId is null or whitespace.
++    /// </summary>
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("   ")]
++    [InlineData("\t")]
++    public async Task ProcessPackageDetailsBatchAsync_NullOrWhitespacePackageId_ThrowsInvalidOperationException(string? packageId)
++    {
++        // Arrange
++        var (provider, processor) = CreateProcessor();
++        using var _ = provider;
++
++        var leaves = new List<PackageDetailsCatalogLeaf>
++        {
++            new() { PackageId = packageId, PackageVersion = "1.0.0", CommitTimestamp = DateTimeOffset.UtcNow },
++        };
++
++        // Act & Assert
++        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
++            processor.ProcessPackageDetailsBatchAsync(leaves, CancellationToken.None));
++        
++        ex.Message.Should().Contain("PackageId must be set and non-empty");
++    }
++
++    /// <summary>
++    /// Tests that ProcessPackageDetailsAsync (individual) throws InvalidOperationException
++    /// when PackageId is null or whitespace.
++    /// </summary>
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("   ")]
++    public async Task ProcessPackageDetailsAsync_NullOrWhitespacePackageId_ThrowsInvalidOperationException(string? packageId)
++    {
++        // Arrange
++        var (provider, processor) = CreateProcessor();
++        using var _ = provider;
++
++        var leaf = new PackageDetailsCatalogLeaf
++        {
++            PackageId = packageId,
++            PackageVersion = "1.0.0",
++            CommitTimestamp = DateTimeOffset.UtcNow,
++        };
++
++        // Act & Assert
++        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
++            processor.ProcessPackageDetailsAsync(leaf, CancellationToken.None));
++        
++        ex.Message.Should().Contain("PackageId must be set and non-empty");
++    }
++
+ }
+ 
+ /// <summary>
+diff --git a/src/NuGetTrends.Scheduler/CatalogLeafProcessor.cs b/src/NuGetTrends.Scheduler/CatalogLeafProcessor.cs
+index 3684ade8..830d6ef3 100644
+--- a/src/NuGetTrends.Scheduler/CatalogLeafProcessor.cs
++++ b/src/NuGetTrends.Scheduler/CatalogLeafProcessor.cs
+@@ -13,6 +13,12 @@ public class CatalogLeafProcessor : ICatalogLeafProcessor
+     /// See: https://www.postgresql.org/docs/current/errcodes-appendix.html
+     /// </summary>
+     private const string PostgresUniqueViolationCode = "23505";
++    
++    /// <summary>
++    /// PostgreSQL error code for not_null_violation.
++    /// See: https://www.postgresql.org/docs/current/errcodes-appendix.html
++    /// </summary>
++    private const string PostgresNotNullViolationCode = "23502";
+ 
+     private readonly IServiceProvider _provider;
+     private readonly ILogger<CatalogLeafProcessor> _logger;
+@@ -114,14 +120,21 @@ public async Task ProcessPackageDetailsBatchAsync(IReadOnlyList<PackageDetailsCa
+ 
+         foreach (var leaf in newLeaves)
+         {
+-            if (string.IsNullOrEmpty(leaf.PackageId))
++            if (string.IsNullOrWhiteSpace(leaf.PackageId))
+             {
+                 throw new InvalidOperationException(
+-                    "PackageId must be set before inserting a PackageDetailsCatalogLeaf. " +
+-                    "The NuGet catalog leaf should always provide a PackageId.");
++                    "PackageId must be set and non-empty before inserting a PackageDetailsCatalogLeaf. " +
++                    "The NuGet catalog leaf should always provide a valid PackageId.");
+             }
+ 
+             leaf.PackageIdLowered = leaf.PackageId.ToLowerInvariant();
++            
++            // Defensive check: ensure PackageIdLowered is not null or empty after setting
++            if (string.IsNullOrWhiteSpace(leaf.PackageIdLowered))
++            {
++                throw new InvalidOperationException(
++                    $"PackageIdLowered must not be null or empty. PackageId='{leaf.PackageId}'");
++            }
+         }
+ 
+         Context.PackageDetailsCatalogLeafs.AddRange(newLeaves);
+@@ -130,13 +143,27 @@ public async Task ProcessPackageDetailsBatchAsync(IReadOnlyList<PackageDetailsCa
+         {
+             await Save(token);
+         }
+-        catch (DbUpdateException ex) when (IsDuplicateKeyException(ex))
++        catch (DbUpdateException ex)
+         {
+-            // Race condition: another process inserted one or more packages between our query and save.
++            // Database constraint violation (could be duplicate key, NOT NULL, or other constraint).
+             // Fall back to individual processing for this batch to handle partial success.
+-            _logger.LogDebug("Concurrent insert detected in batch, falling back to individual processing.");
++            var isDuplicateKey = IsDuplicateKeyException(ex);
++            var isNotNull = IsNotNullViolationException(ex);
++            
++            if (isDuplicateKey)
++            {
++                _logger.LogDebug("Concurrent insert detected in batch, falling back to individual processing.");
++            }
++            else if (isNotNull)
++            {
++                _logger.LogWarning(ex, "NOT NULL constraint violation in batch, falling back to individual processing.");
++            }
++            else
++            {
++                _logger.LogWarning(ex, "Database constraint violation in batch, falling back to individual processing.");
++            }
+ 
+-            // Detach all entities we tried to add
++            // Detach all entities we tried to add to prevent cascading failures
+             foreach (var leaf in newLeaves)
+             {
+                 Context.Entry(leaf).State = EntityState.Detached;
+@@ -157,31 +184,58 @@ private async Task ProcessPackageDetailsIndividualAsync(PackageDetailsCatalogLea
+ 
+         if (!exists)
+         {
+-            if (string.IsNullOrEmpty(leaf.PackageId))
++            if (string.IsNullOrWhiteSpace(leaf.PackageId))
+             {
+                 throw new InvalidOperationException(
+-                    "PackageId must be set before inserting a PackageDetailsCatalogLeaf. " +
+-                    "The NuGet catalog leaf should always provide a PackageId.");
++                    "PackageId must be set and non-empty before inserting a PackageDetailsCatalogLeaf. " +
++                    "The NuGet catalog leaf should always provide a valid PackageId.");
+             }
+ 
+             leaf.PackageIdLowered = leaf.PackageId.ToLowerInvariant();
+             
++            // Defensive check: ensure PackageIdLowered is not null or empty after setting
++            if (string.IsNullOrWhiteSpace(leaf.PackageIdLowered))
++            {
++                throw new InvalidOperationException(
++                    $"PackageIdLowered must not be null or empty. PackageId='{leaf.PackageId}'");
++            }
++            
+             Context.PackageDetailsCatalogLeafs.Add(leaf);
+             try
+             {
+                 await Save(token);
+             }
+-            catch (DbUpdateException ex) when (IsDuplicateKeyException(ex))
++            catch (DbUpdateException ex)
+             {
+-                // Race condition: another process inserted the same package between our AnyAsync check
+-                // and SaveChangesAsync. This is harmless - the package exists, which is what we wanted.
+-                // Detach the entity to prevent cascading failures on subsequent saves.
++                // Database constraint violation - detach entity to prevent cascading failures
+                 Context.Entry(leaf).State = EntityState.Detached;
+ 
+-                _logger.LogDebug(
+-                    "Package {PackageId} v{PackageVersion} already exists (concurrent insert), skipping.",
+-                    leaf.PackageId,
+-                    leaf.PackageVersion);
++                if (IsDuplicateKeyException(ex))
++                {
++                    // Race condition: another process inserted the same package between our AnyAsync check
++                    // and SaveChangesAsync. This is harmless - the package exists, which is what we wanted.
++                    _logger.LogDebug(
++                        "Package {PackageId} v{PackageVersion} already exists (concurrent insert), skipping.",
++                        leaf.PackageId,
++                        leaf.PackageVersion);
++                }
++                else if (IsNotNullViolationException(ex))
++                {
++                    _logger.LogError(ex,
++                        "NOT NULL constraint violation for package {PackageIdValue} v{PackageVersionValue}. " +
++                        "PackageId={PackageId}, PackageIdLowered={PackageIdLowered}",
++                        leaf.PackageId,
++                        leaf.PackageVersion,
++                        leaf.PackageId,
++                        leaf.PackageIdLowered);
++                }
++                else
++                {
++                    _logger.LogError(ex,
++                        "Database constraint violation for package {PackageId} v{PackageVersion}",
++                        leaf.PackageId,
++                        leaf.PackageVersion);
++                }
+             }
+         }
+     }
+@@ -191,6 +245,11 @@ private static bool IsDuplicateKeyException(DbUpdateException ex)
+         return ex.InnerException is PostgresException { SqlState: PostgresUniqueViolationCode };
+     }
+ 
++    private static bool IsNotNullViolationException(DbUpdateException ex)
++    {
++        return ex.InnerException is PostgresException { SqlState: PostgresNotNullViolationCode };
++    }
++
+     /// <summary>
+     /// Case-insensitive package key for efficient lookup in HashSet.
+     /// </summary>

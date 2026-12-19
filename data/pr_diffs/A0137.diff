@@ -1,0 +1,297 @@
+diff --git a/src/Nethermind/Nethermind.Synchronization.Test/SyncReportTest.cs b/src/Nethermind/Nethermind.Synchronization.Test/SyncReportTest.cs
+index f8a0a0eeafa7..f6dcc7a6dda5 100644
+--- a/src/Nethermind/Nethermind.Synchronization.Test/SyncReportTest.cs
++++ b/src/Nethermind/Nethermind.Synchronization.Test/SyncReportTest.cs
+@@ -4,7 +4,9 @@
+ using System;
+ using System.Collections.Generic;
+ using System.Globalization;
++using Nethermind.Blockchain.Find;
+ using Nethermind.Blockchain.Synchronization;
++using Nethermind.Core;
+ using Nethermind.Core.Timers;
+ using Nethermind.Logging;
+ using Nethermind.Stats;
+@@ -19,6 +21,19 @@ namespace Nethermind.Synchronization.Test
+     [TestFixture, Parallelizable(ParallelScope.All)]
+     public class SyncReportTest
+     {
++        private static Block CreateBlockWithTimestamp(DateTimeOffset timestamp)
++        {
++            return new Block(new BlockHeader(
++                Nethermind.Core.Crypto.Keccak.Zero,
++                Nethermind.Core.Crypto.Keccak.Zero,
++                Address.Zero,
++                0,
++                0,
++                0,
++                (ulong)timestamp.ToUnixTimeSeconds(),
++                []));
++        }
++
+         [Test]
+         public void Smoke(
+             [Values(true, false)]
+@@ -43,7 +58,7 @@ public void Smoke(
+                 FastSync = fastSync,
+             };
+ 
+-            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), LimboLogs.Instance, timerFactory);
++            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), Substitute.For<IBlockFinder>(), LimboLogs.Instance, timerFactory);
+ 
+             void UpdateMode()
+             {
+@@ -87,7 +102,7 @@ public void Ancient_bodies_and_receipts_are_reported_correctly()
+                 PivotNumber = 100,
+             };
+ 
+-            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), logManager, timerFactory);
++            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), Substitute.For<IBlockFinder>(), logManager, timerFactory);
+             syncReport.FastBlocksHeaders.Reset(0, 100);
+             syncReport.FastBlocksHeaders.CurrentQueued = 0;
+             syncReport.FastBlocksBodies.Reset(0, 70);
+@@ -135,7 +150,7 @@ public void Ancient_bodies_and_receipts_are_not_reported_until_feed_finishes_Ini
+                 syncConfig.AncientReceiptsBarrier = 35;
+             }
+ 
+-            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), logManager, timerFactory);
++            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), Substitute.For<IBlockFinder>(), logManager, timerFactory);
+             syncReport.SyncModeSelectorOnChanged(null, new SyncModeChangedEventArgs(SyncMode.None, SyncMode.FastHeaders | SyncMode.FastBodies | SyncMode.FastReceipts));
+             timer.Elapsed += Raise.Event();
+ 
+@@ -152,5 +167,124 @@ public void Ancient_bodies_and_receipts_are_not_reported_until_feed_finishes_Ini
+                 iLogger.DidNotReceive().Info("Old Receipts   0 / 100 (  0.00 %) | queue         0 | current            0 Blk/s | total            0 Blk/s");
+             }
+         }
++        [Test]
++        public void Sync_behind_warning_is_logged_when_head_is_behind()
++        {
++            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
++            ISyncPeerPool pool = Substitute.For<ISyncPeerPool>();
++            pool.InitializedPeersCount.Returns(1);
++            ITimerFactory timerFactory = Substitute.For<ITimerFactory>();
++            ITimer timer = Substitute.For<ITimer>();
++            timerFactory.CreateTimer(Arg.Any<TimeSpan>()).Returns(timer);
++            ILogManager logManager = Substitute.For<ILogManager>();
++            InterfaceLogger iLogger = Substitute.For<InterfaceLogger>();
++            iLogger.IsInfo.Returns(true);
++            iLogger.IsWarn.Returns(true);
++            ILogger logger = new(iLogger);
++            logManager.GetClassLogger(Arg.Any<string>()).Returns(logger);
++
++            // Set up a head block with a timestamp 10 minutes behind current time
++            IBlockFinder blockFinder = Substitute.For<IBlockFinder>();
++            blockFinder.Head.Returns(CreateBlockWithTimestamp(DateTimeOffset.UtcNow.AddMinutes(-10)));
++
++            SyncConfig syncConfig = new() { FastSync = true };
++
++            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), blockFinder, logManager, timerFactory);
++            syncReport.SyncModeSelectorOnChanged(null, new SyncModeChangedEventArgs(SyncMode.None, SyncMode.Full));
++
++            timer.Elapsed += Raise.Event();
++
++            iLogger.Received().Warn(Arg.Is<string>(s => s.Contains("Node is behind the head of the chain by")));
++        }
++
++        [Test]
++        public void Sync_behind_warning_is_logged_in_waiting_for_block_mode()
++        {
++            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
++            ISyncPeerPool pool = Substitute.For<ISyncPeerPool>();
++            pool.InitializedPeersCount.Returns(1);
++            ITimerFactory timerFactory = Substitute.For<ITimerFactory>();
++            ITimer timer = Substitute.For<ITimer>();
++            timerFactory.CreateTimer(Arg.Any<TimeSpan>()).Returns(timer);
++            ILogManager logManager = Substitute.For<ILogManager>();
++            InterfaceLogger iLogger = Substitute.For<InterfaceLogger>();
++            iLogger.IsInfo.Returns(true);
++            iLogger.IsWarn.Returns(true);
++            ILogger logger = new(iLogger);
++            logManager.GetClassLogger(Arg.Any<string>()).Returns(logger);
++
++            // Simulate blackout recovery: head is 2 hours behind, mode is WaitingForBlock (PoS beacon control)
++            IBlockFinder blockFinder = Substitute.For<IBlockFinder>();
++            blockFinder.Head.Returns(CreateBlockWithTimestamp(DateTimeOffset.UtcNow.AddHours(-2)));
++
++            SyncConfig syncConfig = new() { FastSync = true };
++
++            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), blockFinder, logManager, timerFactory);
++            syncReport.SyncModeSelectorOnChanged(null, new SyncModeChangedEventArgs(SyncMode.None, SyncMode.WaitingForBlock));
++
++            timer.Elapsed += Raise.Event();
++
++            iLogger.Received().Warn(Arg.Is<string>(s => s.Contains("Node is behind the head of the chain by")));
++        }
++
++        [Test]
++        public void Sync_behind_warning_is_not_logged_when_head_is_close()
++        {
++            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
++            ISyncPeerPool pool = Substitute.For<ISyncPeerPool>();
++            pool.InitializedPeersCount.Returns(1);
++            ITimerFactory timerFactory = Substitute.For<ITimerFactory>();
++            ITimer timer = Substitute.For<ITimer>();
++            timerFactory.CreateTimer(Arg.Any<TimeSpan>()).Returns(timer);
++            ILogManager logManager = Substitute.For<ILogManager>();
++            InterfaceLogger iLogger = Substitute.For<InterfaceLogger>();
++            iLogger.IsInfo.Returns(true);
++            iLogger.IsWarn.Returns(true);
++            ILogger logger = new(iLogger);
++            logManager.GetClassLogger(Arg.Any<string>()).Returns(logger);
++
++            // Set up a head block with a timestamp only 2 minutes behind (under threshold)
++            IBlockFinder blockFinder = Substitute.For<IBlockFinder>();
++            blockFinder.Head.Returns(CreateBlockWithTimestamp(DateTimeOffset.UtcNow.AddMinutes(-2)));
++
++            SyncConfig syncConfig = new() { FastSync = true };
++
++            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), blockFinder, logManager, timerFactory);
++            syncReport.SyncModeSelectorOnChanged(null, new SyncModeChangedEventArgs(SyncMode.None, SyncMode.Full));
++
++            timer.Elapsed += Raise.Event();
++
++            iLogger.DidNotReceive().Warn(Arg.Any<string>());
++        }
++
++        [Test]
++        public void Sync_behind_warning_is_not_logged_when_not_in_forward_sync()
++        {
++            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
++            ISyncPeerPool pool = Substitute.For<ISyncPeerPool>();
++            pool.InitializedPeersCount.Returns(1);
++            ITimerFactory timerFactory = Substitute.For<ITimerFactory>();
++            ITimer timer = Substitute.For<ITimer>();
++            timerFactory.CreateTimer(Arg.Any<TimeSpan>()).Returns(timer);
++            ILogManager logManager = Substitute.For<ILogManager>();
++            InterfaceLogger iLogger = Substitute.For<InterfaceLogger>();
++            iLogger.IsInfo.Returns(true);
++            iLogger.IsWarn.Returns(true);
++            ILogger logger = new(iLogger);
++            logManager.GetClassLogger(Arg.Any<string>()).Returns(logger);
++
++            // Head is 10 minutes behind, but sync mode is FastHeaders (not Full/FastSync/WaitingForBlock)
++            IBlockFinder blockFinder = Substitute.For<IBlockFinder>();
++            blockFinder.Head.Returns(CreateBlockWithTimestamp(DateTimeOffset.UtcNow.AddMinutes(-10)));
++
++            SyncConfig syncConfig = new() { FastSync = true };
++
++            SyncReport syncReport = new(pool, Substitute.For<INodeStatsManager>(), syncConfig, Substitute.For<IPivot>(), blockFinder, logManager, timerFactory);
++            syncReport.SyncModeSelectorOnChanged(null, new SyncModeChangedEventArgs(SyncMode.None, SyncMode.FastHeaders));
++
++            timer.Elapsed += Raise.Event();
++
++            iLogger.DidNotReceive().Warn(Arg.Any<string>());
++        }
+     }
+ }
+diff --git a/src/Nethermind/Nethermind.Synchronization/Reporting/SyncReport.cs b/src/Nethermind/Nethermind.Synchronization/Reporting/SyncReport.cs
+index 48cddfc837f6..a168443f439b 100644
+--- a/src/Nethermind/Nethermind.Synchronization/Reporting/SyncReport.cs
++++ b/src/Nethermind/Nethermind.Synchronization/Reporting/SyncReport.cs
+@@ -3,6 +3,7 @@
+ 
+ using System;
+ using System.Text;
++using Nethermind.Blockchain.Find;
+ using Nethermind.Blockchain.Synchronization;
+ using Nethermind.Core;
+ using Nethermind.Core.Timers;
+@@ -18,6 +19,7 @@ public class SyncReport : ISyncReport
+         private readonly ISyncPeerPool _syncPeerPool;
+         private readonly ISyncConfig _syncConfig;
+         private readonly IPivot _pivot;
++        private readonly IBlockFinder _blockFinder;
+         private readonly ILogger _logger;
+         private SyncMode _currentMode = SyncMode.None;
+ 
+@@ -28,14 +30,17 @@ public class SyncReport : ISyncReport
+         private const int NoProgressStateSyncReportFrequency = 30;
+         private const int SyncAllocatedPeersReportFrequency = 30;
+         private const int SyncFullPeersReportFrequency = 120;
++        private const int SyncBehindWarningFrequency = 6; // every 6 ticks × 10s = ~60s
++        private const ulong SyncBehindThresholdSeconds = 5 * 60;
+         private readonly TimeSpan _defaultReportingIntervals;
+ 
+-        public SyncReport(ISyncPeerPool syncPeerPool, INodeStatsManager nodeStatsManager, ISyncConfig syncConfig, IPivot pivot, ILogManager logManager, ITimerFactory? timerFactory = null, double tickTime = 1000)
++        public SyncReport(ISyncPeerPool syncPeerPool, INodeStatsManager nodeStatsManager, ISyncConfig syncConfig, IPivot pivot, IBlockFinder blockFinder, ILogManager logManager, ITimerFactory? timerFactory = null, double tickTime = 1000)
+         {
+             _logger = logManager?.GetClassLogger() ?? throw new ArgumentNullException(nameof(logManager));
+             _syncPeerPool = syncPeerPool ?? throw new ArgumentNullException(nameof(syncPeerPool));
+             _syncConfig = syncConfig ?? throw new ArgumentNullException(nameof(syncConfig));
+             _pivot = pivot ?? throw new ArgumentNullException(nameof(pivot));
++            _blockFinder = blockFinder ?? throw new ArgumentNullException(nameof(blockFinder));
+             _syncPeersReport = new SyncPeersReport(syncPeerPool, nodeStatsManager, logManager);
+             _defaultReportingIntervals = TimeSpan.FromSeconds(_logger.IsDebug ? 1 : 10);
+             _timer = (timerFactory ?? TimerFactory.Default).CreateTimer(_defaultReportingIntervals);
+@@ -96,6 +101,11 @@ private void TimerOnElapsed(object? sender, EventArgs e)
+                 WriteSyncReport();
+             }
+ 
++            if (_reportId % SyncBehindWarningFrequency == 0)
++            {
++                WriteSyncBehindWarning();
++            }
++
+             if (_reportId % SyncFullPeersReportFrequency == 0)
+             {
+                 _syncPeersReport.WriteFullReport();
+@@ -287,6 +297,59 @@ private void WriteBeaconSyncReport()
+             BeaconHeaders.LogProgress();
+         }
+ 
++        private void WriteSyncBehindWarning()
++        {
++            if (!_logger.IsWarn) return;
++
++            SyncMode currentSyncMode = _currentMode;
++            if ((currentSyncMode & (SyncMode.Full | SyncMode.FastSync | SyncMode.WaitingForBlock)) == 0)
++                return;
++
++            Block? head = _blockFinder.Head;
++            if (head is null)
++                return;
++
++            ulong headTimestamp = head.Header.Timestamp;
++            ulong currentTimestamp = (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
++
++            if (headTimestamp >= currentTimestamp)
++                return;
++
++            ulong secondsBehind = currentTimestamp - headTimestamp;
++            if (secondsBehind <= SyncBehindThresholdSeconds)
++                return;
++
++            decimal blocksPerSecond = FullSyncBlocksDownloaded.CurrentPerSecond;
++            long blocksRemaining = FullSyncBlocksDownloaded.TargetValue - FullSyncBlocksDownloaded.CurrentValue;
++
++            string etaMessage;
++            if (blocksPerSecond > 0 && blocksRemaining > 0)
++            {
++                ulong etaSeconds = (ulong)((double)blocksRemaining / (double)blocksPerSecond);
++                etaMessage = $" Estimated time to catch up: {FormatSeconds(etaSeconds)}";
++            }
++            else
++            {
++                etaMessage = "";
++            }
++
++            _logger.Warn($"Node is behind the head of the chain by {FormatSeconds(secondsBehind)}.{etaMessage}");
++        }
++
++        private static string FormatSeconds(ulong totalSeconds)
++        {
++            ulong days = totalSeconds / 86400;
++            ulong hours = totalSeconds % 86400 / 3600;
++            ulong minutes = totalSeconds % 3600 / 60;
++            ulong seconds = totalSeconds % 60;
++
++            if (days >= 1)
++                return $"{days}d {hours}h {minutes}m";
++            if (hours >= 1)
++                return $"{hours}h {minutes}m";
++            return $"{minutes}m {seconds}s";
++        }
++
+         public void Dispose()
+         {
+             _timer.Dispose();

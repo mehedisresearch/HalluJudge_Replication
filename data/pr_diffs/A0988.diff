@@ -1,0 +1,365 @@
+diff --git a/README.md b/README.md
+index 41400ee..74e0a06 100644
+--- a/README.md
++++ b/README.md
+@@ -16,7 +16,7 @@ A lightweight and developer-driven API to query and parse OBD commands.
+ 
+ Written in pure Kotlin and platform agnostic with a simple and easy to use interface, so you can hack your car without any hassle. :blue_car:
+ 
+-This is a flexible API that allows developers to plug-in to any connection interface (Bluetooth, Wifi, USB...). By default we use an `ObdDeviceConnection` that receives an `InputStream` and an `OutputStream` as parameters (so if you can get this from your connection interface, you're good to go :thumbsup:).
++This is a flexible API that allows developers to plug-in to any connection interface (Bluetooth, Wi-Fi, USB...). By default we use an `ObdDeviceConnection` that receives an `InputStream` and an `OutputStream` as parameters (so if you can get this from your connection interface, you're good to go :thumbsup:).
+ 
+ 
+ ## Installation
+@@ -76,7 +76,7 @@ Get an `InputStream` and an `OutputStream` from your connection interface and cr
+ val obdConnection = ObdDeviceConnection(inputStream, outputStream)
+ ```
+ 
+-With this, you're ready to run any command you want, just pass the command instance to the `.run` method. This command accepts 3 parameters: `command`, `useCache` (default = `false`) and `delayTime` (default = `0`).
++With this, you're ready to run any command you want, just pass the command instance to the `.run` method from a coroutine. This command accepts 4 parameters: `command`, `useCache` (default = `false`), `delayTime` (default = `0`) and `maxRetries` (default = `5`).
+ 
+ ```kotlin
+ // Retrieving OBD Speed Command
+@@ -86,9 +86,13 @@ val response = obdConnection.run(SpeedCommand())
+ val cachedResponse = obdConnection.run(VINCommand(), useCache = true)
+ 
+ // With a delay time - with this, the API will wait 500ms after executing the command
+-val delayedResponse = obdConnection(RPMCommand(), delayTime = 500L)
++val delayedResponse = obdConnection.run(RPMCommand(), delayTime = 500L)
+ ```
+ 
++Android note: call `run()` from a background coroutine context (for example, `Dispatchers.IO`), not from the main thread.
++
++Concurrency note: each `ObdDeviceConnection` instance is a serialized command channel. Reuse one instance per physical connection.
++
+ The retuned object is a `ObdResponse` and has the following attributes:
+ 
+ | Attribute | Type | Description |
+diff --git a/src/main/kotlin/com/github/eltonvs/obd/connection/ObdDeviceConnection.kt b/src/main/kotlin/com/github/eltonvs/obd/connection/ObdDeviceConnection.kt
+index 7211301..e2343ed 100644
+--- a/src/main/kotlin/com/github/eltonvs/obd/connection/ObdDeviceConnection.kt
++++ b/src/main/kotlin/com/github/eltonvs/obd/connection/ObdDeviceConnection.kt
+@@ -5,35 +5,38 @@ import com.github.eltonvs.obd.command.ObdRawResponse
+ import com.github.eltonvs.obd.command.ObdResponse
+ import com.github.eltonvs.obd.command.RegexPatterns.SEARCHING_PATTERN
+ import com.github.eltonvs.obd.command.removeAll
++import kotlinx.coroutines.CoroutineDispatcher
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.delay
+-import kotlinx.coroutines.runBlocking
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
+ import java.io.InputStream
+ import java.io.OutputStream
+-import kotlin.system.measureTimeMillis
+ 
+ 
+-class ObdDeviceConnection(
++class ObdDeviceConnection @JvmOverloads constructor(
+     private val inputStream: InputStream,
+-    private val outputStream: OutputStream
++    private val outputStream: OutputStream,
++    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+ ) {
+-    private val responseCache = mutableMapOf<ObdCommand, ObdRawResponse>()
++    private val runMutex = Mutex()
++    private val responseCache = mutableMapOf<String, ObdRawResponse>()
+ 
+     suspend fun run(
+         command: ObdCommand,
+         useCache: Boolean = false,
+         delayTime: Long = 0,
+         maxRetries: Int = 5,
+-    ): ObdResponse = runBlocking {
++    ): ObdResponse = runMutex.withLock {
++        val cacheKey = cacheKey(command)
+         val obdRawResponse =
+-            if (useCache && responseCache[command] != null) {
+-                responseCache.getValue(command)
++            if (useCache && responseCache[cacheKey] != null) {
++                responseCache.getValue(cacheKey)
+             } else {
+                 runCommand(command, delayTime, maxRetries).also {
+-                    // Save response to cache
+                     if (useCache) {
+-                        responseCache[command] = it
++                        responseCache[cacheKey] = it
+                     }
+                 }
+             }
+@@ -41,49 +44,46 @@ class ObdDeviceConnection(
+     }
+ 
+     private suspend fun runCommand(command: ObdCommand, delayTime: Long, maxRetries: Int): ObdRawResponse {
+-        var rawData = ""
+-        val elapsedTime = measureTimeMillis {
+-            sendCommand(command, delayTime)
+-            rawData = readRawData(maxRetries)
+-        }
++        val start = System.currentTimeMillis()
++        sendCommand(command, delayTime)
++        val rawData = readRawData(maxRetries)
++        val elapsedTime = System.currentTimeMillis() - start
+         return ObdRawResponse(rawData, elapsedTime)
+     }
+ 
+-    private suspend fun sendCommand(command: ObdCommand, delayTime: Long) = runBlocking {
+-        withContext(Dispatchers.IO) {
++    private suspend fun sendCommand(command: ObdCommand, delayTime: Long) {
++        withContext(ioDispatcher) {
+             outputStream.write("${command.rawCommand}\r".toByteArray())
+             outputStream.flush()
+-            if (delayTime > 0) {
+-                delay(delayTime)
+-            }
++        }
++        if (delayTime > 0) {
++            delay(delayTime)
+         }
+     }
+ 
+-    private suspend fun readRawData(maxRetries: Int): String = runBlocking {
+-        var b: Byte
+-        var c: Char
+-        val res = StringBuffer()
++    private suspend fun readRawData(maxRetries: Int): String = withContext(ioDispatcher) {
++        val res = StringBuilder()
+         var retriesCount = 0
+ 
+-        withContext(Dispatchers.IO) {
+-            // read until '>' arrives OR end of stream reached (-1)
+-            while (retriesCount <= maxRetries) {
+-                if (inputStream.available() > 0) {
+-                    b = inputStream.read().toByte()
+-                    if (b < 0) {
+-                        break
+-                    }
+-                    c = b.toInt().toChar()
+-                    if (c == '>') {
+-                        break
+-                    }
+-                    res.append(c)
+-                } else {
+-                    retriesCount += 1
+-                    delay(500)
++        // read until '>' arrives OR end of stream reached (-1)
++        while (retriesCount <= maxRetries) {
++            if (inputStream.available() > 0) {
++                val byteValue = inputStream.read()
++                if (byteValue == -1) {
++                    break
++                }
++                val charValue = byteValue.toChar()
++                if (charValue == '>') {
++                    break
+                 }
++                res.append(charValue)
++            } else {
++                retriesCount += 1
++                delay(500)
+             }
+-            removeAll(SEARCHING_PATTERN, res.toString()).trim()
+         }
++        removeAll(SEARCHING_PATTERN, res.toString()).trim()
+     }
+-}
+\ No newline at end of file
++
++    private fun cacheKey(command: ObdCommand): String = "${command.tag}:${command.rawCommand}"
++}
+diff --git a/src/test/kotlin/com/github/eltonvs/obd/connection/ObdDeviceConnectionTest.kt b/src/test/kotlin/com/github/eltonvs/obd/connection/ObdDeviceConnectionTest.kt
+new file mode 100644
+index 0000000..d1de7fb
+--- /dev/null
++++ b/src/test/kotlin/com/github/eltonvs/obd/connection/ObdDeviceConnectionTest.kt
+@@ -0,0 +1,189 @@
++package com.github.eltonvs.obd.connection
++
++import com.github.eltonvs.obd.command.ObdCommand
++import com.github.eltonvs.obd.command.ObdRawResponse
++import java.io.ByteArrayOutputStream
++import java.io.InputStream
++import java.io.OutputStream
++import java.util.ArrayDeque
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.async
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withTimeout
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertFailsWith
++import kotlin.test.assertTrue
++
++class ObdDeviceConnectionTest {
++
++    @Test
++    fun `runs one command at a time when invoked concurrently`() = runBlocking {
++        val input = ScriptedInputStream()
++        val output = ScriptedOutputStream(
++            input = input,
++            responses = mapOf(
++                "01 0D" to ResponsePlan(payload = "410D40>", delayMs = 200),
++                "01 0C" to ResponsePlan(payload = "410C1AF8>")
++            )
++        )
++
++        val connection = ObdDeviceConnection(input, output, Dispatchers.Default)
++        val speedCommand = TestObdCommand(tag = "SPEED", pid = "0D")
++        val rpmCommand = TestObdCommand(tag = "RPM", pid = "0C")
++
++        val first = async { connection.run(speedCommand) }
++        delay(20)
++        val second = async { connection.run(rpmCommand) }
++
++        first.await()
++        second.await()
++
++        assertEquals(listOf("01 0D", "01 0C"), output.writes)
++        assertTrue(
++            actual = output.writeTimes[1] - output.writeTimes[0] >= 450L,
++            message = "Second command should be written only after first command completes"
++        )
++    }
++
++    @Test
++    fun `uses cache safely when called concurrently`() = runBlocking {
++        val input = ScriptedInputStream()
++        val output = ScriptedOutputStream(
++            input = input,
++            responses = mapOf("01 05" to ResponsePlan(payload = "41057B>"))
++        )
++
++        val connection = ObdDeviceConnection(input, output, Dispatchers.Default)
++        val commandA = TestObdCommand(tag = "COOLANT_TEMP", pid = "05")
++        val commandB = TestObdCommand(tag = "COOLANT_TEMP", pid = "05")
++
++        val first = async { connection.run(commandA, useCache = true) }
++        val second = async { connection.run(commandB, useCache = true) }
++
++        assertEquals("41057B", first.await().value)
++        assertEquals("41057B", second.await().value)
++        assertEquals(1, output.writes.size)
++    }
++
++    @Test
++    fun `handles EOF while reading response`() = runBlocking {
++        val input = DisconnectAfterPayloadInputStream(payload = "410D40")
++        val output = ByteArrayOutputStream()
++        val connection = ObdDeviceConnection(input, output, Dispatchers.Default)
++        val command = TestObdCommand(tag = "SPEED", pid = "0D")
++
++        val response = connection.run(command)
++
++        assertEquals("410D40", response.value)
++        assertEquals("410D40", response.rawResponse.value)
++    }
++
++    @Test
++    fun `propagates cancellation while waiting for data`() {
++        runBlocking {
++            val input = IdleInputStream()
++            val output = ByteArrayOutputStream()
++            val connection = ObdDeviceConnection(input, output, Dispatchers.Default)
++            val command = TestObdCommand(tag = "SPEED", pid = "0D")
++
++            withTimeout(2_000) {
++                val runningCommand = async { connection.run(command, maxRetries = 1_000) }
++                delay(100)
++                runningCommand.cancel()
++
++                assertFailsWith<CancellationException> { runningCommand.await() }
++            }
++        }
++    }
++}
++
++private class TestObdCommand(
++    override val tag: String,
++    override val pid: String,
++    override val mode: String = "01"
++) : ObdCommand() {
++    override val name: String = tag
++    override val skipDigitCheck: Boolean = true
++    override val handler: (ObdRawResponse) -> String = { it.processedValue }
++}
++
++private data class ResponsePlan(
++    val payload: String,
++    val delayMs: Long = 0L
++)
++
++private class ScriptedInputStream : InputStream() {
++    private val bytes = ArrayDeque<Int>()
++
++    @Synchronized
++    fun enqueue(payload: String) {
++        payload.toByteArray().forEach { byte ->
++            bytes.addLast(byte.toInt() and 0xFF)
++        }
++    }
++
++    @Synchronized
++    override fun available(): Int = bytes.size
++
++    @Synchronized
++    override fun read(): Int = if (bytes.isNotEmpty()) bytes.removeFirst() else -1
++}
++
++private class ScriptedOutputStream(
++    private val input: ScriptedInputStream,
++    private val responses: Map<String, ResponsePlan>
++) : OutputStream() {
++    val writes = mutableListOf<String>()
++    val writeTimes = mutableListOf<Long>()
++
++    override fun write(b: Int) {
++        throw UnsupportedOperationException("write(Int) is not used in these tests")
++    }
++
++    @Synchronized
++    override fun write(b: ByteArray, off: Int, len: Int) {
++        val rawCommand = String(b, off, len).trim()
++        writes.add(rawCommand)
++        writeTimes.add(System.currentTimeMillis())
++
++        val plan = responses[rawCommand]
++            ?: throw IllegalArgumentException("Missing scripted response for command [$rawCommand]")
++
++        if (plan.delayMs > 0) {
++            Thread {
++                Thread.sleep(plan.delayMs)
++                input.enqueue(plan.payload)
++            }.start()
++        } else {
++            input.enqueue(plan.payload)
++        }
++    }
++}
++
++private class DisconnectAfterPayloadInputStream(payload: String) : InputStream() {
++    private val bytes = payload.toByteArray()
++    private var index = 0
++    private var eofReturned = false
++
++    override fun available(): Int {
++        return if (index < bytes.size || !eofReturned) 1 else 0
++    }
++
++    override fun read(): Int {
++        return if (index < bytes.size) {
++            bytes[index++].toInt() and 0xFF
++        } else {
++            eofReturned = true
++            -1
++        }
++    }
++}
++
++private class IdleInputStream : InputStream() {
++    override fun available(): Int = 0
++
++    override fun read(): Int = -1
++}

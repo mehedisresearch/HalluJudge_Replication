@@ -1,0 +1,305 @@
+diff --git a/packages/transaction-controller/CHANGELOG.md b/packages/transaction-controller/CHANGELOG.md
+index 6c99c714f76..a7a5fb27ac0 100644
+--- a/packages/transaction-controller/CHANGELOG.md
++++ b/packages/transaction-controller/CHANGELOG.md
+@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ## [Unreleased]
+ 
++### Added
++
++- Add support for `submitHistoryLimit` feature flag to configure the maximum number of entries in the submit history ([#7648](https://github.com/MetaMask/core/pull/7648))
++  - Defaults to 100 if not provided.
++- Add support for `transactionHistoryLimit` feature flag to configure the maximum number of transactions stored in state ([#7648](https://github.com/MetaMask/core/pull/7648))
++  - Defaults to 40 if not provided.
++
++### Changed
++
++- **DEPRECATED**: The `transactionHistoryLimit` constructor option is now deprecated ([#7648](https://github.com/MetaMask/core/pull/7648))
++  - Use the `transactionHistoryLimit` feature flag in `RemoteFeatureFlagController` instead.
++  - This option will be removed in a future version.
++
+ ## [62.9.2]
+ 
+ ### Changed
+diff --git a/packages/transaction-controller/src/TransactionController.test.ts b/packages/transaction-controller/src/TransactionController.test.ts
+index eaf8b4eaab4..4b7f34ff0c5 100644
+--- a/packages/transaction-controller/src/TransactionController.test.ts
++++ b/packages/transaction-controller/src/TransactionController.test.ts
+@@ -94,6 +94,10 @@ import {
+ import { getBalanceChanges } from './utils/balance-changes';
+ import { addTransactionBatch } from './utils/batch';
+ import { getDelegationAddress } from './utils/eip7702';
++import {
++  getSubmitHistoryLimit,
++  getTransactionHistoryLimit,
++} from './utils/feature-flags';
+ import { updateFirstTimeInteraction } from './utils/first-time-interaction';
+ import {
+   addGasBuffer,
+@@ -570,6 +574,10 @@ describe('TransactionController', () => {
+   const updateFirstTimeInteractionMock = jest.mocked(
+     updateFirstTimeInteraction,
+   );
++  const getSubmitHistoryLimitMock = jest.mocked(getSubmitHistoryLimit);
++  const getTransactionHistoryLimitMock = jest.mocked(
++    getTransactionHistoryLimit,
++  );
+ 
+   let mockEthQuery: EthQuery;
+   let getNonceLockSpy: jest.Mock;
+@@ -1028,6 +1036,9 @@ describe('TransactionController', () => {
+     });
+ 
+     updateFirstTimeInteractionMock.mockResolvedValue(undefined);
++
++    getSubmitHistoryLimitMock.mockReturnValue(100);
++    getTransactionHistoryLimitMock.mockReturnValue(40);
+   });
+ 
+   describe('constructor', () => {
+@@ -4956,6 +4967,8 @@ describe('TransactionController', () => {
+     });
+ 
+     it('limits max transactions when adding to state', async () => {
++      getTransactionHistoryLimitMock.mockReturnValue(1);
++
+       const { controller } = setupController({
+         options: { transactionHistoryLimit: 1 },
+       });
+diff --git a/packages/transaction-controller/src/TransactionController.ts b/packages/transaction-controller/src/TransactionController.ts
+index 670a3fba393..2f5f942d70e 100644
+--- a/packages/transaction-controller/src/TransactionController.ts
++++ b/packages/transaction-controller/src/TransactionController.ts
+@@ -138,6 +138,10 @@ import {
+   signAuthorizationList,
+ } from './utils/eip7702';
+ import { validateConfirmedExternalTransaction } from './utils/external-transactions';
++import {
++  getSubmitHistoryLimit,
++  getTransactionHistoryLimit,
++} from './utils/feature-flags';
+ import { updateFirstTimeInteraction } from './utils/first-time-interaction';
+ import {
+   addGasBuffer,
+@@ -218,8 +222,6 @@ const metadata: StateMetadata<TransactionControllerState> = {
+   },
+ };
+ 
+-const SUBMIT_HISTORY_LIMIT = 100;
+-
+ /**
+  * Object with new transaction's meta and a promise resolving to the
+  * transaction hash if successful.
+@@ -519,8 +521,14 @@ export type TransactionControllerOptions = {
+   testGasFeeFlows?: boolean;
+   trace?: TraceCallback;
+ 
+-  /** Transaction history limit. */
+-  transactionHistoryLimit: number;
++  /**
++   * Transaction history limit.
++   *
++   * @deprecated Use the `transactionHistoryLimit` feature flag in
++   * `RemoteFeatureFlagController` instead. This option will be removed
++   * in a future version.
++   */
++  transactionHistoryLimit?: number;
+ 
+   /** The controller hooks. */
+   hooks: {
+@@ -932,8 +940,6 @@ export class TransactionController extends BaseController<
+ 
+   readonly #trace: TraceCallback;
+ 
+-  readonly #transactionHistoryLimit: number;
+-
+   /**
+    * Constructs a TransactionController.
+    *
+@@ -965,7 +971,6 @@ export class TransactionController extends BaseController<
+       state,
+       testGasFeeFlows,
+       trace,
+-      transactionHistoryLimit = 40,
+     } = options;
+ 
+     super({
+@@ -1038,7 +1043,6 @@ export class TransactionController extends BaseController<
+     this.#sign = sign;
+     this.#testGasFeeFlows = testGasFeeFlows === true;
+     this.#trace = trace ?? (((_request, fn) => fn?.()) as TraceCallback);
+-    this.#transactionHistoryLimit = transactionHistoryLimit;
+ 
+     const findNetworkClientIdByChainId = (chainId: Hex): string => {
+       return this.messenger.call(
+@@ -3473,6 +3477,7 @@ export class TransactionController extends BaseController<
+     transactions: TransactionMeta[],
+   ): TransactionMeta[] {
+     const nonceNetworkSet = new Set();
++    const transactionHistoryLimit = getTransactionHistoryLimit(this.messenger);
+ 
+     const txsToKeep = [...transactions]
+       .sort((a, b) => (a.time > b.time ? -1 : 1)) // Descending time order
+@@ -3487,7 +3492,7 @@ export class TransactionController extends BaseController<
+           if (nonceNetworkSet.has(key)) {
+             return true;
+           } else if (
+-            nonceNetworkSet.size < this.#transactionHistoryLimit ||
++            nonceNetworkSet.size < transactionHistoryLimit ||
+             !this.#isFinalState(status)
+           ) {
+             nonceNetworkSet.add(key);
+@@ -4542,10 +4547,12 @@ export class TransactionController extends BaseController<
+ 
+     log('Updating submit history', submitHistoryEntry);
+ 
++    const submitHistoryLimit = getSubmitHistoryLimit(this.messenger);
++
+     this.update((state) => {
+       const { submitHistory } = state;
+ 
+-      if (submitHistory.length === SUBMIT_HISTORY_LIMIT) {
++      if (submitHistory.length >= submitHistoryLimit) {
+         submitHistory.pop();
+       }
+ 
+diff --git a/packages/transaction-controller/src/utils/feature-flags.test.ts b/packages/transaction-controller/src/utils/feature-flags.test.ts
+index b89b7a66eb8..3706c703ca7 100644
+--- a/packages/transaction-controller/src/utils/feature-flags.test.ts
++++ b/packages/transaction-controller/src/utils/feature-flags.test.ts
+@@ -17,6 +17,8 @@ import {
+   getGasFeeRandomisation,
+   getGasEstimateFallback,
+   getGasEstimateBuffer,
++  getSubmitHistoryLimit,
++  getTransactionHistoryLimit,
+   FeatureFlag,
+   getIncomingTransactionsPollingInterval,
+   getTimeoutAttempts,
+@@ -349,6 +351,58 @@ describe('Feature Flags Utils', () => {
+     });
+   });
+ 
++  describe('getSubmitHistoryLimit', () => {
++    it('returns value from remote feature flag controller', () => {
++      mockFeatureFlags({
++        [FeatureFlag.Transactions]: {
++          submitHistoryLimit: 50,
++        },
++      });
++
++      expect(getSubmitHistoryLimit(controllerMessenger)).toBe(50);
++    });
++
++    it('returns default value if undefined', () => {
++      mockFeatureFlags({});
++      expect(getSubmitHistoryLimit(controllerMessenger)).toBe(100);
++    });
++
++    it('returns default value if Transactions flag is defined but submitHistoryLimit is not', () => {
++      mockFeatureFlags({
++        [FeatureFlag.Transactions]: {
++          batchSizeLimit: 5,
++        },
++      });
++      expect(getSubmitHistoryLimit(controllerMessenger)).toBe(100);
++    });
++  });
++
++  describe('getTransactionHistoryLimit', () => {
++    it('returns value from remote feature flag controller', () => {
++      mockFeatureFlags({
++        [FeatureFlag.Transactions]: {
++          transactionHistoryLimit: 20,
++        },
++      });
++
++      expect(getTransactionHistoryLimit(controllerMessenger)).toBe(20);
++    });
++
++    it('returns default value if undefined', () => {
++      mockFeatureFlags({});
++      expect(getTransactionHistoryLimit(controllerMessenger)).toBe(40);
++    });
++
++    it('returns default value if Transactions flag is defined but transactionHistoryLimit is not', () => {
++      mockFeatureFlags({
++        [FeatureFlag.Transactions]: {
++          batchSizeLimit: 5,
++        },
++      });
++      expect(getTransactionHistoryLimit(controllerMessenger)).toBe(40);
++    });
++  });
++
+   describe('getAcceleratedPollingParams', () => {
+     it('returns default values if no feature flags set', () => {
+       mockFeatureFlags({});
+diff --git a/packages/transaction-controller/src/utils/feature-flags.ts b/packages/transaction-controller/src/utils/feature-flags.ts
+index b504f9709d2..a99fba5630c 100644
+--- a/packages/transaction-controller/src/utils/feature-flags.ts
++++ b/packages/transaction-controller/src/utils/feature-flags.ts
+@@ -13,6 +13,8 @@ const DEFAULT_BLOCK_TIME = 12 * 1000;
+ const DEFAULT_GAS_ESTIMATE_FALLBACK_BLOCK_PERCENT = 35;
+ const DEFAULT_GAS_ESTIMATE_BUFFER = 1;
+ const DEFAULT_INCOMING_TRANSACTIONS_POLLING_INTERVAL_MS = 1000 * 60 * 4; // 4 Minutes
++const DEFAULT_SUBMIT_HISTORY_LIMIT = 100;
++const DEFAULT_TRANSACTION_HISTORY_LIMIT = 40;
+ 
+ /**
+  * Feature flags supporting the transaction controller.
+@@ -109,6 +111,12 @@ export type TransactionControllerFeatureFlags = {
+     /** Maximum number of transactions that can be in an external batch. */
+     batchSizeLimit?: number;
+ 
++    /** Maximum number of entries in the submit history. */
++    submitHistoryLimit?: number;
++
++    /** Maximum number of transactions stored in state. */
++    transactionHistoryLimit?: number;
++
+     /**
+      * Accelerated polling is used to speed up the polling process for
+      * transactions that are not yet confirmed.
+@@ -260,6 +268,40 @@ export function getBatchSizeLimit(
+   );
+ }
+ 
++/**
++ * Retrieves the submit history limit.
++ * Defaults to 100 if not set.
++ *
++ * @param messenger - The controller messenger instance.
++ * @returns The submit history limit.
++ */
++export function getSubmitHistoryLimit(
++  messenger: TransactionControllerMessenger,
++): number {
++  const featureFlags = getFeatureFlags(messenger);
++  return (
++    featureFlags?.[FeatureFlag.Transactions]?.submitHistoryLimit ??
++    DEFAULT_SUBMIT_HISTORY_LIMIT
++  );
++}
++
++/**
++ * Retrieves the transaction history limit.
++ * Defaults to 40 if not set.
++ *
++ * @param messenger - The controller messenger instance.
++ * @returns The transaction history limit.
++ */
++export function getTransactionHistoryLimit(
++  messenger: TransactionControllerMessenger,
++): number {
++  const featureFlags = getFeatureFlags(messenger);
++  return (
++    featureFlags?.[FeatureFlag.Transactions]?.transactionHistoryLimit ??
++    DEFAULT_TRANSACTION_HISTORY_LIMIT
++  );
++}
++
+ /**
+  * Retrieves the accelerated polling parameters for a given chain ID.
+  *

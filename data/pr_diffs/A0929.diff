@@ -1,0 +1,203 @@
+diff --git a/apps/nx-mcp-e2e/src/tools.test.ts b/apps/nx-mcp-e2e/src/tools.test.ts
+index 80968607347..b9ea5867aa6 100644
+--- a/apps/nx-mcp-e2e/src/tools.test.ts
++++ b/apps/nx-mcp-e2e/src/tools.test.ts
+@@ -9,9 +9,9 @@ import { rmSync } from 'node:fs';
+ import { join } from 'node:path';
+ 
+ describe('tools', () => {
+-  let invokeMCPInspectorCLI: (
+-    ...args: string[]
+-  ) => ReturnType<typeof JSON.parse>;
++  let invokeMCPInspectorCLI: Awaited<
++    ReturnType<typeof createInvokeMCPInspectorCLI>
++  >;
+   const workspaceName = uniq('nx-mcp-smoke-test');
+   const testWorkspacePath = join(e2eCwd, workspaceName);
+ 
+@@ -20,7 +20,10 @@ describe('tools', () => {
+       name: workspaceName,
+       options: simpleReactWorkspaceOptions,
+     });
+-    invokeMCPInspectorCLI = await createInvokeMCPInspectorCLI(e2eCwd);
++    invokeMCPInspectorCLI = await createInvokeMCPInspectorCLI(
++      e2eCwd,
++      workspaceName,
++    );
+   });
+ 
+   afterAll(() => {
+@@ -36,6 +39,7 @@ describe('tools', () => {
+     expect(toolNames).toEqual([
+       'nx_docs',
+       'nx_available_plugins',
++      'nx_workspace_path',
+       'nx_workspace',
+       'nx_project_details',
+       'nx_generators',
+diff --git a/apps/nx-mcp-e2e/src/workspace_path.test.ts b/apps/nx-mcp-e2e/src/workspace_path.test.ts
+new file mode 100644
+index 00000000000..493ba77ab7d
+--- /dev/null
++++ b/apps/nx-mcp-e2e/src/workspace_path.test.ts
+@@ -0,0 +1,58 @@
++import {
++  createInvokeMCPInspectorCLI,
++  e2eCwd,
++  newWorkspace,
++  simpleReactWorkspaceOptions,
++  uniq,
++} from '@nx-console/shared-e2e-utils';
++import { rmSync } from 'node:fs';
++import { join } from 'node:path';
++
++describe('tools', () => {
++  let invokeMCPInspectorCLI: Awaited<
++    ReturnType<typeof createInvokeMCPInspectorCLI>
++  >;
++  const workspaceName = uniq('nx-mcp-smoke-test-workspace');
++  const testWorkspacePath = join(e2eCwd, workspaceName);
++
++  beforeAll(async () => {
++    newWorkspace({
++      name: workspaceName,
++      options: simpleReactWorkspaceOptions,
++    });
++    invokeMCPInspectorCLI = await createInvokeMCPInspectorCLI(
++      e2eCwd,
++      workspaceName,
++    );
++  });
++
++  afterAll(() => {
++    rmSync(testWorkspacePath, { recursive: true, force: true });
++  });
++
++  it('should return the cwd of the workspace if workspace path is not provided', () => {
++    const result = invokeMCPInspectorCLI(
++      '--method tools/call',
++      '--tool-name nx_workspace_path',
++    );
++    expect(result.content[0].text).toBe(testWorkspacePath);
++  });
++
++  it('should return the workspace path when provided as a positional', () => {
++    const result = invokeMCPInspectorCLI(
++      'my/workspace/path/positional',
++      '--method tools/call',
++      '--tool-name nx_workspace_path',
++    );
++    expect(result.content[0].text).toBe('my/workspace/path/positional');
++  });
++
++  it('should return the workspace path when provided as an option', () => {
++    const result = invokeMCPInspectorCLI(
++      '--workspace-path my/workspace/path/named-arg',
++      '--method tools/call',
++      '--tool-name nx_workspace_path',
++    );
++    expect(result.content[0].text).toBe('my/workspace/path/named-arg');
++  });
++});
+diff --git a/apps/nx-mcp/src/main.ts b/apps/nx-mcp/src/main.ts
+index 8a97495e738..c17a93b6db1 100644
+--- a/apps/nx-mcp/src/main.ts
++++ b/apps/nx-mcp/src/main.ts
+@@ -74,8 +74,8 @@ async function main() {
+     .help()
+     .parseSync() as ArgvType;
+ 
+-  const nxWorkspacePath: string | undefined =
+-    argv.workspacePath || (argv._[0] as string);
++  const nxWorkspacePath: string =
++    (argv.workspacePath || (argv._[0] as string) || process.cwd()) as string;
+ 
+   let googleAnalytics: GoogleAnalytics | undefined;
+ 
+diff --git a/libs/nx-mcp/nx-mcp-server/src/lib/nx-mcp-server.ts b/libs/nx-mcp/nx-mcp-server/src/lib/nx-mcp-server.ts
+index d1b5c91799d..c714ec3cbe0 100644
+--- a/libs/nx-mcp/nx-mcp-server/src/lib/nx-mcp-server.ts
++++ b/libs/nx-mcp/nx-mcp-server/src/lib/nx-mcp-server.ts
+@@ -12,6 +12,7 @@ import {
+   getProjectGraphPrompt,
+   getProjectGraphVisualizationMessage,
+   getTaskGraphVisualizationMessage,
++  NX_WORKSPACE_PATH,
+ } from '@nx-console/shared-llm-context';
+ import {
+   checkIsNxWorkspace,
+@@ -208,6 +209,28 @@ export class NxMcpServerWrapper {
+   }
+ 
+   private async registerWorkspaceTools(): Promise<void> {
++    this.server.tool(
++      NX_WORKSPACE_PATH,
++      'Returns the path to the Nx workspace root',
++      {
++        readOnlyHint: true,
++      },
++      async () => {
++        this.telemetry?.logUsage('ai.tool-call', {
++          tool: NX_WORKSPACE,
++        });
++        debugger;
++        return {
++          content: [
++            {
++              type: 'text',
++              text: this._nxWorkspacePath ?? 'No workspace path set',
++            },
++          ],
++        };
++      },
++    );
++
+     this.server.tool(
+       NX_WORKSPACE,
+       'Returns a readable representation of the nx project graph and the nx.json that configures nx. If there are project graph errors, it also returns them. Use it to answer questions about the nx workspace and architecture',
+diff --git a/libs/shared/e2e-utils/src/lib/utils.ts b/libs/shared/e2e-utils/src/lib/utils.ts
+index 0cc8b3b389e..d1361ac6197 100644
+--- a/libs/shared/e2e-utils/src/lib/utils.ts
++++ b/libs/shared/e2e-utils/src/lib/utils.ts
+@@ -113,6 +113,7 @@ export function isWindows() {
+ 
+ export async function createInvokeMCPInspectorCLI(
+   e2eCwd: string,
++  workspaceName: string,
+   mcpProjectName = 'nx-mcp',
+ ) {
+   const graph = await createProjectGraphAsync();
+@@ -150,8 +151,9 @@ export async function createInvokeMCPInspectorCLI(
+   );
+   const mcpInspectorCommand = `npx mcp-inspector --cli node ${serverPath}`;
+ 
+-  return (testWorkspacePath: string, ...args: string[]) => {
+-    const command = `${mcpInspectorCommand} --cli node ${serverPath} ${testWorkspacePath} ${args.join(' ')}`;
++  return (...args: string[]) => {
++    let command = `${mcpInspectorCommand} ${args.join(' ')}`;
++
+     if (process.env['NX_VERBOSE_LOGGING']) {
+       console.log(`Executing command: ${command}`);
+     }
+@@ -159,7 +161,7 @@ export async function createInvokeMCPInspectorCLI(
+       execSync(command, {
+         encoding: 'utf8',
+         maxBuffer: 1024 * 1024 * 10, // 10MB
+-        cwd: testWorkspacePath,
++        cwd: join(e2eCwd, workspaceName),
+       }),
+     );
+   };
+diff --git a/libs/shared/llm-context/src/lib/tool-names.ts b/libs/shared/llm-context/src/lib/tool-names.ts
+index 09891e5848f..b1790bf4e78 100644
+--- a/libs/shared/llm-context/src/lib/tool-names.ts
++++ b/libs/shared/llm-context/src/lib/tool-names.ts
+@@ -8,6 +8,8 @@ export const NX_AVAILABLE_PLUGINS = 'nx_available_plugins';
+ 
+ export const NX_WORKSPACE = 'nx_workspace';
+ 
++export const NX_WORKSPACE_PATH = 'nx_workspace_path';
++
+ export const NX_PROJECT_DETAILS = 'nx_project_details';
+ 
+ export const NX_GENERATORS = 'nx_generators';

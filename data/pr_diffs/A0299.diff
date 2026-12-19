@@ -1,0 +1,316 @@
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/CNTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/CNTest.java
+index 3f9f2cdec4a..a7370d89ed0 100644
+--- a/maven/core-unittests/src/test/java/com/codename1/ui/CNTest.java
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/CNTest.java
+@@ -2,49 +2,67 @@
+ 
+ import com.codename1.junit.FormTest;
+ import com.codename1.junit.UITestBase;
+-import org.junit.jupiter.api.AfterEach;
+-import org.junit.jupiter.api.Test;
++
++import java.util.concurrent.atomic.AtomicInteger;
+ 
+ import static org.junit.jupiter.api.Assertions.*;
+-import static org.mockito.ArgumentMatchers.anyString;
+-import static org.mockito.ArgumentMatchers.eq;
+-import static org.mockito.Mockito.verify;
+-import static org.mockito.Mockito.when;
+ 
+ class CNTest extends UITestBase {
+ 
+-    @AfterEach
+-    void restoreFlags() {
+-        Component.revalidateOnStyleChange = true;
+-    }
+-
+-    @Test
+-    void testSetPropertyUpdatesComponentFlags() {
+-        CN.setProperty("Component.revalidateOnStyleChange", "false");
+-        assertFalse(Component.revalidateOnStyleChange);
++    @FormTest
++    void delegatesDisplayState() {
++        Display display = Display.getInstance();
++        Form current = display.getCurrent();
++        current.removeAll();
++        current.setTitle("CN Proxy Test");
++        CN.setProperty("proxyKey", "proxyValue");
+ 
+-        CN.setProperty("Component.revalidateOnStyleChange", "true");
+-        assertTrue(Component.revalidateOnStyleChange);
++        assertSame(current, CN.getCurrentForm());
++        assertEquals(display.getDisplayWidth(), CN.getDisplayWidth());
++        assertEquals(display.getDisplayHeight(), CN.getDisplayHeight());
++        assertEquals("proxyValue", display.getProperty("proxyKey", null));
++        assertEquals(display.convertToPixels(3, true), CN.convertToPixels(3, true));
++        assertEquals(display.convertToPixels(2.5f, Display.UNIT_TYPE_DIPS, true), CN.convertToPixels(2.5f, Display.UNIT_TYPE_DIPS, true));
++        assertEquals(display.getDeviceDensity(), CN.getDeviceDensity());
++        assertEquals(display.isPortrait(), CN.isPortrait());
+     }
+ 
+     @FormTest
+-    void testRequestFullScreenDelegatesToImplementation() {
+-        if(CN.isFullScreenSupported()) {
+-            assertTrue(CN.requestFullScreen());
+-            assertTrue(CN.isInFullScreenMode());
+-        }
+-    }
++    void bookmarkAndSerialCallsExecute() {
++        AtomicInteger invoked = new AtomicInteger();
++        CN.setBookmark(invoked::incrementAndGet);
++        CN.restoreToBookmark();
++        assertEquals(1, invoked.get(), "Bookmark runnable should be invoked on restore");
+ 
+-    @FormTest
+-    void testCanExecuteDelegatesToImplementation() {
+-        assertTrue(CN.canExecute("scheme:test"));
++        invoked.set(0);
++        CN.callSerially(invoked::incrementAndGet);
++        flushSerialCalls();
++        assertEquals(1, invoked.get(), "callSerially should enqueue runnable on EDT");
++
++        invoked.set(0);
++        CN.callSeriallyAndWait(new Runnable() {
++            @Override
++            public void run() {
++                invoked.incrementAndGet();
++            }
++        });
++        assertEquals(1, invoked.get(), "callSeriallyAndWait should run runnable");
+     }
+ 
+     @FormTest
+-    void testPropertyAndDisplayAccessors() {
+-        implementation.putProperty("key", "value");
+-        assertEquals("value", CN.getProperty("key", "default"));
+-        assertEquals(implementation.getDisplayWidth(), CN.getDisplayWidth());
+-        assertEquals(implementation.getDisplayHeight(), CN.getDisplayHeight());
++    void invokeBlocksAndReturnsResult() {
++        AtomicInteger invoked = new AtomicInteger();
++        CN.invokeAndBlock(new Runnable() {
++            @Override
++            public void run() {
++                invoked.incrementAndGet();
++            }
++        });
++        assertEquals(1, invoked.get(), "invokeAndBlock should execute runnable synchronously");
++
++        final AtomicInteger resultHolder = new AtomicInteger();
++        Integer result = CN.invokeWithoutBlockingWithResultSync(resultHolder::incrementAndGet);
++        assertEquals(1, resultHolder.get());
++        assertEquals(Integer.valueOf(1), result);
+     }
+ }
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/ComponentSelectorTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/ComponentSelectorTest.java
+index 634ff37d32a..bfc407a1580 100644
+--- a/maven/core-unittests/src/test/java/com/codename1/ui/ComponentSelectorTest.java
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/ComponentSelectorTest.java
+@@ -210,4 +210,48 @@ void testSelectFromCurrentForm() {
+         ComponentSelector selector = ComponentSelector.$("CurrentFormLabel");
+         assertEquals(1, selector.size());
+     }
++
++    @FormTest
++    void testStyleModeSelection() {
++        Form form = Display.getInstance().getCurrent();
++        form.removeAll();
++        form.setLayout(BoxLayout.y());
++
++        Button button = new Button("Stylable");
++        button.setUIID("Stylable");
++        form.add(button);
++        form.revalidate();
++
++        ComponentSelector selector = ComponentSelector.$("Stylable", form);
++        selector.selectPressedStyle().setFgColor(0xff0000);
++        selector.selectUnselectedStyle().setBgColor(0x00ff00);
++        selector.selectRollOverStyle().setBgTransparency(200);
++
++        assertEquals(0xff0000, button.getPressedStyle().getFgColor());
++        assertEquals(0x00ff00, button.getUnselectedStyle().getBgColor());
++        assertEquals(200, button.getRollOverStyle().getBgTransparency());
++    }
++
++    @FormTest
++    void testMultipleSelectorsWithTags() {
++        Form form = Display.getInstance().getCurrent();
++        form.removeAll();
++        form.setLayout(BoxLayout.y());
++
++        Button tagged = new Button("Tagged");
++        tagged.setUIID("Tagged");
++        ComponentSelector.$(tagged).addTags("primary", "action");
++
++        Label untagged = new Label("Plain");
++        untagged.setUIID("Plain");
++        form.addAll(tagged, untagged);
++        form.revalidate();
++
++        ComponentSelector taggedSelector = ComponentSelector.$(".primary", form);
++        assertEquals(1, taggedSelector.size());
++        taggedSelector.setText("Updated");
++
++        assertEquals("Updated", tagged.getText());
++        assertEquals("Plain", untagged.getText());
++    }
+ }
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/DialogTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/DialogTest.java
+index 08cb973df94..869e462079e 100644
+--- a/maven/core-unittests/src/test/java/com/codename1/ui/DialogTest.java
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/DialogTest.java
+@@ -87,6 +87,69 @@ void timeoutDisposesDialogDuringAnimation() {
+         assertTrue(dialog.isDisposed(), "Dialog should be disposed after timeout");
+     }
+ 
++    @FormTest
++    void staticConfigurationCarriesToNewDialogs() {
++        boolean originalAutoAdjust = Dialog.isAutoAdjustDialogSize();
++        String originalPosition = Dialog.getDefaultDialogPosition();
++        boolean originalScrolling = Dialog.isDisableStaticDialogScrolling();
++        boolean originalCommandsAsButtons = Dialog.isCommandsAsButtons();
++        boolean originalDispose = Dialog.isDefaultDisposeWhenPointerOutOfBounds();
++        float originalBlurRadius = Dialog.getDefaultBlurBackgroundRadius();
++
++        try {
++            Dialog.setAutoAdjustDialogSize(false);
++            Dialog.setDefaultDialogPosition(BorderLayout.SOUTH);
++            Dialog.setDisableStaticDialogScrolling(true);
++            Dialog.setCommandsAsButtons(false);
++            Dialog.setDefaultDisposeWhenPointerOutOfBounds(true);
++            Dialog.setDefaultBlurBackgroundRadius(4.5f);
++
++            Dialog dialog = new Dialog("Configured", new BorderLayout());
++            dialog.getContentPane().addComponent(BorderLayout.CENTER, new Label("Body"));
++
++            assertFalse(Dialog.isAutoAdjustDialogSize());
++            assertTrue(Dialog.isDisableStaticDialogScrolling());
++            assertFalse(Dialog.isCommandsAsButtons());
++            assertTrue(Dialog.isDefaultDisposeWhenPointerOutOfBounds());
++            assertEquals(BorderLayout.SOUTH, dialog.getDialogPosition());
++            assertTrue(dialog.isDisposeWhenPointerOutOfBounds());
++            assertEquals(4.5f, dialog.getBlurBackgroundRadius(), 0.01f);
++        } finally {
++            Dialog.setAutoAdjustDialogSize(originalAutoAdjust);
++            Dialog.setDefaultDialogPosition(originalPosition);
++            Dialog.setDisableStaticDialogScrolling(originalScrolling);
++            Dialog.setCommandsAsButtons(originalCommandsAsButtons);
++            Dialog.setDefaultDisposeWhenPointerOutOfBounds(originalDispose);
++            Dialog.setDefaultBlurBackgroundRadius(originalBlurRadius);
++        }
++    }
++
++    @FormTest
++    void popupDialogCanBeDisposedFromBackground() throws Exception {
++        implementation.setBuiltinSoundsEnabled(false);
++        Dialog dialog = new Dialog("Popup", new BorderLayout());
++        Label body = new Label("Popup Body");
++        dialog.getContentPane().addComponent(BorderLayout.CENTER, body);
++        dialog.setDisposeWhenPointerOutOfBounds(true);
++
++        Thread disposer = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                try {
++                    Thread.sleep(50L);
++                } catch (InterruptedException ignored) {
++                }
++                dialog.dispose();
++            }
++        });
++        disposer.start();
++
++        dialog.showPopupDialog(body);
++        disposer.join(1000L);
++
++        assertTrue(dialog.isDisposed(), "Popup dialog should dispose when closed from another thread");
++    }
++
+     private Button findButton(Container root, Command target) {
+         for (int i = 0; i < root.getComponentCount(); i++) {
+             Component cmp = root.getComponentAt(i);
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/ToolbarTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/ToolbarTest.java
+index e6cd6ba432f..d97f87353ef 100644
+--- a/maven/core-unittests/src/test/java/com/codename1/ui/ToolbarTest.java
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/ToolbarTest.java
+@@ -134,4 +134,81 @@ void rightBarCommandsAndTitleComponentCustomization() {
+         toolbar.removeCommand(right);
+         assertNull(toolbar.findCommandComponent(right), "Removed command should no longer have a button");
+     }
++
++    @FormTest
++    void rightSideMenuCommandsDispatch() {
++        implementation.setBuiltinSoundsEnabled(false);
++        Toolbar.setOnTopSideMenu(true);
++
++        Form form = new Form(new BorderLayout());
++        Toolbar toolbar = new Toolbar();
++        form.setToolbar(toolbar);
++        form.show();
++        form.getAnimationManager().flush();
++        flushSerialCalls();
++
++        final int[] invocation = {0};
++        Command rightSide = toolbar.addCommandToRightSideMenu("RightMenu", null, evt -> invocation[0]++);
++
++        toolbar.openRightSideMenu();
++        form.getAnimationManager().flush();
++        flushSerialCalls();
++        awaitAnimations(form);
++
++        Button rightButton = toolbar.findCommandComponent(rightSide);
++        assertNotNull(rightButton, "Right side menu button should be created");
++
++        int px = rightButton.getAbsoluteX() + rightButton.getWidth() / 2;
++        int py = rightButton.getAbsoluteY() + rightButton.getHeight() / 2;
++        rightButton.pointerPressed(px, py);
++        rightButton.pointerReleased(px, py);
++        flushSerialCalls();
++
++        assertEquals(1, invocation[0], "Pointer events should fire right side menu command");
++
++        toolbar.closeRightSideMenu();
++        form.getAnimationManager().flush();
++        flushSerialCalls();
++        awaitAnimations(form);
++    }
++
++    @FormTest
++    void sideMenuAndOverflowCommands() {
++        implementation.setBuiltinSoundsEnabled(false);
++        Display.getInstance().setCommandBehavior(Display.COMMAND_BEHAVIOR_SIDE_NAVIGATION);
++        Toolbar.setOnTopSideMenu(true);
++
++        Form form = new Form(new BorderLayout());
++        Toolbar toolbar = new Toolbar();
++        form.setToolbar(toolbar);
++        form.show();
++        form.getAnimationManager().flush();
++        flushSerialCalls();
++
++        final int[] sideInvocation = {0};
++        final int[] overflowInvocation = {0};
++        Command side = toolbar.addCommandToSideMenu("Side", null, evt -> sideInvocation[0]++);
++        Command overflow = toolbar.addCommandToOverflowMenu("Overflow", null, evt -> overflowInvocation[0]++);
++
++        toolbar.openSideMenu();
++        form.getAnimationManager().flush();
++        flushSerialCalls();
++        awaitAnimations(form);
++
++        Button sideButton = toolbar.findCommandComponent(side);
++        assertNotNull(sideButton, "Side menu should create a button for the command");
++        sideButton.pointerPressed(sideButton.getAbsoluteX(), sideButton.getAbsoluteY());
++        sideButton.pointerReleased(sideButton.getAbsoluteX(), sideButton.getAbsoluteY());
++        flushSerialCalls();
++
++        assertEquals(1, sideInvocation[0], "Side menu command should fire its listener");
++
++        Button overflowButton = toolbar.findCommandComponent(overflow);
++        assertNotNull(overflowButton, "Overflow menu should render a button");
++        overflowButton.pointerPressed(overflowButton.getAbsoluteX(), overflowButton.getAbsoluteY());
++        overflowButton.pointerReleased(overflowButton.getAbsoluteX(), overflowButton.getAbsoluteY());
++        flushSerialCalls();
++
++        assertEquals(1, overflowInvocation[0], "Overflow command should be invoked");
++    }
+ }

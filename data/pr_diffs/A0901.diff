@@ -1,0 +1,96 @@
+diff --git a/features/aliases.feature b/features/aliases.feature
+index 4ad79bd9b5..34d4e4eeef 100644
+--- a/features/aliases.feature
++++ b/features/aliases.feature
+@@ -664,3 +664,36 @@ Feature: Create shortcuts to specific WordPress installs
+       @foo:
+         path: {TEST_DIR}/foo
+       """
++
++  Scenario: Error message when SSH alias is misconfigured with separate path key
++    Given an empty directory
++    And a wp-cli.yml file:
++      """
++      @local:
++        ssh: vagrant@www.site1.test
++        path: /srv/www/site1.test/htdocs/
++      """
++
++    When I try `wp @local core version`
++    Then STDERR should contain:
++      """
++      Error: Alias '@local' is misconfigured. When 'ssh' is specified, 'path' should be included in the SSH connection string (e.g., 'user@host:/path/to/wordpress'), not as a separate key.
++      """
++    And the return code should be 1
++
++  Scenario: Error message when SSH alias is misconfigured with url key
++    Given an empty directory
++    And a wp-cli.yml file:
++      """
++      @remote:
++        ssh: user@example.com
++        url: https://example.com
++        path: /var/www/html
++      """
++
++    When I try `wp @remote core version`
++    Then STDERR should contain:
++      """
++      Error: Alias '@remote' is misconfigured. When 'ssh' is specified, 'path' should be included in the SSH connection string (e.g., 'user@host:/path/to/wordpress'), not as a separate key.
++      """
++    And the return code should be 1
+diff --git a/php/WP_CLI/Configurator.php b/php/WP_CLI/Configurator.php
+index 829a5194de..87266a6802 100644
+--- a/php/WP_CLI/Configurator.php
++++ b/php/WP_CLI/Configurator.php
+@@ -148,9 +148,12 @@ public function get_aliases() {
+ 			foreach ( (array) json_decode( $runtime_alias, true ) as $key => $value ) {
+ 				if ( preg_match( '#' . self::ALIAS_REGEX . '#', $key ) ) {
+ 					$returned_aliases[ $key ] = [];
+-					foreach ( self::$alias_spec as $i ) {
+-						if ( isset( $value[ $i ] ) ) {
+-							$returned_aliases[ $key ][ $i ] = $value[ $i ];
++					// Ensure $value is an array before iterating.
++					if ( is_array( $value ) ) {
++						foreach ( self::$alias_spec as $i ) {
++							if ( isset( $value[ $i ] ) ) {
++								$returned_aliases[ $key ][ $i ] = $value[ $i ];
++							}
+ 						}
+ 					}
+ 				}
+diff --git a/php/WP_CLI/Runner.php b/php/WP_CLI/Runner.php
+index 2fbc15a06a..bea4a81bd6 100644
+--- a/php/WP_CLI/Runner.php
++++ b/php/WP_CLI/Runner.php
+@@ -614,6 +614,12 @@ private function run_ssh_command( $connection_string ): void {
+ 		if ( $this->alias && ! empty( $wp_args[0] ) && $this->alias === $wp_args[0] ) {
+ 			array_shift( $wp_args );
+ 			$runtime_alias = [];
++
++			// Validate that alias configuration is an array before iteration.
++			if ( ! is_array( $this->aliases[ $this->alias ] ) ) {
++				WP_CLI::error( "Alias '{$this->alias}' is misconfigured. Alias configuration must be an associative array of settings." );
++			}
++
+ 			foreach ( $this->aliases[ $this->alias ] as $key => $value ) {
+ 				if ( 'ssh' === $key ) {
+ 					continue;
+@@ -1217,6 +1223,17 @@ private function run_alias_group( $aliases ): void {
+ 	private function set_alias( $alias ): void {
+ 		$orig_config  = $this->config;
+ 		$alias_config = $this->aliases[ $alias ];
++
++		// Validate that alias configuration is an array.
++		if ( ! is_array( $alias_config ) ) {
++			WP_CLI::error( "Alias '{$alias}' is misconfigured. Alias configuration must be an associative array of settings." );
++		}
++
++		// Validate SSH alias configuration.
++		if ( isset( $alias_config['ssh'] ) && isset( $alias_config['path'] ) ) {
++			WP_CLI::error( "Alias '{$alias}' is misconfigured. When 'ssh' is specified, 'path' should be included in the SSH connection string (e.g., 'user@host:/path/to/wordpress'), not as a separate key." );
++		}
++
+ 		$this->config = array_merge( $orig_config, $alias_config );
+ 		foreach ( $alias_config as $key => $_ ) {
+ 			if ( isset( $orig_config[ $key ] ) && ! is_null( $orig_config[ $key ] ) ) {

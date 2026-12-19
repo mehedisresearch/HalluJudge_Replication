@@ -1,0 +1,124 @@
+diff --git a/pkg/pipelineascode/pipelineascode.go b/pkg/pipelineascode/pipelineascode.go
+index ae96bfe8e7..241870094f 100644
+--- a/pkg/pipelineascode/pipelineascode.go
++++ b/pkg/pipelineascode/pipelineascode.go
+@@ -157,8 +157,12 @@ func (p *PacRun) Run(ctx context.Context) error {
+ 				errMsg := fmt.Sprintf("There was an error starting the PipelineRun %s, %s", match.PipelineRun.GetGenerateName(), err.Error())
+ 				errMsgM := fmt.Sprintf("There was an error creating the PipelineRun: <b>%s</b>\n\n%s", match.PipelineRun.GetGenerateName(), err.Error())
+ 				p.eventEmitter.EmitMessage(repo, zap.ErrorLevel, "RepositoryPipelineRun", errMsg)
++				prName := match.PipelineRun.GetName()
++				if prName == "" {
++					prName = match.PipelineRun.GetGenerateName()
++				}
+ 				createStatusErr := p.vcx.CreateStatus(ctx, p.event, provider.StatusOpts{
+-					PipelineRunName:          match.PipelineRun.GetName(),
++					PipelineRunName:          prName,
+ 					PipelineRun:              match.PipelineRun,
+ 					OriginalPipelineRunName:  match.PipelineRun.GetAnnotations()[keys.OriginalPRName],
+ 					Status:                   CompletedStatus,
+diff --git a/test/github_pullrequest_retest_test.go b/test/github_pullrequest_retest_test.go
+index f470d9a2dc..7bc082917f 100644
+--- a/test/github_pullrequest_retest_test.go
++++ b/test/github_pullrequest_retest_test.go
+@@ -1,11 +1,10 @@
+-//go:build e2e
+-
+ package test
+ 
+ import (
+ 	"context"
+ 	"fmt"
+ 	"os"
++	"strings"
+ 	"testing"
+ 
+ 	"github.com/google/go-github/v81/github"
+@@ -145,3 +144,61 @@ func TestGithubSecondPullRequestGitopsCommentCancel(t *testing.T) {
+ 	assert.Equal(t, succeededCount, 2, "should have two succeeded PipelineRuns")
+ 	assert.Equal(t, unknownCount, 0, "should have zero unknown PipelineRuns: %+v", pruns.Items)
+ }
++
++func TestGithubRetestWithMultipleFailedPipelineRuns(t *testing.T) {
++	ctx := context.Background()
++	g := &tgithub.PRTest{
++		Label: "Github Retest with multiple failed PipelineRuns",
++		YamlFiles: []string{
++			"testdata/pipelinerun-tekton-validation.yaml",
++			"testdata/failures/pipelinerun-exit-1.yaml", // failed pipelinerun to be re-trigger after retest
++		},
++		NoStatusCheck: true,
++	}
++	g.RunPullRequest(ctx, t)
++	defer g.TearDown(ctx, t)
++
++	err := twait.UntilPipelineRunCreated(ctx, g.Cnx.Clients, twait.Opts{
++		RepoName:        g.TargetNamespace,
++		Namespace:       g.TargetNamespace,
++		MinNumberStatus: 1,
++		TargetSHA:       g.SHA,
++		PollTimeout:     twait.DefaultTimeout,
++	})
++	assert.NilError(t, err)
++
++	pruns, err := g.Cnx.Clients.Tekton.TektonV1().PipelineRuns(g.TargetNamespace).List(ctx, metav1.ListOptions{
++		LabelSelector: fmt.Sprintf("%s=%s", keys.SHA, g.SHA),
++	})
++	assert.NilError(t, err)
++	assert.Equal(t, len(pruns.Items), 1)
++
++	_, _, err = g.Provider.Client().Issues.CreateComment(ctx,
++		g.Options.Organization,
++		g.Options.Repo,
++		g.PRNumber,
++		&github.IssueComment{Body: github.Ptr("/retest")},
++	)
++	assert.NilError(t, err)
++
++	// here we only need to check that we have two failed check runs and nothing is gone
++	// after making the retest comment.
++	res, _, err := g.Provider.Client().Checks.ListCheckRunsForRef(ctx,
++		g.Options.Organization,
++		g.Options.Repo,
++		g.SHA,
++		&github.ListCheckRunsOptions{},
++	)
++	assert.NilError(t, err)
++
++	assert.Equal(t, len(res.CheckRuns), 2)
++
++	containsFailedPLRName := false
++	for _, checkRun := range res.CheckRuns {
++		// check if the check run is for the validation failed pipelinerun
++		if strings.Contains(checkRun.GetExternalID(), "pipelinerun-tekton-validation") {
++			containsFailedPLRName = true
++		}
++	}
++	assert.Equal(t, containsFailedPLRName, true)
++}
+diff --git a/test/testdata/pipelinerun-tekton-validation.yaml b/test/testdata/pipelinerun-tekton-validation.yaml
+new file mode 100644
+index 0000000000..c2d9ae0838
+--- /dev/null
++++ b/test/testdata/pipelinerun-tekton-validation.yaml
+@@ -0,0 +1,20 @@
++---
++apiVersion: tekton.dev/v1beta1
++kind: PipelineRun
++metadata:
++  name: "\\ .PipelineName //"
++  annotations:
++    pipelinesascode.tekton.dev/target-namespace: "\\ .TargetNamespace //"
++    pipelinesascode.tekton.dev/on-target-branch: "[\\ .TargetBranch //]"
++    pipelinesascode.tekton.dev/on-event: "[\\ .TargetEvent //]"
++spec:
++  pipelineSpec:
++    tasks:
++      - name: task
++        taskSpec:
++          stepsos:
++            - name: step
++              image: registry.access.redhat.com/ubi9/ubi-micro
++              script: |
++                echo "HELLOMOTO"
++                exit 0
+\ No newline at end of file

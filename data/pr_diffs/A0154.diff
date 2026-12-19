@@ -1,0 +1,151 @@
+diff --git a/cosmos/airflow/graph.py b/cosmos/airflow/graph.py
+index 54721b04d9..50453df248 100644
+--- a/cosmos/airflow/graph.py
++++ b/cosmos/airflow/graph.py
+@@ -28,6 +28,7 @@
+     PRODUCER_WATCHER_TASK_ID,
+     SUPPORTED_BUILD_RESOURCES,
+     TESTABLE_DBT_RESOURCES,
++    WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST,
+     DbtResourceType,
+     ExecutionMode,
+     SourceRenderingBehavior,
+@@ -694,12 +695,20 @@ def _add_watcher_producer_task(
+         producer_task_args["exclude"] = _convert_list_to_str(render_config.exclude)
+ 
+         if render_config.test_behavior in [TestBehavior.NONE, TestBehavior.AFTER_ALL]:
+-            additional_excludes = "resource_type:test resource_type:unit_test"
+-            current_exclude = producer_task_args.get("exclude")
+-            if current_exclude:
+-                producer_task_args["exclude"] = f"{current_exclude} {additional_excludes}"
++            if render_config.selector:
++                # When a dbt selector is used, --exclude is ignored by dbt.
++                # Use --resource-type as a final filter to exclude tests instead.
++                resource_types = WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST
++                dbt_cmd_flags = producer_task_args.get("dbt_cmd_flags") or []
++                dbt_cmd_flags.extend(["--resource-type", resource_types])
++                producer_task_args["dbt_cmd_flags"] = dbt_cmd_flags
+             else:
+-                producer_task_args["exclude"] = additional_excludes
++                additional_excludes = "resource_type:test resource_type:unit_test"
++                current_exclude = producer_task_args.get("exclude")
++                if current_exclude:
++                    producer_task_args["exclude"] = f"{current_exclude} {additional_excludes}"
++                else:
++                    producer_task_args["exclude"] = additional_excludes
+ 
+     class_name = calculate_operator_class(execution_mode, "DbtProducer")
+ 
+diff --git a/cosmos/constants.py b/cosmos/constants.py
+index 1f6b3439dd..b2ba49ea8e 100644
+--- a/cosmos/constants.py
++++ b/cosmos/constants.py
+@@ -178,6 +178,11 @@ def _missing_value_(cls, value):  # type: ignore
+ # https://docs.getdbt.com/reference/commands/test
+ TESTABLE_DBT_RESOURCES = {DbtResourceType.MODEL, DbtResourceType.SOURCE, DbtResourceType.SNAPSHOT, DbtResourceType.SEED}
+ 
++# Resource types that the watcher producer task should build (everything except tests).
++# Used with --resource-type flag when a dbt selector is set, since --exclude is ignored by dbt in that case.
++# Update this list if Cosmos adds watcher operators for new dbt resource types (e.g., saved_query, semantic_model).
++WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST = "model seed snapshot source"
++
+ DBT_SETUP_ASYNC_TASK_ID = "dbt_setup_async"
+ DBT_TEARDOWN_ASYNC_TASK_ID = "dbt_teardown_async"
+ 
+diff --git a/tests/airflow/test_graph.py b/tests/airflow/test_graph.py
+index 9e6863164f..00eb684d7e 100644
+--- a/tests/airflow/test_graph.py
++++ b/tests/airflow/test_graph.py
+@@ -6,7 +6,7 @@
+ import pytest
+ from airflow.models import DAG
+ 
+-from cosmos.operators.watcher import DbtTestWatcherOperator
++from cosmos.operators.watcher import DbtProducerWatcherOperator, DbtTestWatcherOperator
+ 
+ try:
+     # Airflow 3.1 onwards
+@@ -33,6 +33,7 @@
+ )
+ from cosmos.config import ProfileConfig, RenderConfig
+ from cosmos.constants import (
++    WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST,
+     DbtResourceType,
+     ExecutionMode,
+     SourceRenderingBehavior,
+@@ -1187,6 +1188,75 @@ def test_test_behavior_for_watcher_mode(test_behavior):
+         assert len(tasks) == 6
+ 
+ 
++@pytest.mark.parametrize("test_behavior", [TestBehavior.NONE, TestBehavior.AFTER_ALL])
++def test_watcher_producer_uses_resource_type_flag_when_selector_is_set(test_behavior):
++    """When a dbt selector is used, --exclude is ignored by dbt. The producer should use --resource-type instead."""
++    with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
++        task_args = {
++            "project_dir": SAMPLE_PROJ_PATH,
++            "conn_id": "fake_conn",
++            "profile_config": ProfileConfig(
++                profile_name="default",
++                target_name="default",
++                profile_mapping=PostgresUserPasswordProfileMapping(
++                    conn_id="fake_conn",
++                    profile_args={"schema": "public"},
++                ),
++            ),
++        }
++
++    build_airflow_graph(
++        nodes=sample_nodes,
++        dag=dag,
++        execution_mode=ExecutionMode.WATCHER,
++        test_indirect_selection=TestIndirectSelection.EAGER,
++        task_args=task_args,
++        render_config=RenderConfig(
++            test_behavior=test_behavior,
++            selector="my_selector",
++        ),
++        dbt_project_name="astro_shop",
++    )
++    producer_task = next(task for task in dag.tasks if isinstance(task, DbtProducerWatcherOperator))
++    assert "--resource-type" in producer_task.dbt_cmd_flags
++    resource_type_idx = producer_task.dbt_cmd_flags.index("--resource-type")
++    assert producer_task.dbt_cmd_flags[resource_type_idx + 1] == WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST
++    assert producer_task.exclude is None or "resource_type:test" not in (producer_task.exclude or "")
++
++
++@pytest.mark.parametrize("test_behavior", [TestBehavior.NONE, TestBehavior.AFTER_ALL])
++def test_watcher_producer_uses_exclude_when_no_selector(test_behavior):
++    """Without a selector, the producer should use --exclude to filter tests (existing behavior)."""
++    with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
++        task_args = {
++            "project_dir": SAMPLE_PROJ_PATH,
++            "conn_id": "fake_conn",
++            "profile_config": ProfileConfig(
++                profile_name="default",
++                target_name="default",
++                profile_mapping=PostgresUserPasswordProfileMapping(
++                    conn_id="fake_conn",
++                    profile_args={"schema": "public"},
++                ),
++            ),
++        }
++
++    build_airflow_graph(
++        nodes=sample_nodes,
++        dag=dag,
++        execution_mode=ExecutionMode.WATCHER,
++        test_indirect_selection=TestIndirectSelection.EAGER,
++        task_args=task_args,
++        render_config=RenderConfig(
++            test_behavior=test_behavior,
++        ),
++        dbt_project_name="astro_shop",
++    )
++    producer_task = next(task for task in dag.tasks if isinstance(task, DbtProducerWatcherOperator))
++    assert "resource_type:test" in (producer_task.exclude or "")
++    assert not producer_task.dbt_cmd_flags
++
++
+ def test_custom_meta():
+     with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
+         task_args = {

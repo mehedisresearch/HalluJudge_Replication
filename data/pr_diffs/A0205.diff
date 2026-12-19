@@ -1,0 +1,996 @@
+diff --git a/migration_guide.md b/migration_guide.md
+index 6b0404289..facff8acf 100644
+--- a/migration_guide.md
++++ b/migration_guide.md
+@@ -81,6 +81,82 @@ V5 unifies how components are modeled and wired. Each component is a single stru
+ 
+ This pattern generalizes to other components: keep Spec primitive and declarative, keep State pure and serializable, inject Ports, and implement behavior as pipelines of middlewares with minimal, explicit dependencies.
+ 
++## Queueing V5: Elimination of Interface Patterns
++
++The `queueingv5` package provides buffer and pipeline implementations that follow V5 design principles by eliminating the interface/implementation pattern used in the original `sim.Buffer` and `pipelining.Pipeline` interfaces.
++
++### Key Changes from V4 to V5
++
++**V4 Pattern (Interface + Implementation):**
++```go
++// V4: Interface abstraction with hidden implementation
++var buffer sim.Buffer = sim.NewBuffer("name", 10)
++var pipeline pipelining.Pipeline = pipelining.MakeBuilder().Build("name")
++```
++
++**V5 Pattern (Direct Struct Usage):**
++```go
++// V5: Direct struct usage, no interfaces
++buffer := queueingv5.NewBuffer("name", 10)
++pipeline := queueingv5.NewPipelineBuilder().Build("name")
++```
++
++### Migration Benefits
++
++1. **Compile-time Type Safety**: Direct struct usage provides better type checking and eliminates interface overhead.
++
++2. **Performance**: Reduced indirection and allocation overhead compared to interface-based implementations.
++
++3. **Simplified APIs**: Cleaner method calls without interface abstraction layers.
++
++4. **Maintained Functionality**: All essential features preserved including:
++   - Hook support for simulation tracing
++   - FIFO queue behavior with capacity management
++   - Multi-stage pipeline processing with configurable timing
++   - Integration with existing `sim.HookableBase` and tracing systems
++
++### Usage Examples
++
++**Buffer Migration:**
++```go
++// V4
++buffer := sim.NewBuffer("MyBuffer", 100)
++
++// V5
++buffer := queueingv5.NewBuffer("MyBuffer", 100)
++```
++
++**Pipeline Migration:**
++```go
++// V4
++pipeline := pipelining.MakeBuilder().
++    WithNumStage(5).
++    WithCyclePerStage(2).
++    WithPostPipelineBuffer(postBuf).
++    Build("MyPipeline")
++
++// V5
++pipeline := queueingv5.NewPipelineBuilder().
++    WithNumStage(5).
++    WithCyclePerStage(2).
++    WithPostPipelineBuffer(postBuf).
++    Build("MyPipeline")
++```
++
++### V5 Component Integration
++
++When building V5 components, use `queueingv5` structs directly in your component State:
++
++```go
++type MyComponentState struct {
++    InputBuffer  *queueingv5.Buffer
++    Pipeline     *queueingv5.Pipeline
++    OutputBuffer *queueingv5.Buffer
++}
++```
++
++This aligns with V5 principles of keeping State as pure data structures that can be easily serialized and restored.
++
+ ## CLI Changes (akitav5)
+ 
+ - Command rename: `akita check [path]` is replaced by `akita component-lint [path]`.
+diff --git a/queueingv5/README.md b/queueingv5/README.md
+new file mode 100644
+index 000000000..64e3785cd
+--- /dev/null
++++ b/queueingv5/README.md
+@@ -0,0 +1,86 @@
++# Queueing V5
++
++This package provides buffer and pipeline implementations for the Akita simulation framework. Unlike the original `sim.Buffer` interface and `pipelining.Pipeline` interface, this package provides concrete struct implementations without interfaces.
++
++## Features
++
++- **Buffer**: A FIFO queue implementation with capacity management and hook support
++- **Pipeline**: A multi-stage pipeline with configurable width, stages, and cycle timing
++- **PipelineBuilder**: A fluent API for constructing pipelines with custom configurations
++
++## Usage
++
++### Buffer
++
++```go
++// Create a buffer with capacity 10
++buffer := queueingv5.NewBuffer("MyBuffer", 10)
++
++// Add items
++buffer.Push("item1")
++buffer.Push("item2")
++
++// Check status
++canAdd := buffer.CanPush()
++size := buffer.Size()
++capacity := buffer.Capacity()
++
++// Remove items (FIFO order)
++item := buffer.Pop()        // returns "item1"
++next := buffer.Peek()       // returns "item2" without removing
++
++// Clear all items
++buffer.Clear()
++```
++
++### Pipeline
++
++```go
++// Create a post-pipeline buffer
++postBuffer := queueingv5.NewBuffer("PostBuffer", 100)
++
++// Build a pipeline
++pipeline := queueingv5.NewPipelineBuilder().
++    WithPipelineWidth(2).        // 2 parallel lanes
++    WithNumStage(5).             // 5 stages
++    WithCyclePerStage(3).        // 3 cycles per stage
++    WithPostPipelineBuffer(postBuffer).
++    Build("MyPipeline")
++
++// Define items that implement PipelineItem interface
++type MyTask struct {
++    ID string
++}
++
++func (t MyTask) TaskID() string {
++    return t.ID
++}
++
++// Process items
++task := MyTask{ID: "task1"}
++if pipeline.CanAccept() {
++    pipeline.Accept(task)
++}
++
++// Tick the pipeline each cycle
++for pipeline.Tick() {
++    // Continue processing
++}
++
++// Completed items appear in postBuffer
++completed := postBuffer.Pop()
++```
++
++## Key Differences from V4
++
++1. **No Interfaces**: Direct struct usage instead of interface/implementation pattern
++2. **Simplified API**: Cleaner, more direct method calls
++3. **Type Safety**: Better compile-time type checking
++4. **Performance**: Reduced indirection and allocation overhead
++
++## Migration from V4
++
++- Replace `sim.Buffer` interface with `*queueingv5.Buffer`
++- Replace `pipelining.Pipeline` interface with `*queueingv5.Pipeline`
++- Replace `sim.NewBuffer()` calls with `queueingv5.NewBuffer()`
++- Replace `pipelining.MakeBuilder()` calls with `queueingv5.NewPipelineBuilder()`
+\ No newline at end of file
+diff --git a/queueingv5/buffer.go b/queueingv5/buffer.go
+new file mode 100644
+index 000000000..2108dce5c
+--- /dev/null
++++ b/queueingv5/buffer.go
+@@ -0,0 +1,106 @@
++// Package queueingv5 provides buffer and pipeline implementations for the Akita simulation framework.
++package queueingv5
++
++import (
++	"log"
++
++	"github.com/sarchlab/akita/v4/sim"
++)
++
++// HookPosBufPush marks when an element is pushed into the buffer.
++var HookPosBufPush = &sim.HookPos{Name: "Buffer Push"}
++
++// HookPosBufPop marks when an element is popped from the buffer.
++var HookPosBufPop = &sim.HookPos{Name: "Buf Pop"}
++
++// Buffer is a FIFO queue for anything.
++type Buffer struct {
++	sim.HookableBase
++
++	name     string
++	capacity int
++	elements []interface{}
++}
++
++// NewBuffer creates a new buffer object.
++func NewBuffer(name string, capacity int) *Buffer {
++	sim.NameMustBeValid(name)
++
++	return &Buffer{
++		name:     name,
++		capacity: capacity,
++	}
++}
++
++// Name returns the name of the buffer.
++func (b *Buffer) Name() string {
++	return b.name
++}
++
++// CanPush checks if the buffer can accept a new element.
++func (b *Buffer) CanPush() bool {
++	return len(b.elements) < b.capacity
++}
++
++// Push adds an element to the buffer.
++func (b *Buffer) Push(e interface{}) {
++	if len(b.elements) >= b.capacity {
++		log.Panic("buffer overflow")
++	}
++
++	b.elements = append(b.elements, e)
++
++	if b.NumHooks() > 0 {
++		b.InvokeHook(sim.HookCtx{
++			Domain: b,
++			Pos:    HookPosBufPush,
++			Item:   e,
++			Detail: nil,
++		})
++	}
++}
++
++// Pop removes and returns the first element from the buffer.
++func (b *Buffer) Pop() interface{} {
++	if len(b.elements) == 0 {
++		return nil
++	}
++
++	e := b.elements[0]
++	b.elements = b.elements[1:]
++
++	if b.NumHooks() > 0 {
++		b.InvokeHook(sim.HookCtx{
++			Domain: b,
++			Pos:    HookPosBufPop,
++			Item:   e,
++			Detail: nil,
++		})
++	}
++
++	return e
++}
++
++// Peek returns the first element from the buffer without removing it.
++func (b *Buffer) Peek() interface{} {
++	if len(b.elements) == 0 {
++		return nil
++	}
++
++	return b.elements[0]
++}
++
++// Capacity returns the maximum capacity of the buffer.
++func (b *Buffer) Capacity() int {
++	return b.capacity
++}
++
++// Size returns the current number of elements in the buffer.
++func (b *Buffer) Size() int {
++	return len(b.elements)
++}
++
++// Clear removes all elements from the buffer.
++func (b *Buffer) Clear() {
++	b.elements = nil
++}
+\ No newline at end of file
+diff --git a/queueingv5/buffer_test.go b/queueingv5/buffer_test.go
+new file mode 100644
+index 000000000..064520036
+--- /dev/null
++++ b/queueingv5/buffer_test.go
+@@ -0,0 +1,99 @@
++package queueingv5
++
++import (
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++var _ = Describe("Buffer", func() {
++	var buffer *Buffer
++
++	BeforeEach(func() {
++		buffer = NewBuffer("TestBuffer", 3)
++	})
++
++	Context("when newly created", func() {
++		It("should have correct name", func() {
++			Expect(buffer.Name()).To(Equal("TestBuffer"))
++		})
++
++		It("should have correct capacity", func() {
++			Expect(buffer.Capacity()).To(Equal(3))
++		})
++
++		It("should be empty", func() {
++			Expect(buffer.Size()).To(Equal(0))
++		})
++
++		It("should be able to push", func() {
++			Expect(buffer.CanPush()).To(BeTrue())
++		})
++
++		It("should return nil when peeking", func() {
++			Expect(buffer.Peek()).To(BeNil())
++		})
++
++		It("should return nil when popping", func() {
++			Expect(buffer.Pop()).To(BeNil())
++		})
++	})
++
++	Context("when elements are added", func() {
++		BeforeEach(func() {
++			buffer.Push("item1")
++			buffer.Push("item2")
++		})
++
++		It("should have correct size", func() {
++			Expect(buffer.Size()).To(Equal(2))
++		})
++
++		It("should peek the first element", func() {
++			Expect(buffer.Peek()).To(Equal("item1"))
++		})
++
++		It("should pop elements in FIFO order", func() {
++			item1 := buffer.Pop()
++			Expect(item1).To(Equal("item1"))
++			Expect(buffer.Size()).To(Equal(1))
++
++			item2 := buffer.Pop()
++			Expect(item2).To(Equal("item2"))
++			Expect(buffer.Size()).To(Equal(0))
++		})
++	})
++
++	Context("when buffer is full", func() {
++		BeforeEach(func() {
++			buffer.Push("item1")
++			buffer.Push("item2")
++			buffer.Push("item3")
++		})
++
++		It("should not be able to push", func() {
++			Expect(buffer.CanPush()).To(BeFalse())
++		})
++
++		It("should panic when trying to push beyond capacity", func() {
++			Expect(func() {
++				buffer.Push("item4")
++			}).To(Panic())
++		})
++	})
++
++	Context("when cleared", func() {
++		BeforeEach(func() {
++			buffer.Push("item1")
++			buffer.Push("item2")
++			buffer.Clear()
++		})
++
++		It("should be empty", func() {
++			Expect(buffer.Size()).To(Equal(0))
++		})
++
++		It("should be able to push", func() {
++			Expect(buffer.CanPush()).To(BeTrue())
++		})
++	})
++})
+\ No newline at end of file
+diff --git a/queueingv5/builder.go b/queueingv5/builder.go
+new file mode 100644
+index 000000000..28850af05
+--- /dev/null
++++ b/queueingv5/builder.go
+@@ -0,0 +1,64 @@
++package queueingv5
++
++import "github.com/sarchlab/akita/v4/sim"
++
++// PipelineBuilder can build pipelines.
++type PipelineBuilder struct {
++	width           int
++	numStage        int
++	cyclePerStage   int
++	postPipelineBuf *Buffer
++}
++
++// NewPipelineBuilder creates a default pipeline builder.
++func NewPipelineBuilder() *PipelineBuilder {
++	return &PipelineBuilder{
++		width:         1,
++		numStage:      5,
++		cyclePerStage: 1,
++	}
++}
++
++// WithPipelineWidth sets the number of lanes in the pipeline. If width=4,
++// 4 elements can be in the same stage at the same time.
++func (b *PipelineBuilder) WithPipelineWidth(n int) *PipelineBuilder {
++	b.width = n
++	return b
++}
++
++// WithNumStage sets the number of pipeline stages.
++func (b *PipelineBuilder) WithNumStage(n int) *PipelineBuilder {
++	b.numStage = n
++	return b
++}
++
++// WithCyclePerStage sets the number of cycles that each element needs to
++// stage in each stage.
++func (b *PipelineBuilder) WithCyclePerStage(n int) *PipelineBuilder {
++	b.cyclePerStage = n
++	return b
++}
++
++// WithPostPipelineBuffer sets the buffer that the elements can be pushed to
++// after passing through the pipeline.
++func (b *PipelineBuilder) WithPostPipelineBuffer(buf *Buffer) *PipelineBuilder {
++	b.postPipelineBuf = buf
++	return b
++}
++
++// Build builds a pipeline.
++func (b *PipelineBuilder) Build(name string) *Pipeline {
++	sim.NameMustBeValid(name)
++
++	p := &Pipeline{
++		name:            name,
++		width:           b.width,
++		numStage:        b.numStage,
++		cyclePerStage:   b.cyclePerStage,
++		postPipelineBuf: b.postPipelineBuf,
++	}
++
++	p.Clear()
++
++	return p
++}
+\ No newline at end of file
+diff --git a/queueingv5/doc.go b/queueingv5/doc.go
+new file mode 100644
+index 000000000..717802477
+--- /dev/null
++++ b/queueingv5/doc.go
+@@ -0,0 +1,30 @@
++// Package queueingv5 provides buffer and pipeline implementations for the Akita
++// simulation framework.
++//
++// This package is part of the v5 series of Akita packages that eliminate the
++// interface/implementation pattern in favor of direct struct usage. This approach
++// provides better type safety, improved performance, and simplified APIs.
++//
++// The package includes:
++//   - Buffer: A FIFO queue with capacity management and hook support
++//   - Pipeline: A multi-stage pipeline processor with configurable timing
++//   - PipelineBuilder: A fluent API for pipeline construction
++//
++// Key design principles:
++//   - No interfaces - use structs directly
++//   - Comprehensive hook support for simulation tracing
++//   - Builder pattern for complex configurations
++//   - Compatibility with existing sim package features
++//
++// Example usage:
++//
++//	buffer := queueingv5.NewBuffer("MyBuffer", 100)
++//	buffer.Push("data")
++//	item := buffer.Pop()
++//
++//	pipeline := queueingv5.NewPipelineBuilder().
++//		WithNumStage(5).
++//		WithCyclePerStage(2).
++//		WithPostPipelineBuffer(buffer).
++//		Build("MyPipeline")
++package queueingv5
+\ No newline at end of file
+diff --git a/queueingv5/example.go b/queueingv5/example.go
+new file mode 100644
+index 000000000..edb09ace1
+--- /dev/null
++++ b/queueingv5/example.go
+@@ -0,0 +1,57 @@
++package queueingv5
++
++// This example demonstrates basic usage of the queueingv5 package.
++
++// Define a pipeline item type that implements PipelineItem interface
++type myItem struct{ id string }
++
++func (m myItem) TaskID() string { return m.id }
++
++func ExampleBuffer() {
++	// Create a buffer with capacity 3
++	buffer := NewBuffer("MyBuffer", 3)
++
++	// Add some items
++	buffer.Push("item1")
++	buffer.Push("item2")
++
++	// Check capacity and size
++	_ = buffer.Capacity() // returns 3
++	_ = buffer.Size()     // returns 2
++
++	// Pop items in FIFO order
++	item1 := buffer.Pop() // returns "item1"
++	item2 := buffer.Pop() // returns "item2"
++
++	_ = item1
++	_ = item2
++}
++
++func ExamplePipeline() {
++	// Create a post-pipeline buffer
++	postBuffer := NewBuffer("PostBuffer", 10)
++
++	// Create a pipeline using the builder pattern
++	pipeline := NewPipelineBuilder().
++		WithPipelineWidth(1).
++		WithNumStage(3).
++		WithCyclePerStage(2).
++		WithPostPipelineBuffer(postBuffer).
++		Build("MyPipeline")
++
++	// Create an item
++	item := myItem{id: "task1"}
++
++	// Add item to pipeline
++	if pipeline.CanAccept() {
++		pipeline.Accept(item)
++	}
++
++	// Tick the pipeline to process items
++	for pipeline.Tick() {
++		// Continue until no more progress is made
++	}
++
++	// Items will eventually appear in the post-pipeline buffer
++	_ = postBuffer.Size() // Check how many items completed
++}
+\ No newline at end of file
+diff --git a/queueingv5/integration_test.go b/queueingv5/integration_test.go
+new file mode 100644
+index 000000000..6105b62ab
+--- /dev/null
++++ b/queueingv5/integration_test.go
+@@ -0,0 +1,75 @@
++package queueingv5
++
++import (
++	"fmt"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++// workItem is a test item that implements PipelineItem
++type workItem struct {
++	id   string
++	data int
++}
++
++func (w workItem) TaskID() string {
++	return w.id
++}
++
++var _ = Describe("Integration Test", func() {
++	It("should demonstrate complete buffer and pipeline integration", func() {
++		// Create a chain of buffers and pipeline
++		inputBuffer := NewBuffer("InputBuffer", 5)
++		postPipelineBuffer := NewBuffer("PostPipelineBuffer", 10)
++
++		// Create a pipeline that processes items from input to output
++		pipeline := NewPipelineBuilder().
++			WithPipelineWidth(2).
++			WithNumStage(3).
++			WithCyclePerStage(1).
++			WithPostPipelineBuffer(postPipelineBuffer).
++			Build("ProcessingPipeline")
++
++		// Add work items to input buffer
++		for i := 0; i < 4; i++ {
++			item := workItem{id: fmt.Sprintf("work-%d", i), data: i * 10}
++			inputBuffer.Push(item)
++		}
++
++		Expect(inputBuffer.Size()).To(Equal(4))
++
++		// Process items through the pipeline
++		processedCount := 0
++		for inputBuffer.Size() > 0 || !isEmptyPipeline(pipeline) || postPipelineBuffer.Size() > 0 {
++			// Move items from input buffer to pipeline
++			if inputBuffer.Size() > 0 && pipeline.CanAccept() {
++				item := inputBuffer.Pop()
++				pipeline.Accept(item.(workItem))
++			}
++
++			// Tick the pipeline
++			pipeline.Tick()
++
++			// Process completed items
++			for postPipelineBuffer.Size() > 0 {
++				completed := postPipelineBuffer.Pop()
++				item := completed.(workItem)
++				Expect(item.id).To(ContainSubstring("work-"))
++				processedCount++
++			}
++		}
++
++		// Verify all items were processed
++		Expect(processedCount).To(Equal(4))
++		Expect(inputBuffer.Size()).To(Equal(0))
++		Expect(postPipelineBuffer.Size()).To(Equal(0))
++	})
++})
++
++// Helper function to check if pipeline is empty
++func isEmptyPipeline(p *Pipeline) bool {
++	// Try to tick and see if any progress is made
++	// If no progress is made, the pipeline is effectively empty
++	return !p.Tick()
++}
+\ No newline at end of file
+diff --git a/queueingv5/pipeline.go b/queueingv5/pipeline.go
+new file mode 100644
+index 000000000..bf18ff28f
+--- /dev/null
++++ b/queueingv5/pipeline.go
+@@ -0,0 +1,169 @@
++package queueingv5
++
++import (
++	"reflect"
++
++	"github.com/sarchlab/akita/v4/sim"
++	"github.com/sarchlab/akita/v4/tracing"
++)
++
++// PipelineItem is an item that can pass through a pipeline.
++type PipelineItem interface {
++	TaskID() string
++}
++
++// pipelineStageInfo holds information about an element in a pipeline stage.
++type pipelineStageInfo struct {
++	elem      PipelineItem
++	cycleLeft int
++}
++
++// Pipeline allows simulation designers to define pipeline structures.
++type Pipeline struct {
++	sim.HookableBase
++
++	name            string
++	width           int
++	numStage        int
++	cyclePerStage   int
++	postPipelineBuf *Buffer
++	stages          [][]pipelineStageInfo
++}
++
++// NewPipeline creates a new pipeline.
++func NewPipeline(name string, numStage, cyclePerStage int, postPipelineBuf *Buffer) *Pipeline {
++	sim.NameMustBeValid(name)
++
++	p := &Pipeline{
++		name:            name,
++		width:           1,
++		numStage:        numStage,
++		cyclePerStage:   cyclePerStage,
++		postPipelineBuf: postPipelineBuf,
++	}
++
++	p.Clear()
++
++	return p
++}
++
++// Name returns the name of the pipeline.
++func (p *Pipeline) Name() string {
++	return p.name
++}
++
++// Clear discards all the items in the pipeline.
++func (p *Pipeline) Clear() {
++	p.stages = make([][]pipelineStageInfo, p.width)
++	for i := 0; i < p.width; i++ {
++		p.stages[i] = make([]pipelineStageInfo, p.numStage)
++	}
++}
++
++// Tick moves elements in the pipeline forward.
++func (p *Pipeline) Tick() (madeProgress bool) {
++	for lane := 0; lane < p.width; lane++ {
++		for i := p.numStage - 1; i >= 0; i-- {
++			stage := &p.stages[lane][i]
++
++			if stage.elem == nil {
++				continue
++			}
++
++			if stage.cycleLeft > 0 {
++				stage.cycleLeft--
++				madeProgress = true
++
++				continue
++			}
++
++			if i == p.numStage-1 {
++				madeProgress =
++					p.tryMoveToPostPipelineBuffer(stage) || madeProgress
++			} else {
++				madeProgress = p.tryMoveToNextStage(lane, i) || madeProgress
++			}
++		}
++	}
++
++	return madeProgress
++}
++
++func (p *Pipeline) tryMoveToPostPipelineBuffer(
++	stage *pipelineStageInfo,
++) (succeed bool) {
++	if !p.postPipelineBuf.CanPush() {
++		return false
++	}
++
++	tracing.EndTask(stage.elem.TaskID()+"pipeline", p)
++
++	p.postPipelineBuf.Push(stage.elem)
++	stage.elem = nil
++
++	return true
++}
++
++func (p *Pipeline) tryMoveToNextStage(
++	lane int,
++	stageNum int,
++) (succeed bool) {
++	stage := &p.stages[lane][stageNum]
++	nextStage := &p.stages[lane][stageNum+1]
++
++	if nextStage.elem != nil {
++		return false
++	}
++
++	nextStage.elem = stage.elem
++	nextStage.cycleLeft = p.cyclePerStage - 1
++	stage.elem = nil
++
++	return true
++}
++
++// CanAccept checks if the pipeline can accept a new element.
++func (p *Pipeline) CanAccept() bool {
++	if p.numStage == 0 {
++		return p.postPipelineBuf.CanPush()
++	}
++
++	for lane := 0; lane < p.width; lane++ {
++		if p.stages[lane][0].elem == nil {
++			return true
++		}
++	}
++
++	return false
++}
++
++// Accept adds an element to the pipeline. If the first pipeline stage is
++// currently occupied, this function panics.
++func (p *Pipeline) Accept(elem PipelineItem) {
++	if p.numStage == 0 {
++		p.postPipelineBuf.Push(elem)
++		return
++	}
++
++	for lane := 0; lane < p.width; lane++ {
++		if p.stages[lane][0].elem != nil {
++			continue
++		}
++
++		p.stages[lane][0].elem = elem
++		p.stages[lane][0].cycleLeft = p.cyclePerStage - 1
++
++		tracing.StartTask(
++			elem.TaskID()+"pipeline",
++			elem.TaskID(),
++			p,
++			"pipeline",
++			reflect.TypeOf(elem).String(),
++			nil,
++		)
++
++		return
++	}
++
++	panic("pipeline is not free. Use can push before pushing.")
++}
+\ No newline at end of file
+diff --git a/queueingv5/pipeline_test.go b/queueingv5/pipeline_test.go
+new file mode 100644
+index 000000000..767f1f40e
+--- /dev/null
++++ b/queueingv5/pipeline_test.go
+@@ -0,0 +1,140 @@
++package queueingv5
++
++import (
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++type testPipelineItem struct {
++	taskID string
++}
++
++func (p testPipelineItem) TaskID() string {
++	return p.taskID
++}
++
++var _ = Describe("Pipeline", func() {
++	var (
++		postPipelineBuffer *Buffer
++		pipeline           *Pipeline
++	)
++
++	BeforeEach(func() {
++		postPipelineBuffer = NewBuffer("PostPipelineBuffer", 10)
++		pipeline = NewPipelineBuilder().
++			WithPipelineWidth(1).
++			WithNumStage(3).
++			WithCyclePerStage(2).
++			WithPostPipelineBuffer(postPipelineBuffer).
++			Build("TestPipeline")
++	})
++
++	Context("when newly created", func() {
++		It("should have correct name", func() {
++			Expect(pipeline.Name()).To(Equal("TestPipeline"))
++		})
++
++		It("should be able to accept items", func() {
++			Expect(pipeline.CanAccept()).To(BeTrue())
++		})
++	})
++
++	Context("when processing items", func() {
++		It("should process items through pipeline stages", func() {
++			item1 := testPipelineItem{taskID: "1"}
++			item2 := testPipelineItem{taskID: "2"}
++
++			// Accept first item
++			Expect(pipeline.CanAccept()).To(BeTrue())
++			pipeline.Accept(item1)
++			Expect(pipeline.CanAccept()).To(BeFalse())
++
++			// First tick - item1 moves forward
++			madeProgress1 := pipeline.Tick()
++			Expect(madeProgress1).To(BeTrue())
++
++			// Second tick - item1 moves forward, can accept new item
++			madeProgress2 := pipeline.Tick()
++			Expect(madeProgress2).To(BeTrue())
++			Expect(pipeline.CanAccept()).To(BeTrue())
++
++			// Accept second item
++			pipeline.Accept(item2)
++
++			// Continue ticking until item1 reaches post-pipeline buffer
++			for i := 0; i < 4; i++ {
++				pipeline.Tick()
++			}
++
++			// Check that item1 is in post-pipeline buffer
++			Expect(postPipelineBuffer.Size()).To(Equal(1))
++			Expect(postPipelineBuffer.Peek()).To(Equal(item1))
++		})
++	})
++
++	Context("with zero stages", func() {
++		BeforeEach(func() {
++			pipeline = NewPipelineBuilder().
++				WithPipelineWidth(1).
++				WithNumStage(0).
++				WithCyclePerStage(2).
++				WithPostPipelineBuffer(postPipelineBuffer).
++				Build("ZeroStagePipeline")
++		})
++
++		It("should directly push to post-pipeline buffer", func() {
++			item := testPipelineItem{taskID: "1"}
++
++			Expect(pipeline.CanAccept()).To(BeTrue())
++			pipeline.Accept(item)
++
++			Expect(postPipelineBuffer.Size()).To(Equal(1))
++			Expect(postPipelineBuffer.Peek()).To(Equal(item))
++		})
++	})
++
++	Context("when post-pipeline buffer is full", func() {
++		BeforeEach(func() {
++			// Fill post-pipeline buffer
++			for i := 0; i < 10; i++ {
++				postPipelineBuffer.Push("dummy")
++			}
++		})
++
++		It("should block when trying to move to full buffer", func() {
++			item := testPipelineItem{taskID: "1"}
++			pipeline.Accept(item)
++
++			// Tick through all stages until item reaches the end
++			for i := 0; i < 6; i++ {
++				pipeline.Tick()
++			}
++
++			// Item should still be in pipeline since buffer is full
++			Expect(postPipelineBuffer.Size()).To(Equal(10))
++
++			// Clear one space and tick again
++			postPipelineBuffer.Pop()
++			madeProgress := pipeline.Tick()
++			Expect(madeProgress).To(BeTrue())
++
++			// Now item should be in post-pipeline buffer
++			Expect(postPipelineBuffer.Size()).To(Equal(10))
++		})
++	})
++
++	Context("when cleared", func() {
++		It("should remove all items from pipeline", func() {
++			item := testPipelineItem{taskID: "1"}
++			pipeline.Accept(item)
++			pipeline.Tick()
++
++			pipeline.Clear()
++
++			Expect(pipeline.CanAccept()).To(BeTrue())
++			// Ticking should not make progress since pipeline is empty
++			madeProgress := pipeline.Tick()
++			Expect(madeProgress).To(BeFalse())
++		})
++	})
++})
+\ No newline at end of file
+diff --git a/queueingv5/queueingv5_suite_test.go b/queueingv5/queueingv5_suite_test.go
+new file mode 100644
+index 000000000..1b6bbc6ef
+--- /dev/null
++++ b/queueingv5/queueingv5_suite_test.go
+@@ -0,0 +1,13 @@
++package queueingv5
++
++import (
++	"testing"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++func TestQueueingv5(t *testing.T) {
++	RegisterFailHandler(Fail)
++	RunSpecs(t, "Queueingv5 Suite")
++}
+\ No newline at end of file

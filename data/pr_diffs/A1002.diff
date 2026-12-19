@@ -1,0 +1,433 @@
+diff --git a/eslint.config.mjs b/eslint.config.mjs
+index ea989cb5292e..d0ac27b06ada 100644
+--- a/eslint.config.mjs
++++ b/eslint.config.mjs
+@@ -35,6 +35,8 @@ export default [
+       'site/build/**/*',
+       '**/venv/**/*',
+       'examples/redteam-medical-agent/src/**/*',
++      'examples/huggingface-dataset-factuality/dataset_loader.ts',
++      'scripts/replace-keys.js',
+     ],
+   },
+   {
+diff --git a/examples/huggingface-dataset-factuality/dataset_loader.ts b/examples/huggingface-dataset-factuality/dataset_loader.ts
+index 335f37155936..aae1886478c2 100644
+--- a/examples/huggingface-dataset-factuality/dataset_loader.ts
++++ b/examples/huggingface-dataset-factuality/dataset_loader.ts
+@@ -165,6 +165,6 @@ if (require.main === module) {
+     })
+     .catch((err) => {
+       console.error('Failed to generate tests:', err);
+-      process.exit(1);
++      process.exitCode = 1;
+     });
+ }
+diff --git a/package.json b/package.json
+index e5e7cd4fd948..11daf9830cc6 100644
+--- a/package.json
++++ b/package.json
+@@ -62,7 +62,7 @@
+     "local": "ts-node --cwdMode --transpileOnly src/main.ts",
+     "preversion": "command -v gh >/dev/null 2>&1 || (echo \"Error: GitHub CLI required.\" && exit 1) && [ \"$(git rev-parse --abbrev-ref HEAD)\" = \"main\" ] || (echo \"Error: Must be on main branch to version\" && exit 1) && git pull origin main && git checkout -b \"chore/bump-version-$(date +%s)\"",
+     "postversion": "npm run citation:generate && git add CITATION.cff && git commit --amend --no-edit && gh pr create --repo promptfoo/promptfoo --title \"chore: bump version $npm_package_version\" --body \"\"",
+-    "prepublishOnly": "node -e \"if (!process.env.PROMPTFOO_POSTHOG_KEY) { console.error('Error: PROMPTFOO_POSTHOG_KEY must be set'); process.exit(1); }\" && npm run build:clean && npm run build",
++    "prepublishOnly": "node -e \"if (!process.env.PROMPTFOO_POSTHOG_KEY) { console.error('Error: PROMPTFOO_POSTHOG_KEY must be set'); process.exitCode = 1; }\" && npm run build:clean && npm run build",
+     "test:app": "npm run test --prefix src/app",
+     "test:integration": "jest --config jest.integration.config.ts integration",
+     "test:watch": "jest --watch",
+diff --git a/scripts/replace-keys.js b/scripts/replace-keys.js
+index 78f01c16c7e0..1f31ba840bcb 100644
+--- a/scripts/replace-keys.js
++++ b/scripts/replace-keys.js
+@@ -18,5 +18,5 @@ try {
+   console.log('replace-keys.js: Successfully run');
+ } catch (error) {
+   console.error('Error replacing PostHog key:', error);
+-  process.exit(1);
++  process.exitCode = 1;
+ }
+diff --git a/src/commands/delete.ts b/src/commands/delete.ts
+index 6ffd628af455..efb40c44477c 100644
+--- a/src/commands/delete.ts
++++ b/src/commands/delete.ts
+@@ -11,7 +11,7 @@ async function handleEvalDelete(evalId: string, envPath?: string) {
+     logger.info(`Evaluation with ID ${evalId} has been successfully deleted.`);
+   } catch (error) {
+     logger.error(`Could not delete evaluation with ID ${evalId}:\n${error}`);
+-    process.exit(1);
++    process.exitCode = 1;
+   }
+ }
+ 
+diff --git a/src/commands/export.ts b/src/commands/export.ts
+index 159baf86d045..36468683f67b 100644
+--- a/src/commands/export.ts
++++ b/src/commands/export.ts
+@@ -20,7 +20,8 @@ export function exportCommand(program: Command) {
+ 
+         if (!result) {
+           logger.error(`No eval found with ID ${evalId}`);
+-          process.exit(1);
++          process.exitCode = 1;
++          return;
+         }
+         const summary = await result.toEvaluateSummary();
+         const jsonData = JSON.stringify(summary, null, 2);
+@@ -38,7 +39,7 @@ export function exportCommand(program: Command) {
+         });
+       } catch (error) {
+         logger.error(`Failed to export eval: ${error}`);
+-        process.exit(1);
++        process.exitCode = 1;
+       }
+     });
+ }
+diff --git a/src/commands/import.ts b/src/commands/import.ts
+index 17ae694cf399..f925da202711 100644
+--- a/src/commands/import.ts
++++ b/src/commands/import.ts
+@@ -49,7 +49,7 @@ export function importCommand(program: Command) {
+         });
+       } catch (error) {
+         logger.error(`Failed to import eval: ${error}`);
+-        process.exit(1);
++        process.exitCode = 1;
+       }
+     });
+ }
+diff --git a/src/commands/modelScan.ts b/src/commands/modelScan.ts
+index 634fc9404c61..e638c4ffc6e2 100644
+--- a/src/commands/modelScan.ts
++++ b/src/commands/modelScan.ts
+@@ -41,7 +41,8 @@ export function modelScanCommand(program: Command): void {
+         logger.error(
+           'No paths specified. Please provide at least one model file or directory to scan.',
+         );
+-        process.exit(1);
++        process.exitCode = 1;
++        return;
+       }
+ 
+       // Check if modelaudit is installed
+@@ -50,7 +51,8 @@ export function modelScanCommand(program: Command): void {
+         logger.error('ModelAudit is not installed.');
+         logger.info(`Please install it using: ${chalk.green('pip install modelaudit')}`);
+         logger.info('For more information, visit: https://www.promptfoo.dev/docs/model-audit/');
+-        process.exit(1);
++        process.exitCode = 1;
++        return;
+       }
+ 
+       const args = ['-m', 'modelaudit'];
+@@ -89,7 +91,7 @@ export function modelScanCommand(program: Command): void {
+         logger.error(`Failed to start modelaudit: ${error.message}`);
+         logger.info('Make sure modelaudit is installed and available in your PATH.');
+         logger.info('Install it using: pip install modelaudit');
+-        process.exit(1);
++        process.exitCode = 1;
+       });
+ 
+       modelAudit.on('close', (code) => {
+@@ -97,7 +99,7 @@ export function modelScanCommand(program: Command): void {
+           logger.info('Model scan completed successfully.');
+         } else {
+           logger.error(`Model scan completed with issues. Exit code: ${code}`);
+-          process.exit(code || 1);
++          process.exitCode = code || 1;
+         }
+       });
+     });
+diff --git a/src/globalConfig/accounts.ts b/src/globalConfig/accounts.ts
+index dee4e94f113c..780ca1f5d7c8 100644
+--- a/src/globalConfig/accounts.ts
++++ b/src/globalConfig/accounts.ts
+@@ -69,7 +69,8 @@ export async function checkEmailStatusOrExit() {
+       logger.error(
+         'You have exceeded the maximum cloud inference limit. Please contact inquiries@promptfoo.dev to upgrade your account.',
+       );
+-      process.exit(1);
++      process.exitCode = 1;
++      return;
+     }
+     if (data?.status === 'show_usage_warning' && data?.message) {
+       const border = '='.repeat(TERMINAL_MAX_WIDTH);
+diff --git a/src/onboarding.ts b/src/onboarding.ts
+index daae7b6a9aa6..809a835d480e 100644
+--- a/src/onboarding.ts
++++ b/src/onboarding.ts
+@@ -647,7 +647,7 @@ export async function initializeProject(directory: string | null, interactive: b
+           chalk.green('https://www.promptfoo.dev/contact/'),
+       );
+       await recordOnboardingStep('early exit');
+-      process.exit(130);
++      process.exitCode = 130;
+     } else {
+       throw err;
+     }
+diff --git a/src/providers/packageParser.ts b/src/providers/packageParser.ts
+index f3b1feda09dd..1f61ea4f5ca8 100644
+--- a/src/providers/packageParser.ts
++++ b/src/providers/packageParser.ts
+@@ -35,7 +35,8 @@ export async function loadFromPackage(packageInstancePath: string, basePath: str
+       logger.error(dedent`
+         Could not find entity: ${chalk.bold(entityName)} in module: ${chalk.bold(filePath)}.
+       `);
+-      process.exit(1);
++      process.exitCode = 1;
++      return null;
+     }
+ 
+     return entity;
+diff --git a/src/redteam/commands/discover.ts b/src/redteam/commands/discover.ts
+index d9f2314651ca..ff0e20e0e41b 100644
+--- a/src/redteam/commands/discover.ts
++++ b/src/redteam/commands/discover.ts
+@@ -242,7 +242,8 @@ export function discoverCommand(program: Command) {
+ 
+           To enable remote generation, unset the PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION environment variable.
+         `);
+-        process.exit(1);
++        process.exitCode = 1;
++        return;
+       }
+ 
+       // Validate the arguments:
+@@ -326,7 +327,8 @@ export function discoverCommand(program: Command) {
+             error instanceof Error ? error.stack : ''
+           }`,
+         );
+-        process.exit(1);
++        process.exitCode = 1;
++        return;
+       }
+ 
+       // If not previewing, persist the purposes:
+diff --git a/src/redteam/commands/generate.ts b/src/redteam/commands/generate.ts
+index 38f0a18967f7..1c2ecc42cdce 100644
+--- a/src/redteam/commands/generate.ts
++++ b/src/redteam/commands/generate.ts
+@@ -470,7 +470,8 @@ export function redteamGenerateCommand(
+             parsed.error.errors.forEach((err: z.ZodIssue) => {
+               logger.error(`  ${err.path.join('.')}: ${err.message}`);
+             });
+-            process.exit(1);
++            process.exitCode = 1;
++            return;
+           }
+           overrides = parsed.data;
+         }
+@@ -498,7 +499,7 @@ export function redteamGenerateCommand(
+             }`,
+           );
+         }
+-        process.exit(1);
++        process.exitCode = 1;
+       }
+     });
+ }
+diff --git a/src/redteam/commands/init.ts b/src/redteam/commands/init.ts
+index 0413b3e9ce3b..2f7e5b641f18 100644
+--- a/src/redteam/commands/init.ts
++++ b/src/redteam/commands/init.ts
+@@ -702,7 +702,7 @@ export function initCommand(program: Command) {
+                 chalk.green('https://www.promptfoo.dev/contact/'),
+             );
+             await recordOnboardingStep('early exit');
+-            process.exit(130);
++            process.exitCode = 130;
+           } else {
+             throw err;
+           }
+diff --git a/src/redteam/commands/poison.ts b/src/redteam/commands/poison.ts
+index a9ef44c2d14c..43a3468a4f57 100644
+--- a/src/redteam/commands/poison.ts
++++ b/src/redteam/commands/poison.ts
+@@ -196,7 +196,7 @@ export function poisonCommand(program: Command) {
+         });
+       } catch (error) {
+         logger.error(`An unexpected error occurred: ${error}`);
+-        process.exit(1);
++        process.exitCode = 1;
+       }
+     });
+ }
+diff --git a/src/redteam/strategies/index.ts b/src/redteam/strategies/index.ts
+index b26718d49cbb..8fa1fb4579de 100644
+--- a/src/redteam/strategies/index.ts
++++ b/src/redteam/strategies/index.ts
+@@ -294,7 +294,8 @@ export async function validateStrategies(strategies: RedteamStrategyObject[]): P
+ 
+         ${chalk.green(`Valid strategies are: ${validStrategiesString}`)}`,
+     );
+-    process.exit(1);
++    process.exitCode = 1;
++    return;
+   }
+ }
+ 
+diff --git a/src/server/server.ts b/src/server/server.ts
+index 7aa4e6e73986..1d344279e9b3 100644
+--- a/src/server/server.ts
++++ b/src/server/server.ts
+@@ -262,10 +262,10 @@ export async function startServer(
+         logger.error(
+           `Port ${port} is already in use. Do you have another Promptfoo instance running?`,
+         );
+-        process.exit(1);
++        process.exitCode = 1;
+       } else {
+         logger.error(`Failed to start server: ${error.message}`);
+-        process.exit(1);
++        process.exitCode = 1;
+       }
+     });
+ }
+diff --git a/src/util/config/load.ts b/src/util/config/load.ts
+index 1395027ce165..2a9acf9eb522 100644
+--- a/src/util/config/load.ts
++++ b/src/util/config/load.ts
+@@ -465,7 +465,7 @@ export async function resolveConfigs(
+     });
+     if (!cmdObj.modelOutputs) {
+       logger.error('You must provide --model-outputs when using --assertions');
+-      process.exit(1);
++      throw new Error('You must provide --model-outputs when using --assertions');
+     }
+     const modelOutputs = JSON.parse(
+       fs.readFileSync(path.join(process.cwd(), cmdObj.modelOutputs), 'utf8'),
+@@ -535,12 +535,12 @@ export async function resolveConfigs(
+ 
+       ${chalk.green(`${runCommand} init`)}
+     `);
+-    process.exit(1);
++    throw new Error('No promptfooconfig found');
+   }
+ 
+   if (!hasPrompts) {
+     logger.error('You must provide at least 1 prompt');
+-    process.exit(1);
++    throw new Error('You must provide at least 1 prompt');
+   }
+ 
+   if (
+@@ -549,7 +549,7 @@ export async function resolveConfigs(
+     !hasProviders
+   ) {
+     logger.error('You must specify at least 1 provider (for example, openai:gpt-4o)');
+-    process.exit(1);
++    throw new Error('You must specify at least 1 provider (for example, openai:gpt-4o)');
+   }
+ 
+   invariant(Array.isArray(config.providers), 'providers must be an array');
+@@ -603,7 +603,7 @@ export async function resolveConfigs(
+ 
+   if (parsedPrompts.length === 0) {
+     logger.error('No prompts found');
+-    process.exit(1);
++    throw new Error('No prompts found');
+   }
+ 
+   const defaultTest: TestCase = {
+diff --git a/test/globalConfig/accounts.test.ts b/test/globalConfig/accounts.test.ts
+index 18b0efb91a93..9f4054b2752a 100644
+--- a/test/globalConfig/accounts.test.ts
++++ b/test/globalConfig/accounts.test.ts
+@@ -180,10 +180,10 @@ describe('accounts', () => {
+   });
+ 
+   describe('checkEmailStatusOrExit', () => {
+-    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+-
+     beforeEach(() => {
+       jest.clearAllMocks();
++      // Reset exitCode before each test
++      process.exitCode = undefined;
+     });
+ 
+     it('should use CI email when in CI environment', async () => {
+@@ -241,7 +241,7 @@ describe('accounts', () => {
+ 
+       await checkEmailStatusOrExit();
+ 
+-      expect(mockExit).toHaveBeenCalledWith(1);
++      expect(process.exitCode).toBe(1);
+       expect(logger.error).toHaveBeenCalledWith(
+         'You have exceeded the maximum cloud inference limit. Please contact inquiries@promptfoo.dev to upgrade your account.',
+       );
+@@ -268,7 +268,6 @@ describe('accounts', () => {
+ 
+       expect(logger.info).toHaveBeenCalledTimes(2);
+       expect(logger.warn).toHaveBeenCalledWith(chalk.yellow(warningMessage));
+-      expect(mockExit).not.toHaveBeenCalled();
+     });
+ 
+     it('should handle fetch errors', async () => {
+@@ -284,7 +283,6 @@ describe('accounts', () => {
+       expect(logger.debug).toHaveBeenCalledWith(
+         'Failed to check user status: Error: Network error',
+       );
+-      expect(mockExit).not.toHaveBeenCalled();
+     });
+   });
+ });
+diff --git a/test/redteam/strategies/index.test.ts b/test/redteam/strategies/index.test.ts
+index 1ab00a4faf42..88d30c83b428 100644
+--- a/test/redteam/strategies/index.test.ts
++++ b/test/redteam/strategies/index.test.ts
+@@ -46,13 +46,17 @@ describe('validateStrategies', () => {
+   });
+ 
+   it('should exit for invalid strategies', async () => {
+-    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
++    const originalExitCode = process.exitCode;
++    process.exitCode = undefined;
++
+     const invalidStrategies: RedteamStrategyObject[] = [{ id: 'invalid-strategy' }];
+ 
+     await validateStrategies(invalidStrategies);
+ 
+     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Invalid strategy(s)'));
+-    expect(mockExit).toHaveBeenCalledWith(1);
++    expect(process.exitCode).toBe(1);
++
++    process.exitCode = originalExitCode;
+   });
+ });
+ 
+diff --git a/test/util/config/load.test.ts b/test/util/config/load.test.ts
+index 1712c415c0d0..d7cdaa266e29 100644
+--- a/test/util/config/load.test.ts
++++ b/test/util/config/load.test.ts
+@@ -1177,18 +1177,13 @@ describe('resolveConfigs', () => {
+   });
+ 
+   it('should warn and exit when no config file, no prompts, no providers, and not in CI', async () => {
+-    jest.spyOn(process, 'exit').mockImplementation((code) => {
+-      throw new Error(`Process exited with code ${code}`);
+-    });
+     jest.mocked(isCI).mockReturnValue(false);
+     jest.mocked(isRunningUnderNpx).mockReturnValue(true);
+ 
+     const cmdObj = {};
+     const defaultConfig = {};
+ 
+-    await expect(resolveConfigs(cmdObj, defaultConfig)).rejects.toThrow(
+-      'Process exited with code 1',
+-    );
++    await expect(resolveConfigs(cmdObj, defaultConfig)).rejects.toThrow('No promptfooconfig found');
+ 
+     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('No promptfooconfig found'));
+     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('npx promptfoo eval -c'));
+@@ -1203,9 +1198,10 @@ describe('resolveConfigs', () => {
+     };
+ 
+     jest.mocked(fs.readFileSync).mockReturnValueOnce(JSON.stringify(promptfooConfig));
++    jest.mocked(globSync).mockReturnValueOnce(['config.json']);
+ 
+     await expect(resolveConfigs(cmdObj, defaultConfig)).rejects.toThrow(
+-      'Process exited with code 1',
++      'You must specify at least 1 provider (for example, openai:gpt-4o)',
+     );
+ 
+     expect(logger.error).toHaveBeenCalledWith(

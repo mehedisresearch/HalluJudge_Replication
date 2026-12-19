@@ -1,0 +1,105 @@
+diff --git a/.github/workflows/coverage.yml b/.github/workflows/coverage.yml
+index 9f7ae6f448..efed5d7e3f 100644
+--- a/.github/workflows/coverage.yml
++++ b/.github/workflows/coverage.yml
+@@ -80,10 +80,24 @@ jobs:
+           github-token: ${{ secrets.GITHUB_TOKEN }}
+       - name: Compress coverage report
+         run: xz -T0 -9e -c coverage/lcov.info > coverage/lcov.info.xz
++      - name: Set timestamp
++        run: echo "TIMESTAMP=$(date -u +'%Y-%m-%dT%H%M%SZ')" >> $GITHUB_ENV
++      - name: Publish coverage to gluesql.github.io
++        if: github.repository == 'gluesql/gluesql' && github.event_name == 'push' && github.ref == 'refs/heads/main'
++        run: |
++          git clone https://github.com/gluesql/gluesql.github.io.git
++          cd gluesql.github.io
++          git checkout gh-pages
++          mkdir -p coverage/main
++          cp ../coverage/lcov.info.xz coverage/main/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git add coverage/main/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git commit -m "Coverage: main@${COMMIT_SHA}"
++          git push https://panarch:${{ secrets.GLUESQL_ORG }}@github.com/gluesql/gluesql.github.io.git
+       - name: Sanitize branch name
+-        run: echo "SANITIZED_BRANCH_NAME=${BRANCH_NAME//\//-}" >> $GITHUB_ENV
++        id: sanitize
++        run: echo "value=${BRANCH_NAME//\//-}" >> $GITHUB_OUTPUT
+       - name: Upload coverage artifact
+         uses: actions/upload-artifact@v4
+         with:
+-          name: coverage-${{ env.SANITIZED_BRANCH_NAME }}-${{ env.COMMIT_SHA }}
++          name: coverage-${{ steps.sanitize.outputs.value }}-${{ env.COMMIT_SHA }}
+           path: coverage/lcov.info.xz
+diff --git a/.github/workflows/publish-coverage.yml b/.github/workflows/publish-coverage.yml
+new file mode 100644
+index 0000000000..f2ab0a4195
+--- /dev/null
++++ b/.github/workflows/publish-coverage.yml
+@@ -0,0 +1,68 @@
++name: Publish Coverage
++
++on:
++  workflow_run:
++    workflows: ["Coverage"]
++    types: [completed]
++
++jobs:
++  publish:
++    if: >-
++      github.event.workflow_run.conclusion == 'success' &&
++      github.event.workflow_run.event == 'pull_request' &&
++      github.repository == 'gluesql/gluesql'
++    runs-on: ubuntu-latest
++    permissions:
++      actions: read
++      contents: read
++      issues: write
++    env:
++      BRANCH_NAME: ${{ github.event.workflow_run.head_branch }}
++      COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
++      PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
++    steps:
++      - name: Configure git user
++        run: |
++          git config --global user.email "ci@example.com"
++          git config --global user.name "CI"
++      - name: Sanitize branch name
++        id: sanitize
++        run: echo "value=${BRANCH_NAME//\//-}" >> $GITHUB_OUTPUT
++      - name: Download coverage artifact
++        uses: actions/download-artifact@v4
++        with:
++          name: coverage-${{ steps.sanitize.outputs.value }}-${{ env.COMMIT_SHA }}
++          run-id: ${{ github.event.workflow_run.id }}
++          if-no-files-found: error
++      - name: Set timestamp
++        run: echo "TIMESTAMP=$(date -u +'%Y-%m-%dT%H%M%SZ')" >> $GITHUB_ENV
++      - name: Publish coverage to gluesql.github.io
++        run: |
++          git clone https://github.com/gluesql/gluesql.github.io.git
++          cd gluesql.github.io
++          git checkout gh-pages
++          git pull --rebase origin gh-pages
++          mkdir -p coverage/pr/${PR_NUMBER}
++          cp ../coverage/lcov.info.xz coverage/pr/${PR_NUMBER}/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git add coverage/pr/${PR_NUMBER}/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git commit -m "Coverage: PR#${PR_NUMBER}@${COMMIT_SHA}"
++          git push https://panarch:${{ secrets.GLUESQL_ORG }}@github.com/gluesql/gluesql.github.io.git
++      - name: Comment coverage link on PR
++        uses: actions/github-script@v7
++        with:
++          script: |
++            const prNumber = process.env.PR_NUMBER;
++            const url = `https://gluesql.org/coverage/?path=pr/${prNumber}/${process.env.TIMESTAMP}.${process.env.COMMIT_SHA}.lcov.info.xz`;
++            const body = [
++              '### Coverage Report',
++              '',
++              `- **Commit:** \`${process.env.COMMIT_SHA}\``,
++              `- **Timestamp:** \`${process.env.TIMESTAMP}\``,
++              `- **Report:** [View report](${url})`
++            ].join('\n');
++            await github.rest.issues.createComment({
++              issue_number: prNumber,
++              owner: context.repo.owner,
++              repo: context.repo.repo,
++              body
++            });

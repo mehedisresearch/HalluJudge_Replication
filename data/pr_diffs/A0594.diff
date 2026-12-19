@@ -1,0 +1,848 @@
+diff --git a/package.json b/package.json
+index 8146561f..6e39ddf0 100644
+--- a/package.json
++++ b/package.json
+@@ -22,23 +22,25 @@
+     "astro": "~5.12.8",
+     "eslint": "~9.32.0",
+     "eventsource-parser": "~3.0.3",
++    "hast-util-to-html": "^9.0.5",
+     "highlight.js": "~11.11.1",
+     "katex": "^0.16.22",
+     "lenis": "~1.3.8",
++    "mdast-util-to-hast": "^13.2.0",
+     "partial-json": "^0.1.7",
+-    "rehype-katex": "^7.0.1",
+     "remark-breaks": "^4.0.0",
+     "remark-gfm": "^4.0.1",
+     "remark-math": "^6.0.0",
++    "remark-parse": "^11.0.0",
+     "reveal.js": "~5.2.1",
+     "solid-js": "~1.9.7",
+-    "solid-markdown": "https://pkg.pr.new/promplate/solid-markdown@29d56bd",
+     "solid-toast": "^0.5.0",
+     "solidjs-use": "~2.3.0",
+     "svelte": "~5.37.3",
+     "svelte-sonner": "~1.0.5",
+     "tiktoken": "~1.0.21",
+     "turndown": "^7.2.0",
++    "unified": "^11.0.5",
+     "xsfetch": "^0.3.5"
+   },
+   "devDependencies": {
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index ce77fe0c..808d8ec2 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -44,6 +44,9 @@ importers:
+       eventsource-parser:
+         specifier: ~3.0.3
+         version: 3.0.3
++      hast-util-to-html:
++        specifier: ^9.0.5
++        version: 9.0.5
+       highlight.js:
+         specifier: ~11.11.1
+         version: 11.11.1
+@@ -53,12 +56,12 @@ importers:
+       lenis:
+         specifier: ~1.3.8
+         version: 1.3.8(vue@3.5.12(typescript@5.9.2))
++      mdast-util-to-hast:
++        specifier: ^13.2.0
++        version: 13.2.0
+       partial-json:
+         specifier: ^0.1.7
+         version: 0.1.7
+-      rehype-katex:
+-        specifier: ^7.0.1
+-        version: 7.0.1
+       remark-breaks:
+         specifier: ^4.0.0
+         version: 4.0.0
+@@ -68,15 +71,15 @@ importers:
+       remark-math:
+         specifier: ^6.0.0
+         version: 6.0.0
++      remark-parse:
++        specifier: ^11.0.0
++        version: 11.0.0
+       reveal.js:
+         specifier: ~5.2.1
+         version: 5.2.1
+       solid-js:
+         specifier: ~1.9.7
+         version: 1.9.7
+-      solid-markdown:
+-        specifier: https://pkg.pr.new/promplate/solid-markdown@29d56bd
+-        version: https://pkg.pr.new/promplate/solid-markdown@29d56bd(solid-js@1.9.7)
+       solid-toast:
+         specifier: ^0.5.0
+         version: 0.5.0(solid-js@1.9.7)
+@@ -95,6 +98,9 @@ importers:
+       turndown:
+         specifier: ^7.2.0
+         version: 7.2.0
++      unified:
++        specifier: ^11.0.5
++        version: 11.0.5
+       xsfetch:
+         specifier: ^0.3.5
+         version: 0.3.5
+@@ -2194,9 +2200,6 @@ packages:
+   '@types/turndown@5.0.5':
+     resolution: {integrity: sha512-TL2IgGgc7B5j78rIccBtlYAnkuv8nUQqhQc+DSYV5j9Be9XOcm/SKOVRuA47xAVI3680Tk9B1d8flK2GWT2+4w==}
+ 
+-  '@types/unist@2.0.11':
+-    resolution: {integrity: sha512-CmBKiL6NNo/OqgmMn95Fk9Whlp2mtvIv+KNpQKN2F4SjvrEesubTRWGYSg+BnWZOnlCaSTU1sMpsBOzgbYhnsA==}
+-
+   '@types/unist@3.0.3':
+     resolution: {integrity: sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==}
+ 
+@@ -3926,12 +3929,6 @@ packages:
+     resolution: {integrity: sha512-0hJU9SCPvmMzIBdZFqNPXWa6dqh7WdH0cII9y+CyS8rG3nL48Bclra9HmKhVVUHyPWNH5Y7xDwAB7bfgSjkUMQ==}
+     engines: {node: '>= 0.4'}
+ 
+-  hast-util-from-dom@5.0.1:
+-    resolution: {integrity: sha512-N+LqofjR2zuzTjCPzyDUdSshy4Ma6li7p/c3pA78uTwzFgENbgbUrm2ugwsOdcjI1muO+o6Dgzp9p8WHtn/39Q==}
+-
+-  hast-util-from-html-isomorphic@2.0.0:
+-    resolution: {integrity: sha512-zJfpXq44yff2hmE0XmwEOzdWin5xwH+QIhMLOScpX91e/NSGPsAzNCvLQDIEPyO2TXi+lBmU6hjLIhV8MwP2kw==}
+-
+   hast-util-from-html@2.0.3:
+     resolution: {integrity: sha512-CUSRHXyKjzHov8yKsQjGOElXy/3EKpyX56ELnkHH34vDVw1N1XSQ1ZcAvTyAPtGqLTuKP/uxM+aLkSPqF/EtMw==}
+ 
+@@ -4046,9 +4043,6 @@ packages:
+   inherits@2.0.4:
+     resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
+ 
+-  inline-style-parser@0.1.1:
+-    resolution: {integrity: sha512-7NXolsK4CAS5+xvdj5OMMbI962hU/wvwoxk+LWR9Ek9bVtyuuYScDN6eS0rUm6TxApFpw7CX1o4uJzcd4AyD3Q==}
+-
+   inline-style-parser@0.2.4:
+     resolution: {integrity: sha512-0aO8FkhNZlj/ZIbNi7Lxxr12obT7cL1moPfE4tg1LkX7LlLfC6DeX4l2ZEud1ukP9jNQyNnfzQVqwbwmAATY4Q==}
+ 
+@@ -5243,9 +5237,6 @@ packages:
+     resolution: {integrity: sha512-cnE+y8bz4NhMjISKbgeVJtqNbtf5QpjZP+Bslo+UqkIt9QPnX9q095eiRRASJG1/tz6dlNr6Z5NsBiWYokp6EQ==}
+     hasBin: true
+ 
+-  rehype-katex@7.0.1:
+-    resolution: {integrity: sha512-OiM2wrZ/wuhKkigASodFoo8wimG3H12LWQaH8qSPVJn9apWKFSH3YOCtbKpBorTVw/eI7cuT21XBbvwEswbIOA==}
+-
+   rehype-parse@9.0.1:
+     resolution: {integrity: sha512-ksCzCD0Fgfh7trPDxr2rSylbwq9iYDkSn8TCDmEJ49ljEUBxDVCzCHv7QNzZOfODanX4+bWQ4WZqLCRWYLfhag==}
+ 
+@@ -5502,12 +5493,6 @@ packages:
+   solid-js@1.9.7:
+     resolution: {integrity: sha512-/saTKi8iWEM233n5OSi1YHCCuh66ZIQ7aK2hsToPe4tqGm7qAejU1SwNuTPivbWAYq7SjuHVVYxxuZQNRbICiw==}
+ 
+-  solid-markdown@https://pkg.pr.new/promplate/solid-markdown@29d56bd:
+-    resolution: {tarball: https://pkg.pr.new/promplate/solid-markdown@29d56bd}
+-    version: 2.0.14
+-    peerDependencies:
+-      solid-js: ^1.6.0
+-
+   solid-refresh@0.6.3:
+     resolution: {integrity: sha512-F3aPsX6hVw9ttm5LYlth8Q15x6MlI/J3Dn+o3EQyRTtTxidepSTwAYdozt01/YA+7ObcciagGEyXIopGZzQtbA==}
+     peerDependencies:
+@@ -5648,9 +5633,6 @@ packages:
+     resolution: {integrity: sha512-6fPc+R4ihwqP6N/aIv2f1gMH8lOVtWQHoqC4yK6oSDVVocumAsfCqjkXnqiYMhmMwS/mEHLp7Vehlt3ql6lEig==}
+     engines: {node: '>=8'}
+ 
+-  style-to-object@0.3.0:
+-    resolution: {integrity: sha512-CzFnRRXhzWIdItT3OmF8SQfWyahHhjq3HwcMNCNLn+N7klOOqPjMeG/4JSu77D7ypZdGvSzvkrbyeTMizz2VrA==}
+-
+   style-to-object@1.0.9:
+     resolution: {integrity: sha512-G4qppLgKu/k6FwRpHiGiKPaPTFcG3g4wNVX/Qsfu+RqQM30E7Tyu/TEgxcL9PNLF5pdRLwQdE3YKKf+KF2Dzlw==}
+ 
+@@ -5961,9 +5943,6 @@ packages:
+   unist-util-find-after@5.0.0:
+     resolution: {integrity: sha512-amQa0Ep2m6hE2g72AugUItjbuM8X8cGQnFoHk0pGfrFeT9GZhzN5SW8nRsiGKK7Aif4CrACPENkA6P/Lw6fHGQ==}
+ 
+-  unist-util-is@5.2.1:
+-    resolution: {integrity: sha512-u9njyyfEh43npf1M+yGKDGVPbY/JWEemg5nH05ncKPfi+kBbKBJoTdsogMu33uhytuLlv9y0O7GH7fEdwLdLQw==}
+-
+   unist-util-is@6.0.0:
+     resolution: {integrity: sha512-2qCTHimwdxLfz+YzdGfkqNlH0tLi9xjTnHddPmJwtIG9MGsdbutfTc4P+haPD7l7Cjxf/WZj+we5qfVPvvxfYw==}
+ 
+@@ -5982,15 +5961,9 @@ packages:
+   unist-util-visit-children@3.0.0:
+     resolution: {integrity: sha512-RgmdTfSBOg04sdPcpTSD1jzoNBjt9a80/ZCzp5cI9n1qPzLZWF9YdvWGN2zmTumP1HWhXKdUWexjy/Wy/lJ7tA==}
+ 
+-  unist-util-visit-parents@5.1.3:
+-    resolution: {integrity: sha512-x6+y8g7wWMyQhL1iZfhIPhDAs7Xwbn9nRosDXl7qoPTSCy0yNxnKc+hWokFifWQIDGi154rdUqKvbCa4+1kLhg==}
+-
+   unist-util-visit-parents@6.0.1:
+     resolution: {integrity: sha512-L/PqWzfTP9lzzEa6CKs0k2nARxTdZduw3zyh8d2NVBnsyvHjSX4TWse388YrrQKbvI8w20fGjGlhgT96WwKykw==}
+ 
+-  unist-util-visit@4.1.2:
+-    resolution: {integrity: sha512-MSd8OUGISqHdVvfY9TPhyK2VdUrPgxkUtWSuMHF6XAAFuL4LokseigBnZtPnJMu+FbynTkFNnFlyjxpVKujMRg==}
+-
+   unist-util-visit@5.0.0:
+     resolution: {integrity: sha512-MR04uvD+07cwl/yhVuVWAtw+3GOR/knlL55Nd/wAdblk27GCVt3lqpTivy/tkJcZoNPzTwS1Y+KMojlLDhoTzg==}
+ 
+@@ -8687,8 +8660,6 @@ snapshots:
+ 
+   '@types/turndown@5.0.5': {}
+ 
+-  '@types/unist@2.0.11': {}
+-
+   '@types/unist@3.0.3': {}
+ 
+   '@types/web-bluetooth@0.0.16': {}
+@@ -10909,19 +10880,6 @@ snapshots:
+     dependencies:
+       function-bind: 1.1.2
+ 
+-  hast-util-from-dom@5.0.1:
+-    dependencies:
+-      '@types/hast': 3.0.4
+-      hastscript: 9.0.1
+-      web-namespaces: 2.0.1
+-
+-  hast-util-from-html-isomorphic@2.0.0:
+-    dependencies:
+-      '@types/hast': 3.0.4
+-      hast-util-from-dom: 5.0.1
+-      hast-util-from-html: 2.0.3
+-      unist-util-remove-position: 5.0.0
+-
+   hast-util-from-html@2.0.3:
+     dependencies:
+       '@types/hast': 3.0.4
+@@ -11074,8 +11032,6 @@ snapshots:
+ 
+   inherits@2.0.4: {}
+ 
+-  inline-style-parser@0.1.1: {}
+-
+   inline-style-parser@0.2.4: {}
+ 
+   internal-slot@1.1.0:
+@@ -12468,16 +12424,6 @@ snapshots:
+     dependencies:
+       jsesc: 3.0.2
+ 
+-  rehype-katex@7.0.1:
+-    dependencies:
+-      '@types/hast': 3.0.4
+-      '@types/katex': 0.16.7
+-      hast-util-from-html-isomorphic: 2.0.0
+-      hast-util-to-text: 4.0.2
+-      katex: 0.16.22
+-      unist-util-visit-parents: 6.0.1
+-      vfile: 6.0.3
+-
+   rehype-parse@9.0.1:
+     dependencies:
+       '@types/hast': 3.0.4
+@@ -12881,21 +12827,6 @@ snapshots:
+       seroval: 1.3.2
+       seroval-plugins: 1.3.2(seroval@1.3.2)
+ 
+-  solid-markdown@https://pkg.pr.new/promplate/solid-markdown@29d56bd(solid-js@1.9.7):
+-    dependencies:
+-      comma-separated-tokens: 2.0.3
+-      property-information: 6.5.0
+-      remark-parse: 11.0.0
+-      remark-rehype: 11.1.2
+-      solid-js: 1.9.7
+-      space-separated-tokens: 2.0.2
+-      style-to-object: 0.3.0
+-      unified: 11.0.5
+-      unist-util-visit: 4.1.2
+-      vfile: 6.0.3
+-    transitivePeerDependencies:
+-      - supports-color
+-
+   solid-refresh@0.6.3(solid-js@1.9.7):
+     dependencies:
+       '@babel/generator': 7.28.0
+@@ -13067,10 +12998,6 @@ snapshots:
+ 
+   strip-json-comments@3.1.1: {}
+ 
+-  style-to-object@0.3.0:
+-    dependencies:
+-      inline-style-parser: 0.1.1
+-
+   style-to-object@1.0.9:
+     dependencies:
+       inline-style-parser: 0.2.4
+@@ -13403,10 +13330,6 @@ snapshots:
+       '@types/unist': 3.0.3
+       unist-util-is: 6.0.0
+ 
+-  unist-util-is@5.2.1:
+-    dependencies:
+-      '@types/unist': 2.0.11
+-
+   unist-util-is@6.0.0:
+     dependencies:
+       '@types/unist': 3.0.3
+@@ -13433,22 +13356,11 @@ snapshots:
+     dependencies:
+       '@types/unist': 3.0.3
+ 
+-  unist-util-visit-parents@5.1.3:
+-    dependencies:
+-      '@types/unist': 2.0.11
+-      unist-util-is: 5.2.1
+-
+   unist-util-visit-parents@6.0.1:
+     dependencies:
+       '@types/unist': 3.0.3
+       unist-util-is: 6.0.0
+ 
+-  unist-util-visit@4.1.2:
+-    dependencies:
+-      '@types/unist': 2.0.11
+-      unist-util-is: 5.2.1
+-      unist-util-visit-parents: 5.1.3
+-
+   unist-util-visit@5.0.0:
+     dependencies:
+       '@types/unist': 3.0.3
+diff --git a/src/components/CodeBlock.tsx b/src/components/CodeBlock.tsx
+deleted file mode 100644
+index e2382dd0..00000000
+--- a/src/components/CodeBlock.tsx
++++ /dev/null
+@@ -1,37 +0,0 @@
+-import type { SolidMarkdownComponents } from 'solid-markdown'
+-
+-import hljs from 'highlight.js'
+-import { createMemo, createSignal, Show } from 'solid-js'
+-import { useClipboard } from 'solidjs-use'
+-
+-const availableLanguages = hljs.listLanguages()
+-
+-const CodeBlock: SolidMarkdownComponents['code'] = (props) => {
+-  const { children, inline } = props
+-  if (inline)
+-    return <code>{children}</code>
+-
+-  const [lang, setLang] = createSignal<string>()
+-
+-  const { copy, copied } = useClipboard({ copiedDuring: 1000 })
+-
+-  const code = createMemo<string>(() => {
+-    setLang(props.class?.replace(/^language-/, ''))
+-    // @ts-expect-error `children` is a function
+-    return children()[0]()()
+-  })
+-
+-  return (
+-    <code class="group hljs block w-full overflow-x-scroll !px-20px !py-18px">
+-      <Show when={code()}>
+-        <button onClick={() => copy(code())} class="gpt-copy-btn gap-1 text-sm">
+-          {copied() && <div class="text-sm font-sans">Copied!</div>}
+-          <div class={copied() ? 'i-mingcute-copy-2-fill' : 'i-mingcute-copy-2-line'} />
+-        </button>
+-        <div class="contents" innerHTML={lang() && availableLanguages.includes(lang()!) ? hljs.highlight(code(), { language: lang()! }).value : hljs.highlightAuto(code()).value} />
+-      </Show>
+-    </code>
+-  )
+-}
+-
+-export default CodeBlock
+diff --git a/src/components/MessageItem.tsx b/src/components/MessageItem.tsx
+index 7ef31e78..2333733a 100644
+--- a/src/components/MessageItem.tsx
++++ b/src/components/MessageItem.tsx
+@@ -1,19 +1,15 @@
+ import type { Accessor } from 'solid-js'
+ 
+ import { PUBLIC_RIGHT_ALIGN_MY_MSG } from 'astro:env/client'
+-import rehypeKatex from 'rehype-katex'
+-import remarkBreaks from 'remark-breaks'
+-import remarkGfm from 'remark-gfm'
+-import remarkMath from 'remark-math'
+ import { createMemo, Index, Show } from 'solid-js'
+-import { SolidMarkdown } from 'solid-markdown'
+ 
+ import type { ChatMessage } from '@/types'
+ 
+ import { splitReasoningPart } from '@/utils/deepseek'
+ 
+-import CodeBlock from './CodeBlock'
+ import IconRefresh from './icons/Refresh'
++import { processLatexBrackets } from './markdown/llm-math-hack'
++import SimpleMarkdown from './markdown/SimpleMarkdown'
+ 
+ interface Props {
+   role: ChatMessage['role']
+@@ -34,7 +30,7 @@ export default ({ role, message, showRetry, onRetry, incomplete = false }: Props
+ 
+   const result = createMemo(() => splitReasoningPart(typeof message === 'function' ? message() : message))
+   const reasoningContent = () => result()[0]
+-  const content = createMemo(() => incomplete ? heuristicPatch(result()[1]) : result()[1])
++  const content = createMemo(() => processLatexBrackets(incomplete ? heuristicPatch(result()[1]) : result()[1]))
+ 
+   function heuristicPatch(markdown: string) {
+     const lastNewlineIndex = markdown.lastIndexOf('\n')
+@@ -77,19 +73,9 @@ export default ({ role, message, showRetry, onRetry, incomplete = false }: Props
+                 </Index>
+               </div>
+             </Show>
+-            <SolidMarkdown
+-              remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
+-              rehypePlugins={[rehypeKatex]}
+-              class="message relative max-w-full overflow-hidden prose <sm:text-3.6"
+-              components={{
+-                code: CodeBlock,
+-                pre({ children }) {
+-                  return <pre class="group overflow-hidden">{children}</pre>
+-                },
+-              }}
+-            >
+-              {content()}
+-            </SolidMarkdown>
++            <div class="message relative max-w-full overflow-hidden prose <sm:text-3.6">
++              <SimpleMarkdown text={content()} />
++            </div>
+           </div>
+         </div>
+         {showRetry?.() && onRetry && (
+diff --git a/src/components/markdown/Fallback.tsx b/src/components/markdown/Fallback.tsx
+new file mode 100644
+index 00000000..ec702710
+--- /dev/null
++++ b/src/components/markdown/Fallback.tsx
+@@ -0,0 +1,32 @@
++import type { Code, Node, Parent, Root, Text } from 'mdast'
++
++import { toHtml } from 'hast-util-to-html'
++import { toHast } from 'mdast-util-to-hast'
++import { createMemo, Match, Switch } from 'solid-js'
++
++import LaTeX from './LaTeX'
++
++const isLaTeX = (node: ReturnType<typeof toHast>) => {
++  if (node.type === 'element') {
++    if (node.tagName === 'code' && (node.properties?.className as string[])?.includes('language-math')) {
++      return 'inline'
++    } else if (node.tagName === 'pre' && isLaTeX(node.children[0])) {
++      return 'block'
++    }
++  }
++  return false
++}
++
++export default function Fallback(props: { node: Node }) {
++  const hast = createMemo(() => toHast(props.node as Root))
++  return (
++    <Switch fallback={<div class="contents" innerHTML={toHtml(hast())}></div>}>
++      <Match when={isLaTeX(hast()) === 'inline'}>
++        <LaTeX value={((hast() as Parent).children as [Code])[0].value} inline={true} />
++      </Match>
++      <Match when={isLaTeX(hast()) === 'block'}>
++        <LaTeX value={(((hast() as Parent).children[0] as Parent).children as [Text])[0].value} inline={false} />
++      </Match>
++    </Switch>
++  )
++}
+diff --git a/src/components/markdown/LaTeX.tsx b/src/components/markdown/LaTeX.tsx
+new file mode 100644
+index 00000000..c9399c0e
+--- /dev/null
++++ b/src/components/markdown/LaTeX.tsx
+@@ -0,0 +1,15 @@
++import type { KatexOptions } from 'katex'
++
++import { createEffect, createSignal } from 'solid-js'
++
++export default function LaTeX(props: { value: string, inline: boolean }) {
++  async function render(value: string, element: HTMLElement, options?: KatexOptions) {
++    const { render } = await import('katex')
++    render(value, element, options)
++  }
++  const [ref, setRef] = createSignal<HTMLDivElement>()
++  createEffect(() => {
++    ref() && render(props.value, ref()!, { throwOnError: false, displayMode: !props.inline, trust: true })
++  })
++  return <div ref={setRef} class={props.inline ? 'contents' : 'w-full text-center'} />
++}
+diff --git a/src/components/markdown/Pre.tsx b/src/components/markdown/Pre.tsx
+new file mode 100644
+index 00000000..d6ee967b
+--- /dev/null
++++ b/src/components/markdown/Pre.tsx
+@@ -0,0 +1,35 @@
++import type { Code } from 'mdast'
++
++import hljs from 'highlight.js'
++import { createMemo, Show } from 'solid-js'
++import { useClipboard } from 'solidjs-use'
++
++const availableLanguages = hljs.listLanguages()
++
++export default function Pre(props: { node: Code }) {
++  const { copy, copied } = useClipboard({ copiedDuring: 1000 })
++
++  const html = createMemo(() => {
++    const { value: source, lang: language } = props.node
++
++    if (language && availableLanguages.includes(language)) {
++      return hljs.highlight(source, { language }).value
++    } else {
++      return hljs.highlightAuto(source).value
++    }
++  })
++
++  return (
++    <pre class="group overflow-hidden">
++      <code class="group hljs block w-full overflow-x-scroll !px-20px !py-18px">
++        <Show when={props.node.value}>
++          <button onClick={() => copy(props.node.value)} class="gpt-copy-btn gap-1 text-sm">
++            {copied() && <div class="text-sm font-sans">Copied!</div>}
++            <div class={copied() ? 'i-mingcute-copy-2-fill' : 'i-mingcute-copy-2-line'} />
++          </button>
++          <div class="contents" innerHTML={html()} />
++        </Show>
++      </code>
++    </pre>
++  )
++}
+diff --git a/src/components/markdown/Router.tsx b/src/components/markdown/Router.tsx
+new file mode 100644
+index 00000000..406f5dd5
+--- /dev/null
++++ b/src/components/markdown/Router.tsx
+@@ -0,0 +1,82 @@
++import type { Heading, InlineCode, Link, List, Node, Parent } from 'mdast'
++
++import { type Accessor, Index, Match, Switch } from 'solid-js'
++import { Dynamic } from 'solid-js/web'
++
++import Fallback from './Fallback'
++import Pre from './Pre'
++import Table from './Table'
++import Text from './Text'
++
++function getTagName(node: Node): string | null {
++  switch (node.type) {
++    case 'heading':
++      return `h${(node as Heading).depth}`
++    case 'list':
++      return (node as List).ordered ? 'ol' : 'ul'
++    case 'listItem':
++      return 'li'
++    case 'strong':
++      return 'strong'
++    case 'emphasis':
++      return 'em'
++    case 'paragraph':
++      return 'p'
++    case 'blockquote':
++      return 'blockquote'
++    default:
++      return null
++  }
++}
++
++export default function Router(props: { node: Node }) {
++  const children = () => (props.node as Parent).children || []
++
++  const renderChild = (child: Accessor<Node>) => {
++    return <Router node={child()} />
++  }
++
++  return (
++    <Switch fallback={<Fallback node={props.node} />}>
++
++      <Match when={props.node.type === 'root'}>
++        <Index each={children()}>
++          {renderChild}
++        </Index>
++      </Match>
++
++      <Match when={props.node.type === 'code'}>
++        <Pre node={props.node as any} />
++      </Match>
++
++      <Match when={props.node.type === 'inlineCode'}>
++        <code>{(props.node as InlineCode).value}</code>
++      </Match>
++
++      <Match when={props.node.type === 'link'}>
++        <a href={(props.node as Link).url} title={(props.node as Link).title || undefined}>
++          <Index each={children()}>
++            {renderChild}
++          </Index>
++        </a>
++      </Match>
++
++      <Match when={props.node.type === 'table'}>
++        <Table node={props.node as any} renderChild={renderChild} />
++      </Match>
++
++      <Match when={getTagName(props.node)}>
++        <Dynamic component={getTagName(props.node)!}>
++          <Index each={children()}>
++            {renderChild}
++          </Index>
++        </Dynamic>
++      </Match>
++
++      <Match when={props.node.type === 'text'}>
++        <Text text={(props.node as any).value as string} />
++      </Match>
++
++    </Switch>
++  )
++}
+diff --git a/src/components/markdown/SimpleMarkdown.tsx b/src/components/markdown/SimpleMarkdown.tsx
+new file mode 100644
+index 00000000..931c3c2f
+--- /dev/null
++++ b/src/components/markdown/SimpleMarkdown.tsx
+@@ -0,0 +1,12 @@
++import remarkBreaks from 'remark-breaks'
++import remarkGfm from 'remark-gfm'
++import remarkMath from 'remark-math'
++import remarkParse from 'remark-parse'
++import { unified } from 'unified'
++
++import Router from './Router'
++
++export default function SimpleMarkdown(props: { text: string }) {
++  const processor = unified().use(remarkParse).use(remarkGfm).use(remarkBreaks).use(remarkMath)
++  return <Router node={processor.parse(props.text)} />
++}
+diff --git a/src/components/markdown/Table.tsx b/src/components/markdown/Table.tsx
+new file mode 100644
+index 00000000..65ea74bc
+--- /dev/null
++++ b/src/components/markdown/Table.tsx
+@@ -0,0 +1,43 @@
++import type { Node, TableCell, Table as TableNode } from 'mdast'
++
++import { type Accessor, Index, type JSX } from 'solid-js'
++
++export default function Table(props: {
++  node: TableNode
++  renderChild: (child: Accessor<Node>) => JSX.Element
++}) {
++  return (
++    <table>
++      <thead>
++        <tr>
++          <Index each={props.node.children[0].children as TableCell[]}>
++            {cell => (
++              <th>
++                <Index each={cell().children}>
++                  {child => props.renderChild(child)}
++                </Index>
++              </th>
++            )}
++          </Index>
++        </tr>
++      </thead>
++      <tbody>
++        <Index each={props.node.children.slice(1)}>
++          {row => (
++            <tr>
++              <Index each={row().children as TableCell[]}>
++                {cell => (
++                  <td>
++                    <Index each={cell().children}>
++                      {child => props.renderChild(child)}
++                    </Index>
++                  </td>
++                )}
++              </Index>
++            </tr>
++          )}
++        </Index>
++      </tbody>
++    </table>
++  )
++}
+diff --git a/src/components/markdown/Text.tsx b/src/components/markdown/Text.tsx
+new file mode 100644
+index 00000000..3d56b074
+--- /dev/null
++++ b/src/components/markdown/Text.tsx
+@@ -0,0 +1,32 @@
++import { createEffect, createSignal, Index, untrack } from 'solid-js'
++
++export default function Text(props: { text: string }) {
++  const [parts, setParts] = createSignal<string[]>([])
++
++  createEffect(() => {
++    const last = untrack(parts)
++    const previous = last.join('')
++
++    if (props.text === previous) {
++      return
++    }
++    if (props.text.startsWith(previous)) {
++      setParts([...last, props.text.slice(previous.length)])
++    } else {
++      let index = last.length - 1
++      while (index >= 0 && !props.text.startsWith(last.slice(0, index + 1).join(''))) {
++        index--
++      }
++      setParts([...last.slice(0, index + 1), props.text.slice(last.slice(0, index + 1).join('').length)])
++    }
++  })
++
++  return (
++    <Index each={parts()}>
++      {
++        // part => <span class="animate-(fade-in duration-1000 ease-out)">{part()}</span>
++        part => <span>{part()}</span>
++      }
++    </Index>
++  )
++};
+diff --git a/src/components/markdown/llm-math-hack.ts b/src/components/markdown/llm-math-hack.ts
+new file mode 100644
+index 00000000..6d28e299
+--- /dev/null
++++ b/src/components/markdown/llm-math-hack.ts
+@@ -0,0 +1,103 @@
++/**
++ * Borrowed from https://github.com/alephpiece via https://github.com/CherryHQ/cherry-studio/pull/7358 and https://github.com/CherryHQ/cherry-studio/pull/7582
++ */
++
++const containsLatexRegex = /\\\(.*?\\\)|\\\[.*?\\\]/s
++
++const findLatexMatch = (text: string, openDelim: string, closeDelim: string) => {
++  // Count consecutive backslashes to determine if a character is escaped
++  // Odd count means the character is escaped, even count means it's not
++  const escaped = (i: number) => {
++    let count = 0
++    while (--i >= 0 && text[i] === '\\') count++
++    return count & 1
++  }
++
++  // Find the first valid opening delimiter
++  for (let i = 0, n = text.length; i <= n - openDelim.length; i++) {
++    // Skip if opening delimiter not found or if it's escaped
++    if (!text.startsWith(openDelim, i) || escaped(i)) continue
++
++    // Handle nested structures by tracking depth
++    for (let j = i + openDelim.length, depth = 1; j <= n - closeDelim.length && depth; j++) {
++      // Calculate depth change at current position: +1 for opening, -1 for closing, 0 otherwise
++      const delta
++        = text.startsWith(openDelim, j) && !escaped(j) ? 1 : text.startsWith(closeDelim, j) && !escaped(j) ? -1 : 0
++
++      if (delta) {
++        depth += delta
++
++        // Found matching closing delimiter when depth reaches 0
++        if (!depth)
++          return {
++            start: i,
++            end: j + closeDelim.length,
++            pre: text.slice(0, i),
++            body: text.slice(i + openDelim.length, j),
++            post: text.slice(j + closeDelim.length),
++          }
++
++        // Skip processed delimiter characters to avoid duplicate checks
++        j += (delta > 0 ? openDelim : closeDelim).length - 1
++      }
++    }
++  }
++
++  return null
++}
++
++export const processLatexBrackets = (text: string) => {
++  // Return original text if no LaTeX patterns are found
++  if (!containsLatexRegex.test(text)) {
++    return text
++  }
++
++  // Protect code blocks and links from LaTeX processing
++  const protectedItems: string[] = []
++  let processedContent = text
++
++  processedContent = processedContent
++    // Protect code blocks (including multiline and inline code)
++    .replace(/(```[\s\S]*?```|`[^`]*`)/g, (match) => {
++      const index = protectedItems.length
++      protectedItems.push(match)
++      return `__CHERRY_STUDIO_PROTECTED_${index}__`
++    })
++    // Protect links [text](url)
++    .replace(/\[([^[\]]*(?:\[[^\]]*\][^[\]]*)*)\]\([^)]*\)/g, (match) => {
++      const index = protectedItems.length
++      protectedItems.push(match)
++      return `__CHERRY_STUDIO_PROTECTED_${index}__`
++    })
++
++  // Process LaTeX delimiters and convert them to appropriate wrappers
++  const processMath = (content: string, openDelim: string, closeDelim: string, wrapper: string): string => {
++    let result = ''
++    let remaining = content
++
++    while (remaining.length > 0) {
++      const match = findLatexMatch(remaining, openDelim, closeDelim)
++      if (!match) {
++        result += remaining
++        break
++      }
++      result += match.pre
++      result += `${wrapper}${match.body}${wrapper}`
++      remaining = match.post
++    }
++    return result
++  }
++
++  let result = processMath(processedContent, '\\[', '\\]', '$$')
++  result = processMath(result, '\\(', '\\)', '$')
++
++  result = result.replace(/__CHERRY_STUDIO_PROTECTED_(\d+)__/g, (match, indexStr) => {
++    const index = parseInt(indexStr, 10)
++    if (index >= 0 && index < protectedItems.length) {
++      return protectedItems[index]
++    }
++    return match
++  })
++
++  return result
++}
+diff --git a/src/pages/markdown-test.astro b/src/pages/markdown-test.astro
+new file mode 100644
+index 00000000..32bda9fa
+--- /dev/null
++++ b/src/pages/markdown-test.astro
+@@ -0,0 +1,33 @@
++---
++import Layout from '../layouts/Layout.astro'
++---
++
++<Layout title="Markdown Router Test">
++  <div class="max-w-4xl mx-auto p-4">
++    <h1>SolidJS Markdown Router Test</h1>
++    <p>This page demonstrates the new SolidJS Markdown Router implementation.</p>
++    
++    <div class="mt-8">
++      <h2 class="text-xl font-bold mb-4">Implementation Status</h2>
++      <ul class="list-disc pl-6 space-y-2">
++        <li><strong>✅ Router.tsx</strong> - Main routing component for markdown AST nodes</li>
++        <li><strong>✅ BaseMarkdown.tsx</strong> - Entry point with markdown parsing</li>
++        <li><strong>✅ Supporting components</strong> - InlineCode, Link, Pre, Table, Fallback</li>
++        <li><strong>✅ EnhancedMarkdown.tsx</strong> - Integration with existing CodeBlock</li>
++        <li><strong>✅ CSS styling</strong> - Complete styling for all markdown elements</li>
++        <li><strong>✅ Documentation</strong> - Comprehensive README and usage examples</li>
++      </ul>
++      
++      <div class="mt-6 p-4 bg-gray-100 dark:bg-gray-800 rounded-lg">
++        <h3 class="font-bold mb-2">Architecture Summary</h3>
++        <p>The implementation follows the same pattern as the Svelte version from promplate/pyth-on-line:</p>
++        <ol class="list-decimal pl-6 mt-2 space-y-1">
++          <li><strong>BaseMarkdown</strong> - Entry point, handles parsing</li>
++          <li><strong>Router</strong> - Core component that routes different node types</li>
++          <li><strong>Individual components</strong> - Handle specific markdown elements</li>
++          <li><strong>CSS</strong> - Styling for rendered elements</li>
++        </ol>
++      </div>
++    </div>
++  </div>
++</Layout>
+\ No newline at end of file

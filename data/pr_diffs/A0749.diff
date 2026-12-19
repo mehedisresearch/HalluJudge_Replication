@@ -1,0 +1,382 @@
+diff --git a/shared/lib/deep-links/routes/home.test.ts b/shared/lib/deep-links/routes/home.test.ts
+new file mode 100644
+index 000000000000..dd39dd23fbf7
+--- /dev/null
++++ b/shared/lib/deep-links/routes/home.test.ts
+@@ -0,0 +1,44 @@
++import homeRoute, { HomeQueryParams } from './home';
++import { DEFAULT_ROUTE, Destination } from './route';
++
++function assertPathDestination(
++  result: Destination,
++): asserts result is Extract<Destination, { path: string }> {
++  expect('path' in result).toBe(true);
++}
++
++describe('homeRoute', () => {
++  type TestCase = {
++    searchParamVal: string | undefined;
++    expected: string | null;
++  };
++
++  const testCases: TestCase[] = [
++    { searchParamVal: 'true', expected: 'true' },
++    { searchParamVal: '1', expected: 'true' },
++    { searchParamVal: 'false', expected: null },
++    { searchParamVal: '', expected: null },
++    { searchParamVal: undefined, expected: null },
++  ];
++
++  // @ts-expect-error This function is missing from the Mocha type definitions
++  it.each(testCases)(
++    'homeRoute.handler correctly handles openNetworkSelector param: input=$searchParamVal, expected=$expected',
++    ({ searchParamVal, expected }: TestCase) => {
++      const params =
++        typeof searchParamVal === 'undefined'
++          ? new URLSearchParams()
++          : new URLSearchParams({
++              [HomeQueryParams.OpenNetworkSelector]: searchParamVal,
++            });
++
++      const result = homeRoute.handler(params);
++
++      assertPathDestination(result);
++      expect(result.path).toBe(DEFAULT_ROUTE);
++      expect(result.query.get(HomeQueryParams.OpenNetworkSelector)).toBe(
++        expected,
++      );
++    },
++  );
++});
+diff --git a/shared/lib/deep-links/routes/home.ts b/shared/lib/deep-links/routes/home.ts
+index 2f0507edb3f0..63f72d166fee 100644
+--- a/shared/lib/deep-links/routes/home.ts
++++ b/shared/lib/deep-links/routes/home.ts
+@@ -1,9 +1,23 @@
+ import { DEFAULT_ROUTE, Route } from './route';
+ 
++export enum HomeQueryParams {
++  OpenNetworkSelector = 'openNetworkSelector',
++}
++
+ export default new Route({
+   pathname: '/home',
+   getTitle: (_: URLSearchParams) => 'deepLink_theHomePage',
+-  handler: function handler(_: URLSearchParams) {
+-    return { path: DEFAULT_ROUTE, query: new URLSearchParams() };
++  handler: function handler(params: URLSearchParams) {
++    const query = new URLSearchParams();
++    const openNetworkSelector = params.get(HomeQueryParams.OpenNetworkSelector);
++
++    if (
++      openNetworkSelector?.toLowerCase() === 'true' ||
++      openNetworkSelector === '1'
++    ) {
++      query.set(HomeQueryParams.OpenNetworkSelector, 'true');
++    }
++
++    return { path: DEFAULT_ROUTE, query };
+   },
+ });
+diff --git a/ui/pages/home/HomeDeepLinkActions.test.tsx b/ui/pages/home/HomeDeepLinkActions.test.tsx
+new file mode 100644
+index 000000000000..b7d089d12e9f
+--- /dev/null
++++ b/ui/pages/home/HomeDeepLinkActions.test.tsx
+@@ -0,0 +1,190 @@
++import React from 'react';
++import { render } from '@testing-library/react';
++import { renderHook } from '@testing-library/react-hooks';
++import { Provider } from 'react-redux';
++import { MemoryRouter } from 'react-router-dom';
++import mockState from '../../../test/data/mock-state.json';
++import configureStore from '../../store/store';
++import { HomeQueryParams } from '../../../shared/lib/deep-links/routes/home';
++import { toggleNetworkMenu } from '../../store/actions';
++import { DEFAULT_ROUTE } from '../../helpers/constants/routes';
++import {
++  HomeDeepLinkActions,
++  useHomeDeepLinkEffects,
++} from './HomeDeepLinkActions';
++
++jest.mock('../../store/actions', () => ({
++  toggleNetworkMenu: jest
++    .fn()
++    .mockReturnValue({ type: 'MOCK_TOGGLE_NETWORK_MENU' }),
++}));
++
++const mockToggleNetworkMenu = jest.mocked(toggleNetworkMenu);
++
++const createWrapper = (options: {
++  pathname: string;
++  search: string;
++  isNetworkMenuOpen: boolean;
++}) => {
++  const { pathname, search, isNetworkMenuOpen } = options;
++
++  const store = configureStore({
++    metamask: {
++      ...mockState.metamask,
++    },
++    appState: {
++      ...mockState.appState,
++      isNetworkMenuOpen,
++    },
++  });
++
++  const Wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
++    <Provider store={store}>
++      <MemoryRouter
++        initialEntries={[`${pathname}${search}`]}
++        // TODO: this is to avoid warnings in test, we can remove this post react-router v7 upgrade
++        // eslint-disable-next-line @typescript-eslint/naming-convention
++        future={{ v7_startTransition: false, v7_relativeSplatPath: false }}
++      >
++        {children}
++      </MemoryRouter>
++    </Provider>
++  );
++
++  return { Wrapper, store };
++};
++
++type OpenNetworkSelectorDeepLinkTestCase = {
++  testName: string;
++  searchParams: URLSearchParams;
++  inputOptsOverrides?: Partial<{
++    pathname: string;
++    isNetworkMenuOpen: boolean;
++  }>;
++  expectedAction: () => void;
++};
++
++const openNetworkSelectorDeepLinkCases: OpenNetworkSelectorDeepLinkTestCase[] =
++  [
++    {
++      testName:
++        'opens network selector when openNetworkSelector param is "true"',
++      searchParams: new URLSearchParams({
++        [HomeQueryParams.OpenNetworkSelector]: 'true',
++      }),
++      expectedAction: () => expect(mockToggleNetworkMenu).toHaveBeenCalled(),
++    },
++    {
++      testName:
++        'does not open network selector when openNetworkSelector param is "false"',
++      searchParams: new URLSearchParams({
++        [HomeQueryParams.OpenNetworkSelector]: 'false',
++      }),
++      expectedAction: () =>
++        expect(mockToggleNetworkMenu).not.toHaveBeenCalled(),
++    },
++    {
++      testName: 'performs no action when no deep link params are provided',
++      searchParams: new URLSearchParams(),
++      expectedAction: () =>
++        expect(mockToggleNetworkMenu).not.toHaveBeenCalled(),
++    },
++    {
++      testName: 'does not toggle network menu when it is already open',
++      searchParams: new URLSearchParams({
++        [HomeQueryParams.OpenNetworkSelector]: 'true',
++      }),
++      inputOptsOverrides: {
++        isNetworkMenuOpen: true,
++      },
++      expectedAction: () =>
++        expect(mockToggleNetworkMenu).not.toHaveBeenCalled(),
++    },
++    {
++      testName: 'does not handle deep links when not on home route',
++      searchParams: new URLSearchParams({
++        [HomeQueryParams.OpenNetworkSelector]: 'true',
++      }),
++      inputOptsOverrides: {
++        pathname: '/some-other-route',
++      },
++      expectedAction: () =>
++        expect(mockToggleNetworkMenu).not.toHaveBeenCalled(),
++    },
++  ];
++
++describe('useHomeDeepLinkEffects', () => {
++  beforeEach(() => {
++    jest.clearAllMocks();
++  });
++
++  // @ts-expect-error This is missing from the Mocha type definitions
++  it.each(openNetworkSelectorDeepLinkCases)(
++    'openNetworkSelectorDeepLink: $testName',
++    ({
++      searchParams,
++      inputOptsOverrides,
++      expectedAction,
++    }: OpenNetworkSelectorDeepLinkTestCase) => {
++      const search = searchParams.size > 0 ? `?${searchParams.toString()}` : '';
++
++      const happyPathOpts = {
++        pathname: DEFAULT_ROUTE,
++        isNetworkMenuOpen: false,
++      };
++
++      const inputOpts = {
++        ...happyPathOpts,
++        ...inputOptsOverrides,
++      };
++
++      const { Wrapper } = createWrapper({
++        pathname: inputOpts.pathname,
++        search,
++        isNetworkMenuOpen: inputOpts.isNetworkMenuOpen,
++      });
++
++      renderHook(() => useHomeDeepLinkEffects(), { wrapper: Wrapper });
++
++      expectedAction();
++    },
++  );
++});
++
++describe('HomeDeepLinkActions', () => {
++  beforeEach(() => {
++    jest.clearAllMocks();
++  });
++
++  // @ts-expect-error This is missing from the Mocha type definitions
++  it.each(openNetworkSelectorDeepLinkCases)(
++    'openNetworkSelectorDeepLink: $testName',
++    ({
++      searchParams,
++      inputOptsOverrides,
++      expectedAction,
++    }: OpenNetworkSelectorDeepLinkTestCase) => {
++      const search = searchParams.size > 0 ? `?${searchParams.toString()}` : '';
++
++      const happyPathOpts = {
++        pathname: DEFAULT_ROUTE,
++        isNetworkMenuOpen: false,
++      };
++
++      const inputOpts = {
++        ...happyPathOpts,
++        ...inputOptsOverrides,
++      };
++
++      const { Wrapper } = createWrapper({
++        pathname: inputOpts.pathname,
++        search,
++        isNetworkMenuOpen: inputOpts.isNetworkMenuOpen,
++      });
++
++      render(<HomeDeepLinkActions />, { wrapper: Wrapper });
++
++      expectedAction();
++    },
++  );
++});
+diff --git a/ui/pages/home/HomeDeepLinkActions.tsx b/ui/pages/home/HomeDeepLinkActions.tsx
+new file mode 100644
+index 000000000000..f87a68b01573
+--- /dev/null
++++ b/ui/pages/home/HomeDeepLinkActions.tsx
+@@ -0,0 +1,78 @@
++import { FC, memo, useCallback, useEffect, useMemo } from 'react';
++import { useLocation, useSearchParams } from 'react-router-dom';
++import { useDispatch, useSelector } from 'react-redux';
++import { DEFAULT_ROUTE } from '../../helpers/constants/routes';
++import { selectIsNetworkMenuOpen } from '../../selectors';
++import { toggleNetworkMenu } from '../../store/actions';
++import { HomeQueryParams } from '../../../shared/lib/deep-links/routes/home';
++
++/**
++ * Reusable hook to handle deep link actions for the home route.
++ */
++export const useHomeDeepLinkEffects = () => {
++  const { pathname } = useLocation();
++  const isHomeRoute = pathname === DEFAULT_ROUTE;
++
++  const [searchParams, setSearchParams] = useSearchParams();
++  const isNetworkMenuOpen = useSelector(selectIsNetworkMenuOpen);
++  const dispatch = useDispatch();
++
++  const openNetworkSelectorModal = useCallback(() => {
++    if (!isNetworkMenuOpen) {
++      dispatch(toggleNetworkMenu());
++    }
++  }, [dispatch, isNetworkMenuOpen]);
++
++  const deepLinkHandlers: Record<
++    HomeQueryParams,
++    { isValidParam: (param?: string) => boolean; action: () => void }
++  > = useMemo(
++    () => ({
++      [HomeQueryParams.OpenNetworkSelector]: {
++        isValidParam: (param?: string) => param?.toLowerCase() === 'true',
++        action: openNetworkSelectorModal,
++      },
++    }),
++    [openNetworkSelectorModal],
++  );
++
++  const clearDeepLinkParams = useCallback(() => {
++    setSearchParams((params) => {
++      Object.keys(deepLinkHandlers).forEach((key) => {
++        params.delete(key);
++      });
++      return params;
++    });
++  }, [setSearchParams, deepLinkHandlers]);
++
++  const handleDeepLinkAction = useCallback(
++    (action: () => void) => {
++      action();
++      clearDeepLinkParams();
++    },
++    [clearDeepLinkParams],
++  );
++
++  useEffect(() => {
++    if (!isHomeRoute) {
++      return;
++    }
++
++    for (const [key, value] of searchParams.entries()) {
++      const deepLink = deepLinkHandlers[key as HomeQueryParams];
++      if (deepLink?.isValidParam(value)) {
++        handleDeepLinkAction(deepLink.action);
++        break;
++      }
++    }
++  }, [deepLinkHandlers, handleDeepLinkAction, isHomeRoute, searchParams]);
++};
++
++/**
++ * Ghost component that manages the useHomeDeepLinkEffects
++ * Can be used in non-functional components (that cannot use hooks)
++ */
++export const HomeDeepLinkActions: FC = memo(() => {
++  useHomeDeepLinkEffects();
++  return null;
++});
+diff --git a/ui/pages/home/home.component.js b/ui/pages/home/home.component.js
+index 07694b468f39..7cec60d0b951 100644
+--- a/ui/pages/home/home.component.js
++++ b/ui/pages/home/home.component.js
+@@ -72,6 +72,7 @@ import BetaHomeFooter from './beta/beta-home-footer.component';
+ ///: BEGIN:ONLY_INCLUDE_IF(build-flask)
+ import FlaskHomeFooter from './flask/flask-home-footer.component';
+ ///: END:ONLY_INCLUDE_IF
++import { HomeDeepLinkActions } from './HomeDeepLinkActions';
+ 
+ function shouldCloseNotificationPopup({
+   isNotification,
+@@ -902,6 +903,9 @@ export default class Home extends PureComponent {
+           </div>
+           {this.renderNotifications()}
+         </div>
++
++        {/* Ghost component that manages the useHomeDeepLinkEffects */}
++        <HomeDeepLinkActions />
+       </ScrollContainer>
+     );
+   }

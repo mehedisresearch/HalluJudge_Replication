@@ -1,0 +1,162 @@
+diff --git a/benchmarks/terminal_bench/vtcode_agent.py b/benchmarks/terminal_bench/vtcode_agent.py
+index 1779cb3fe1..b3ec061eb3 100644
+--- a/benchmarks/terminal_bench/vtcode_agent.py
++++ b/benchmarks/terminal_bench/vtcode_agent.py
+@@ -4,6 +4,7 @@
+ 
+ import re
+ import time
++import subprocess
+ from pathlib import Path
+ from typing import Optional
+ 
+@@ -16,10 +17,9 @@
+ class VTCodeTerminalBenchAgent(BaseAgent):
+     """Terminal-Bench agent that orchestrates a VTCode session."""
+ 
+-    _DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "vtcode.toml"
+-    _DEFAULT_PROFILE_PATH = (
+-        Path(__file__).resolve().parents[2] / "automation" / "full_auto_profile.toml"
+-    )
++    _HOST_REPO_ROOT = Path(__file__).resolve().parents[2]
++    _DEFAULT_CONFIG_PATH = _HOST_REPO_ROOT / "vtcode.toml"
++    _DEFAULT_PROFILE_PATH = _HOST_REPO_ROOT / "automation" / "full_auto_profile.toml"
+     _DEFAULT_WORKSPACE = Path("/workspace")
+     _COMPLETION_KEYWORDS = (
+         "session complete",
+@@ -57,8 +57,13 @@ def __init__(
+         """
+         super().__init__(**kwargs)
+         # Always use /workspace inside the container, ignore host paths
+-        self._workspace_path = self._DEFAULT_WORKSPACE
+-        self._vtcode_binary = str(self._workspace_path / "target" / "release" / "vtcode")
++        self._workspace_path = (
++            Path(workspace_path).expanduser() if workspace_path else self._DEFAULT_WORKSPACE
++        )
++        self._host_vtcode_binary = self._determine_host_binary_path(vtcode_binary)
++        self._vtcode_binary = str(
++            self._workspace_path / "target" / "release" / self._host_vtcode_binary.name
++        )
+         self._config_template = self._resolve_optional_path(
+             config_template, self._DEFAULT_CONFIG_PATH
+         )
+@@ -134,19 +139,51 @@ def _resolve_optional_path(
+ 
+         return default if default.exists() else None
+ 
++    def _determine_host_binary_path(self, binary: str) -> Path:
++        """Determine the host-side VTCode binary path, building a default when needed."""
++        candidate = Path(binary)
++        if candidate.is_absolute():
++            return candidate
++
++        repo_candidate = (self._HOST_REPO_ROOT / candidate).resolve()
++        if repo_candidate.exists():
++            return repo_candidate
++
++        fallback = (self._HOST_REPO_ROOT / "target" / "release" / candidate.name).resolve()
++        return fallback
++
++    def _ensure_host_binary(self) -> None:
++        """Build the VTCode binary locally if it is missing."""
++        if self._host_vtcode_binary.exists():
++            return
++
++        build_cmd = ["cargo", "build", "--release"]
++        self._logger.info(
++            "Building VTCode binary at %s using command: %s",
++            self._host_vtcode_binary,
++            " ".join(build_cmd),
++        )
++        subprocess.run(build_cmd, cwd=self._HOST_REPO_ROOT, check=True, capture_output=False)
++        if not self._host_vtcode_binary.exists():
++            raise FileNotFoundError(
++                f"VTCode binary not found after build: {self._host_vtcode_binary}"
++            )
++
+     def _prepare_workspace(self, session: TmuxSession) -> None:
+         """Copy configuration assets into the benchmark workspace."""
+         workspace = self._workspace_path
+         automation_dir = workspace / "automation"
++        binary_dir = workspace / "target" / "release"
++
++        self._ensure_host_binary()
+ 
++        session.send_keys([f"mkdir -p {workspace}", "Enter"], block=True, max_timeout_sec=10.0)
+         session.send_keys([f"cd {workspace}", "Enter"], block=True, max_timeout_sec=10.0)
+         session.send_keys(
+             [f"mkdir -p {automation_dir}", "Enter"], block=True, max_timeout_sec=10.0
+         )
+-
+-        # Build VTCode from source in the container
+         session.send_keys(
+-            ["cargo build --release", "Enter"], block=True, max_timeout_sec=300.0
++            [f"mkdir -p {binary_dir}", "Enter"], block=True, max_timeout_sec=10.0
+         )
+ 
+         if self._config_template is not None:
+@@ -163,6 +200,13 @@ def _prepare_workspace(self, session: TmuxSession) -> None:
+                 container_filename=self._profile_template.name,
+             )
+ 
++        session.copy_to_container(
++            paths=[self._host_vtcode_binary],
++            container_dir=str(binary_dir),
++            container_filename=self._host_vtcode_binary.name,
++        )
++        session.send_keys([f"chmod +x {self._vtcode_binary}", "Enter"], block=True, max_timeout_sec=10.0)
++
+     def _launch_agent(self, session: TmuxSession) -> None:
+         """Start the VTCode process inside the tmux session."""
+         command = (
+diff --git a/docs/guides/terminal-bench.md b/docs/guides/terminal-bench.md
+new file mode 100644
+index 0000000000..bebc305b49
+--- /dev/null
++++ b/docs/guides/terminal-bench.md
+@@ -0,0 +1,45 @@
++# Terminal-Bench Integration Guide
++
++This guide documents how to run [Terminal-Bench](https://www.tbench.ai/docs/task-quickstart) against VTCode using the custom
++`VTCodeTerminalBenchAgent` adapter.
++
++## Prerequisites
++
++1. Install the Terminal-Bench CLI by following the [official installation guide](https://www.tbench.ai/docs/installation).
++2. Build VTCode locally so the benchmark harness can copy the release binary into the task container:
++
++    ```bash
++    cargo build --release
++    ```
++
++3. Export credentials for your configured provider (for example `OPENROUTER_API_KEY`). The agent reads the same environment
++   variables as the regular VTCode CLI.
++
++## Running a Benchmark Trial
++
++Run a single task from the core dataset with:
++
++```bash
++OPENROUTER_API_KEY=... tb run \
++  --dataset terminal-bench-core==head \
++  --agent-import-path benchmarks.terminal_bench.vtcode_agent:VTCodeTerminalBenchAgent \
++  --task-id hello-world
++```
++
++The adapter performs the following sequence:
++
++1. Ensures a fresh `/workspace` directory exists inside the Terminal-Bench container.
++2. Copies `vtcode.toml` and the automation profile into the container.
++3. Copies the pre-built `target/release/vtcode` binary, sets execute permissions, and starts VTCode in full-auto mode.
++4. Streams benchmark instructions to VTCode and monitors progress until completion or timeout.
++
++## Troubleshooting
++
++- **Binary missing error**: Re-run `cargo build --release` locally; the adapter now aborts early if the binary cannot be found
++  after building.
++- **Authentication failures**: Confirm the relevant API keys are exported before running `tb run`.
++- **Long startup delays**: The harness no longer builds inside the task container, so initialisation should be quick. If boot
++  still times out, increase the `boot_timeout_sec` argument when constructing the agent.
++
++For advanced configuration, pass custom paths when instantiating `VTCodeTerminalBenchAgent` (for example a different
++`workspace_path` or configuration template). Any supplied paths are expanded relative to the repository root on the host.

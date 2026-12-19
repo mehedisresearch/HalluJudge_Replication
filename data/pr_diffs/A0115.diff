@@ -1,0 +1,191 @@
+diff --git a/tools/azsdk-cli/Azure.Sdk.Tools.Cli.Tests/Services/SetupRequirements/VerifySetupServiceTests.cs b/tools/azsdk-cli/Azure.Sdk.Tools.Cli.Tests/Services/SetupRequirements/VerifySetupServiceTests.cs
+index aacd49d1d11..84d266bcf54 100644
+--- a/tools/azsdk-cli/Azure.Sdk.Tools.Cli.Tests/Services/SetupRequirements/VerifySetupServiceTests.cs
++++ b/tools/azsdk-cli/Azure.Sdk.Tools.Cli.Tests/Services/SetupRequirements/VerifySetupServiceTests.cs
+@@ -18,10 +18,16 @@ internal class VerifySetupServiceTests
+     private TestLogger<VerifySetupService> serviceLogger;
+     private VerifySetupService verifySetupService;
+     private Mock<IGitHelper> _mockGitHelper;
++    private string? _savedVenvPath;
+ 
+     [SetUp]
+     public void Setup()
+     {
++        // Isolate tests from host environment: clear the venv env var so
++        // PythonRequirementBase.ResolveVenvExecutable doesn't resolve to
++        // real paths that confuse the mock's substring-based matching.
++        _savedVenvPath = Environment.GetEnvironmentVariable("AZSDKTOOLS_PYTHON_VENV_PATH");
++        Environment.SetEnvironmentVariable("AZSDKTOOLS_PYTHON_VENV_PATH", null);
+         mockProcessHelper = new Mock<IProcessHelper>();
+         serviceLogger = new TestLogger<VerifySetupService>();
+ 
+@@ -56,6 +62,12 @@ public void Setup()
+         );
+     }
+ 
++    [TearDown]
++    public void TearDown()
++    {
++        Environment.SetEnvironmentVariable("AZSDKTOOLS_PYTHON_VENV_PATH", _savedVenvPath);
++    }
++
+     private void SetupSuccessfulProcessMocks()
+     {
+         mockProcessHelper
+@@ -77,7 +89,7 @@ private void SetupSuccessfulProcessMocks()
+                     { "pip", "pip 24.0" },
+                     { "java", "java 17.0.1" },
+                     { "mvn", "Apache Maven 3.9.0" },
+-                    { "dotnet", "8.0.100" },
++                    { "dotnet", "9.0.400" },
+                     { "go", "go version go1.21.0" },
+                     { "pnpm", "9.0.0" },
+                     { "azpysdk", "azpysdk help" },
+@@ -443,4 +455,86 @@ public async Task VerifySetup_OnlyInstallsRequestedRequirements()
+         Assert.That(tspClientResult, Is.Not.Null);
+         Assert.That(tspClientResult!.AutoInstallAttempted, Is.False);
+     }
++    // Exit code model tests
++
++    [Test]
++    public async Task ExitCode_IsZero_WhenAllRequirementsMet()
++    {
++        var result = await verifySetupService.VerifySetup(new HashSet<SdkLanguage> { SdkLanguage.Python }, "/test/path/python");
++
++        Assert.That(result.ExitCode, Is.EqualTo(VerifySetupResponse.ExitCodes.AllGood));
++    }
++
++    [Test]
++    public async Task ExitCode_IsBlocking_WhenNonAutoInstallableRequirementFails()
++    {
++        // Node.js is not auto-installable
++        SetupFailedProcessMock("node", 1, "node: command not found");
++        RecreateService();
++
++        var result = await verifySetupService.VerifySetup(new HashSet<SdkLanguage> { SdkLanguage.Python }, "/test/path/python");
++
++        Assert.That(result.Results?.Any(r => r.Requirement.Contains("Node") && !r.IsAutoInstallable), Is.True);
++        Assert.That(result.ExitCode, Is.EqualTo(VerifySetupResponse.ExitCodes.Blocking));
++    }
++
++    [Test]
++    public async Task ExitCode_IsFixable_WhenOnlyAutoInstallableRequirementsFail()
++    {
++        // tsp is auto-installable
++        SetupFailedProcessMock("tsp", 1, "tsp: command not found");
++        RecreateService();
++
++        var result = await verifySetupService.VerifySetup(new HashSet<SdkLanguage> { SdkLanguage.DotNet }, "/test/path/dotnet");
++
++        Assert.That(result.Results?.Any(r => r.Requirement.Contains("tsp") && !r.Requirement.Contains("tsp-client") && r.IsAutoInstallable), Is.True);
++        Assert.That(result.ExitCode, Is.EqualTo(VerifySetupResponse.ExitCodes.Fixable));
++    }
++
++    [Test]
++    public async Task ExitCode_IsBlocking_WhenMixOfFixableAndBlockingRequirementsFail()
++    {
++        // Node.js is not auto-installable (blocking), tsp is auto-installable (fixable)
++        SetupFailedProcessMock("node", 1, "node: command not found");
++        SetupFailedProcessMock("tsp", 1, "tsp: command not found");
++        RecreateService();
++
++        var result = await verifySetupService.VerifySetup(new HashSet<SdkLanguage> { SdkLanguage.DotNet }, "/test/path/dotnet");
++
++        Assert.That(result.ExitCode, Is.EqualTo(VerifySetupResponse.ExitCodes.Blocking));
++    }
++
++    [Test]
++    public async Task ExitCode_IsZero_WhenAutoInstallSucceeds()
++    {
++        var tspCheckCount = 0;
++        mockProcessHelper
++            .Setup(x => x.Run(
++                It.Is<ProcessOptions>(opt => opt.Command.Contains("tsp") || opt.Args.Any(a => a == "tsp")),
++                It.IsAny<CancellationToken>()))
++            .ReturnsAsync(() =>
++            {
++                tspCheckCount++;
++                if (tspCheckCount <= 1)
++                {
++                    return new ProcessResult
++                    {
++                        ExitCode = 1,
++                        OutputDetails = new List<(StdioLevel, string)> { (StdioLevel.StandardError, "tsp: command not found") }
++                    };
++                }
++                return new ProcessResult
++                {
++                    ExitCode = 0,
++                    OutputDetails = new List<(StdioLevel, string)> { (StdioLevel.StandardOutput, "1.0.1") }
++                };
++            });
++        RecreateService();
++
++        var result = await verifySetupService.VerifySetup(new HashSet<SdkLanguage> { SdkLanguage.DotNet }, "/test/path/dotnet", requirementsToInstall: new List<string> { "tsp" });
++
++        var tspResult = result.Results?.FirstOrDefault(r => r.Requirement.Contains("tsp") && !r.Requirement.Contains("tsp-client"));
++        Assert.That(tspResult?.AutoInstallSucceeded, Is.True);
++        Assert.That(result.ExitCode, Is.EqualTo(VerifySetupResponse.ExitCodes.AllGood));
++    }
+ }
+diff --git a/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Models/Responses/CommandResponse.cs b/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Models/Responses/CommandResponse.cs
+index 61e79e821d7..a82dc57436c 100644
+--- a/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Models/Responses/CommandResponse.cs
++++ b/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Models/Responses/CommandResponse.cs
+@@ -15,7 +15,7 @@ public abstract class CommandResponse
+ {
+     private int? exitCode = null;
+     [JsonIgnore]
+-    public int ExitCode
++    public virtual int ExitCode
+     {
+         get
+         {
+diff --git a/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Models/Responses/VerifySetupResponse.cs b/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Models/Responses/VerifySetupResponse.cs
+index af8a9770615..b3e94fa9701 100644
+--- a/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Models/Responses/VerifySetupResponse.cs
++++ b/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Models/Responses/VerifySetupResponse.cs
+@@ -9,6 +9,43 @@ namespace Azure.Sdk.Tools.Cli.Models;
+ /// </summary>
+ public class VerifySetupResponse : CommandResponse
+ {
++    /// <summary>
++    /// Exit code values for CI scenarios:
++    /// 0 = All good (environment is fully valid)
++    /// 1 = Blocking (at least one issue requires manual intervention)
++    /// 2 = Fixable (all issues can be auto-remediated)
++    /// </summary>
++    public static class ExitCodes
++    {
++        public const int AllGood = 0;
++        public const int Blocking = 1;
++        public const int Fixable = 2;
++    }
++
++    /// <inheritdoc/>
++    [JsonIgnore]
++    public override int ExitCode
++    {
++        get
++        {
++            if (!string.IsNullOrEmpty(ResponseError) || (ResponseErrors?.Count ?? 0) > 0)
++            {
++                return ExitCodes.Blocking;
++            }
++
++            var unresolvedFailures = Results?.Where(r => !r.AutoInstallSucceeded).ToList() ?? [];
++            if (unresolvedFailures.Count == 0)
++            {
++                return ExitCodes.AllGood;
++            }
++
++            return unresolvedFailures.All(r => r.IsAutoInstallable)
++                ? ExitCodes.Fixable
++                : ExitCodes.Blocking;
++        }
++        set => base.ExitCode = value;
++    }
++
+     [JsonPropertyName("results")]
+     public List<RequirementCheckResult>? Results { get; set; }
+ 

@@ -1,0 +1,2549 @@
+===== ITEM A0226 =====
+FILE: lib/html2rss/auto_source.rb
+COMMENT IS ON: lines 91-96, RIGHT (new code) side
+PR DIFF (150 lines, all files):
+diff --git a/lib/html2rss/auto_source.rb b/lib/html2rss/auto_source.rb
+index 396338035..405de8806 100644
+--- a/lib/html2rss/auto_source.rb
++++ b/lib/html2rss/auto_source.rb
+@@ -85,24 +85,35 @@ def articles
+     attr_reader :url, :parsed_body
+ 
+     def extract_articles
+-      Scraper.from(parsed_body, @opts[:scraper]).flat_map do |scraper|
+-        scraper_options = @opts.dig(:scraper, scraper.options_key)
++      scrapers = Scraper.from(parsed_body, @opts[:scraper])
++      return [] if scrapers.empty?
+ 
+-        instance = scraper.new(parsed_body, url:, **scraper_options)
++      Parallel.flat_map(scrapers, in_threads: thread_count_for(scrapers)) do |scraper|
++        instance = scraper.new(parsed_body, url:, **scraper_options_for(scraper))
+ 
+         articles = run_scraper(instance)
+-        Cleanup.call(articles, url:, **@opts[:cleanup])
++        Cleanup.call(articles, url:, **cleanup_options)
+         articles
+       end
+     end
+ 
+     def run_scraper(instance)
+-      Parallel.map(instance.each) do |article_hash|
+-        scraper = instance.class
+-        Log.debug "Scraper: #{scraper} in worker: #{Parallel.worker_number} [#{article_hash[:url]}]"
+-
+-        RssBuilder::Article.new(**article_hash, scraper:)
++      instance.each.map do |article_hash|
++        RssBuilder::Article.new(**article_hash, scraper: instance.class)
+       end
+     end
++
++    def scraper_options_for(scraper)
++      @opts.fetch(:scraper, {}).fetch(scraper.options_key, {})
++    end
++
++    def cleanup_options
++      @opts.fetch(:cleanup, {})
++    end
++
++    def thread_count_for(scrapers)
++      count = [scrapers.size, Parallel.processor_count].min
++      count.zero? ? 1 : count
++    end
+   end
+ end
+diff --git a/spec/lib/html2rss/auto_source_spec.rb b/spec/lib/html2rss/auto_source_spec.rb
+index 567d1d4cd..3443c09da 100644
+--- a/spec/lib/html2rss/auto_source_spec.rb
++++ b/spec/lib/html2rss/auto_source_spec.rb
+@@ -4,10 +4,9 @@
+   subject(:instance) { described_class.new(response, config) }
+ 
+   let(:config) { described_class::DEFAULT_CONFIG }
+-  let(:response) { build_response(body:, headers:, url:) }
++  let(:response) { build_response(body:, headers: { 'content-type': 'text/html' }, url:) }
+   let(:url) { Html2rss::Url.from_relative('https://example.com', 'https://example.com') }
+   let(:body) { build_html_with_article('Article 1 Title', '/article1') }
+-  let(:headers) { { 'content-type': 'text/html' } }
+ 
+   # Test factories for maintainability
+   def build_response(body:, headers:, url:)
+@@ -44,6 +43,10 @@ def expected_article_data
+     }
+   end
+ 
++  def scraper_class
++    Html2rss::AutoSource::Scraper::SemanticHtml
++  end
++
+   describe '::DEFAULT_CONFIG' do
+     it 'is a frozen Hash' do
+       expect(described_class::DEFAULT_CONFIG).to be_a(Hash) & be_frozen
+@@ -78,8 +81,9 @@ def expected_article_data
+ 
+   describe '#articles' do
+     before do
+-      allow(Parallel).to receive(:flat_map)
+-        .and_yield(Html2rss::AutoSource::Scraper::SemanticHtml.new(response.parsed_body, url:).each)
++      allow(Parallel).to receive(:flat_map) do |scrapers, **_kwargs, &block|
++        scrapers.flat_map(&block)
++      end
+     end
+ 
+     it 'returns an array of articles', :aggregate_failures do
+@@ -151,30 +155,49 @@ def expected_article_data
+   describe 'private methods' do
+     describe '#extract_articles' do
+       before do
+-        allow(Html2rss::AutoSource::Scraper).to receive(:from).and_return([Html2rss::AutoSource::Scraper::SemanticHtml])
+-        scraper_instance = instance_double(Html2rss::AutoSource::Scraper::SemanticHtml, each: [])
+-        allow(Html2rss::AutoSource::Scraper::SemanticHtml).to receive(:new).and_return(scraper_instance)
++        semantic_html_test_scraper = Class.new do
++          def self.options_key = :semantic_html
++
++          def initialize(_parsed_body, url:, **_options)
++            @url = url
++          end
++
++          def each
++            []
++          end
++        end
++
++        allow(Html2rss::AutoSource::Scraper).to receive(:from).and_return([semantic_html_test_scraper])
+         allow(Html2rss::AutoSource::Cleanup).to receive(:call)
++        allow(Parallel).to receive(:flat_map) do |scrapers, **_kwargs, &block|
++          scrapers.flat_map(&block)
++        end
+       end
+ 
+-      it 'calls scrapers and cleanup' do
++      it 'calls scrapers and cleanup', :aggregate_failures do
+         instance.send(:extract_articles)
++        expect(Parallel).to have_received(:flat_map)
+         expect(Html2rss::AutoSource::Cleanup).to have_received(:call)
+       end
+     end
+ 
+     describe '#run_scraper' do
++      let(:scraper_instance) do
++        instance_double(scraper_class, each: [{ title: 'Test' }])
++      end
++
+       before do
+-        allow(Parallel).to receive(:map).and_yield({ title: 'Test' }).and_return([instance_double(Object)])
+-        allow(Html2rss::RssBuilder::Article).to receive(:new)
+-        allow(Html2rss::Log).to receive(:debug)
++        allow(scraper_instance).to receive(:class).and_return(scraper_class)
++        allow(Html2rss::RssBuilder::Article).to receive(:new).and_return(:article)
++        allow(Parallel).to receive(:map)
+       end
+ 
+-      it 'processes articles in parallel', :aggregate_failures do
+-        scraper_instance = double('TestScraper', class: 'TestScraper', each: [{ title: 'Test' }]) # rubocop:disable RSpec/VerifiedDoubles
+-        instance.send(:run_scraper, scraper_instance)
+-        expect(Parallel).to have_received(:map)
+-        expect(Html2rss::Log).to have_received(:debug)
++      it 'builds RSS articles from scraper output', :aggregate_failures do
++        result = instance.send(:run_scraper, scraper_instance)
++
++        expect(Parallel).not_to have_received(:map)
++        expect(Html2rss::RssBuilder::Article).to have_received(:new).with(title: 'Test', scraper: scraper_class)
++        expect(result).to eq [:article]
+       end
+     end
+   end
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Replace call to unsupported `Parallel.flat_map`**
+
+`extract_articles` now calls `Parallel.flat_map`, but the repository pins the `parallel` gem to 1.27.0, which only exposes `map`/`each` and will raise `NoMethodError` when `flat_map` is invoked. The specs stub this method so they won’t fail, but any production usage will crash before scrapers run. Use `Parallel.map(...).flat_map(&:itself)` or flatten after `Parallel.map` instead.
+
+Useful? React with 👍 / 👎.
+===== END A0226 =====
+
+===== ITEM A0227 =====
+FILE: src/Humanizer/Localisation/Resources.cs
+COMMENT IS ON: lines 37-56, RIGHT (new code) side
+PR DIFF (83 lines, all files):
+diff --git a/src/Humanizer.Tests/Localisation/ResourcesTests.cs b/src/Humanizer.Tests/Localisation/ResourcesTests.cs
+index 7b0572ed3..934e96792 100644
+--- a/src/Humanizer.Tests/Localisation/ResourcesTests.cs
++++ b/src/Humanizer.Tests/Localisation/ResourcesTests.cs
+@@ -7,13 +7,13 @@ public class ResourcesTests
+     public void CanGetCultureSpecificTranslationsWithImplicitCulture()
+     {
+         var format = Resources.GetResource("DateHumanize_MultipleYearsAgo");
+-        Assert.Equal("acum {0}{1} ani", format);
++        Assert.Equal("acum {0} ani", format);
+     }
+ 
+     [Fact]
+     public void CanGetCultureSpecificTranslationsWithExplicitCulture()
+     {
+         var format = Resources.GetResource("DateHumanize_MultipleYearsAgo", new("ro"));
+-        Assert.Equal("acum {0}{1} ani", format);
++        Assert.Equal("acum {0} ani", format);
+     }
+ }
+\ No newline at end of file
+diff --git a/src/Humanizer/Localisation/Resources.cs b/src/Humanizer/Localisation/Resources.cs
+index ef771751e..a5174d19e 100644
+--- a/src/Humanizer/Localisation/Resources.cs
++++ b/src/Humanizer/Localisation/Resources.cs
+@@ -1,4 +1,7 @@
+-﻿using System.Resources;
++using System.Resources;
++using System.Globalization;
++using System.Reflection;
++using System.Diagnostics.CodeAnalysis;
+ 
+ namespace Humanizer;
+ 
+@@ -18,7 +21,40 @@ public static class Resources
+     /// <returns>The value of the resource localized for the specified culture.</returns>
+     public static string GetResource(string resourceKey, CultureInfo? culture = null)
+     {
+-        var resource = ResourceManager.GetString(resourceKey, culture);
++        // We avoid populating ResourceManager's fallback cache unless absolutely necessary.
++        // ResourceManager.GetString follows the full fallback chain (culture -> parent -> neutral)
++        // and will create/cache ResourceSets for whichever culture supplies the string. On
++        // environments with lazy satellite assembly loading (Blazor WebAssembly), this can
++        // result in an incorrect fallback to the neutral culture and that fallback being cached
++        // for subsequent lookups. To minimize that risk and improve performance, we:
++        //   1) Attempt to read the exact culture's ResourceSet without creating or probing parents.
++        //   2) If not found, check already-loaded parent ResourceSets without creating new ones.
++        //   3) Only as a last resort call ResourceManager.GetString which may perform fallback
++        //      and populate the cache.
++
++        string? resource = null;
++
++        // Only call GetResourceSet when we have an explicit, non-null culture to pass 
++        // This preserves the previous behavior for callers that pass null (they fall through to GetString).
++        if (culture != null)
++        {
++            // Exact culture only, don't try parents and don't create resource sets.
++            var exactResourceSet = ResourceManager.GetResourceSet(culture, createIfNotExists: false, tryParents: false);
++            resource = exactResourceSet?.GetString(resourceKey);
++
++            if (resource == null)
++            {
++                // Check already-loaded parents without creating/adding new ResourceSets to the cache.
++                var parentResourceSet = ResourceManager.GetResourceSet(culture, createIfNotExists: false, tryParents: true);
++                resource = parentResourceSet?.GetString(resourceKey);
++            }
++        }
++
++        // Last resort: use the standard GetString which performs the full fallback chain and accepts null culture.
++        if (resource == null)
++        {
++            resource = ResourceManager.GetString(resourceKey, culture);
++        }
+ 
+         if (resource == null || string.IsNullOrEmpty(resource))
+         {
+@@ -42,4 +78,4 @@ public static bool TryGetResource(string resourceKey, CultureInfo? culture, [Not
+         result = resourceSet?.GetString(resourceKey);
+         return result is not null;
+     }
+-}
+\ No newline at end of file
++}
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Avoiding fallback still calls GetString for first lookups**
+
+The new logic probes `ResourceManager.GetResourceSet(culture, createIfNotExists: false, …)` (and again with `tryParents: true`) but never allows the resource set to be created. When the satellite assembly has not yet been loaded—which is exactly the Blazor WebAssembly scenario this change targets—both calls return `null` and the method immediately falls back to `ResourceManager.GetString`, which performs the same neutral‑culture fallback and caches the result. As a result, explicit cultures are still ignored on the first lookup. To actually bypass fallback you need to load the exact culture’s resource set (e.g. `createIfNotExists: true`) before resorting to `GetString`.
+
+Useful? React with 👍 / 👎.
+===== END A0227 =====
+
+===== ITEM A0228 =====
+FILE: mobile/apps/auth/ios/Runner/Runner.entitlements
+COMMENT IS ON: lines 1-7, RIGHT (new code) side
+PR DIFF (100 lines, all files):
+diff --git a/mobile/apps/auth/ios/Runner.xcodeproj/project.pbxproj b/mobile/apps/auth/ios/Runner.xcodeproj/project.pbxproj
+index 88dafb607c0..e7de7759e69 100644
+--- a/mobile/apps/auth/ios/Runner.xcodeproj/project.pbxproj
++++ b/mobile/apps/auth/ios/Runner.xcodeproj/project.pbxproj
+@@ -46,6 +46,7 @@
+ 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+ 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
+ 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
++		A1B2C3D4E5F6789012345678 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
+ 		BFDD67FF3C04C1D881EE6312 /* Pods-Runner.production.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.production.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.production.xcconfig"; sourceTree = "<group>"; };
+ 		C6D1C42670325932F944AE41 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+ 		FE072004B53A559537D265DE /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
+@@ -120,6 +121,7 @@
+ 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
+ 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
+ 				97C147021CF9000F007C117D /* Info.plist */,
++				A1B2C3D4E5F6789012345678 /* Runner.entitlements */,
+ 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
+ 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
+ 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
+@@ -361,6 +363,7 @@
+ 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+ 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = AppIcon;
+ 				CLANG_ENABLE_MODULES = YES;
++				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
+ 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+ 				DEVELOPMENT_TEAM = 6Z68YJY9Q2;
+ 				ENABLE_BITCODE = NO;
+@@ -436,6 +439,7 @@
+ 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+ 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = AppIcon;
+ 				CLANG_ENABLE_MODULES = YES;
++				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
+ 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+ 				DEVELOPMENT_TEAM = 6Z68YJY9Q2;
+ 				ENABLE_BITCODE = NO;
+@@ -605,6 +609,7 @@
+ 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+ 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = AppIcon;
+ 				CLANG_ENABLE_MODULES = YES;
++				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
+ 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+ 				DEVELOPMENT_TEAM = 6Z68YJY9Q2;
+ 				ENABLE_BITCODE = NO;
+@@ -680,6 +685,7 @@
+ 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+ 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = AppIcon;
+ 				CLANG_ENABLE_MODULES = YES;
++				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
+ 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+ 				DEVELOPMENT_TEAM = 6Z68YJY9Q2;
+ 				ENABLE_BITCODE = NO;
+@@ -849,6 +855,7 @@
+ 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+ 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = AppIcon;
+ 				CLANG_ENABLE_MODULES = YES;
++				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
+ 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+ 				DEVELOPMENT_TEAM = 6Z68YJY9Q2;
+ 				ENABLE_BITCODE = NO;
+diff --git a/mobile/apps/auth/ios/Runner/Runner.entitlements b/mobile/apps/auth/ios/Runner/Runner.entitlements
+new file mode 100644
+index 00000000000..0a7198161c8
+--- /dev/null
++++ b/mobile/apps/auth/ios/Runner/Runner.entitlements
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>aps-environment</key>
++	<string>development</string>
++	<key>com.apple.developer.associated-domains</key>
++	<array>
++		<string>webcredentials:web.ente.io</string>
++		<string>webcredentials:auth.ente.io</string>
++	</array>
++</dict>
++</plist>
+diff --git a/mobile/apps/photos/ios/Runner/Runner.entitlements b/mobile/apps/photos/ios/Runner/Runner.entitlements
+index 729e142a0ab..8b7d834defa 100644
+--- a/mobile/apps/photos/ios/Runner/Runner.entitlements
++++ b/mobile/apps/photos/ios/Runner/Runner.entitlements
+@@ -7,6 +7,7 @@
+ 	<key>com.apple.developer.associated-domains</key>
+ 	<array>
+ 		<string>webcredentials:web.ente.io</string>
++		<string>webcredentials:auth.ente.io</string>
+ 		<string>applinks:albums.ente.io</string>
+ 	</array>
+ 	<key>com.apple.security.application-groups</key>
+diff --git a/mobile/apps/photos/scripts/internal_changes.txt b/mobile/apps/photos/scripts/internal_changes.txt
+index 4a0c2d4164f..cdcd527ad8d 100644
+--- a/mobile/apps/photos/scripts/internal_changes.txt
++++ b/mobile/apps/photos/scripts/internal_changes.txt
+@@ -1,3 +1,4 @@
++- Neeraj: Add auth.ente.io to iOS associated domains for password AutoFill
+ - Neeraj: Fix storage viewer not refreshing after clearing cache
+ - Neeraj: Remove feature flags from manage_links_widget (album layout, allow joining album, copy embed HTML)
+ - Ashil: Use better copy on auto-add people selection page
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Avoid shipping dev APNs entitlement in production build**
+
+The new `Runner.entitlements` introduces an `aps-environment` key set to `development`, and the project update wires this single file into every build configuration. For a production/profile build, the provisioning profile will contain `aps-environment=production` (or no APNs entitlement at all if push isn’t configured). Xcode will fail code signing because the requested entitlement doesn’t match the profile, or the shipped binary will point APNs to the sandbox endpoint. Since this change was only meant to add associated web credentials, the APNs entitlement should be removed or split per configuration so release builds use the `production` value.
+
+Useful? React with 👍 / 👎.
+===== END A0228 =====
+
+===== ITEM A0237 =====
+FILE: app/clients/dropbox/routes/setup/index.js
+COMMENT IS ON: lines 49-55, RIGHT (new code) side
+PR DIFF (298 lines, all files):
+diff --git a/app/clients/dropbox/routes/setup/index.js b/app/clients/dropbox/routes/setup/index.js
+index b457c35685b..0169233df0d 100644
+--- a/app/clients/dropbox/routes/setup/index.js
++++ b/app/clients/dropbox/routes/setup/index.js
+@@ -15,6 +15,7 @@ function setup(account, session, callback) {
+ 
+     const client = new redis();
+     const signal = { aborted: false };
++    let abortHandled = false;
+     let cleaned = false;
+     let finished = false;
+ 
+@@ -48,7 +49,9 @@ function setup(account, session, callback) {
+     client.on("message", function (channel, message) {
+       if (message !== "Attempting to disconnect from Dropbox") return;
+       signal.aborted = true;
+-      finish(new Error("Aborted setup"));
++      abortHandled = true;
++      cleanup();
++      done(new Error("Aborted setup"), callback);
+     });
+ 
+     try {
+@@ -80,10 +83,17 @@ function setup(account, session, callback) {
+ 
+       // upload folder contents to dropbox
+       // todo: pass in signal
+-      await resetFromBlot(account.blog.id, folder.status);
++      await resetFromBlot(account.blog.id, folder.status, signal);
+ 
+       if (signal.aborted) return;
+     } catch (err) {
++      if (err && err.name === "AbortError") {
++        folder.status("Dropbox setup aborted");
++        if (abortHandled) return;
++        cleanup();
++        return done(err, callback);
++      }
++
+       folder.status("Error: " + err.message);
+       return finish(err);
+     }
+diff --git a/app/clients/dropbox/sync/reset-from-blot.js b/app/clients/dropbox/sync/reset-from-blot.js
+index 40aac4ad0d7..778b8cfa8c6 100644
+--- a/app/clients/dropbox/sync/reset-from-blot.js
++++ b/app/clients/dropbox/sync/reset-from-blot.js
+@@ -15,32 +15,54 @@ const createClient = promisify((blogID, cb) =>
+   require("../util/createClient")(blogID, (err, ...results) => cb(err, results))
+ );
+ 
+-async function resetFromBlot(blogID, publish) {
++const ABORT_ERROR_MESSAGE = "Dropbox reset aborted";
++
++function abortIfRequested(signal) {
++  if (signal && signal.aborted) {
++    const error = new Error(ABORT_ERROR_MESSAGE);
++    error.name = "AbortError";
++    throw error;
++  }
++}
++
++async function resetFromBlot(blogID, publish, signal) {
+   if (!publish)
+     publish = (...args) => {
+       console.log(clfdate() + " Dropbox:", args.join(" "));
+     };
+ 
++  abortIfRequested(signal);
++
+   // if (signal.aborted) return;
+   // // this could become verify.fromBlot
+   // await uploadAllFiles(account, folder, signal);
+ 
+   // if (signal.aborted) return;
+   // const account = await get(blogID);
++  abortIfRequested(signal);
++
+   const [client, account] = await createClient(blogID);
+ 
++  abortIfRequested(signal);
++
+   let dropboxRoot = "/";
+   const localRoot = localPath(blogID, "/");
+ 
+   // Load the path to the blog folder root position in Dropbox
+   if (account.folder_id) {
++    abortIfRequested(signal);
++
+     const { result } = await client.filesGetMetadata({
+       path: account.folder_id,
+     });
++
++    abortIfRequested(signal);
+     const {  path_display } = result;
+     if (path_display) {
+       dropboxRoot = path_display;
++      abortIfRequested(signal);
+       await set(blogID, { folder: path_display });
++      abortIfRequested(signal);
+     }
+   }
+ 
+@@ -53,6 +75,8 @@ async function resetFromBlot(blogID, publish) {
+   // needs to know about new files and modifications and doesn't
+   // need to know about files that already exist in Dropbox.
+   // Route attributes: scope: files.metadata.read
++  abortIfRequested(signal);
++
+   const {
+     result: { cursor },
+   } = await client.filesListFolderGetLatestCursor({
+@@ -61,20 +85,30 @@ async function resetFromBlot(blogID, publish) {
+     recursive: true,
+   });
+ 
++  abortIfRequested(signal);
++
+   const walk = async (dir) => {
++    abortIfRequested(signal);
++
+     publish("Checking", dir);
+ 
+     const [remoteContents, localContents] = await Promise.all([
+-      remoteReaddir(client, join(dropboxRoot, dir)),
+-      localReaddir(blogID, localRoot, dir),
++      remoteReaddir(client, join(dropboxRoot, dir), signal),
++      localReaddir(blogID, localRoot, dir, signal),
+     ]);
+ 
++    abortIfRequested(signal);
++
+     for (const { name } of remoteContents) {
++      abortIfRequested(signal);
++
+       const path = join(dir, name);
+       if (!localContents.find((localItem) => localItem.name === name)) {
+         publish("Removing", path);
+         try {
++          abortIfRequested(signal);
+           await client.filesDelete({ path: join(dropboxRoot, path) });
++          abortIfRequested(signal);
+         } catch (e) {
+           publish("Failed to remove", path, e.message);
+         }
+@@ -82,29 +116,41 @@ async function resetFromBlot(blogID, publish) {
+     }
+ 
+     for (const localItem of localContents) {
++      abortIfRequested(signal);
++
+       const path = join(dir, localItem.name);
+       const remoteCounterpart = remoteContents.find(
+         (remoteItem) => remoteItem.name === localItem.name
+       );
+ 
+       if (localItem.is_directory) {
++        abortIfRequested(signal);
++
+         if (remoteCounterpart && !remoteCounterpart.is_directory) {
+           publish("Removing", path);
++          abortIfRequested(signal);
+           await client.filesDelete({ path: join(dropboxRoot, path) });
++          abortIfRequested(signal);
+           publish("Creating directory", path);
++          abortIfRequested(signal);
+           await client.filesCreateFolder({
+             path: join(dropboxRoot, path),
+             autorename: false,
+           });
++          abortIfRequested(signal);
+         } else if (!remoteCounterpart) {
+           publish("Creating directory", path);
++          abortIfRequested(signal);
+           await client.filesCreateFolder({
+             path: join(dropboxRoot, path),
+             autorename: false,
+           });
++          abortIfRequested(signal);
+         }
+ 
+         await walk(path);
++
++        abortIfRequested(signal);
+       } else {
+         const identicalOnRemote =
+           remoteCounterpart &&
+@@ -113,22 +159,26 @@ async function resetFromBlot(blogID, publish) {
+         if (remoteCounterpart && !identicalOnRemote) {
+           publish("Transferring", path);
+           try {
++            abortIfRequested(signal);
+             await upload(
+               client,
+               join(localRoot, localItem.path_display),
+               join(dropboxRoot, path)
+             );
++            abortIfRequested(signal);
+           } catch (e) {
+             publish("Failed to transfer", path);
+           }
+         } else if (!remoteCounterpart) {
+           publish("Transferring", path);
+           try {
++            abortIfRequested(signal);
+             await upload(
+               client,
+               join(localRoot, localItem.path_display),
+               join(dropboxRoot, path)
+             );
++            abortIfRequested(signal);
+           } catch (e) {
+             publish("Failed to transfer", path);
+           }
+@@ -139,16 +189,22 @@ async function resetFromBlot(blogID, publish) {
+ 
+   await walk("/");
+ 
++  abortIfRequested(signal);
++
+   // Because we fetch the cursor before making any changes,
+   // we will recieve webhook notifications for the files we
+   // write and then we'll resync them.
+ 
++  abortIfRequested(signal);
++
+   await set(blogID, {
+     error_code: 0,
+     cursor,
+     last_sync: Date.now(),
+   });
+ 
++  abortIfRequested(signal);
++
+   publish("Finished processing folder");
+ 
+   // reset sync cursor
+@@ -190,17 +246,25 @@ async function resetFromBlot(blogID, publish) {
+ //   }
+ // }
+ 
+-const localReaddir = async (blogID, localRoot, dir) => {
++const localReaddir = async (blogID, localRoot, dir, signal) => {
++  abortIfRequested(signal);
++
+   const contents = await fs.readdir(join(localRoot, dir));
+ 
++  abortIfRequested(signal);
++
+   return Promise.all(
+     contents.map(async (name) => {
++      abortIfRequested(signal);
++
+       const pathOnDisk = join(localRoot, dir, name);
+       const [content_hash, stat] = await Promise.all([
+         hashFile(pathOnDisk),
+         fs.stat(pathOnDisk),
+       ]);
+ 
++      abortIfRequested(signal);
++
+       return {
+         name,
+         path_display: join(dir, name),
+@@ -211,7 +275,9 @@ const localReaddir = async (blogID, localRoot, dir) => {
+   );
+ };
+ 
+-const remoteReaddir = async (client, dir) => {
++const remoteReaddir = async (client, dir, signal) => {
++  abortIfRequested(signal);
++
+   let items = [];
+   let cursor;
+   let has_more;
+@@ -220,9 +286,14 @@ const remoteReaddir = async (client, dir) => {
+   if (dir === "/") dir = "";
+ 
+   do {
++    abortIfRequested(signal);
++
+     const { result } = cursor
+       ? await client.filesListFolderContinue({ cursor })
+       : await client.filesListFolder({ path: dir });
++
++    abortIfRequested(signal);
++
+     has_more = result.has_more;
+     cursor = result.cursor;
+     items = items.concat(
+@@ -233,6 +304,8 @@ const remoteReaddir = async (client, dir) => {
+     );
+   } while (has_more);
+ 
++  abortIfRequested(signal);
++
+   return items;
+ };
+ 
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Mark setup as finished when aborting**
+
+The abort handler now calls `cleanup()` and `done()` directly when a disconnect message arrives, but it no longer sets the `finished` flag as `finish()` used to. If any in‑flight operation subsequently throws a non‑`AbortError` (for example `getAccount` failing while the abort request is in progress), the `catch` block will call `finish(err)` with `finished === false`, causing `done()` to execute a second time. Double‑invoking the `sync` callback can produce unexpected errors or leave the lock in an inconsistent state. Consider marking `finished = true` inside the abort handler or reusing `finish()` to avoid multiple completions.
+
+Useful? React with 👍 / 👎.
+===== END A0237 =====
+
+===== ITEM A0238 =====
+FILE: pyproject.toml
+COMMENT IS ON: lines 27-31, RIGHT (new code) side
+PR DIFF (63 lines, all files):
+diff --git a/pyproject.toml b/pyproject.toml
+index 0a9bda5f..e1fd6878 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -7,27 +7,31 @@ authors = [
+ ]
+ readme = "README.md"
+ requires-python = ">=3.11"
++# Default lightweight dependencies for the Arbor CLI and API server runtime
+ dependencies = [
+-    "torch>=2.7.0",
+     "fastapi",
+     "uvicorn",
+     "click",
+     "python-multipart",
+     "pydantic-settings",
+-    "vllm>=0.9.1",
+-    "transformers",
+-    "trl==0.23.1",
+-    "peft",
+-    "ray>=2.9",
+-    "setuptools (>=76.0.0,<79.0.1)",
+     "pyzmq>=26.4.0",
+     "pyyaml>=6.0.2",
+-    "wandb",
+     "httpx",
+     "coolname",
+     "jq>=1.8.0",
+     "textual",
+-    "verifiers",
++]
++
++[project.optional-dependencies]
++# Heavy optional ML stack for GPU-backed inference and training (pip install arbor-ai[all])
++all = [
++    "torch>=2.7.0",
++    "vllm>=0.9.1",
++    "transformers",
++    "trl==0.23.1",
++    "peft",
++    "ray>=2.9",
++    "wandb",
+     "deepspeed>=0.17.6",
+ ]
+ 
+@@ -36,16 +40,7 @@ arbor = "arbor.cli:cli"
+ 
+ [dependency-groups]
+ dev = [
+-    # Core server dependencies without heavy ML libs (used for development on Mac)
+-    "fastapi",
+-    "uvicorn",
+-    "click",
+-    "python-multipart",
+-    "pydantic-settings",
+-    "pyzmq>=26.4.0",
+-    "pyyaml>=6.0.2",
+-    "httpx",
+-    "coolname",
++    # Supplements the lightweight runtime stack with extra dev/test utilities
+     "psutil",
+     "requests",
+     "openai",  # Lightweight OpenAI client for tests
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Default install no longer pulls in ML runtime dependencies**
+
+By moving `torch`, `vllm`, `transformers`, and friends into the optional `all` extra, a plain `pip install arbor-ai` now omits those packages. The CLI imports `InferenceManager` → `InferenceJob`, which imports `arbor.server.services.inference.vllm_client` and performs top-level `import torch`/`import vllm`; without the heavy stack installed, `arbor serve` raises `ImportError` before the server starts. Earlier these libs were required so the default install worked. Either leave the ML runtime in `[project.dependencies]` or add lazy import/error handling so the server can start without `[all]`.
+
+Useful? React with 👍 / 👎.
+===== END A0238 =====
+
+===== ITEM A0240 =====
+FILE: libs/vite-plugin-gen-jarmn/gen_jarmanifest.ts
+COMMENT IS ON: lines 18-19, RIGHT (new code) side
+PR DIFF (25 lines, all files):
+diff --git a/libs/vite-plugin-gen-jarmn/gen_jarmanifest.ts b/libs/vite-plugin-gen-jarmn/gen_jarmanifest.ts
+index b2fc0147d6980..97e2c30971496 100644
+--- a/libs/vite-plugin-gen-jarmn/gen_jarmanifest.ts
++++ b/libs/vite-plugin-gen-jarmn/gen_jarmanifest.ts
+@@ -15,6 +15,9 @@ export async function generateJarManifest(
+   for (const i of Object.values(viteManifest)) {
+     arr.push((i as { fileName: string })["fileName"].replaceAll("\\", "/"));
+   }
++  // Vite emits the HTML entry point outside of the Rollup bundle.
++  arr.push("index.html");
++
+   console.log("generate end jar.mn");
+ 
+   return `noraneko.jar:\n% ${options.register_type} ${options.namespace} %nora-${options.prefix}/ contentaccessible=yes\n ${Array.from(
+diff --git a/libs/vite-plugin-gen-jarmn/plugin.ts b/libs/vite-plugin-gen-jarmn/plugin.ts
+index fe8b745d62176..f87bb274b7cdb 100644
+--- a/libs/vite-plugin-gen-jarmn/plugin.ts
++++ b/libs/vite-plugin-gen-jarmn/plugin.ts
+@@ -23,4 +23,4 @@ export function genJarmnPlugin(prefix:string,namespace:string,register_type:"con
+       });
+     },
+   } satisfies Plugin
+-};
+\ No newline at end of file
++};
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Avoid adding nonexistent index.html to all jar manifests**
+
+The new `arr.push("index.html")` runs for every build that uses `genJarmnPlugin`, but several consumers (e.g. `bridge/loader-modules/tsdown.config.ts`) bundle only JS modules and never emit an HTML file. After this change their generated `jar.mn` will reference `index.html`, which does not exist, so packaging will fail when the file is missing. Consider appending `index.html` only when the bundle actually includes an HTML entry point or when the plugin is used for page builds.
+
+Useful? React with 👍 / 👎.
+===== END A0240 =====
+
+===== ITEM A0247 =====
+FILE: CodenameOne/src/com/codename1/l10n/SimpleDateFormat.java
+COMMENT IS ON: lines 377-382, RIGHT (new code) side
+PR DIFF (66 lines, all files):
+diff --git a/CodenameOne/src/com/codename1/l10n/SimpleDateFormat.java b/CodenameOne/src/com/codename1/l10n/SimpleDateFormat.java
+index 9be2ce47592..f7a66dd75c5 100644
+--- a/CodenameOne/src/com/codename1/l10n/SimpleDateFormat.java
++++ b/CodenameOne/src/com/codename1/l10n/SimpleDateFormat.java
+@@ -175,6 +175,35 @@ public class SimpleDateFormat extends DateFormat {
+      */
+     private List<String> patternTokens;
+ 
++    /**
++     * When set to {@code true}, month names provided by the underlying platform
++     * will be truncated to match the number of pattern characters. This guards
++     * against platforms that may return longer month names than expected for
++     * patterns such as {@code MMM}. The flag is {@code false} by default for
++     * backwards compatibility.
++     */
++    private static boolean restrictMonthNameLength;
++
++    /**
++     * Enables or disables truncating of localized month names so that they
++     * match the number of pattern characters that triggered their lookup.
++     *
++     * @param restrict {@code true} to truncate localized month names to the
++     * length requested by the pattern, {@code false} to keep the platform
++     * provided value as-is (default behaviour).
++     */
++    public static void setRestrictMonthNameLength(boolean restrict) {
++        restrictMonthNameLength = restrict;
++    }
++
++    /**
++     * @return {@code true} if localized month names should be truncated to the
++     * requested pattern length.
++     */
++    public static boolean isRestrictMonthNameLength() {
++        return restrictMonthNameLength;
++    }
++
+     /**
+      * Construct a SimpleDateFormat with no pattern.
+      */
+@@ -348,9 +377,9 @@ String format(Date source, StringBuilder toAppendTo) {
+                 case MONTH_LETTER:
+                     v = calendar.get(Calendar.MONTH) - Calendar.JANUARY;
+                     if (len > 3) {
+-                        toAppendTo.append(L10NManager.getInstance().getLongMonthName(source));
++                        toAppendTo.append(applyMonthLengthRestriction(L10NManager.getInstance().getLongMonthName(source), len));
+                     } else if (len == 3) {
+-                        toAppendTo.append(L10NManager.getInstance().getShortMonthName(source));
++                        toAppendTo.append(applyMonthLengthRestriction(L10NManager.getInstance().getShortMonthName(source), len));
+                     } else {
+                         toAppendTo.append(leftPad(v + 1, len));
+                     }
+@@ -413,6 +442,13 @@ String format(Date source, StringBuilder toAppendTo) {
+         return toAppendTo.toString();
+     }
+ 
++    private static String applyMonthLengthRestriction(String value, int len) {
++        if (restrictMonthNameLength && value != null && value.length() > len) {
++            return value.substring(0, len);
++        }
++        return value;
++    }
++
+     private String[] getTimeZoneDisplayNames(String id) {
+         for (String zoneStrings[] : getDateFormatSymbols().getZoneStrings()) {
+             if (zoneStrings[DateFormatSymbols.ZONE_ID].equalsIgnoreCase(id)) {
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Restrict flag also chops full month names for MMMM patterns**
+
+When `restrictMonthNameLength` is enabled every call to the month case runs through `applyMonthLengthRestriction`, so a pattern like `"MMMM"` now returns only the first four characters of the localized month name. The intent in the summary and comments is to guard against platforms that return unexpectedly long values for `"MMM"`, but full month patterns depend on the complete name (matching Java `SimpleDateFormat` behaviour). With the flag on, `"September"` becomes `"Sept"`, which is likely incorrect wherever the flag is used to fix short month formatting.
+
+Useful? React with 👍 / 👎.
+===== END A0247 =====
+
+===== ITEM A0272 =====
+FILE: tracecat/tables/service.py
+COMMENT IS ON: lines 214-228, RIGHT (new code) side
+PR DIFF (115 lines, all files):
+diff --git a/packages/tracecat-registry/tracecat_registry/core/table.py b/packages/tracecat-registry/tracecat_registry/core/table.py
+index 13eee62973..cfe8cfc21b 100644
+--- a/packages/tracecat-registry/tracecat_registry/core/table.py
++++ b/packages/tracecat-registry/tracecat_registry/core/table.py
+@@ -272,6 +272,10 @@ async def create_table(
+             "List of column definitions. Each column should have 'name', 'type', and optionally 'nullable' and 'default' fields."
+         ),
+     ] = None,
++    ignore_if_exists: Annotated[
++        bool,
++        Doc("If true, skip creation when the table already exists."),
++    ] = False,
+ ) -> dict[str, Any]:
+     column_objects = []
+     if columns:
+@@ -285,7 +289,11 @@ async def create_table(
+                 )
+             )
+ 
+-    params = TableCreate(name=name, columns=column_objects)
++    params = TableCreate(
++        name=name,
++        columns=column_objects,
++        ignore_if_exists=ignore_if_exists,
++    )
+     async with TablesService.with_session() as service:
+         table = await service.create_table(params)
+     return table.model_dump()
+diff --git a/tests/registry/test_core_table.py b/tests/registry/test_core_table.py
+index 17c59d9790..b5a28564b7 100644
+--- a/tests/registry/test_core_table.py
++++ b/tests/registry/test_core_table.py
+@@ -359,6 +359,7 @@ async def test_create_table_without_columns(self, mock_with_session, mock_table)
+         table_create_arg = mock_service.create_table.call_args[0][0]
+         assert table_create_arg.name == "test_table"
+         assert table_create_arg.columns == []
++        assert table_create_arg.ignore_if_exists is False
+ 
+         # Verify the result
+         assert result == mock_table.model_dump.return_value
+@@ -389,6 +390,7 @@ async def test_create_table_with_columns(self, mock_with_session, mock_table):
+         table_create_arg = mock_service.create_table.call_args[0][0]
+         assert table_create_arg.name == "test_table"
+         assert len(table_create_arg.columns) == 2
++        assert table_create_arg.ignore_if_exists is False
+ 
+         # Check first column
+         col1 = table_create_arg.columns[0]
+@@ -407,6 +409,27 @@ async def test_create_table_with_columns(self, mock_with_session, mock_table):
+         # Verify the result
+         assert result == mock_table.model_dump.return_value
+ 
++    @patch("tracecat_registry.core.table.TablesService.with_session")
++    async def test_create_table_ignore_if_exists(
++        self, mock_with_session, mock_table
++    ):
++        """Test table creation when ignoring existing tables."""
++
++        mock_service = AsyncMock()
++        mock_service.create_table.return_value = mock_table
++
++        mock_ctx = AsyncMock()
++        mock_ctx.__aenter__.return_value = mock_service
++        mock_with_session.return_value = mock_ctx
++
++        result = await create_table(name="test_table", ignore_if_exists=True)
++
++        mock_service.create_table.assert_called_once()
++        table_create_arg = mock_service.create_table.call_args[0][0]
++        assert table_create_arg.ignore_if_exists is True
++
++        assert result == mock_table.model_dump.return_value
++
+ 
+ @pytest.mark.anyio
+ class TestCoreSearchRecords:
+diff --git a/tracecat/tables/models.py b/tracecat/tables/models.py
+index a906152bbe..a8d105b89b 100644
+--- a/tracecat/tables/models.py
++++ b/tracecat/tables/models.py
+@@ -135,6 +135,10 @@ class TableCreate(BaseModel):
+         default_factory=list,
+         description="The columns of the table",
+     )
++    ignore_if_exists: bool = Field(
++        default=False,
++        description="If True, do not raise an error when the table already exists.",
++    )
+ 
+     @field_validator("name")
+     @classmethod
+diff --git a/tracecat/tables/service.py b/tracecat/tables/service.py
+index baf4d09062..b5b10470b7 100644
+--- a/tracecat/tables/service.py
++++ b/tracecat/tables/service.py
+@@ -211,6 +211,19 @@ async def create_table(self, params: TableCreate) -> Table:
+         conn = await self.session.connection()
+         await conn.execute(sa.DDL('CREATE SCHEMA IF NOT EXISTS "%s"', schema_name))
+ 
++        if params.ignore_if_exists:
++            try:
++                existing_table = await self.get_table_by_name(params.name)
++            except TracecatNotFoundError:
++                existing_table = None
++            else:
++                self.logger.info(
++                    "Table already exists, skipping creation",
++                    table_name=table_name,
++                    schema_name=schema_name,
++                )
++                return existing_table
++
+         # Define table using SQLAlchemy schema objects
+         new_table = sa.Table(
+             table_name,
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Handle DuplicateTableError when ignoring existing tables**
+
+The new `ignore_if_exists` branch only checks for an existing metadata row via `get_table_by_name`. If the physical table already exists but the metadata lookup misses it (e.g., two concurrent `create_table(..., ignore_if_exists=True)` calls where the first hasn’t committed its metadata yet, or the metadata was deleted manually), execution drops through to `new_table.create` and still raises `DuplicateTableError`. That contradicts the flag’s contract of “skip creation when the table already exists” and still results in an exception in precisely the scenarios the flag is meant to handle. Consider catching `DuplicateTableError` around the create or checking the physical table instead of only metadata so the method truly becomes idempotent when the flag is set.
+
+Useful? React with 👍 / 👎.
+===== END A0272 =====
+
+===== ITEM A0279 =====
+FILE: tools/deployment/presto-clp/scripts/init.py
+COMMENT IS ON: lines 107-110, RIGHT (new code) side
+PR DIFF (194 lines, all files):
+diff --git a/components/clp-package-utils/clp_package_utils/controller.py b/components/clp-package-utils/clp_package_utils/controller.py
+index 740767b26f..e9e1475d38 100644
+--- a/components/clp-package-utils/clp_package_utils/controller.py
++++ b/components/clp-package-utils/clp_package_utils/controller.py
+@@ -503,8 +503,8 @@ def _set_up_env_for_webui(self, container_clp_config: CLPConfig) -> EnvVarsDict:
+ 
+         query_engine = self._clp_config.package.query_engine
+         if QueryEngine.PRESTO == query_engine:
+-            server_settings_json_updates["PrestoHost"] = self._clp_config.presto.host
+-            server_settings_json_updates["PrestoPort"] = self._clp_config.presto.port
++            server_settings_json_updates["PrestoHost"] = container_clp_config.presto.host
++            server_settings_json_updates["PrestoPort"] = container_clp_config.presto.port
+         else:
+             server_settings_json_updates["PrestoHost"] = None
+             server_settings_json_updates["PrestoPort"] = None
+diff --git a/components/clp-py-utils/clp_py_utils/clp_config.py b/components/clp-py-utils/clp_py_utils/clp_config.py
+index 8c07cc98a1..c78c611e81 100644
+--- a/components/clp-py-utils/clp_py_utils/clp_config.py
++++ b/components/clp-py-utils/clp_py_utils/clp_config.py
+@@ -32,6 +32,7 @@
+ RESULTS_CACHE_COMPONENT_NAME = "results_cache"
+ COMPRESSION_SCHEDULER_COMPONENT_NAME = "compression_scheduler"
+ QUERY_SCHEDULER_COMPONENT_NAME = "query_scheduler"
++PRESTO_COORDINATOR_COMPONENT_NAME = "presto-coordinator"
+ COMPRESSION_WORKER_COMPONENT_NAME = "compression_worker"
+ QUERY_WORKER_COMPONENT_NAME = "query_worker"
+ WEBUI_COMPONENT_NAME = "webui"
+@@ -591,9 +592,15 @@ class GarbageCollector(BaseModel):
+ 
+ 
+ class Presto(BaseModel):
++    DEFAULT_PORT: ClassVar[int] = 8080
++
+     host: DomainStr
+     port: Port
+ 
++    def transform_for_container(self):
++        self.host = PRESTO_COORDINATOR_COMPONENT_NAME
++        self.port = self.DEFAULT_PORT
++
+ 
+ def _get_env_var(name: str) -> str:
+     value = os.getenv(name)
+@@ -815,6 +822,8 @@ def transform_for_container(self):
+         self.results_cache.transform_for_container()
+         self.query_scheduler.transform_for_container()
+         self.reducer.transform_for_container()
++        if self.presto is not None:
++            self.presto.transform_for_container()
+ 
+ 
+ class WorkerConfig(BaseModel):
+diff --git a/docs/src/user-docs/guides-using-presto.md b/docs/src/user-docs/guides-using-presto.md
+index 87df924dca..1e73e40e3d 100644
+--- a/docs/src/user-docs/guides-using-presto.md
++++ b/docs/src/user-docs/guides-using-presto.md
+@@ -43,23 +43,6 @@ Using Presto with CLP requires:
+         query_engine: "presto"
+       ```
+ 
+-    * Set the `database.host` key to a non-localhost hostname/IP.
+-
+-      ```yaml
+-        database:
+-        #  type: "mariadb"
+-          host: "<non-local-ip-address>"
+-        #  port: 3306
+-        #  name: "clp-db"
+-      ```
+-
+-      :::{note}
+-      This change is necessary because the Presto containers run on a Docker network, and CLP's
+-      database runs on the host network. `localhost` will refer to a different entity in each of
+-      those contexts. This limitation will be addressed in the future when we unify Presto and CLP's
+-      deployment infrastructure.
+-      :::
+-
+     * Set the `results_cache.retention_period` key to `null` since the CLP + Presto integration
+       doesn't yet support garbage collection.
+ 
+diff --git a/tools/deployment/presto-clp/docker-compose.yaml b/tools/deployment/presto-clp/docker-compose.yaml
+index dd21696c55..76d003e0cf 100644
+--- a/tools/deployment/presto-clp/docker-compose.yaml
++++ b/tools/deployment/presto-clp/docker-compose.yaml
+@@ -11,7 +11,7 @@ services:
+       - "./coordinator/scripts:/scripts:ro"
+       - "coordinator-config:/opt/presto-server/etc"
+     networks:
+-      - "presto"
++      - "clp-package"
+     ports:
+       - "8889:8080"
+     healthcheck:
+@@ -39,12 +39,13 @@ services:
+       - "${CLP_ARCHIVES_DIR}:${CLP_ARCHIVES_DIR}"
+       - "worker-config:/opt/presto-server/etc"
+     networks:
+-      - "presto"
++      - "clp-package"
+ 
+ volumes:
+   coordinator-config:
+   worker-config:
+ 
+ networks:
+-  presto:
+-    driver: "bridge"
++  clp-package:
++    name: "${CLP_PACKAGE_NETWORK_NAME:-clp-package_default}"
++    external: true
+diff --git a/tools/deployment/presto-clp/scripts/init.py b/tools/deployment/presto-clp/scripts/init.py
+index c27d5f140b..bb8ece0495 100644
+--- a/tools/deployment/presto-clp/scripts/init.py
++++ b/tools/deployment/presto-clp/scripts/init.py
+@@ -7,6 +7,9 @@
+ import yaml
+ from dotenv import dotenv_values
+ 
++DATABASE_COMPONENT_NAME = "database"
++DATABASE_DEFAULT_PORT = 3306
++
+ # Set up console logging
+ logging_console_handler = logging.StreamHandler()
+ logging_formatter = logging.Formatter(
+@@ -101,11 +104,9 @@ def _add_clp_env_vars(
+         )
+         return False
+ 
+-    database_host = _get_config_value(clp_config, "database.host", "localhost")
+-    database_port = _get_config_value(clp_config, "database.port", 3306)
+     database_name = _get_config_value(clp_config, "database.name", "clp-db")
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_URL"] = (
+-        f"jdbc:mysql://{database_host}:{database_port}"
++        f"jdbc:mysql://{DATABASE_COMPONENT_NAME}:{DATABASE_DEFAULT_PORT}"
+     )
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_NAME"] = database_name
+ 
+@@ -163,9 +164,56 @@ def _add_clp_env_vars(
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_USER"] = database_user
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_PASSWORD"] = database_password
+ 
++    instance_id = _get_clp_package_instance_id(clp_config, clp_package_dir)
++    if instance_id is None:
++        return False
++
++    env_vars["CLP_PACKAGE_NETWORK_NAME"] = f"clp-package-{instance_id}_default"
++
+     return True
+ 
+ 
++def _get_clp_package_instance_id(
++    clp_config: Dict[str, Any], clp_package_dir: Path
++) -> Optional[str]:
++    """
++    Retrieves the CLP package instance ID from the logs directory.
++
++    :param clp_config:
++    :param clp_package_dir:
++    :return: The instance ID if it could be read, otherwise ``None``.
++    """
++
++    logs_directory = _get_path_clp_config_value(
++        clp_config, "logs_directory", Path("var") / "log", clp_package_dir
++    )
++    instance_id_path = logs_directory / "instance-id"
++    if not instance_id_path.exists():
++        logger.error(
++            "Cannot determine the CLP package Docker network because '%s' does not exist. "
++            "Start the CLP package at least once before configuring Presto.",
++            instance_id_path,
++        )
++        return None
++
++    try:
++        instance_id = instance_id_path.read_text(encoding="utf-8").strip()
++    except OSError as exc:
++        logger.error(
++            "Failed to read the CLP package instance ID from '%s': %s", instance_id_path, exc
++        )
++        return None
++
++    if not instance_id:
++        logger.error(
++            "Instance ID file '%s' is empty. Restart the CLP package to regenerate the instance ID.",
++            instance_id_path,
++        )
++        return None
++
++    return instance_id
++
++
+ def _add_clp_s3_env_vars(
+     clp_config: Dict[str, Any], clp_config_file_path: Path, env_vars: Dict[str, str]
+ ) -> bool:
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Use configured database host/port when building Presto metadata URL**
+
+The new logic hard‑codes the metadata database endpoint to `jdbc:mysql://database:3306` regardless of the values in `clp-config.yml`. Prior to this change `_add_clp_env_vars` read `database.host` and `database.port`, which allowed deployments that point CLP at an external database or a non‑default port. With the constant URL, any such deployment will have Presto fail to connect because the `database` service on port 3306 may not exist. This regression affects every environment where the CLP database is not the default container at 3306.
+
+Useful? React with 👍 / 👎.
+===== END A0279 =====
+
+===== ITEM A0282 =====
+FILE: .github/workflows/clp-uv-checks.yaml
+COMMENT IS ON: lines 44-49, RIGHT (new code) side
+PR DIFF (123 lines, all files):
+diff --git a/.github/workflows/clp-uv-checks.yaml b/.github/workflows/clp-uv-checks.yaml
+new file mode 100644
+index 0000000000..736e63151f
+--- /dev/null
++++ b/.github/workflows/clp-uv-checks.yaml
+@@ -0,0 +1,50 @@
++name: "clp-uv-checks"
++
++on:
++  pull_request:
++    paths: &monitored_paths
++      - ".github/workflows/clp-uv-checks.yaml"
++      - "components/clp-mcp-server/pyproject.toml"
++      - "components/clp-mcp-server/uv.lock"
++      - "components/clp-package-utils/pyproject.toml"
++      - "components/clp-package-utils/uv.lock"
++      - "components/clp-py-utils/pyproject.toml"
++      - "components/clp-py-utils/uv.lock"
++      - "components/job-orchestration/pyproject.toml"
++      - "components/job-orchestration/uv.lock"
++      - "integration-tests/pyproject.toml"
++      - "integration-tests/uv.lock"
++  push:
++    paths: *monitored_paths
++  schedule:
++    # Run daily at 00:15 UTC (the 15 is to avoid periods of high load)
++    - cron: "15 0 * * *"
++  workflow_dispatch:
++
++concurrency:
++  group: "${{github.workflow}}-${{github.ref}}"
++  # Cancel in-progress jobs for efficiency
++  cancel-in-progress: true
++
++jobs:
++  rust-checks:
++    strategy:
++      matrix:
++        os:
++          - "macos-15"
++          - "ubuntu-22.04"
++          - "ubuntu-24.04"
++    runs-on: "${{matrix.os}}"
++    steps:
++      - # v5.0.0
++        uses: "actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8"
++        with:
++          submodules: "recursive"
++
++      - name: "Install task"
++        shell: "bash"
++        run: "npm install -g @go-task/cli@3.44.0"
++
++      - name: "Validate lock files"
++        shell: "bash"
++        run: "task deps:lock:check-uv"
+diff --git a/docs/src/dev-docs/tooling-gh-workflows.md b/docs/src/dev-docs/tooling-gh-workflows.md
+index 4d52694b3e..efd957a9bf 100644
+--- a/docs/src/dev-docs/tooling-gh-workflows.md
++++ b/docs/src/dev-docs/tooling-gh-workflows.md
+@@ -91,3 +91,8 @@ This workflow builds CLP-core on macOS and runs its unit tests.
+ ## clp-lint
+ 
+ This workflow runs linting checks on the codebase.
++
++## clp-uv-checks
++
++This workflow checks whether each UV Python project's `uv.lock` is up to date with its
++`pyproject.toml`.
+diff --git a/taskfiles/deps/lock.yaml b/taskfiles/deps/lock.yaml
+index bf656e9c11..651bfd87e6 100644
+--- a/taskfiles/deps/lock.yaml
++++ b/taskfiles/deps/lock.yaml
+@@ -10,12 +10,33 @@ tasks:
+         vars:
+           CARGO_FETCH_FLAGS: "--locked"
+ 
++  check-uv:
++    cmds:
++      - for: &uv-projects
++          - "{{.G_COMPONENTS_DIR}}/clp-mcp-server"
++          - "{{.G_COMPONENTS_DIR}}/clp-package-utils"
++          - "{{.G_COMPONENTS_DIR}}/clp-py-utils"
++          - "{{.G_COMPONENTS_DIR}}/job-orchestration"
++          - "{{.G_INTEGRATION_TESTS_DIR}}"
++        task: "uv-lock"
++        vars:
++          PROJECT_DIR: "{{.ITEM}}"
++          UV_LOCK_FLAGS: "--check"
++
+   update-rust:
+     cmds:
+       - task: "cargo-workspace-update"
+         vars:
+           CARGO_UPDATE_FLAGS: ""
+ 
++  update-uv:
++    cmds:
++      - for: *uv-projects
++        task: "uv-lock"
++        vars:
++          PROJECT_DIR: "{{.ITEM}}"
++          UV_LOCK_FLAGS: ""
++
+   # Runs `cargo fetch` in the root Rust workspace directory with the specified flags.
+   #
+   # @param {string} CARGO_FETCH_FLAGS The flags to pass to the `cargo fetch` command.
+@@ -41,3 +62,15 @@ tasks:
+     cmd: |-
+       . "$HOME/.cargo/env"
+       cargo update {{.CARGO_UPDATE_FLAGS}}
++
++  # Runs `uv lock` in the UV project directory with the specified flags.
++  #
++  # @param {string} PROJECT_DIR
++  # @param {string} UV_LOCK_FLAGS The flags to pass to the `uv lock` command.
++  uv-lock:
++    internal: true
++    requires:
++      vars: ["PROJECT_DIR", "UV_LOCK_FLAGS"]
++    dir: "{{.PROJECT_DIR}}"
++    cmd: |-
++      uv lock {{.UV_LOCK_FLAGS}}
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Install uv before running lock checks**
+
+The new workflow calls `task deps:lock:check-uv`, whose `uv-lock` task executes `uv lock …`, but the job never installs the `uv` CLI. Unlike the existing `clp-lint` workflow that explicitly runs `curl …/uv/install.sh`, this job will fail immediately on the hosted runners because `uv` is not preinstalled. Please add a setup step to install `uv` on each matrix runner before invoking the task so that the lockfile checks can execute.
+
+Useful? React with 👍 / 👎.
+===== END A0282 =====
+
+===== ITEM A0290 =====
+FILE: .github/workflows/pypi-publish.yml
+COMMENT IS ON: lines 22-24, RIGHT (new code) side
+PR DIFF (48 lines, all files):
+diff --git a/.github/workflows/pypi-publish.yml b/.github/workflows/pypi-publish.yml
+new file mode 100644
+index 0000000000..20ede11613
+--- /dev/null
++++ b/.github/workflows/pypi-publish.yml
+@@ -0,0 +1,42 @@
++name: PyPI Publish
++
++on:
++  workflow_run:
++    workflows: ["SemVer Release"]
++    types: [completed]
++    branches: [ main, master ]
++  workflow_dispatch:
++
++jobs:
++  publish:
++    name: Build & Publish Package
++    runs-on: ubuntu-latest
++    if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'workflow_dispatch' }}
++    environment:
++      name: pypi
++      url: https://pypi.org/p/ha-mcp
++    permissions:
++      contents: read
++      id-token: write
++    steps:
++    - uses: actions/checkout@v5
++      with:
++        ref: master
++        fetch-depth: 0
++
++    - name: Set up Python
++      uses: actions/setup-python@v5
++      with:
++        python-version: '3.13'
++
++    - name: Install uv
++      uses: astral-sh/setup-uv@v3
++
++    - name: Build distribution
++      run: uv build
++
++    - name: Publish to PyPI
++      uses: pypa/gh-action-pypi-publish@release/v1
++      with:
++        packages-dir: dist
++        skip-existing: true
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Checkout non-existent master branch**
+
+The workflow checks out `ref: master` unconditionally. This repository only has a `main` branch, so the checkout step will fail with `fatal: invalid ref 'refs/remotes/origin/master'` every time the job runs. As a result the PyPI publish job will never reach the build or publish steps. The checkout should reference `main` or `${{ github.event.workflow_run.head_branch }}` instead.
+
+Useful? React with 👍 / 👎.
+===== END A0290 =====
+
+===== ITEM A0291 =====
+FILE: .templates/00-global_var.sh
+COMMENT IS ON: lines 123-133, RIGHT (new code) side
+PR DIFF (31 lines, all files):
+diff --git a/.templates/00-global_var.sh b/.templates/00-global_var.sh
+index c43cef10849..1228ca8144c 100755
+--- a/.templates/00-global_var.sh
++++ b/.templates/00-global_var.sh
+@@ -112,9 +112,23 @@ for KEYS in "${arr[@]}"; do
+             env_processed=false
+             for entry in "${env_entries[@]}"; do
+                 if [[ "$entry" == \{* ]]; then
+-                    mapfile -t env_keys < <(jq -r 'keys[]' <<<"$entry")
+-                    for env_key in "${env_keys[@]}"; do
+-                        env_value=$(jq -r --arg key "$env_key" '.[$key]' <<<"$entry")
++                    env_name=$(jq -r 'if has("name") and has("value") then .name else empty end' <<<"$entry")
++                    if [[ -n "$env_name" ]]; then
++                        env_value=$(jq -r '.value // empty' <<<"$entry")
++                        export_option "$env_name" "$env_value"
++                        env_processed=true
++                        continue
++                    fi
++
++                    mapfile -t env_pairs < <(jq -r 'to_entries[] | [ .key, (.value // "") ] | @tsv' <<<"$entry")
++                    for env_pair in "${env_pairs[@]}"; do
++                        if [[ "$env_pair" == *$'\t'* ]]; then
++                            env_key=${env_pair%%$'\t'*}
++                            env_value=${env_pair#*$'\t'}
++                        else
++                            env_key="$env_pair"
++                            env_value=""
++                        fi
+                         export_option "$env_key" "$env_value"
+                         env_processed=true
+                     done
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Preserve newline characters when exporting env_vars object values**
+
+The new fallback branch converts object entries with `jq '... | @tsv'` before splitting into key/value pairs. `@tsv` escapes embedded newlines into literal `\n`, so a value like `{ "CERT": "line1\nline2" }` now exports `CERT=line1\nline2` rather than retaining the newline that the previous implementation produced. Add-ons that rely on multi-line env variables (certificates, PEM blocks, etc.) will receive corrupted values after this change. Consider extracting the value with `jq -r --arg key ... '.[$key]'` or otherwise preserving the original string so newline characters survive.
+
+Useful? React with 👍 / 👎.
+===== END A0291 =====
+
+===== ITEM A0292 =====
+FILE: apps/condo/domains/news/components/NewsForm/BaseNewsForm.tsx
+COMMENT IS ON: lines 682-692, RIGHT (new code) side
+PR DIFF (169 lines, all files):
+diff --git a/apps/condo/domains/common/utils/graphql.ts b/apps/condo/domains/common/utils/graphql.ts
+new file mode 100644
+index 00000000000..e74439b0079
+--- /dev/null
++++ b/apps/condo/domains/common/utils/graphql.ts
+@@ -0,0 +1,32 @@
++import get from 'lodash/get'
++
++import type { GraphQLError } from 'graphql'
++
++type GraphQLErrorWithExtensions = GraphQLError & { extensions?: Record<string, unknown> }
++
++const isGraphQLErrorWithExtensions = (value: unknown): value is GraphQLErrorWithExtensions => {
++    return typeof value === 'object' && value !== null && 'extensions' in value
++}
++
++const normalizeGraphQLErrorsInput = (error: unknown): unknown[] => {
++    if (!error) return []
++
++    if (Array.isArray(error)) {
++        return error
++    }
++
++    const graphQLErrors = get(error, 'graphQLErrors')
++    if (Array.isArray(graphQLErrors)) {
++        return graphQLErrors
++    }
++
++    return [error]
++}
++
++export const extractGraphQLErrorsWithExtensions = (error: unknown): GraphQLErrorWithExtensions[] => {
++    return normalizeGraphQLErrorsInput(error).filter(isGraphQLErrorWithExtensions)
++}
++
++export type {
++    GraphQLErrorWithExtensions,
++}
+diff --git a/apps/condo/domains/news/components/NewsForm/BaseNewsForm.tsx b/apps/condo/domains/news/components/NewsForm/BaseNewsForm.tsx
+index 6d22c9df81e..eea0a189bfa 100644
+--- a/apps/condo/domains/news/components/NewsForm/BaseNewsForm.tsx
++++ b/apps/condo/domains/news/components/NewsForm/BaseNewsForm.tsx
+@@ -46,6 +46,7 @@ import { LabelWithInfo } from '@condo/domains/common/components/LabelWithInfo'
+ import { useLayoutContext } from '@condo/domains/common/components/LayoutContext'
+ import DatePicker from '@condo/domains/common/components/Pickers/DatePicker'
+ import { useValidations } from '@condo/domains/common/hooks/useValidations'
++import { extractGraphQLErrorsWithExtensions } from '@condo/domains/common/utils/graphql'
+ import { NewsCardGrid } from '@condo/domains/news/components/NewsForm/NewsCardGrid'
+ import SelectSharingAppControl from '@condo/domains/news/components/NewsForm/SelectSharingAppControl'
+ import { CondoNewsItemCard, SharingNewsItemCard } from '@condo/domains/news/components/NewsItemCard'
+@@ -64,6 +65,7 @@ import { Property } from '@condo/domains/property/utils/clientSchema'
+ import { InputStep, SharingAppValuesType } from './InputStep'
+ 
+ import type { NewsItemScopeNoInstanceType } from '../types'
++import type { GraphQLErrorWithExtensions } from '@condo/domains/common/utils/graphql'
+ import type { FormRule as Rule } from 'antd'
+ 
+ 
+@@ -333,6 +335,24 @@ const getAllUnits = (property: IProperty): IBuildingUnit[] => {
+ 
+ const INITIAL_VALUES = {}
+ const CHUNK_SIZE = 50
++const PROFANITY_TYPE_TO_FIELD: Record<string, 'title' | 'body'> = {
++    [PROFANITY_TITLE_DETECTED_MOT_ERF_KER]: 'title',
++    [PROFANITY_BODY_DETECTED_MOT_ERF_KER]: 'body',
++}
++
++const collectBadWordsFromError = (graphQLError: GraphQLErrorWithExtensions): string[] => {
++    const badWords = get(graphQLError, 'extensions.badWords')
++
++    if (!badWords) return []
++
++    const values = Array.isArray(badWords) ? badWords : [badWords]
++
++    return values
++        .filter((value): value is string => typeof value === 'string')
++        .flatMap((value) => value.split(','))
++        .map((word) => word.trim())
++        .filter((word) => word.length > 0)
++}
+ 
+ export const BaseNewsForm: React.FC<BaseNewsFormProps> = ({
+     organizationId,
+@@ -652,7 +672,45 @@ export const BaseNewsForm: React.FC<BaseNewsFormProps> = ({
+             title,
+         }
+ 
+-        const newsItem = await createOrUpdateNewsItem(updatedNewsItemValues)
++        let newsItem
++        try {
++            newsItem = await createOrUpdateNewsItem(updatedNewsItemValues)
++        } catch (error) {
++            const graphQLErrors = extractGraphQLErrorsWithExtensions(error)
++            const profanityFieldErrors = new Map<string, { words: Set<string> }>()
++
++            graphQLErrors.forEach((graphQLError) => {
++                const errorType = get(graphQLError, 'extensions.type') as string | undefined
++                const hasBadWordsExtension = has(graphQLError, 'extensions.badWords')
++
++                if (!hasBadWordsExtension && !errorType) return
++
++                const fieldName = PROFANITY_TYPE_TO_FIELD[errorType || ''] || 'body'
++                const entry = profanityFieldErrors.get(fieldName) || { words: new Set<string>() }
++                collectBadWordsFromError(graphQLError).forEach((word) => entry.words.add(word))
++                profanityFieldErrors.set(fieldName, entry)
++            })
++
++            if (profanityFieldErrors.size > 0) {
++                const defaultProfanityMessage = intl.formatMessage({ id: 'pages.condo.news.profanity.badWords.default' })
++                const formErrors = Array.from(profanityFieldErrors.entries()).map(([fieldName, { words }]) => {
++                    const uniqueBadWords = Array.from(words)
++                    const message = uniqueBadWords.length > 0
++                        ? intl.formatMessage({ id: 'pages.condo.news.profanity.badWords.list' }, { badWords: uniqueBadWords.join(', ') })
++                        : defaultProfanityMessage
++
++                    return { name: fieldName, errors: [message] }
++                })
++
++                newsItemsForm.setFields(formErrors)
++
++                const handledError = new Error('PROFANITY_DETECTED') as Error & { originalError?: unknown }
++                handledError.originalError = error
++                throw handledError
++            }
++
++            throw error
++        }
+         const newsItemId = get(newsItem, 'id')
+ 
+         if (actionName === 'create') {
+diff --git a/apps/condo/lang/en/en.json b/apps/condo/lang/en/en.json
+index f35e6ab9c13..c006c2a3766 100644
+--- a/apps/condo/lang/en/en.json
++++ b/apps/condo/lang/en/en.json
+@@ -2328,6 +2328,8 @@
+   "pages.condo.news.notification.success.button": "Cancel send",
+   "pages.condo.news.notification.success.description": "Sending can be cancelled within 15 seconds",
+   "pages.condo.news.notification.success.title": "News sent",
++  "pages.condo.news.profanity.badWords.default": "Profanity detected in the news text",
++  "pages.condo.news.profanity.badWords.list": "Profanity detected in the news text: {badWords}",
+   "pages.condo.news.preview.condoAppName": "Doma",
+   "pages.condo.news.preview.push": "Push notification",
+   "pages.condo.news.resend": "Resend",
+diff --git a/apps/condo/lang/es/es.json b/apps/condo/lang/es/es.json
+index bc8c8b24f33..2fda0da04cb 100644
+--- a/apps/condo/lang/es/es.json
++++ b/apps/condo/lang/es/es.json
+@@ -2298,6 +2298,8 @@
+   "pages.condo.meter.reportingPeriod.create.inputPostfix": "día de cada mes incluido",
+   "pages.condo.meter.reportingPeriod.create.organizationPeriod": "Para todas las comunidades",
+   "pages.condo.meter.reportingPeriod.create.organizationTooltip": "Este período será válido para todas las casas que no tengan un período con una dirección específica",
++  "pages.condo.news.profanity.badWords.default": "El texto de la noticia contiene lenguaje inapropiado",
++  "pages.condo.news.profanity.badWords.list": "El texto de la noticia contiene lenguaje inapropiado: {badWords}",
+   "pages.condo.meter.reportingPeriod.create.save.button": "Crear período",
+   "pages.condo.meter.reportingPeriod.create.settings.alert": "Vecinos recibirán aviso para limitar plazo de entrega de medidores",
+   "pages.condo.meter.reportingPeriod.create.settings.notStrict.tooltip": "Cuando finalice el período, los residentes podrán tomar lecturas, pero verán un aviso de que se contabilizarán el próximo mes",
+diff --git a/apps/condo/lang/ru/ru.json b/apps/condo/lang/ru/ru.json
+index d430564e964..9bd386f9f6f 100644
+--- a/apps/condo/lang/ru/ru.json
++++ b/apps/condo/lang/ru/ru.json
+@@ -2296,6 +2296,8 @@
+   "pages.condo.meter.reportingPeriod.create.finish": "Конец периода",
+   "pages.condo.meter.reportingPeriod.create.incorrectPeriod": "Конец периода должен быть больше начала периода",
+   "pages.condo.meter.reportingPeriod.create.inputPostfix": "числа каждого месяца включительно",
++  "pages.condo.news.profanity.badWords.default": "В тексте новости есть ненормативная лексика",
++  "pages.condo.news.profanity.badWords.list": "В тексте новости есть ненормативная лексика: {badWords}",
+   "pages.condo.meter.reportingPeriod.create.organizationPeriod": "Выбрать все дома",
+   "pages.condo.meter.reportingPeriod.create.organizationTooltip": "Этот период будет действовать для всех домов, у которых нет периода с определенным адресом",
+   "pages.condo.meter.reportingPeriod.create.save.button": "Создать период",
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Restrict profanity handling to known error types**
+
+The catch block treats any GraphQL error that exposes `extensions.type` as a profanity issue and defaults to the `body` field when the type is not in `PROFANITY_TYPE_TO_FIELD`. Other mutation errors such as `WRONG_SEND_DATE` also carry a type, so after this change they will yield an incorrect "Profanity detected" inline message and hide the real validation error. The branch should only run when the type matches the profanity constants or when `extensions.badWords` is actually present.
+
+Useful? React with 👍 / 👎.
+===== END A0292 =====
+
+===== ITEM A0297 =====
+FILE: frontend/src/components/nav/controls-header.tsx
+COMMENT IS ON: lines 182-184, RIGHT (new code) side
+PR DIFF (99 lines, all files):
+diff --git a/frontend/src/components/nav/controls-header.tsx b/frontend/src/components/nav/controls-header.tsx
+index ca3c9ba69f..ace4d89046 100644
+--- a/frontend/src/components/nav/controls-header.tsx
++++ b/frontend/src/components/nav/controls-header.tsx
+@@ -17,7 +17,7 @@ import {
+ } from "lucide-react"
+ import Link from "next/link"
+ import { usePathname, useSearchParams } from "next/navigation"
+-import { type ReactNode, useState } from "react"
++import { Fragment, type ReactNode, useState } from "react"
+ import type { CaseStatus, OAuthGrantType } from "@/client"
+ import { AddCaseDuration } from "@/components/cases/add-case-duration"
+ import { AddCustomField } from "@/components/cases/add-custom-field"
+@@ -136,6 +136,71 @@ function WorkflowsActions() {
+   )
+ }
+ 
++function WorkflowsBreadcrumb({
++  workspaceId,
++  path,
++}: {
++  workspaceId: string
++  path: string | null
++}) {
++  const normalizePath = (folderPath: string | null) => {
++    if (!folderPath || folderPath === "/") return "/"
++    const pathWithLeadingSlash = folderPath.startsWith("/")
++      ? folderPath
++      : `/${folderPath}`
++    return pathWithLeadingSlash.endsWith("/") && pathWithLeadingSlash !== "/"
++      ? pathWithLeadingSlash.slice(0, -1)
++      : pathWithLeadingSlash
++  }
++
++  const normalizedPath = normalizePath(path)
++  const segments = normalizedPath.split("/").filter(Boolean)
++  const baseHref = `/workspaces/${workspaceId}/workflows`
++  const getFolderHref = (folderPath: string) => {
++    if (folderPath === "/") return baseHref
++    return `${baseHref}?path=${encodeURIComponent(folderPath)}`
++  }
++
++  return (
++    <Breadcrumb>
++      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
++        <BreadcrumbItem>
++          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
++            <Link href={baseHref}>Workflows</Link>
++          </BreadcrumbLink>
++        </BreadcrumbItem>
++        {segments.map((segment, index) => {
++          const folderPath = `/${segments.slice(0, index + 1).join("/")}`
++          const isLast = index === segments.length - 1
++          return (
++            <Fragment key={folderPath}>
++              <BreadcrumbSeparator className="shrink-0">
++                <span className="text-muted-foreground">/</span>
++              </BreadcrumbSeparator>
++              <BreadcrumbItem>
++                {isLast ? (
++                  <BreadcrumbPage className="font-semibold">
++                    {decodeURIComponent(segment)}
++                  </BreadcrumbPage>
++                ) : (
++                  <BreadcrumbLink
++                    asChild
++                    className="font-semibold hover:no-underline"
++                  >
++                    <Link href={getFolderHref(folderPath)}>
++                      {decodeURIComponent(segment)}
++                    </Link>
++                  </BreadcrumbLink>
++                )}
++              </BreadcrumbItem>
++            </Fragment>
++          )
++        })}
++      </BreadcrumbList>
++    </Breadcrumb>
++  )
++}
++
+ function TablesActions() {
+   const [activeDialog, setActiveDialog] = useState<"create" | "import" | null>(
+     null
+@@ -779,7 +844,12 @@ function getPageConfig(
+   // Match routes and return appropriate config
+   if (pagePath === "/" || pagePath.startsWith("/workflows")) {
+     return {
+-      title: "Workflows",
++      title: (
++        <WorkflowsBreadcrumb
++          workspaceId={workspaceId}
++          path={searchParams?.get("path") ?? "/"}
++        />
++      ),
+       actions: <WorkflowsActions />,
+     }
+   }
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Avoid double-decoding workflow breadcrumb segments**
+
+Breadcrumb labels call `decodeURIComponent(segment)` even though `searchParams.get("path")` has already URL-decoded the `path` query. If a folder name legitimately contains `%` or a user navigates to `/workflows?path=%` (an invalid escape), `decodeURIComponent` throws a `URIError`, causing the header to crash for that folder path. Dropping the extra decoding or guarding invalid input would keep the breadcrumb rendering for such paths.
+
+Useful? React with 👍 / 👎.
+===== END A0297 =====
+
+===== ITEM A0301 =====
+FILE: frontend/src/lib/utils.ts
+COMMENT IS ON: lines 53-55, RIGHT (new code) side
+PR DIFF (91 lines, all files):
+diff --git a/frontend/src/lib/utils.ts b/frontend/src/lib/utils.ts
+index 8a1482cdaa..ccdd10ee32 100644
+--- a/frontend/src/lib/utils.ts
++++ b/frontend/src/lib/utils.ts
+@@ -50,18 +50,24 @@ export const copyToClipboard = async ({
+   }
+ }
+ 
+-export function slugify(value: string, delimiter: string = "_"): string {
+-  return value
+-    .normalize("NFD")
++export function slugify(value: string, delimiter: string = "-"): string {
++  const normalized = value
++    .normalize("NFKD")
+     .replace(/[\u0300-\u036f]/g, "") // Remove diacritics
++    .replace(/[^\x00-\x7F]/g, "") // Drop non-ASCII remnants
+     .toLowerCase()
+     .trim()
+-    .replace(/['`]/g, "_") // Replace quotes and apostrophes with underscore
+-    .replace(/[^a-z0-9_ ]/g, "") // Remove other special chars except underscore
+-    .replace(/\s+/g, delimiter) // Replace spaces with delimiter
++
++  const escapedDelimiter = delimiter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
++  const trimEdges = new RegExp(`^${escapedDelimiter}|${escapedDelimiter}$`, "g")
++
++  return normalized
++    .replace(/[^\w\s-]/g, "") // Remove non-word, non-space, non-hyphen characters
++    .replace(/[-\s]+/g, delimiter) // Collapse whitespace and hyphens into the delimiter
++    .replace(trimEdges, "") // Trim delimiters from ends
+ }
+ 
+-export function undoSlugify(value: string, delimiter: string = "_"): string {
++export function undoSlugify(value: string, delimiter: string = "-"): string {
+   return value
+     .replace(new RegExp(delimiter, "g"), " ")
+     .replace(/\b\w/g, (l) => l.toUpperCase())
+diff --git a/frontend/tests/utils.test.ts b/frontend/tests/utils.test.ts
+index 5116ca8c35..178bc9c85c 100644
+--- a/frontend/tests/utils.test.ts
++++ b/frontend/tests/utils.test.ts
+@@ -4,13 +4,48 @@ import { isServer, slugify, undoSlugify } from "@/lib/utils"
+ describe("slugify", () => {
+   it("should convert a string to a slug", () => {
+     const slug = slugify("Hello World")
+-    expect(slug).toBe("hello_world")
++    expect(slug).toBe("hello-world")
++  })
++
++  it("matches the python implementation for key edge cases", () => {
++    const cases = [
++      "foo/bar:baz",
++      "  Café déjà-vu  ",
++      "foo__bar",
++      "foo--bar",
++      "Action: Name/Version",
++      "ACTIONS.test.result",
++      "ACTIONS test result",
++    ]
++
++    const expected = [
++      "foobarbaz",
++      "cafe-deja-vu",
++      "foo__bar",
++      "foo-bar",
++      "action-nameversion",
++      "actionstestresult",
++      "actions-test-result",
++    ]
++
++    expected.forEach((pythonSlug, idx) => {
++      expect(slugify(cases[idx])).toBe(pythonSlug)
++    })
++  })
++
++  it("supports alternative delimiters like python", () => {
++    const cases = ["Hello World", "foo--bar", "foo/bar:baz"]
++    const expected = ["hello_world", "foo_bar", "foobarbaz"]
++
++    expected.forEach((pythonSlug, idx) => {
++      expect(slugify(cases[idx], "_")).toBe(pythonSlug)
++    })
+   })
+ })
+ 
+ describe("undoSlugify", () => {
+   it("should convert a slug back to a string", () => {
+-    const string = undoSlugify("hello_world")
++    const string = undoSlugify("hello-world")
+     expect(string).toBe("Hello World")
+   })
+ })
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Default hyphen slugify mismatches backend action refs**
+
+Changing the default delimiter to `"-"` means any frontend logic that slugifies action titles without overriding the delimiter (e.g., events-workflow.tsx matching `slugify(act.title)` to `action_ref`) now emits hyphenated strings that never equal backend action refs, which are restricted to underscores (`[a-z0-9_]+` per tracecat/identifiers/action.py). This prevents event rows, copied references, and sidebar lookups from resolving their corresponding actions unless every caller explicitly passes `_`, so action-related UI will silently stop matching existing runs.
+
+Useful? React with 👍 / 👎.
+===== END A0301 =====
+
+===== ITEM A0306 =====
+FILE: rmcp/core/server.py
+COMMENT IS ON: lines 34-36, RIGHT (new code) side
+PR DIFF (105 lines, all files):
+diff --git a/rmcp/core/server.py b/rmcp/core/server.py
+index 0070e6a..b3d183b 100644
+--- a/rmcp/core/server.py
++++ b/rmcp/core/server.py
+@@ -33,7 +33,7 @@
+     _SUPPORTED_LOG_LEVELS = ["debug", "info", "warning", "error"]
+ except Exception:  # pragma: no cover - optional dependency
+     _MCP_TYPES_AVAILABLE = False
+-    _PROTOCOL_VERSION = "2025-06-18"
++    _PROTOCOL_VERSION = "2025-11-25"
+     _SUPPORTED_LOG_LEVELS = [
+         "debug",
+         "info",
+diff --git a/rmcp/transport/http.py b/rmcp/transport/http.py
+index 41a1ada..22a2bbd 100644
+--- a/rmcp/transport/http.py
++++ b/rmcp/transport/http.py
+@@ -150,7 +150,8 @@ def __init__(
+ ## Protocol
+ 
+ This server implements the Model Context Protocol (MCP) specification for statistical analysis tools.
+-All requests after initialization must include the `MCP-Protocol-Version: 2025-06-18` header.
++All requests after initialization must include the `MCP-Protocol-Version` header. Use `2025-11-25`
++for the latest spec (preferred); `2025-06-18` remains supported for compatibility.
+             """.strip(),
+             contact={
+                 "name": "RMCP Project",
+@@ -218,16 +219,29 @@ def _validate_origin(self, request: Request) -> None:
+     def _validate_protocol_version(self, request: Request, method: str) -> None:
+         """Validate MCP-Protocol-Version header according to MCP specification."""
+         protocol_version = request.headers.get("mcp-protocol-version")
+-        supported_versions = ("2025-06-18",)
++        supported_versions = ("2025-11-25", "2025-06-18")
++        preferred_version = supported_versions[0]
+ 
+         if method == "initialize":
+             # Initialize requests don't require the header (it's set after negotiation)
+-            if protocol_version and protocol_version not in supported_versions:
++            if not protocol_version:
++                # Default to the latest version when the client doesn't specify one
++                request.state.protocol_version = preferred_version
++                return
++            if protocol_version not in supported_versions:
+                 raise HTTPException(
+                     400,
+                     f"Unsupported protocol version: {protocol_version}. "
+                     f"Supported versions: {', '.join(supported_versions)}",
+                 )
++            if protocol_version != preferred_version:
++                logger.info(
++                    "Client requested older MCP protocol version %s; "
++                    "preferring %s for responses",
++                    protocol_version,
++                    preferred_version,
++                )
++            request.state.protocol_version = protocol_version
+         else:
+             # All non-initialize requests MUST include the MCP-Protocol-Version header
+             if not protocol_version:
+@@ -281,7 +295,8 @@ def _setup_routes(self) -> None:
+ 
+             **Required Headers:**
+             - `Content-Type: application/json`
+-            - `MCP-Protocol-Version: 2025-06-18` (after initialization)
++            - `MCP-Protocol-Version: 2025-11-25` (preferred after initialization; `2025-06-18`
++              remains supported)
+ 
+             **Session Management:**
+             Sessions must be initialized before other operations.
+@@ -501,8 +516,8 @@ async def landing_page() -> Response:
+                     <pre style="background: #f4f4f4; padding: 15px; border-radius: 4px; overflow-x: auto;">
+ curl -X POST https://rmcp-server-394229601724.us-central1.run.app/mcp \\
+   -H "Content-Type: application/json" \\
+-  -H "MCP-Protocol-Version: 2025-06-18" \\
+-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test-client","version":"1.0"}}}'</pre>
++  -H "MCP-Protocol-Version: 2025-11-25" \\
++  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test-client","version":"1.0"}}}'</pre>
+ 
+                     <div class="footer">
+                         <p>RMCP v0.5.1 | MIT License | <a href="https://github.com/finite-sample/rmcp">GitHub</a></p>
+diff --git a/tests/integration/protocol/test_mcp_protocol_compliance.py b/tests/integration/protocol/test_mcp_protocol_compliance.py
+index 6dd34a3..fe50448 100644
+--- a/tests/integration/protocol/test_mcp_protocol_compliance.py
++++ b/tests/integration/protocol/test_mcp_protocol_compliance.py
+@@ -1,8 +1,9 @@
+ """
+ MCP Protocol Compliance Tests
+ 
+-Tests that RMCP correctly implements the Model Context Protocol 2025-06-18 specification
+-that Claude Desktop, Cursor, VS Code, and other MCP clients expect.
++Tests that RMCP correctly implements the Model Context Protocol 2025-11-25 specification
++while maintaining compatibility with the 2025-06-18 clients that Claude Desktop, Cursor,
++VS Code, and other MCP clients expect.
+ 
+ These tests simulate the exact JSON-RPC message sequences that IDEs send.
+ """
+@@ -411,7 +412,7 @@ async def test_complete_mcp_conversation():
+ def test_mcp_protocol_version_compatibility():
+     """Test that RMCP declares compatibility with the correct MCP version."""
+     # This test doesn't need async since it's just checking constants
+-    expected_version = "2025-06-18"
++    expected_version = "2025-11-25"
+ 
+     # Check that our server reports the correct protocol version
+     # This would be checked during initialization in real usage
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Respect negotiated MCP version for 2025-06-18 clients**
+
+When the MCP SDK is missing, `_PROTOCOL_VERSION` now defaults to `2025-11-25`, yet the HTTP transport still accepts `2025-06-18` (see `_validate_protocol_version`). An older client that sends `initialize` with protocolVersion/header `2025-06-18` will now get an initialize response advertising `2025-11-25` because `_handle_initialize` always returns `_PROTOCOL_VERSION`, so strict clients will reject the handshake as a version mismatch despite being explicitly allowed. The server should either echo the client’s requested version when supported or fail negotiation instead of unilaterally upgrading.
+
+Useful? React with 👍 / 👎.
+===== END A0306 =====
+
+===== ITEM A0307 =====
+FILE: open_instruct/grpo_fast.py
+COMMENT IS ON: lines 364-368, RIGHT (new code) side
+PR DIFF (25 lines, all files):
+diff --git a/open_instruct/grpo_fast.py b/open_instruct/grpo_fast.py
+index 25829a75bc..8026f53026 100644
+--- a/open_instruct/grpo_fast.py
++++ b/open_instruct/grpo_fast.py
+@@ -364,8 +364,6 @@ class Args:
+     # Experiment tracking
+     verbose: bool = False
+     """If toggled, debug output will be shown"""
+-    update_progress_every: int = 10
+-    """How often to update the progress bar (in steps)."""
+     with_tracking: bool = False
+     """If toggled, this experiment will be tracked with Weights and Biases"""
+     wandb_project_name: str = "open_instruct_internal"
+@@ -2785,9 +2783,10 @@ def health_check_fn():
+     for training_step in range(resume_training_step, args.num_training_steps + 1):
+         start_time = time.perf_counter()
+ 
++        # Update Beaker progress every 10 steps or on first/last step
+         if (
+             training_step == resume_training_step
+-            or training_step % args.update_progress_every == 0
++            or training_step % 10 == 0
+             or training_step == args.num_training_steps
+         ):
+             maybe_update_beaker_description(
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Keep debug scripts in sync with CLI arg removal**
+
+The `Args` dataclass no longer defines `update_progress_every`, but the shipped Beaker/debug launch scripts still pass `--update_progress_every` (e.g., scripts/train/debug/single_gpu_on_beaker.sh line 47). Because `ArgumentParserPlus` is built from this dataclass and rejects unknown options, invoking those scripts now fails immediately with an “unrecognized arguments: --update_progress_every” error, preventing training from starting. Please remove or replace that flag in the scripts or keep a compatible alias.
+
+Useful? React with 👍 / 👎.
+===== END A0307 =====
+
+===== ITEM A0308 =====
+FILE: .github/workflows/test-python.yml
+COMMENT IS ON: lines 69-73, RIGHT (new code) side
+PR DIFF (112 lines, all files):
+diff --git a/.github/workflows/test-python.yml b/.github/workflows/test-python.yml
+index 658cd69e9d..aae46cf82b 100644
+--- a/.github/workflows/test-python.yml
++++ b/.github/workflows/test-python.yml
+@@ -46,7 +46,42 @@ env:
+   PYODIDE_VERSION: "0.27.6"
+ 
+ jobs:
++  build-dev-image:
++    runs-on: blacksmith-4vcpu-ubuntu-2204
++    timeout-minutes: 30
++    outputs:
++      cache-scope: test-python-${{ github.sha }}
++      artifact-name: tracecat-dev-image-${{ github.sha }}
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          ref: ${{ github.event.inputs.git-ref || github.ref }}
++
++      - name: Set up Docker Buildx
++        uses: docker/setup-buildx-action@v3
++
++      - name: Build dev image with cache
++        uses: docker/build-push-action@v6
++        with:
++          context: .
++          file: Dockerfile.dev
++          push: false
++          tags: |
++            tracecat-api:latest
++            tracecat-worker:latest
++          cache-from: type=gha,scope=test-python-${{ github.sha }}
++          cache-to: type=gha,scope=test-python-${{ github.sha }},mode=max
++          outputs: type=docker,dest=/tmp/tracecat-dev.tar
++
++      - name: Upload dev image artifact
++        uses: actions/upload-artifact@v4
++        with:
++          name: tracecat-dev-image-${{ github.sha }}
++          path: /tmp/tracecat-dev.tar
++          retention-days: 3
++
+   test-custom-registry-install:
++    needs: build-dev-image
+     runs-on: blacksmith-4vcpu-ubuntu-2204
+     timeout-minutes: 60
+     steps:
+@@ -54,6 +89,15 @@ jobs:
+         with:
+           ref: ${{ github.event.inputs.git-ref || github.ref }}
+ 
++      - name: Download dev image artifact
++        uses: actions/download-artifact@v4
++        with:
++          name: ${{ needs.build-dev-image.outputs.artifact-name }}
++          path: .
++
++      - name: Load cached dev image
++        run: docker load -i tracecat-dev.tar
++
+       - name: Install uv
+         uses: useblacksmith/setup-uv@v4
+         with:
+@@ -73,6 +117,7 @@ jobs:
+         run: uv sync --frozen
+ 
+   test-workflow-codec:
++    needs: build-dev-image
+     runs-on: blacksmith-4vcpu-ubuntu-2204
+     timeout-minutes: 60
+     steps:
+@@ -92,8 +137,14 @@ jobs:
+         with:
+           python-version: "3.12"
+ 
+-      - name: Set up Docker Buildx
+-        uses: docker/setup-buildx-action@v3
++      - name: Download dev image artifact
++        uses: actions/download-artifact@v4
++        with:
++          name: ${{ needs.build-dev-image.outputs.artifact-name }}
++          path: .
++
++      - name: Load cached dev image
++        run: docker load -i tracecat-dev.tar
+ 
+       - name: Run environment setup script
+         run: |
+@@ -160,6 +211,7 @@ jobs:
+           docker compose -f docker-compose.dev.yml logs postgres_db --tail=200
+ 
+   test-all:
++    needs: build-dev-image
+     runs-on: blacksmith-4vcpu-ubuntu-2204
+     timeout-minutes: 60
+     strategy:
+@@ -227,6 +279,15 @@ jobs:
+       - name: Set up Docker Buildx
+         uses: docker/setup-buildx-action@v3
+ 
++      - name: Download dev image artifact
++        uses: actions/download-artifact@v4
++        with:
++          name: ${{ needs.build-dev-image.outputs.artifact-name }}
++          path: .
++
++      - name: Load cached dev image
++        run: docker load -i tracecat-dev.tar
++
+       - name: Install kind
+         run: |
+           curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.20.0/kind-linux-amd64
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Executor image missing from cached tarball**
+
+The new prebuild job only exports `tracecat-api` and `tracecat-worker` images (lines 69‑73), but `test-workflow-codec` still brings up the `executor` service and no longer sets up Buildx before `docker compose … executor …`. Because the cached tarball lacks a `tracecat-executor` image, compose will rebuild that service from `Dockerfile.dev` (which uses BuildKit-only `RUN --mount` instructions), and on runners without BuildKit already configured this rebuild will fail, breaking the workflow. Consider tagging the executor image in the prebuild or reinstating Buildx where the compose stack is started.
+
+Useful? React with 👍 / 👎.
+===== END A0308 =====
+
+===== ITEM A0310 =====
+FILE: src/modules/Elsa.EntityFrameworkCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+COMMENT IS ON: lines 86-87, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/src/modules/Elsa.EntityFrameworkCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs b/src/modules/Elsa.EntityFrameworkCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+index edbdd4c219..ddfc393182 100644
+--- a/src/modules/Elsa.EntityFrameworkCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
++++ b/src/modules/Elsa.EntityFrameworkCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+@@ -84,7 +84,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedOutputs")
+                         .HasColumnType("NCLOB");
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Align Oracle metadata column type with migrations**
+
+The snapshot now claims `ActivityExecutionRecord.SerializedMetadata` is `NCLOB` (lines 86-87), but the Oracle runtime configuration still does not set this property to NCLOB and the latest migration (`20250530105102_V3_5.cs` lines 45-50) still creates it as `NVARCHAR2(2000)`. Because migrations drive the deployed schema, Oracle deployments will continue to create a 2000-character column and truncate larger metadata despite this snapshot change, and the snapshot is now out of sync with the actual model. A configuration plus migration update is needed to actually move this column to NCLOB.
+
+Useful? React with 👍 / 👎.
+===== END A0310 =====
+
+===== ITEM A0312 =====
+FILE: packages/core/src/types.ts
+COMMENT IS ON: lines 481-485, RIGHT (new code) side
+PR DIFF (206 lines, all files):
+diff --git a/apps/site/docs/en/api.mdx b/apps/site/docs/en/api.mdx
+index c6448b3c59..ccbc3390c6 100644
+--- a/apps/site/docs/en/api.mdx
++++ b/apps/site/docs/en/api.mdx
+@@ -19,7 +19,7 @@ All agents share these base options:
+ - `reportFileName: string`: The name of the report file. (Default: generated by midscene)
+ - `autoPrintReportMsg: boolean`: If true, report messages will be printed. (Default: true)
+ - `cacheId: string | undefined`: If provided, this cacheId will be used to save or match the cache. (Default: undefined, means cache feature is disabled)
+-- `actionContext: string`: Some background knowledge that should be sent to the AI model when calling `agent.aiAct()`, like 'close the cookie consent dialog first if it exists' (Default: undefined)
++- `aiActContext: string`: Some background knowledge that should be sent to the AI model when calling `agent.aiAct()`, like 'close the cookie consent dialog first if it exists' (Default: undefined). Previously exposed as `aiActionContext`; the legacy name is still accepted for backward compatibility.
+ - `replanningCycleLimit: number`: The maximum number of `aiAct` replanning cycles. Default is 20 (40 for UI-TARS models). Prefer setting this via the agent option; reading `MIDSCENE_REPLANNING_CYCLE_LIMIT` is only for backward compatibility.
+ - `onTaskStartTip: (tip: string) => void | Promise<void>`: Optional hook that fires before each execution task begins with a human-readable summary of the task (Default: undefined)
+ 
+@@ -791,12 +791,12 @@ For instant action type APIs, like `aiTap()`, this setting will not take effect.
+ - Type
+ 
+ ```typescript
+-function setAIActContext(actionContext: string): void;
++function setAIActContext(aiActContext: string): void;
+ ```
+ 
+ - Parameters:
+ 
+-  - `actionContext: string` - The background knowledge that should be sent to the AI model.
++  - `aiActContext: string` - The background knowledge that should be sent to the AI model. The deprecated `aiActionContext` name is still accepted.
+ 
+ - Example:
+ 
+diff --git a/apps/site/docs/zh/api.mdx b/apps/site/docs/zh/api.mdx
+index 4ae9c489f4..1590d0571d 100644
+--- a/apps/site/docs/zh/api.mdx
++++ b/apps/site/docs/zh/api.mdx
+@@ -21,7 +21,7 @@ Midscene 针对每个不同环境都有对应的 Agent。每个 Agent 的构造
+ - `reportFileName: string`: 报告文件的名称，默认值由 midscene 内部生成。
+ - `autoPrintReportMsg: boolean`: 如果为 true，则打印报告消息。默认值为 true。
+ - `cacheId: string | undefined`: 如果配置，则使用此 cacheId 保存或匹配缓存。默认值为 undefined，也就是不启用缓存。
+-- `actionContext: string`: 调用 `agent.aiAct()` 时，发送给 AI 模型的背景知识，比如 '有 cookie 对话框时先关闭它'，默认值为空。
++- `aiActContext: string`: 调用 `agent.aiAct()` 时，发送给 AI 模型的背景知识，比如 "有 cookie 对话框时先关闭它"，默认值为空。此前名为 `aiActionContext`，旧名称仍然兼容。
+ - `replanningCycleLimit: number`: `aiAct` 的最大重规划次数。默认值为 20（UI-TARS 模型默认 40）。推荐通过 agent 入参设置；`MIDSCENE_REPLANNING_CYCLE_LIMIT` 环境变量仅作兼容读取。
+ - `onTaskStartTip: (tip: string) => void | Promise<void>`：可选回调，在每个子任务执行开始前收到一条可读的任务描述提示。默认值为 undefined。
+ 
+@@ -783,12 +783,12 @@ console.log(result);
+ - 类型
+ 
+ ```typescript
+-function setAIActContext(actionContext: string): void;
++function setAIActContext(aiActContext: string): void;
+ ```
+ 
+ - 参数：
+ 
+-  - `actionContext: string` - 要发送给 AI 模型的背景知识。
++  - `aiActContext: string` - 要发送给 AI 模型的背景知识。`aiActionContext` 旧参数名依然可用。
+ 
+ - 示例：
+ 
+diff --git a/packages/core/src/agent/agent.ts b/packages/core/src/agent/agent.ts
+index 605cc38f9a..76f3ea33b3 100644
+--- a/packages/core/src/agent/agent.ts
++++ b/packages/core/src/agent/agent.ts
+@@ -197,6 +197,10 @@ export class Agent<
+    */
+   private frozenUIContext?: UIContext;
+ 
++  private get aiActContext(): string | undefined {
++    return this.opts.aiActContext ?? this.opts.aiActionContext;
++  }
++
+   /**
+    * Flag to track if VL model warning has been shown
+    */
+@@ -322,6 +326,13 @@ export class Agent<
+         : {},
+     );
+ 
++    const resolvedAiActContext =
++      this.opts.aiActContext ?? this.opts.aiActionContext;
++    if (resolvedAiActContext !== undefined) {
++      this.opts.aiActContext = resolvedAiActContext;
++      this.opts.aiActionContext ??= resolvedAiActContext;
++    }
++
+     if (
+       opts?.modelConfig &&
+       (typeof opts?.modelConfig !== 'object' || Array.isArray(opts.modelConfig))
+@@ -453,11 +464,12 @@ export class Agent<
+   }
+ 
+   async setAIActContext(prompt: string) {
+-    if (this.opts.aiActionContext) {
++    if (this.aiActContext) {
+       console.warn(
+-        'aiActionContext is already set, and it is called again, will override the previous setting',
++        'aiActContext is already set, and it is called again, will override the previous setting',
+       );
+     }
++    this.opts.aiActContext = prompt;
+     this.opts.aiActionContext = prompt;
+   }
+ 
+@@ -841,9 +853,9 @@ export class Agent<
+       this.modelConfigManager.getModelConfig('default');
+ 
+     let planningStrategyToUse = opt?.planningStrategy || 'standard';
+-    if (this.opts.aiActionContext && planningStrategyToUse === 'fast') {
++    if (this.aiActContext && planningStrategyToUse === 'fast') {
+       console.warn(
+-        'using fast planning strategy with aiActionContext is not recommended',
++        'using fast planning strategy with aiActContext is not recommended',
+       );
+     }
+ 
+@@ -900,7 +912,7 @@ export class Agent<
+       modelConfigForPlanning,
+       defaultIntentModelConfig,
+       includeBboxInPlanning,
+-      this.opts.aiActionContext,
++      this.aiActContext,
+       cacheable,
+       replanningCycleLimit,
+       imagesIncludeCount,
+diff --git a/packages/core/src/agent/tasks.ts b/packages/core/src/agent/tasks.ts
+index 1788576b7f..c6ff956307 100644
+--- a/packages/core/src/agent/tasks.ts
++++ b/packages/core/src/agent/tasks.ts
+@@ -204,7 +204,7 @@ export class TaskExecutor {
+     modelConfigForPlanning: IModelConfig,
+     modelConfigForDefaultIntent: IModelConfig,
+     includeBboxInPlanning: boolean,
+-    backgroundKnowledge?: string,
++    aiActContext?: string,
+     cacheable?: boolean,
+     replanningCycleLimitOverride?: number,
+     imagesIncludeCount?: number,
+@@ -242,7 +242,7 @@ export class TaskExecutor {
+           subType: 'Plan',
+           param: {
+             userInstruction: userPrompt,
+-            aiActionContext: backgroundKnowledge,
++            aiActContext,
+             imagesIncludeCount,
+           },
+           executor: async (param, executorContext) => {
+@@ -270,13 +270,13 @@ export class TaskExecutor {
+             const planResult = await (uiTarsModelVersion
+               ? uiTarsPlanning
+               : plan)(param.userInstruction, {
+-              context: uiContext,
+-              actionContext: param.aiActionContext,
+-              interfaceType: this.interface.interfaceType as InterfaceType,
+-              actionSpace,
+-              modelConfig: modelConfigForPlanning,
+-              conversationHistory: this.conversationHistory,
+-              includeBbox: includeBboxInPlanning,
++                context: uiContext,
++                actionContext: param.aiActContext,
++                interfaceType: this.interface.interfaceType as InterfaceType,
++                actionSpace,
++                modelConfig: modelConfigForPlanning,
++                conversationHistory: this.conversationHistory,
++                includeBbox: includeBboxInPlanning,
+               imagesIncludeCount,
+             });
+             debug('planResult', JSON.stringify(planResult, null, 2));
+diff --git a/packages/core/src/types.ts b/packages/core/src/types.ts
+index 898b43a58e..9852ea872d 100644
+--- a/packages/core/src/types.ts
++++ b/packages/core/src/types.ts
+@@ -387,7 +387,7 @@ export interface ExecutionDump extends DumpMeta {
+   name: string;
+   description?: string;
+   tasks: ExecutionTask[];
+-  aiActionContext?: string;
++  aiActContext?: string;
+ }
+ 
+ /*
+@@ -481,7 +481,7 @@ export type ExecutionTaskPlanningApply = ExecutionTaskApply<
+   'Planning',
+   {
+     userInstruction: string;
+-    aiActionContext?: string;
++    aiActContext?: string;
+   },
+   PlanningAIResponse
+ >;
+@@ -626,6 +626,7 @@ export interface AgentOpt {
+   /* if auto print report msg, default true */
+   autoPrintReportMsg?: boolean;
+   onTaskStartTip?: OnTaskStartTip;
++  aiActContext?: string;
+   aiActionContext?: string;
+   /* custom report file name */
+   reportFileName?: string;
+diff --git a/packages/core/src/yaml.ts b/packages/core/src/yaml.ts
+index cb9ec25b03..38c1748d69 100644
+--- a/packages/core/src/yaml.ts
++++ b/packages/core/src/yaml.ts
+@@ -94,6 +94,7 @@ export type MidsceneYamlScriptAgentOpt = Pick<
+   | 'autoPrintReportMsg'
+   | 'reportFileName'
+   | 'replanningCycleLimit'
++  | 'aiActContext'
+   | 'aiActionContext'
+   | 'cache'
+ >;
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Preserve aiActionContext consumers**
+
+The planning task payload was renamed to expose only `aiActContext` in `ExecutionTaskPlanningApply`, so execution dumps now carry `param.aiActContext` rather than the legacy `aiActionContext`. The report UI still reads `param.aiActionContext` (e.g. apps/report/src/components/detail-side/index.tsx:240), which means the background knowledge no longer renders and the report build will fail type-checking after this change. Please keep the legacy field (or normalize it) so existing report consumers continue to work.
+
+Useful? React with 👍 / 👎.
+===== END A0312 =====
+
+===== ITEM A0313 =====
+FILE: open_instruct/utils.py
+COMMENT IS ON: lines 1893-1897, RIGHT (new code) side
+PR DIFF (114 lines, all files):
+diff --git a/open_instruct/test_utils.py b/open_instruct/test_utils.py
+index 79dd2a5778..608f1e86cc 100644
+--- a/open_instruct/test_utils.py
++++ b/open_instruct/test_utils.py
+@@ -18,6 +18,7 @@
+ import time
+ import unittest
+ from unittest import mock
++from types import SimpleNamespace
+ 
+ import pytest
+ import ray
+@@ -632,6 +633,62 @@ def test_model_dims_match_vllm_config(self):
+         self.assertEqual(vllm_dims, expected_dims)
+ 
+ 
++class TestModelDimsFromHFConfig(unittest.TestCase):
++    def test_from_hf_config_with_sliding_window(self):
++        config = SimpleNamespace(
++            hidden_size=2048,
++            intermediate_size=8192,
++            sliding_window=4096,
++            layer_types=["sliding_attention", "attention"],
++            num_attention_heads=16,
++            num_hidden_layers=24,
++            vocab_size=32000,
++            num_key_value_heads=8,
++            head_dim=128,
++        )
++
++        with mock.patch(
++            "transformers.AutoConfig.from_pretrained", return_value=config
++        ) as mock_from_pretrained, mock.patch("torch.cuda.get_device_name", return_value="NVIDIA H100 80GB HBM3"):
++            model_dims = utils.ModelDims.from_hf_config("test/model")
++
++        mock_from_pretrained.assert_called_once_with("test/model", trust_remote_code=True)
++        self.assertEqual(
++            model_dims,
++            utils.ModelDims(
++                num_layers=24,
++                hidden_size=2048,
++                intermediate_size=8192,
++                vocab_size=32000,
++                num_attn_heads=16,
++                head_dim=128,
++                num_kv_heads=8,
++                sliding_window=4096,
++                num_sliding_window_layers=1,
++                device_name="h100",
++            ),
++        )
++
++    def test_from_hf_config_defaults(self):
++        config = SimpleNamespace(
++            hidden_size=1024,
++            num_attention_heads=8,
++            num_hidden_layers=12,
++            vocab_size=64000,
++        )
++
++        with mock.patch("transformers.AutoConfig.from_pretrained", return_value=config), mock.patch(
++            "torch.cuda.get_device_name", return_value="NVIDIA H100 80GB HBM3"
++        ):
++            model_dims = utils.ModelDims.from_hf_config("test/defaults")
++
++        self.assertEqual(model_dims.intermediate_size, 4096)
++        self.assertEqual(model_dims.head_dim, 128)
++        self.assertEqual(model_dims.num_kv_heads, 8)
++        self.assertIsNone(model_dims.sliding_window)
++        self.assertEqual(model_dims.num_sliding_window_layers, 0)
++
++
+ # useful for checking if public datasets are still available
+ # class CheckTuluDatasetsTest(unittest.TestCase):
+ #     """
+diff --git a/open_instruct/utils.py b/open_instruct/utils.py
+index 8b9a3d6822..374fe4e47e 100644
+--- a/open_instruct/utils.py
++++ b/open_instruct/utils.py
+@@ -1881,6 +1881,34 @@ def from_vllm_config(cls, vllm_config: vllm.config.VllmConfig) -> "ModelDims":
+             device_name=get_device_name(torch.cuda.get_device_name(0)),
+         )
+ 
++    @classmethod
++    def from_hf_config(cls, model_name_or_path: str) -> "ModelDims":
++        """Create ModelDims from a HuggingFace model name or path."""
++        from transformers import AutoConfig
++
++        config = AutoConfig.from_pretrained(model_name_or_path, trust_remote_code=True)
++        hidden_size = config.hidden_size
++        intermediate_size = getattr(config, "intermediate_size", 4 * hidden_size)
++        sliding_window = getattr(config, "sliding_window", None)
++        num_sliding_window_layers = 0
++        if sliding_window is not None:
++            layer_types = getattr(config, "layer_types", None)
++            if layer_types is not None:
++                num_sliding_window_layers = sum(1 for lt in layer_types if lt == "sliding_attention")
++        head_dim = getattr(config, "head_dim", hidden_size // config.num_attention_heads)
++        return cls(
++            num_layers=config.num_hidden_layers,
++            hidden_size=hidden_size,
++            intermediate_size=intermediate_size,
++            vocab_size=config.vocab_size,
++            num_attn_heads=config.num_attention_heads,
++            num_kv_heads=getattr(config, "num_key_value_heads", config.num_attention_heads),
++            head_dim=head_dim,
++            sliding_window=sliding_window,
++            num_sliding_window_layers=num_sliding_window_layers,
++            device_name=get_device_name(torch.cuda.get_device_name(0)),
++        )
++
+     @property
+     def device_flops(self) -> float:
+         assert self.device_name is not None, "device_name must be set"
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Count sliding window layers without layer_types**
+
+When `sliding_window` is present but the config lacks `layer_types`, `num_sliding_window_layers` is left at 0, so ModelDims assumes every layer uses full attention. Hugging Face configs like Mistral expose `sliding_window=4096` but no `layer_types`, meaning all layers are sliding-attention; with the current logic those models are reported as having no sliding layers, overestimating FLOPs/memory and skewing MFU calculations for these configs.
+
+Useful? React with 👍 / 👎.
+===== END A0313 =====
+
+===== ITEM A0314 =====
+FILE: .circleci/config.yml
+COMMENT IS ON: lines 5-6, RIGHT (new code) side
+PR DIFF (34 lines, all files):
+diff --git a/.circleci/config.yml b/.circleci/config.yml
+index 0a8017b3..5fe5b0e2 100644
+--- a/.circleci/config.yml
++++ b/.circleci/config.yml
+@@ -3,7 +3,7 @@ version: 2.1
+ # Defining default values for all jobs
+ defaults: &defaults
+     docker:
+-        - image: cimg/node:lts
++        - image: cimg/node:24.12.0
+ 
+ jobs:
+     setup_project:
+diff --git a/package.json b/package.json
+index a6e2e231..a62cc5a7 100644
+--- a/package.json
++++ b/package.json
+@@ -67,7 +67,7 @@
+         "jit-grunt": "^0.10.0",
+         "lint-staged": "^16.2.7",
+         "lodash": "^4.17.21",
+-        "prettier": "3.6.2",
++        "prettier": "3.7.4",
+         "prettier-plugin-apex": "2.2.6",
+         "semver": "^7.7.3",
+         "sf-fx-sdk-nodejs": "^3.1.0",
+@@ -100,6 +100,6 @@
+         "prepare": "husky"
+     },
+     "volta": {
+-        "node": "20.17.0"
++        "node": "24.12.0"
+     }
+ }
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  CircleCI pin uses nonexistent Node 24.12 image**
+
+Pinning the executor to `cimg/node:24.12.0` targets a Node patch that is not yet published (Node 24 releases monthly from April 2025, so 24.12 is not available until well into 2026). CircleCI will fail before any job steps run because the image pull 404s, and the same version is now pinned in Volta so local setups will also be unable to install the requested runtime.
+
+Useful? React with 👍 / 👎.
+===== END A0314 =====

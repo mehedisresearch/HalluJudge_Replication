@@ -1,0 +1,181 @@
+diff --git a/apps/playground/giselle-engine.ts b/apps/playground/giselle-engine.ts
+index 711a004c83..3473dfd158 100644
+--- a/apps/playground/giselle-engine.ts
++++ b/apps/playground/giselle-engine.ts
+@@ -8,6 +8,7 @@ import type {
+ 
+ import { createStorage } from "unstorage";
+ import fsDriver from "unstorage/drivers/fs";
++import { nodeVaultDriver } from "./lib/vault-driver";
+ import supabaseStorageDriver from "./supabase-storage-driver";
+ 
+ const isVercelEnvironment = process.env.VERCEL === "1";
+@@ -39,6 +40,10 @@ if (llmProviders.length === 0) {
+ 	throw new Error("No LLM providers configured");
+ }
+ 
++if (process.env.VAULT_SECRET === undefined) {
++	throw new Error("VAULT_SECRET is not defined");
++}
++
+ const integrationConfigs: GiselleIntegrationConfig = {};
+ 
+ const githubAppId = process.env.GITHUB_APP_ID;
+@@ -135,4 +140,7 @@ export const giselleEngine = NextGiselleEngine({
+ 			}
+ 		},
+ 	},
++	vault: nodeVaultDriver({
++		secret: "secret",
++	}),
+ });
+diff --git a/apps/playground/lib/vault-driver.ts b/apps/playground/lib/vault-driver.ts
+new file mode 100644
+index 0000000000..9f8b688529
+--- /dev/null
++++ b/apps/playground/lib/vault-driver.ts
+@@ -0,0 +1,56 @@
++import {
++	createCipheriv,
++	createDecipheriv,
++	createHash,
++	randomBytes,
++} from "node:crypto";
++import type { VaultDriver } from "@giselle-sdk/giselle-engine";
++
++export interface NodeVaultDriverConfig {
++	/** Secret passphrase used to derive the encryption key */
++	secret: string;
++}
++
++/**
++ * Creates a simple vault driver using Node's crypto module.
++ * It encrypts data with AES-256-GCM and returns ciphertext
++ * formatted as `iv.authTag.ciphertext` in base64.
++ */
++export function nodeVaultDriver(config: NodeVaultDriverConfig): VaultDriver {
++	const key = createHash("sha256").update(config.secret).digest();
++
++	return {
++		// biome-ignore lint/suspicious/useAwait: encryption is synchronous
++		async encrypt(plaintext: string): Promise<string> {
++			const iv = randomBytes(12);
++			const cipher = createCipheriv("aes-256-gcm", key, iv);
++			const encrypted = Buffer.concat([
++				cipher.update(plaintext, "utf8"),
++				cipher.final(),
++			]);
++			const tag = cipher.getAuthTag();
++
++			return `${iv.toString("base64")}.${tag.toString("base64")}.${encrypted.toString("base64")}`;
++		},
++
++		// biome-ignore lint/suspicious/useAwait: decryption is synchronous
++		async decrypt(ciphertext: string): Promise<string> {
++			const [ivB64, tagB64, dataB64] = ciphertext.split(".");
++			if (!ivB64 || !tagB64 || !dataB64) {
++				throw new Error("Invalid ciphertext format");
++			}
++
++			const iv = Buffer.from(ivB64, "base64");
++			const tag = Buffer.from(tagB64, "base64");
++			const data = Buffer.from(dataB64, "base64");
++			const decipher = createDecipheriv("aes-256-gcm", key, iv);
++			decipher.setAuthTag(tag);
++			const decrypted = Buffer.concat([
++				decipher.update(data),
++				decipher.final(),
++			]);
++
++			return decrypted.toString("utf8");
++		},
++	};
++}
+diff --git a/apps/playground/turbo.json b/apps/playground/turbo.json
+index d0c0af42a8..838942209d 100644
+--- a/apps/playground/turbo.json
++++ b/apps/playground/turbo.json
+@@ -2,7 +2,12 @@
+ 	"extends": ["//"],
+ 	"tasks": {
+ 		"build": {
+-			"env": ["*_API_KEY", "SUPABASE_*", "BLOB_READ_WRITE_TOKEN"],
++			"env": [
++				"*_API_KEY",
++				"SUPABASE_*",
++				"BLOB_READ_WRITE_TOKEN",
++				"VAULT_SECRET"
++			],
+ 			"inputs": [
+ 				"$TURBO_DEFAULT$",
+ 				".env.production.local",
+diff --git a/packages/giselle-engine/src/core/secrets/add-secret.ts b/packages/giselle-engine/src/core/secrets/add-secret.ts
+index 83bc013867..d7bf575b9a 100644
+--- a/packages/giselle-engine/src/core/secrets/add-secret.ts
++++ b/packages/giselle-engine/src/core/secrets/add-secret.ts
+@@ -14,8 +14,7 @@ export async function addSecret(args: {
+ 	value: string;
+ 	workspaceId: WorkspaceId;
+ }) {
+-	const encryptedValue =
+-		(await args.context.vault?.encrypt(args.value)) ?? args.value;
++	const encryptedValue = await args.context.vault.encrypt(args.value);
+ 
+ 	const secret: Secret = {
+ 		id: SecretId.generate(),
+diff --git a/packages/giselle-engine/src/core/secrets/decrypt-secret.ts b/packages/giselle-engine/src/core/secrets/decrypt-secret.ts
+index f5e6f53bf9..5fb79135f0 100644
+--- a/packages/giselle-engine/src/core/secrets/decrypt-secret.ts
++++ b/packages/giselle-engine/src/core/secrets/decrypt-secret.ts
+@@ -14,7 +14,7 @@ export async function decryptSecret(args: {
+ 	}
+ 	const secret = Secret.parse(secretLike);
+ 
+-	const decryptValue = await args.context.vault?.decrypt(secret.value);
++	const decryptValue = await args.context.vault.decrypt(secret.value);
+ 	if (!decryptValue) {
+ 		return undefined;
+ 	}
+diff --git a/packages/giselle-engine/src/core/types.ts b/packages/giselle-engine/src/core/types.ts
+index 42a605f7d1..59f860acc3 100644
+--- a/packages/giselle-engine/src/core/types.ts
++++ b/packages/giselle-engine/src/core/types.ts
+@@ -25,7 +25,7 @@ export interface GiselleEngineContext {
+ 		waitForFlushFn?: () => Promise<unknown>;
+ 		metadata?: TelemetrySettings["metadata"];
+ 	};
+-	vault?: Vault;
++	vault: Vault;
+ 	vectorStoreQueryServices?: {
+ 		github?: GitHubVectorStoreQueryService<Record<string, unknown>>;
+ 	};
+@@ -101,7 +101,7 @@ export interface GiselleEngineConfig {
+ 		metadata?: TelemetrySettings["metadata"];
+ 	};
+ 	fetchUsageLimitsFn?: FetchUsageLimitsFn;
+-	vault?: Vault;
++	vault: Vault;
+ 	vectorStoreQueryServices?: {
+ 		github?: GitHubVectorStoreQueryService<Record<string, unknown>>;
+ 	};
+diff --git a/packages/giselle-engine/src/next/next-giselle-engine.test.ts b/packages/giselle-engine/src/next/next-giselle-engine.test.ts
+index 7d499e2127..509801b5ff 100644
+--- a/packages/giselle-engine/src/next/next-giselle-engine.test.ts
++++ b/packages/giselle-engine/src/next/next-giselle-engine.test.ts
+@@ -39,6 +39,16 @@ describe("createHttpHandler", () => {
+ 			config: {
+ 				basePath,
+ 				storage: memoryStorage,
++				vault: {
++					// biome-ignore lint/suspicious/useAwait: decryption is synchronous
++					async encrypt() {
++						return "fake";
++					},
++					// biome-ignore lint/suspicious/useAwait: decryption is synchronous
++					async decrypt() {
++						return "fake";
++					},
++				},
+ 			},
+ 		});
+ 	});

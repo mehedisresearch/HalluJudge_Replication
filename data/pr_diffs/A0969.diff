@@ -1,0 +1,231 @@
+diff --git a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
+index 3e903ac43e..1eb8bb41ea 100644
+--- a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
++++ b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/20260122123056_V3_7.Designer.cs
+@@ -33,7 +33,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+ 
+                     b.Property<string>("SerializedValue")
+                         .IsRequired()
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -81,34 +81,34 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("BOOLEAN");
+ 
+                     b.Property<string>("SchedulingActivityExecutionId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingActivityId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingWorkflowInstanceId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityState")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityStateCompressionAlgorithm")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedException")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedOutputs")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedProperties")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("StartedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -186,7 +186,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+ 
+                     b.Property<string>("SerializedOptions")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("StimulusHash")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -231,7 +231,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("CorrelationId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("CreatedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -244,10 +244,10 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -299,7 +299,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -368,7 +368,7 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("Message")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("ParentActivityInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -377,13 +377,13 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NUMBER(19)");
+ 
+                     b.Property<string>("SerializedActivityState")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("Source")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -488,13 +488,13 @@ protected override void BuildTargetModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedBookmarkPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedInput")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("WorkflowInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+diff --git a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+index a26691a63f..d27129dd4d 100644
+--- a/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
++++ b/src/modules/Elsa.Persistence.EFCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+@@ -30,7 +30,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+ 
+                     b.Property<string>("SerializedValue")
+                         .IsRequired()
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -78,19 +78,19 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("BOOLEAN");
+ 
+                     b.Property<string>("SchedulingActivityExecutionId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingActivityId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SchedulingWorkflowInstanceId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityState")
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedActivityStateCompressionAlgorithm")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedException")
+                         .HasColumnType("NCLOB");
+@@ -183,7 +183,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+ 
+                     b.Property<string>("SerializedOptions")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("StimulusHash")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -228,7 +228,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("CorrelationId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<DateTimeOffset>("CreatedAt")
+                         .HasColumnType("TIMESTAMP(7) WITH TIME ZONE");
+@@ -365,7 +365,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("Message")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("ParentActivityInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -380,7 +380,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("Source")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+                         .HasColumnType("NVARCHAR2(450)");
+@@ -485,13 +485,13 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NVARCHAR2(450)");
+ 
+                     b.Property<string>("SerializedBookmarkPayload")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedInput")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("TenantId")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("WorkflowInstanceId")
+                         .HasColumnType("NVARCHAR2(450)");

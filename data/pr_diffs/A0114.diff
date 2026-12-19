@@ -1,0 +1,524 @@
+diff --git a/tools/azsdk-cli/Azure.Sdk.Tools.Cli.Tests/Services/Languages/PythonLanguageServiceVersionUpdateTests.cs b/tools/azsdk-cli/Azure.Sdk.Tools.Cli.Tests/Services/Languages/PythonLanguageServiceVersionUpdateTests.cs
+new file mode 100644
+index 00000000000..774a6c1b806
+--- /dev/null
++++ b/tools/azsdk-cli/Azure.Sdk.Tools.Cli.Tests/Services/Languages/PythonLanguageServiceVersionUpdateTests.cs
+@@ -0,0 +1,291 @@
++// Copyright (c) Microsoft Corporation.
++// Licensed under the MIT License.
++using Azure.Sdk.Tools.Cli.Helpers;
++using Azure.Sdk.Tools.Cli.Models;
++using Azure.Sdk.Tools.Cli.Models.Responses.Package;
++using Azure.Sdk.Tools.Cli.Services;
++using Azure.Sdk.Tools.Cli.Services.Languages;
++using Azure.Sdk.Tools.Cli.Tests.TestHelpers;
++using Microsoft.Extensions.Logging.Abstractions;
++using Moq;
++
++namespace Azure.Sdk.Tools.Cli.Tests.Services.Languages;
++
++[TestFixture]
++internal class PythonLanguageServiceVersionUpdateTests
++{
++    private Mock<IProcessHelper> _processHelperMock = null!;
++    private Mock<INpxHelper> _npxHelperMock = null!;
++    private Mock<IPythonHelper> _pythonHelperMock = null!;
++    private Mock<IGitHelper> _gitHelperMock = null!;
++    private Mock<ICommonValidationHelpers> _commonValidationHelpersMock = null!;
++    private PythonLanguageService _languageService = null!;
++
++    [SetUp]
++    public void SetUp()
++    {
++        _processHelperMock = new Mock<IProcessHelper>();
++        _npxHelperMock = new Mock<INpxHelper>();
++        _pythonHelperMock = new Mock<IPythonHelper>();
++        _gitHelperMock = new Mock<IGitHelper>();
++        _gitHelperMock.Setup(g => g.GetRepoNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
++            .ReturnsAsync("azure-sdk-for-python");
++        _commonValidationHelpersMock = new Mock<ICommonValidationHelpers>();
++
++        _languageService = new PythonLanguageService(
++            _processHelperMock.Object,
++            _pythonHelperMock.Object,
++            _npxHelperMock.Object,
++            _gitHelperMock.Object,
++            NullLogger<PythonLanguageService>.Instance,
++            _commonValidationHelpersMock.Object,
++            Mock.Of<IPackageInfoHelper>(),
++            Mock.Of<IFileHelper>(),
++            Mock.Of<ISpecGenSdkConfigHelper>(),
++            Mock.Of<IChangelogHelper>());
++    }
++
++    #region UpdatePackageVersionInFilesAsync Tests
++
++    [Test]
++    public async Task UpdateVersionInFiles_UpdatesVersionPy_WhenFileExists()
++    {
++        // Arrange
++        using var tempDir = TempDirectory.Create("python-version-update-test");
++        var packageDir = Path.Combine(tempDir.DirectoryPath, "azure", "mypackage");
++        Directory.CreateDirectory(packageDir);
++
++        var versionPyPath = Path.Combine(packageDir, "_version.py");
++        await File.WriteAllTextAsync(versionPyPath, "VERSION = \"1.0.0\"\n");
++
++        // Act
++        var result = await InvokeUpdatePackageVersionInFilesAsync(
++            tempDir.DirectoryPath, "2.0.0", "stable");
++
++        // Assert
++        Assert.That(result.OperationStatus, Is.EqualTo(Status.Succeeded));
++        var updatedContent = await File.ReadAllTextAsync(versionPyPath);
++        Assert.That(updatedContent, Does.Contain("VERSION = \"2.0.0\""));
++    }
++
++    [Test]
++    public async Task UpdateVersionInFiles_UpdatesLegacyVersionPy_WhenOnlyVersionPyExists()
++    {
++        // Arrange
++        using var tempDir = TempDirectory.Create("python-legacy-version-test");
++        var packageDir = Path.Combine(tempDir.DirectoryPath, "azure", "mypackage");
++        Directory.CreateDirectory(packageDir);
++
++        var versionPyPath = Path.Combine(packageDir, "version.py");
++        await File.WriteAllTextAsync(versionPyPath, "VERSION = \"1.0.0b1\"\n");
++
++        // Act
++        var result = await InvokeUpdatePackageVersionInFilesAsync(
++            tempDir.DirectoryPath, "1.0.0b2", "beta");
++
++        // Assert
++        Assert.That(result.OperationStatus, Is.EqualTo(Status.Succeeded));
++        var updatedContent = await File.ReadAllTextAsync(versionPyPath);
++        Assert.That(updatedContent, Does.Contain("VERSION = \"1.0.0b2\""));
++    }
++
++    [Test]
++    public async Task UpdateVersionInFiles_PrefersUnderscoreVersionPy_WhenBothExist()
++    {
++        // Arrange
++        using var tempDir = TempDirectory.Create("python-prefer-underscore-test");
++        var packageDir = Path.Combine(tempDir.DirectoryPath, "azure", "mypackage");
++        Directory.CreateDirectory(packageDir);
++
++        await File.WriteAllTextAsync(Path.Combine(packageDir, "_version.py"), "VERSION = \"1.0.0\"\n");
++        await File.WriteAllTextAsync(Path.Combine(packageDir, "version.py"), "VERSION = \"1.0.0\"\n");
++
++        // Act
++        var result = await InvokeUpdatePackageVersionInFilesAsync(
++            tempDir.DirectoryPath, "2.0.0", "stable");
++
++        // Assert
++        Assert.That(result.OperationStatus, Is.EqualTo(Status.Succeeded));
++        var underscoreContent = await File.ReadAllTextAsync(Path.Combine(packageDir, "_version.py"));
++        var plainContent = await File.ReadAllTextAsync(Path.Combine(packageDir, "version.py"));
++        Assert.That(underscoreContent, Does.Contain("VERSION = \"2.0.0\""));
++        Assert.That(plainContent, Does.Contain("VERSION = \"1.0.0\"")); // unchanged
++    }
++
++    [Test]
++    public async Task UpdateVersionInFiles_ReturnsFailure_WhenNoVersionFileFound()
++    {
++        // Arrange
++        using var tempDir = TempDirectory.Create("python-no-version-file-test");
++
++        // Act
++        var result = await InvokeUpdatePackageVersionInFilesAsync(
++            tempDir.DirectoryPath, "2.0.0", "stable");
++
++        // Assert
++        Assert.That(result.OperationStatus, Is.EqualTo(Status.Failed));
++        Assert.That(result.ResponseErrors.FirstOrDefault(), Does.Contain("_version.py").Or.Contains("version.py"));
++    }
++
++    [Test]
++    public async Task UpdateVersionInFiles_UpdatesSetupPyClassifier_StableVersion()
++    {
++        // Arrange
++        using var tempDir = TempDirectory.Create("python-setup-classifier-test");
++        var packageDir = Path.Combine(tempDir.DirectoryPath, "azure", "mypackage");
++        Directory.CreateDirectory(packageDir);
++
++        await File.WriteAllTextAsync(Path.Combine(packageDir, "_version.py"), "VERSION = \"1.0.0b1\"\n");
++
++        var setupPyContent = @"from setuptools import setup
++setup(
++    name=""azure-mypackage"",
++    version=""1.0.0b1"",
++    classifiers=[
++        ""Development Status :: 4 - Beta"",
++        ""Programming Language :: Python"",
++    ],
++)";
++        var setupPyPath = Path.Combine(tempDir.DirectoryPath, "setup.py");
++        await File.WriteAllTextAsync(setupPyPath, setupPyContent);
++
++        // Act
++        var result = await InvokeUpdatePackageVersionInFilesAsync(
++            tempDir.DirectoryPath, "1.0.0", "stable");
++
++        // Assert
++        Assert.That(result.OperationStatus, Is.EqualTo(Status.Succeeded));
++        var updatedSetup = await File.ReadAllTextAsync(setupPyPath);
++        Assert.That(updatedSetup, Does.Contain("Development Status :: 5 - Production/Stable"));
++        Assert.That(updatedSetup, Does.Not.Contain("Development Status :: 4 - Beta"));
++    }
++
++    [Test]
++    public async Task UpdateVersionInFiles_UpdatesSetupPyClassifier_BetaVersion()
++    {
++        // Arrange
++        using var tempDir = TempDirectory.Create("python-beta-classifier-test");
++        var packageDir = Path.Combine(tempDir.DirectoryPath, "azure", "mypackage");
++        Directory.CreateDirectory(packageDir);
++
++        await File.WriteAllTextAsync(Path.Combine(packageDir, "_version.py"), "VERSION = \"1.0.0\"\n");
++
++        var setupPyContent = @"from setuptools import setup
++setup(
++    name=""azure-mypackage"",
++    classifiers=[
++        ""Development Status :: 5 - Production/Stable"",
++    ],
++)";
++        var setupPyPath = Path.Combine(tempDir.DirectoryPath, "setup.py");
++        await File.WriteAllTextAsync(setupPyPath, setupPyContent);
++
++        // Act
++        var result = await InvokeUpdatePackageVersionInFilesAsync(
++            tempDir.DirectoryPath, "1.1.0b1", "beta");
++
++        // Assert
++        Assert.That(result.OperationStatus, Is.EqualTo(Status.Succeeded));
++        var updatedSetup = await File.ReadAllTextAsync(setupPyPath);
++        Assert.That(updatedSetup, Does.Contain("Development Status :: 4 - Beta"));
++        Assert.That(updatedSetup, Does.Not.Contain("Development Status :: 5 - Production/Stable"));
++    }
++
++    [Test]
++    public async Task UpdateVersionInFiles_SkipsExcludedDirectories_WhenSearchingForVersionPy()
++    {
++        // Arrange
++        using var tempDir = TempDirectory.Create("python-skip-dirs-test");
++
++        // Place version.py only in excluded directories - should not be found
++        var testsDir = Path.Combine(tempDir.DirectoryPath, "tests");
++        Directory.CreateDirectory(testsDir);
++        await File.WriteAllTextAsync(Path.Combine(testsDir, "_version.py"), "VERSION = \"1.0.0\"\n");
++
++        // Act
++        var result = await InvokeUpdatePackageVersionInFilesAsync(
++            tempDir.DirectoryPath, "2.0.0", "stable");
++
++        // Assert - should fail since version.py in excluded dir is not found
++        Assert.That(result.OperationStatus, Is.EqualTo(Status.Failed));
++        var testsVersionContent = await File.ReadAllTextAsync(Path.Combine(testsDir, "_version.py"));
++        Assert.That(testsVersionContent, Does.Contain("VERSION = \"1.0.0\"")); // unchanged
++    }
++
++    [Test]
++    public async Task UpdateVersionInFiles_UpdatesPyprojectToml_WhenSetupPyNotPresent()
++    {
++        // Arrange
++        using var tempDir = TempDirectory.Create("python-pyproject-classifier-test");
++        var packageDir = Path.Combine(tempDir.DirectoryPath, "azure", "mypackage");
++        Directory.CreateDirectory(packageDir);
++
++        await File.WriteAllTextAsync(Path.Combine(packageDir, "_version.py"), "VERSION = \"1.0.0b1\"\n");
++
++        var pyprojectContent = @"[project]
++name = ""azure-mypackage""
++version = ""1.0.0b1""
++classifiers = [
++    ""Development Status :: 4 - Beta"",
++]";
++        var pyprojectPath = Path.Combine(tempDir.DirectoryPath, "pyproject.toml");
++        await File.WriteAllTextAsync(pyprojectPath, pyprojectContent);
++
++        // Act
++        var result = await InvokeUpdatePackageVersionInFilesAsync(
++            tempDir.DirectoryPath, "1.0.0", "stable");
++
++        // Assert
++        Assert.That(result.OperationStatus, Is.EqualTo(Status.Succeeded));
++        var updatedPyproject = await File.ReadAllTextAsync(pyprojectPath);
++        Assert.That(updatedPyproject, Does.Contain("Development Status :: 5 - Production/Stable"));
++    }
++
++    [Test]
++    public async Task UpdateVersionInFiles_DetectsBetaFromVersionString_WhenReleaseTypeIsNull()
++    {
++        // Arrange
++        using var tempDir = TempDirectory.Create("python-detect-beta-test");
++        var packageDir = Path.Combine(tempDir.DirectoryPath, "azure", "mypackage");
++        Directory.CreateDirectory(packageDir);
++
++        await File.WriteAllTextAsync(Path.Combine(packageDir, "_version.py"), "VERSION = \"1.0.0\"\n");
++
++        var setupPyContent = @"setup(
++    classifiers=[
++        ""Development Status :: 5 - Production/Stable"",
++    ],
++)";
++        await File.WriteAllTextAsync(Path.Combine(tempDir.DirectoryPath, "setup.py"), setupPyContent);
++
++        // Act - releaseType is null but version string has 'b' prerelease marker
++        var result = await InvokeUpdatePackageVersionInFilesAsync(
++            tempDir.DirectoryPath, "1.1.0b2", null);
++
++        // Assert
++        Assert.That(result.OperationStatus, Is.EqualTo(Status.Succeeded));
++        var updatedSetup = await File.ReadAllTextAsync(Path.Combine(tempDir.DirectoryPath, "setup.py"));
++        Assert.That(updatedSetup, Does.Contain("Development Status :: 4 - Beta"));
++    }
++
++    #endregion
++
++    /// <summary>
++    /// Uses reflection to call the protected UpdatePackageVersionInFilesAsync method for testing.
++    /// </summary>
++    private async Task<PackageOperationResponse> InvokeUpdatePackageVersionInFilesAsync(
++        string packagePath, string version, string? releaseType)
++    {
++        var method = typeof(PythonLanguageService)
++            .GetMethod("UpdatePackageVersionInFilesAsync",
++                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
++
++        Assert.That(method, Is.Not.Null, "UpdatePackageVersionInFilesAsync method not found");
++
++        var task = (Task<PackageOperationResponse>)method!.Invoke(
++            _languageService,
++            [packagePath, version, releaseType, CancellationToken.None])!;
++
++        return await task;
++    }
++}
+diff --git a/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Services/Languages/PythonLanguageService.VersionUpdate.cs b/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Services/Languages/PythonLanguageService.VersionUpdate.cs
+new file mode 100644
+index 00000000000..c0dca758684
+--- /dev/null
++++ b/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Services/Languages/PythonLanguageService.VersionUpdate.cs
+@@ -0,0 +1,221 @@
++// Copyright (c) Microsoft Corporation.
++// Licensed under the MIT License.
++using System.Text.RegularExpressions;
++using Azure.Sdk.Tools.Cli.Models.Responses.Package;
++
++namespace Azure.Sdk.Tools.Cli.Services.Languages;
++
++/// <summary>
++/// Python-specific implementation of version file updates.
++/// </summary>
++public partial class PythonLanguageService : LanguageService
++{
++    // Regex pattern for matching version assignment in _version.py
++    private static readonly Regex VersionRegex = new(
++        @"^VERSION\s*=\s*['""]([^'""]*)['""]",
++        RegexOptions.Multiline | RegexOptions.Compiled);
++
++    // Regex pattern for matching development status classifier in setup.py or pyproject.toml
++    private static readonly Regex DevStatusRegex = new(
++        @"(classifiers\s*=\s*\[(\s)*)(['""]Development Status :: [^'""\r\n]*['""])",
++        RegexOptions.Compiled);
++
++    // Regex pattern for detecting Python pre-release versions (e.g. 1.0.0b2, 1.0.0a1, 1.0.0rc1, 1.0.0.dev20230101)
++    private static readonly Regex PreReleaseRegex = new(@"\d(a|b|rc|\.dev)\d", RegexOptions.Compiled);
++
++    // Directories to skip when searching for version files (matches Python SDK's EXCLUDE set)
++    private static readonly HashSet<string> ExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
++    {
++        "venv", "__pycache__", "tests", "test", "generated_samples", "generated_tests",
++        "samples", "swagger", "stress", "docs", "doc", "local", "scripts", "images", ".tox", "build"
++    };
++
++    /// <summary>
++    /// Updates version.py (_version.py) and the development status classifier in setup.py or pyproject.toml.
++    /// </summary>
++    protected override async Task<PackageOperationResponse> UpdatePackageVersionInFilesAsync(
++        string packagePath, string version, string? releaseType, CancellationToken ct)
++    {
++        logger.LogInformation("Updating Python package version files at {PackagePath} to version {Version}",
++            packagePath, version);
++
++        var errors = new List<string>();
++        bool versionFileUpdated = false;
++
++        // Find and update _version.py or version.py
++        var versionFilePath = FindVersionPy(packagePath);
++        if (versionFilePath != null)
++        {
++            try
++            {
++                var content = await File.ReadAllTextAsync(versionFilePath, ct);
++                var newContent = VersionRegex.Replace(content, $@"VERSION = ""{version}""");
++
++                if (newContent != content)
++                {
++                    await File.WriteAllTextAsync(versionFilePath, newContent, ct);
++                    logger.LogInformation("Updated VERSION in {VersionFile}", versionFilePath);
++                    versionFileUpdated = true;
++                }
++                else
++                {
++                    logger.LogWarning("VERSION pattern not found or already set in {VersionFile}", versionFilePath);
++                    errors.Add($"Could not find VERSION pattern in {Path.GetFileName(versionFilePath)}");
++                }
++            }
++            catch (Exception ex)
++            {
++                logger.LogError(ex, "Error updating version file {VersionFile}", versionFilePath);
++                errors.Add($"Error updating {Path.GetFileName(versionFilePath)}: {ex.Message}");
++            }
++        }
++        else
++        {
++            if (packagePath.Contains("nspkg", StringComparison.OrdinalIgnoreCase))
++            {
++                logger.LogInformation("No version file found in {PackagePath}, but this is expected for nspkg packages.", packagePath);
++            }
++            logger.LogWarning("No _version.py or version.py found in {PackagePath}", packagePath);
++            errors.Add("No _version.py or version.py found in package directory");
++        }
++
++        // Find and update development status classifier in setup.py or pyproject.toml
++        var setupFilePath = FindSetupFile(packagePath);
++        if (setupFilePath != null)
++        {
++            try
++            {
++                var classification = IsPreRelease(version, releaseType)
++                    ? "Development Status :: 4 - Beta"
++                    : "Development Status :: 5 - Production/Stable";
++
++                var content = await File.ReadAllTextAsync(setupFilePath, ct);
++                var newContent = DevStatusRegex.Replace(
++                    content,
++                    m => $"{m.Groups[1].Value}\"{classification}\"");
++
++                if (newContent != content)
++                {
++                    await File.WriteAllTextAsync(setupFilePath, newContent, ct);
++                    logger.LogInformation("Updated development status classifier in {SetupFile} to '{Classification}'",
++                        Path.GetFileName(setupFilePath), classification);
++                }
++                else
++                {
++                    logger.LogDebug("Development status classifier not found or unchanged in {SetupFile}",
++                        Path.GetFileName(setupFilePath));
++                }
++            }
++            catch (Exception ex)
++            {
++                logger.LogError(ex, "Error updating setup file {SetupFilePath}", setupFilePath);
++                errors.Add($"Error updating {Path.GetFileName(setupFilePath)}: {ex.Message}");
++            }
++        }
++        else
++        {
++            logger.LogWarning("No setup.py or pyproject.toml found at package root {PackagePath}", packagePath);
++        }
++
++        if (errors.Count > 0 && !versionFileUpdated)
++        {
++            return PackageOperationResponse.CreateFailure(
++                string.Join("; ", errors),
++                nextSteps: ["Manually update _version.py or version.py with the new version"]);
++        }
++
++        if (errors.Count > 0)
++        {
++            logger.LogWarning("Version files partially updated. Errors: {Errors}", string.Join("; ", errors));
++        }
++
++        return PackageOperationResponse.CreateSuccess(
++            $"Updated Python package version files to {version}.");
++    }
++
++    /// <summary>
++    /// Finds _version.py or version.py in the package directory, recursively.
++    /// Follows the same logic as the Python SDK's get_version_py function.
++    /// </summary>
++    private string? FindVersionPy(string packagePath)
++    {
++        var queue = new Queue<string>();
++        queue.Enqueue(packagePath);
++
++        while (queue.Count > 0)
++        {
++            var dir = queue.Dequeue();
++
++            // Check for _version.py first (preferred), then version.py (legacy)
++            var versionPy = Path.Combine(dir, "_version.py");
++            if (File.Exists(versionPy))
++            {
++                return versionPy;
++            }
++
++            var oldVersionPy = Path.Combine(dir, "version.py");
++            if (File.Exists(oldVersionPy))
++            {
++                return oldVersionPy;
++            }
++
++            try
++            {
++                foreach (var subDir in Directory.GetDirectories(dir))
++                {
++                    var dirName = Path.GetFileName(subDir);
++                    if (dirName != null
++                        && !dirName.StartsWith('_')
++                        && !dirName.StartsWith('.')
++                        && !dirName.EndsWith(".egg-info", StringComparison.OrdinalIgnoreCase)
++                        && !ExcludedDirs.Contains(dirName))
++                    {
++                        queue.Enqueue(subDir);
++                    }
++                }
++            }
++            catch (Exception ex)
++            {
++                logger.LogDebug(ex, "Error listing subdirectories of {Dir}", dir);
++            }
++        }
++
++        return null;
++    }
++
++    /// <summary>
++    /// Finds setup.py or pyproject.toml at the package root.
++    /// </summary>
++    private static string? FindSetupFile(string packagePath)
++    {
++        var setupPy = Path.Combine(packagePath, "setup.py");
++        if (File.Exists(setupPy))
++        {
++            return setupPy;
++        }
++
++        var pyprojectToml = Path.Combine(packagePath, "pyproject.toml");
++        if (File.Exists(pyprojectToml))
++        {
++            return pyprojectToml;
++        }
++
++        return null;
++    }
++
++    /// <summary>
++    /// Determines if a Python package version is a prerelease.
++    /// Checks the releaseType parameter first, then falls back to inspecting the version string
++    /// for common Python pre-release patterns (alpha, beta, rc, dev).
++    /// </summary>
++    private static bool IsPreRelease(string version, string? releaseType)
++    {
++        if (releaseType?.Equals("beta", StringComparison.OrdinalIgnoreCase) == true)
++        {
++            return true;
++        }
++
++        // Detect Python pre-release version patterns: e.g. 1.0.0b2, 1.0.0a1, 1.0.0rc1, 1.0.0.dev20230101
++        return PreReleaseRegex.IsMatch(version);
++    }
++}

@@ -1,0 +1,26 @@
+diff --git a/test/gitlab_merge_request_test.go b/test/gitlab_merge_request_test.go
+index 304c0b7b71..863383da2f 100644
+--- a/test/gitlab_merge_request_test.go
++++ b/test/gitlab_merge_request_test.go
+@@ -913,19 +913,15 @@ func TestGitlabConsistentCommitStatusOnMR(t *testing.T) {
+ 		BaseRefName:   projectinfo.DefaultBranch,
+ 		PushForce:     true,
+ 	}
+-	_ = scm.PushFilesToRefGit(t, scmOpts, entries)
++	newSHA := scm.PushFilesToRefGit(t, scmOpts, entries)
+ 	runcnx.Clients.Log.Infof("Pushed good .tekton files to branch: %s", targetRefName)
+ 
+-	// get latest MR because of last commit it is update
+-	mr, _, err = glprovider.Client().MergeRequests.GetMergeRequest(projectinfo.ID, mr.IID, nil)
+-	assert.NilError(t, err)
+-
+ 	sopt = twait.SuccessOpt{
+ 		Title:           commitTitle,
+ 		OnEvent:         "Merge Request",
+ 		TargetNS:        targetNS,
+ 		NumberofPRMatch: 2,
+-		SHA:             mr.SHA,
++		SHA:             newSHA,
+ 	}
+ 
+ 	twait.Succeeded(ctx, t, runcnx, opts, sopt)

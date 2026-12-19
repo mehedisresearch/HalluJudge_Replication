@@ -1,0 +1,32 @@
+diff --git a/development/ts-migration-dashboard/files-to-convert.json b/development/ts-migration-dashboard/files-to-convert.json
+index 330a2e3c867c..89185e381aeb 100644
+--- a/development/ts-migration-dashboard/files-to-convert.json
++++ b/development/ts-migration-dashboard/files-to-convert.json
+@@ -277,9 +277,10 @@
+   "shared/lib/mv3.utils.js",
+   "shared/lib/object.utils.js",
+   "shared/lib/provider-injection.js",
+-  "shared/lib/random-id.js",
+   "shared/lib/sentry-release.js",
++  "shared/lib/siwe.js",
+   "shared/lib/storage-helpers.js",
++  "shared/lib/string-utils.js",
+   "shared/lib/string-utils.test.js",
+   "shared/lib/swaps-utils.js",
+   "shared/lib/swaps-utils.test.js",
+diff --git a/shared/lib/random-id.js b/shared/lib/random-id.ts
+similarity index 77%
+rename from shared/lib/random-id.js
+rename to shared/lib/random-id.ts
+index 7bc70b0e9d8b..4dc0b9bfec40 100644
+--- a/shared/lib/random-id.js
++++ b/shared/lib/random-id.ts
+@@ -1,7 +1,7 @@
+ const MAX = Number.MAX_SAFE_INTEGER;
+ 
+ let idCounter = Math.round(Math.random() * MAX);
+-export default function createRandomId() {
++export default function createRandomId(): number {
+   idCounter %= MAX;
+   // eslint-disable-next-line no-plusplus
+   return idCounter++;

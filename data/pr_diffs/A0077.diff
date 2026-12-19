@@ -1,0 +1,573 @@
+diff --git a/wallets/rn_cli_wallet/src/assets/ClockCircle.tsx b/wallets/rn_cli_wallet/src/assets/ClockCircle.tsx
+new file mode 100644
+index 000000000..88c2753c2
+--- /dev/null
++++ b/wallets/rn_cli_wallet/src/assets/ClockCircle.tsx
+@@ -0,0 +1,12 @@
++import Svg, { Path, type SvgProps } from 'react-native-svg';
++
++const SvgClockCircle = (props: SvgProps) => (
++  <Svg viewBox="0 0 40 40" fill="none" {...props}>
++    <Path
++      d="M32.5001 15.0003C32.5001 14.6295 32.6101 14.267 32.8161 13.9586C33.0221 13.6503 33.315 13.41 33.6576 13.2681C34.0002 13.1262 34.3772 13.089 34.7409 13.1614C35.1046 13.2337 35.4387 13.4123 35.7009 13.6745C35.9632 13.9367 36.1417 14.2708 36.2141 14.6345C36.2864 14.9983 36.2493 15.3753 36.1074 15.7179C35.9655 16.0605 35.7251 16.3533 35.4168 16.5593C35.1085 16.7654 34.746 16.8753 34.3751 16.8753C33.8778 16.8753 33.4009 16.6778 33.0493 16.3262C32.6977 15.9745 32.5001 15.4976 32.5001 15.0003ZM30.6251 11.2503C30.996 11.2503 31.3585 11.1404 31.6668 10.9343C31.9751 10.7283 32.2155 10.4355 32.3574 10.0929C32.4993 9.75026 32.5364 9.37326 32.4641 9.00955C32.3917 8.64583 32.2132 8.31174 31.9509 8.04952C31.6887 7.78729 31.3546 7.60872 30.9909 7.53637C30.6272 7.46402 30.2502 7.50115 29.9076 7.64307C29.565 7.78498 29.2721 8.0253 29.0661 8.33365C28.8601 8.64199 28.7501 9.0045 28.7501 9.37534C28.7501 9.87262 28.9477 10.3495 29.2993 10.7012C29.6509 11.0528 30.1278 11.2503 30.6251 11.2503ZM35.1032 20.0003C34.773 19.9731 34.4454 20.0781 34.1926 20.2923C33.9397 20.5065 33.7823 20.8123 33.7548 21.1425C33.5311 23.7557 32.5657 26.2507 30.9721 28.3339C29.3786 30.417 27.2232 32.0017 24.7596 32.9014C22.2959 33.8011 19.6266 33.9785 17.0656 33.4126C14.5046 32.8468 12.1585 31.5612 10.3033 29.7072C8.44814 27.8532 7.1611 25.5079 6.59362 22.9473C6.02614 20.3866 6.20183 17.7172 7.10001 15.253C7.9982 12.7888 9.58151 10.6324 11.6637 9.03755C13.7458 7.44268 16.2402 6.47568 18.8532 6.25034C19.0174 6.2368 19.1773 6.19106 19.3237 6.11573C19.4702 6.0404 19.6004 5.93695 19.7069 5.8113C19.8134 5.68565 19.8941 5.54026 19.9444 5.38342C19.9947 5.22658 20.0137 5.06137 20.0001 4.89722C19.9866 4.73306 19.9408 4.57319 19.8655 4.42671C19.7902 4.28024 19.6867 4.15003 19.5611 4.04354C19.4354 3.93704 19.29 3.85633 19.1332 3.80603C18.9764 3.75572 18.8111 3.7368 18.647 3.75034C15.5595 4.01591 12.6121 5.15775 10.1516 7.04152C7.69102 8.92529 5.81966 11.4726 4.75766 14.3838C3.69566 17.295 3.4872 20.449 4.15681 23.4746C4.82642 26.5003 6.34625 29.2718 8.53747 31.463C10.7287 33.6542 13.5002 35.174 16.5258 35.8436C19.5515 36.5132 22.7054 36.3048 25.6166 35.2428C28.5278 34.1808 31.0752 32.3094 32.9589 29.8489C34.8427 27.3883 35.9845 24.4409 36.2501 21.3535C36.2642 21.1892 36.2457 21.0238 36.1956 20.8667C36.1455 20.7096 36.0649 20.564 35.9583 20.4382C35.8517 20.3125 35.7212 20.209 35.5745 20.1339C35.4278 20.0587 35.2676 20.0133 35.1032 20.0003ZM20.0001 8.75034C22.2252 8.75034 24.4002 9.41014 26.2503 10.6463C28.1003 11.8825 29.5423 13.6395 30.3938 15.6952C31.2452 17.7508 31.468 20.0128 31.0339 22.1951C30.5999 24.3774 29.5284 26.382 27.9551 27.9553C26.3817 29.5286 24.3772 30.6001 22.1949 31.0342C20.0126 31.4683 17.7506 31.2455 15.6949 30.394C13.6393 29.5425 11.8822 28.1006 10.6461 26.2505C9.40991 24.4005 8.75011 22.2254 8.75011 20.0003C8.75342 17.0177 9.93975 14.1581 12.0488 12.049C14.1579 9.93998 17.0174 8.75365 20.0001 8.75034ZM18.7501 20.0003C18.7501 20.3319 18.8818 20.6498 19.1162 20.8842C19.3506 21.1186 19.6686 21.2503 20.0001 21.2503H27.5001C27.8316 21.2503 28.1496 21.1186 28.384 20.8842C28.6184 20.6498 28.7501 20.3319 28.7501 20.0003C28.7501 19.6688 28.6184 19.3509 28.384 19.1165C28.1496 18.882 27.8316 18.7503 27.5001 18.7503H21.2501V12.5003C21.2501 12.1688 21.1184 11.8509 20.884 11.6165C20.6496 11.382 20.3316 11.2503 20.0001 11.2503C19.6686 11.2503 19.3506 11.382 19.1162 11.6165C18.8818 11.8509 18.7501 12.1688 18.7501 12.5003V20.0003ZM25.0001 7.50034C25.371 7.50034 25.7335 7.39037 26.0418 7.18435C26.3501 6.97832 26.5905 6.68548 26.7324 6.34287C26.8743 6.00026 26.9114 5.62326 26.8391 5.25955C26.7667 4.89583 26.5882 4.56174 26.3259 4.29952C26.0637 4.03729 25.7296 3.85872 25.3659 3.78637C25.0022 3.71402 24.6252 3.75115 24.2826 3.89307C23.94 4.03498 23.6471 4.2753 23.4411 4.58365C23.2351 4.89199 23.1251 5.2545 23.1251 5.62534C23.1251 6.12262 23.3227 6.59954 23.6743 6.95117C24.0259 7.3028 24.5028 7.50034 25.0001 7.50034Z"
++      fill={props.fill || '#0988F0'}
++    />
++  </Svg>
++);
++
++export default SvgClockCircle;
+diff --git a/wallets/rn_cli_wallet/src/assets/CoinStack.tsx b/wallets/rn_cli_wallet/src/assets/CoinStack.tsx
+new file mode 100644
+index 000000000..107b9b70f
+--- /dev/null
++++ b/wallets/rn_cli_wallet/src/assets/CoinStack.tsx
+@@ -0,0 +1,12 @@
++import Svg, { Path, type SvgProps } from 'react-native-svg';
++
++const SvgCoinStack = (props: SvgProps) => (
++  <Svg viewBox="0 0 40 40" fill="none" {...props}>
++    <Path
++      d="M28.75 13.9953V13.125C28.75 9.20625 22.8391 6.25 15 6.25C7.16094 6.25 1.25 9.20625 1.25 13.125V19.375C1.25 22.6391 5.35156 25.2328 11.25 26.0094V26.875C11.25 30.7938 17.1609 33.75 25 33.75C32.8391 33.75 38.75 30.7938 38.75 26.875V20.625C38.75 17.3906 34.7781 14.7937 28.75 13.9953ZM8.75 22.9484C5.68906 22.0937 3.75 20.6859 3.75 19.375V17.1766C5.025 18.0797 6.73281 18.8078 8.75 19.2969V22.9484ZM21.25 19.2969C23.2672 18.8078 24.975 18.0797 26.25 17.1766V19.375C26.25 20.6859 24.3109 22.0937 21.25 22.9484V19.2969ZM18.75 30.4484C15.6891 29.5938 13.75 28.1859 13.75 26.875V26.2234C14.1609 26.2391 14.5766 26.25 15 26.25C15.6062 26.25 16.1984 26.2297 16.7797 26.1953C17.4254 26.4265 18.0831 26.6226 18.75 26.7828V30.4484ZM18.75 23.4766C17.5084 23.66 16.255 23.7514 15 23.75C13.745 23.7514 12.4916 23.66 11.25 23.4766V19.7594C12.4934 19.9214 13.7461 20.0018 15 20C16.2539 20.0018 17.5066 19.9214 18.75 19.7594V23.4766ZM28.75 30.9766C26.2633 31.3411 23.7367 31.3411 21.25 30.9766V27.25C22.493 27.4171 23.7458 27.5006 25 27.5C26.2539 27.5018 27.5066 27.4214 28.75 27.2594V30.9766ZM36.25 26.875C36.25 28.1859 34.3109 29.5938 31.25 30.4484V26.7969C33.2672 26.3078 34.975 25.5797 36.25 24.6766V26.875Z"
++      fill={props.fill || '#0988F0'}
++    />
++  </Svg>
++);
++
++export default SvgCoinStack;
+diff --git a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/ConfirmPaymentView.tsx b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/ConfirmPaymentView.tsx
+index 6236acf67..7b032832f 100644
+--- a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/ConfirmPaymentView.tsx
++++ b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/ConfirmPaymentView.tsx
+@@ -165,9 +165,14 @@ export function ConfirmPaymentView({
+   }));
+ 
+   const toggleExpanded = useCallback(() => {
+-    LogStore.log('Toggle payment options', 'ConfirmPaymentView', 'toggleExpanded', {
+-      optionsLength: options.length,
+-    });
++    LogStore.log(
++      'Toggle payment options',
++      'ConfirmPaymentView',
++      'toggleExpanded',
++      {
++        optionsLength: options.length,
++      },
++    );
+     if (options.length > 1) {
+       setIsExpanded(prev => !prev);
+     }
+diff --git a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/ResultView.tsx b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/ResultView.tsx
+index 5379265a6..513089fd8 100644
+--- a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/ResultView.tsx
++++ b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/ResultView.tsx
+@@ -4,18 +4,29 @@ import { View, StyleSheet } from 'react-native';
+ import { useTheme } from '@/hooks/useTheme';
+ import { ActionButton } from '@/components/ActionButton';
+ import { Text } from '@/components/Text';
+-import AlertCircle from '@/assets/AlertCircle';
+ import CheckCircle from '@/assets/CheckCircle';
++import CoinStack from '@/assets/CoinStack';
++import ClockCircle from '@/assets/ClockCircle';
++import WarningCircle from '@/assets/WarningCircle';
+ import { haptics } from '@/utils/haptics';
+ import { Spacing } from '@/utils/ThemeUtil';
+ 
++import type { ErrorType } from './utils';
++import { getErrorTitle } from './utils';
++
+ interface ResultViewProps {
+   status: 'success' | 'error';
++  errorType?: ErrorType | null;
+   message?: string;
+   onClose: () => void;
+ }
+ 
+-export function ResultView({ status, message, onClose }: ResultViewProps) {
++export function ResultView({
++  status,
++  errorType,
++  message,
++  onClose,
++}: ResultViewProps) {
+   const Theme = useTheme();
+ 
+   useEffect(() => {
+@@ -31,23 +42,69 @@ export function ResultView({ status, message, onClose }: ResultViewProps) {
+     ? 'Your payment has been confirmed'
+     : 'An error occurred';
+ 
+-  return (
+-    <>
+-      <View style={styles.contentContainer}>
+-        {isSuccess ? (
+-          <CheckCircle width={40} height={40} fill={Theme['text-success']} />
+-        ) : (
+-          <AlertCircle width={40} height={40} fill={Theme['text-error']} />
+-        )}
++  const renderIcon = () => {
++    if (isSuccess) {
++      return (
++        <CheckCircle width={40} height={40} fill={Theme['text-success']} />
++      );
++    }
++
++    const iconColor = '#0988F0';
++
++    switch (errorType) {
++      case 'insufficient_funds':
++        return <CoinStack width={40} height={40} fill={iconColor} />;
++      case 'expired':
++        return <ClockCircle width={40} height={40} fill={iconColor} />;
++      case 'not_found':
++      case 'generic':
++      default:
++        return <WarningCircle width={40} height={40} fill={iconColor} />;
++    }
++  };
++
++  const renderTitle = () => {
++    if (isSuccess) {
++      return (
+         <Text
+-          variant="large-600"
++          variant="h6-400"
+           color="text-primary"
+-          style={styles.message}
+-          numberOfLines={isSuccess ? 2 : 3}
+           center
++          style={styles.title}
++          numberOfLines={2}
+         >
+           {message || defaultMessage}
+         </Text>
++      );
++    }
++
++    if (!errorType) {
++      return null;
++    }
++
++    return (
++      <Text variant="h6-400" color="text-primary" center style={styles.title}>
++        {getErrorTitle(errorType)}
++      </Text>
++    );
++  };
++
++  return (
++    <>
++      <View style={styles.contentContainer}>
++        {renderIcon()}
++        {renderTitle()}
++        {!isSuccess && (
++          <Text
++            variant="lg-400"
++            color="text-tertiary"
++            style={styles.message}
++            numberOfLines={3}
++            center
++          >
++            {message || defaultMessage}
++          </Text>
++        )}
+       </View>
+       <View style={styles.footerContainer}>
+         <ActionButton onPress={onClose} fullWidth>
+@@ -60,17 +117,17 @@ export function ResultView({ status, message, onClose }: ResultViewProps) {
+ 
+ const styles = StyleSheet.create({
+   contentContainer: {
+-    gap: Spacing[4],
+-    marginBottom: 30,
+     alignItems: 'center',
++    marginHorizontal: Spacing[5],
++  },
++  title: {
++    marginTop: Spacing[3],
+   },
+   message: {
+-    marginHorizontal: 20,
+-    fontSize: 20,
+-    fontWeight: '400',
++    marginTop: Spacing[1],
+   },
+   footerContainer: {
+-    paddingTop: Spacing[4],
++    paddingTop: Spacing[11],
+     alignItems: 'center',
+   },
+ });
+diff --git a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/index.tsx b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/index.tsx
+index f4822dc25..4d64fa8d8 100644
+--- a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/index.tsx
++++ b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/index.tsx
+@@ -23,6 +23,8 @@ import {
+   formatDateInput,
+   isValidDateOfBirth,
+   validateRequiredFields,
++  detectErrorType,
++  getErrorMessage,
+ } from './utils';
+ import { paymentModalReducer, initialState } from './reducer';
+ 
+@@ -43,13 +45,31 @@ export default function PaymentOptionsModal() {
+   useEffect(() => {
+     if (state.step === 'loading') {
+       if (initialError) {
++        const errorType = detectErrorType(initialError);
+         dispatch({
+           type: 'SET_RESULT',
+-          payload: { status: 'error', message: initialError },
++          payload: {
++            status: 'error',
++            message: getErrorMessage(errorType, initialError),
++            errorType,
++          },
+         });
+         dispatch({ type: 'SET_STEP', payload: 'result' });
+       } else if (paymentData) {
+-        dispatch({ type: 'SET_STEP', payload: 'intro' });
++        // Check for empty options BEFORE going to intro
++        if (!paymentData.options || paymentData.options.length === 0) {
++          dispatch({
++            type: 'SET_RESULT',
++            payload: {
++              status: 'error',
++              errorType: 'insufficient_funds',
++              message: getErrorMessage('insufficient_funds'),
++            },
++          });
++          dispatch({ type: 'SET_STEP', payload: 'result' });
++        } else {
++          dispatch({ type: 'SET_STEP', payload: 'intro' });
++        }
+       }
+     }
+   }, [state.step, paymentData, initialError]);
+@@ -103,21 +123,36 @@ export default function PaymentOptionsModal() {
+       dispatch({ type: 'SET_ACTIONS_ERROR', payload: null });
+ 
+       try {
+-        LogStore.log('Getting required payment actions', 'PaymentOptionsModal', 'fetchPaymentActions', {
+-          optionId: option.id,
+-        });
++        LogStore.log(
++          'Getting required payment actions',
++          'PaymentOptionsModal',
++          'fetchPaymentActions',
++          {
++            optionId: option.id,
++          },
++        );
+         const actions = await payClient.getRequiredPaymentActions({
+           paymentId: paymentData.paymentId,
+           optionId: option.id,
+         });
+-        LogStore.log('Required actions received', 'PaymentOptionsModal', 'fetchPaymentActions', {
+-          actionsCount: actions.length,
+-        });
++        LogStore.log(
++          'Required actions received',
++          'PaymentOptionsModal',
++          'fetchPaymentActions',
++          {
++            actionsCount: actions.length,
++          },
++        );
+         dispatch({ type: 'SET_PAYMENT_ACTIONS', payload: actions });
+       } catch (error: any) {
+-        LogStore.error('Error getting payment actions', 'PaymentOptionsModal', 'fetchPaymentActions', {
+-          error: error?.message,
+-        });
++        LogStore.error(
++          'Error getting payment actions',
++          'PaymentOptionsModal',
++          'fetchPaymentActions',
++          {
++            error: error?.message,
++          },
++        );
+         dispatch({
+           type: 'SET_ACTIONS_ERROR',
+           payload: error?.message || 'Failed to get payment actions',
+@@ -133,10 +168,15 @@ export default function PaymentOptionsModal() {
+   const handleIntroNext = useCallback(() => {
+     const options = paymentData?.options || [];
+ 
++    // Fallback check (main check is in useEffect)
+     if (options.length === 0) {
+       dispatch({
+         type: 'SET_RESULT',
+-        payload: { status: 'error', message: 'No payment options available' },
++        payload: {
++          status: 'error',
++          errorType: 'insufficient_funds',
++          message: getErrorMessage('insufficient_funds'),
++        },
+       });
+       dispatch({ type: 'SET_STEP', payload: 'result' });
+       return;
+@@ -197,10 +237,15 @@ export default function PaymentOptionsModal() {
+     if (state.step === 'confirm') {
+       const options = paymentData?.options || [];
+ 
++      // Fallback check (main check is in useEffect)
+       if (options.length === 0) {
+         dispatch({
+           type: 'SET_RESULT',
+-          payload: { status: 'error', message: 'No payment options available' },
++          payload: {
++            status: 'error',
++            errorType: 'insufficient_funds',
++            message: getErrorMessage('insufficient_funds'),
++          },
+         });
+         dispatch({ type: 'SET_STEP', payload: 'result' });
+         return;
+@@ -253,7 +298,12 @@ export default function PaymentOptionsModal() {
+             const { method, params } = action.walletRpc;
+             const parsedParams = JSON.parse(params);
+ 
+-            LogStore.log('Signing action', 'PaymentOptionsModal', 'onApprovePayment', { method });
++            LogStore.log(
++              'Signing action',
++              'PaymentOptionsModal',
++              'onApprovePayment',
++              { method },
++            );
+ 
+             if (
+               method === 'eth_signTypedData_v4' ||
+@@ -268,16 +318,29 @@ export default function PaymentOptionsModal() {
+                 types,
+                 messageData,
+               );
+-              LogStore.log('Signature received', 'PaymentOptionsModal', 'onApprovePayment');
++              LogStore.log(
++                'Signature received',
++                'PaymentOptionsModal',
++                'onApprovePayment',
++              );
+               signatures.push(signature);
+             } else {
+-              LogStore.warn(`Unsupported wallet RPC method: ${method}`, 'PaymentOptionsModal', 'onApprovePayment');
++              LogStore.warn(
++                `Unsupported wallet RPC method: ${method}`,
++                'PaymentOptionsModal',
++                'onApprovePayment',
++              );
+               throw new Error(`Unsupported signature method: ${method}`);
+             }
+           } catch (error: any) {
+-            LogStore.error(`Error signing action ${index}`, 'PaymentOptionsModal', 'onApprovePayment', {
+-              error: error?.message,
+-            });
++            LogStore.error(
++              `Error signing action ${index}`,
++              'PaymentOptionsModal',
++              'onApprovePayment',
++              {
++                error: error?.message,
++              },
++            );
+             throw new Error(
+               `Failed to sign action ${index + 1}: ${
+                 error?.message || 'Unknown error'
+@@ -298,10 +361,15 @@ export default function PaymentOptionsModal() {
+           : [];
+ 
+       if (payClient) {
+-        LogStore.log('Confirming payment', 'PaymentOptionsModal', 'onApprovePayment', {
+-          signaturesCount: signatures.length,
+-          hasCollectedData: collectedDataResults.length > 0,
+-        });
++        LogStore.log(
++          'Confirming payment',
++          'PaymentOptionsModal',
++          'onApprovePayment',
++          {
++            signaturesCount: signatures.length,
++            hasCollectedData: collectedDataResults.length > 0,
++          },
++        );
+ 
+         const confirmResult = await payClient.confirmPayment({
+           paymentId: paymentData.paymentId,
+@@ -311,7 +379,26 @@ export default function PaymentOptionsModal() {
+             collectedDataResults.length > 0 ? collectedDataResults : undefined,
+         });
+ 
+-        LogStore.log('Payment confirmed', 'PaymentOptionsModal', 'onApprovePayment');
++        LogStore.log(
++          'Payment confirmation result',
++          'PaymentOptionsModal',
++          'onApprovePayment',
++          { status: confirmResult?.status },
++        );
++
++        // Handle expired payment from confirmPayment response
++        if (confirmResult?.status === 'expired') {
++          dispatch({
++            type: 'SET_RESULT',
++            payload: {
++              status: 'error',
++              errorType: 'expired',
++              message: getErrorMessage('expired'),
++            },
++          });
++          dispatch({ type: 'SET_STEP', payload: 'result' });
++          return;
++        }
+       }
+ 
+       const amount = formatAmount(
+@@ -328,14 +415,22 @@ export default function PaymentOptionsModal() {
+       });
+       dispatch({ type: 'SET_STEP', payload: 'result' });
+     } catch (error: any) {
+-      LogStore.error('Error signing payment', 'PaymentOptionsModal', 'onApprovePayment', {
+-        error: error?.message,
+-      });
++      LogStore.error(
++        'Error signing payment',
++        'PaymentOptionsModal',
++        'onApprovePayment',
++        {
++          error: error?.message,
++        },
++      );
++      const errorMessage = error?.message || 'Failed to sign payment';
++      const errorType = detectErrorType(errorMessage);
+       dispatch({
+         type: 'SET_RESULT',
+         payload: {
+           status: 'error',
+-          message: error?.message || 'Failed to sign payment',
++          errorType,
++          message: getErrorMessage(errorType, errorMessage),
+         },
+       });
+       dispatch({ type: 'SET_STEP', payload: 'result' });
+@@ -393,6 +488,7 @@ export default function PaymentOptionsModal() {
+         return (
+           <ResultView
+             status={state.resultStatus}
++            errorType={state.resultErrorType}
+             message={state.resultMessage}
+             onClose={onClose}
+           />
+@@ -409,6 +505,7 @@ export default function PaymentOptionsModal() {
+     state.isLoadingActions,
+     state.actionsError,
+     state.resultStatus,
++    state.resultErrorType,
+     state.resultMessage,
+     data?.loadingMessage,
+     paymentData,
+diff --git a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/reducer.ts b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/reducer.ts
+index 09bb1d6ca..18233daeb 100644
+--- a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/reducer.ts
++++ b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/reducer.ts
+@@ -1,5 +1,7 @@
+ import type { PaymentOption } from '@walletconnect/pay';
+ 
++import type { ErrorType } from './utils';
++
+ // ----- Step Types -----
+ 
+ export type Step =
+@@ -19,6 +21,7 @@ export interface PaymentModalState {
+   // Result state
+   resultStatus: 'success' | 'error';
+   resultMessage: string;
++  resultErrorType: ErrorType | null;
+ 
+   // Payment state
+   selectedOption: PaymentOption | null;
+@@ -38,6 +41,7 @@ export const initialState: PaymentModalState = {
+   step: 'loading',
+   resultStatus: 'success',
+   resultMessage: '',
++  resultErrorType: null,
+   selectedOption: null,
+   paymentActions: null,
+   isLoadingActions: false,
+@@ -57,7 +61,11 @@ export type PaymentModalAction =
+   // Result actions
+   | {
+       type: 'SET_RESULT';
+-      payload: { status: 'success' | 'error'; message: string };
++      payload: {
++        status: 'success' | 'error';
++        message: string;
++        errorType?: ErrorType;
++      };
+     }
+ 
+   // Payment actions
+@@ -93,6 +101,7 @@ export function paymentModalReducer(
+         ...state,
+         resultStatus: action.payload.status,
+         resultMessage: action.payload.message,
++        resultErrorType: action.payload.errorType ?? null,
+       };
+ 
+     // Payment actions
+diff --git a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/utils.ts b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/utils.ts
+index ccee2ab10..347ab418e 100644
+--- a/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/utils.ts
++++ b/wallets/rn_cli_wallet/src/modals/PaymentOptionsModal/utils.ts
+@@ -72,3 +72,53 @@ export function formatAmount(
+   }
+   return `${integerPart}.${trimmedFractional}`;
+ }
++
++// ----- Error Type Helpers -----
++
++export type ErrorType =
++  | 'insufficient_funds'
++  | 'expired'
++  | 'not_found'
++  | 'generic';
++
++export function detectErrorType(message: string): ErrorType {
++  const lowerMsg = message.toLowerCase();
++  if (lowerMsg.includes('expired') || lowerMsg.includes('timeout')) {
++    return 'expired';
++  }
++  if (lowerMsg.includes('not found') || lowerMsg.includes('404')) {
++    return 'not_found';
++  }
++  return 'generic';
++}
++
++export function getErrorTitle(errorType: ErrorType): string {
++  switch (errorType) {
++    case 'insufficient_funds':
++      return 'Not enough funds';
++    case 'expired':
++      return 'Payment expired';
++    case 'not_found':
++      return 'Payment not found';
++    case 'generic':
++      return 'Transaction failed';
++  }
++}
++
++export function getErrorMessage(
++  errorType: ErrorType,
++  originalMessage?: string,
++): string {
++  switch (errorType) {
++    case 'insufficient_funds':
++      return "You don't have enough crypto to complete this payment.";
++    case 'expired':
++      return 'This payment took too long to approve and has expired.';
++    case 'not_found':
++      return 'This payment link is not valid or has already been completed.';
++    case 'generic':
++      return (
++        originalMessage || "The network couldn't complete this transaction."
++      );
++  }
++}

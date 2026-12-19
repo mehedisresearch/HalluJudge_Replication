@@ -1,0 +1,144 @@
+diff --git a/alembic/versions/2025_07_30_1931-c21fff1a5fc5_create_skyvern_project.py b/alembic/versions/2025_07_30_1931-c21fff1a5fc5_create_skyvern_project.py
+new file mode 100644
+index 0000000000..7a364db654
+--- /dev/null
++++ b/alembic/versions/2025_07_30_1931-c21fff1a5fc5_create_skyvern_project.py
+@@ -0,0 +1,49 @@
++"""Create skyvern_project table
++
++Revision ID: c21fff1a5fc5
++Revises: 1d0a10ae2a13
++Create Date: 2025-07-30 19:31:00.000000+00:00
++
++"""
++from typing import Sequence, Union
++
++import sqlalchemy as sa
++from alembic import op
++
++# revision identifiers, used by Alembic.
++revision: str = "c21fff1a5fc5"
++down_revision: Union[str, None] = "1d0a10ae2a13"
++branch_labels: Union[str, Sequence[str], None] = None
++depends_on: Union[str, Sequence[str], None] = None
++
++
++def upgrade() -> None:
++    op.create_table(
++        "skyvern_projects",
++        sa.Column("skyvern_project_id", sa.String(), nullable=False),
++        sa.Column("organization_id", sa.String(), nullable=False),
++        sa.Column("artifact_id", sa.String(), nullable=True),
++        sa.Column("structure", sa.JSON(), nullable=True),
++        sa.Column("created_at", sa.DateTime(), nullable=False),
++        sa.Column("modified_at", sa.DateTime(), nullable=False),
++        sa.Column("deleted_at", sa.DateTime(), nullable=True),
++        sa.PrimaryKeyConstraint("skyvern_project_id"),
++    )
++    op.create_index(
++        op.f("ix_skyvern_projects_skyvern_project_id"),
++        "skyvern_projects",
++        ["skyvern_project_id"],
++        unique=False,
++    )
++    op.create_index(
++        op.f("ix_skyvern_projects_organization_id"),
++        "skyvern_projects",
++        ["organization_id"],
++        unique=False,
++    )
++
++
++def downgrade() -> None:
++    op.drop_index(op.f("ix_skyvern_projects_organization_id"), table_name="skyvern_projects")
++    op.drop_index(op.f("ix_skyvern_projects_skyvern_project_id"), table_name="skyvern_projects")
++    op.drop_table("skyvern_projects")
+diff --git a/skyvern/forge/sdk/db/models.py b/skyvern/forge/sdk/db/models.py
+index 5f8577c64b..2db37c422b 100644
+--- a/skyvern/forge/sdk/db/models.py
++++ b/skyvern/forge/sdk/db/models.py
+@@ -767,3 +767,20 @@ class DebugSessionModel(Base):
+     user_id = Column(String, nullable=True)  # comes from identity vendor (Clerk at time of writing)
+     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+     modified_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow, nullable=False)
++
++
++class SkyvernProjectModel(Base):
++    __tablename__ = "skyvern_projects"
++
++    skyvern_project_id = Column(String, primary_key=True)
++    organization_id = Column(String, nullable=False, index=True)
++    artifact_id = Column(String, nullable=True)
++    structure = Column(JSON, nullable=True)
++    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
++    modified_at = Column(
++        DateTime,
++        default=datetime.datetime.utcnow,
++        onupdate=datetime.datetime.utcnow,
++        nullable=False,
++    )
++    deleted_at = Column(DateTime, nullable=True)
+diff --git a/skyvern/forge/sdk/db/utils.py b/skyvern/forge/sdk/db/utils.py
+index 1829de2aaa..172cb60b05 100644
+--- a/skyvern/forge/sdk/db/utils.py
++++ b/skyvern/forge/sdk/db/utils.py
+@@ -23,9 +23,11 @@
+     WorkflowRunModel,
+     WorkflowRunOutputParameterModel,
+     WorkflowRunParameterModel,
++    SkyvernProjectModel,
+ )
+ from skyvern.forge.sdk.models import Step, StepStatus
+ from skyvern.forge.sdk.schemas.organizations import Organization, OrganizationAuthToken
++from skyvern.forge.sdk.schemas.skyvern_projects import SkyvernProject
+ from skyvern.forge.sdk.schemas.tasks import Task, TaskStatus
+ from skyvern.forge.sdk.schemas.workflow_runs import WorkflowRunBlock
+ from skyvern.forge.sdk.workflow.models.block import BlockStatus, BlockType
+@@ -224,6 +226,25 @@ def convert_to_artifact(artifact_model: ArtifactModel, debug_enabled: bool = Fal
+     )
+ 
+ 
++def convert_to_skyvern_project(
++    project_model: SkyvernProjectModel, debug_enabled: bool = False
++) -> SkyvernProject:
++    if debug_enabled:
++        LOG.debug(
++            "Converting SkyvernProjectModel to SkyvernProject",
++            skyvern_project_id=project_model.skyvern_project_id,
++        )
++    return SkyvernProject(
++        skyvern_project_id=project_model.skyvern_project_id,
++        organization_id=project_model.organization_id,
++        artifact_id=project_model.artifact_id,
++        structure=project_model.structure,
++        created_at=project_model.created_at,
++        modified_at=project_model.modified_at,
++        deleted_at=project_model.deleted_at,
++    )
++
++
+ def convert_to_workflow(workflow_model: WorkflowModel, debug_enabled: bool = False) -> Workflow:
+     if debug_enabled:
+         LOG.debug(
+diff --git a/skyvern/forge/sdk/schemas/skyvern_projects.py b/skyvern/forge/sdk/schemas/skyvern_projects.py
+new file mode 100644
+index 0000000000..d39657efc6
+--- /dev/null
++++ b/skyvern/forge/sdk/schemas/skyvern_projects.py
+@@ -0,0 +1,16 @@
++from datetime import datetime
++from typing import Any
++
++from pydantic import BaseModel, ConfigDict
++
++
++class SkyvernProject(BaseModel):
++    model_config = ConfigDict(from_attributes=True)
++
++    skyvern_project_id: str
++    organization_id: str
++    artifact_id: str | None = None
++    structure: dict[str, Any] | None = None
++    created_at: datetime
++    modified_at: datetime
++    deleted_at: datetime | None = None

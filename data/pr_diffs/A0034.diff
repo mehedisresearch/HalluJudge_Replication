@@ -1,0 +1,945 @@
+diff --git a/HomeAssistant.xcodeproj/project.pbxproj b/HomeAssistant.xcodeproj/project.pbxproj
+index 5a331b74c6..ddc6acdc89 100644
+--- a/HomeAssistant.xcodeproj/project.pbxproj
++++ b/HomeAssistant.xcodeproj/project.pbxproj
+@@ -197,7 +197,7 @@
+ 		117675EF252D5CA80047B1D3 /* WebhookResponseUpdateComplications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 117675EE252D5CA80047B1D3 /* WebhookResponseUpdateComplications.swift */; };
+ 		117675F0252D5CA80047B1D3 /* WebhookResponseUpdateComplications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 117675EE252D5CA80047B1D3 /* WebhookResponseUpdateComplications.swift */; };
+ 		1178AB00263E2DF7007BA9D0 /* WKInterfaceLabel+Additions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1178AAFF263E2DF7007BA9D0 /* WKInterfaceLabel+Additions.swift */; };
+-		1178C4E524D5CEB200FDEC3E /* ConnectionURLViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1178C4E424D5CEB200FDEC3E /* ConnectionURLViewController.swift */; };
++		1178C4E524D5CEB200FDEC3E /* ConnectionURLView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1178C4E424D5CEB200FDEC3E /* ConnectionURLView.swift */; };
+ 		1179E42D24F9FAA100D4E307 /* SensorProviderDependencies.test.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1179E42C24F9FAA100D4E307 /* SensorProviderDependencies.test.swift */; };
+ 		117D8A0824A9347F00580913 /* UIColor+CSSRGB.swift in Sources */ = {isa = PBXBuildFile; fileRef = 117D8A0724A9347F00580913 /* UIColor+CSSRGB.swift */; };
+ 		117D8A0A24A9381F00580913 /* UIColor+CSSRGB.test.swift in Sources */ = {isa = PBXBuildFile; fileRef = 117D8A0924A9381F00580913 /* UIColor+CSSRGB.test.swift */; };
+@@ -837,6 +837,7 @@
+ 		42A3B63E2BD918D6007BC0F3 /* MaterialDesignIcons+Encodable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A3B63D2BD918D6007BC0F3 /* MaterialDesignIcons+Encodable.swift */; };
+ 		42A42A6A2DC37311000ABBAF /* PrivacyView.test.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A42A692DC37311000ABBAF /* PrivacyView.test.swift */; };
+ 		42A42A6C2DC37F09000ABBAF /* AboutView.test.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A42A6B2DC37F09000ABBAF /* AboutView.test.swift */; };
++		7D692B27EA49CA4E896E1977 /* ConnectionURLView.test.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D692B27EA49CA4E896E1976 /* ConnectionURLView.test.swift */; };
+ 		42A47A852C45218D00C9B43D /* WebViewExternalMessageHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A47A842C45218D00C9B43D /* WebViewExternalMessageHandler.swift */; };
+ 		42A47A872C452D5400C9B43D /* WebViewExternalMessageHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A47A862C452D5400C9B43D /* WebViewExternalMessageHandlerTests.swift */; };
+ 		42A47A8A2C452DB500C9B43D /* MockWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A47A892C452DB500C9B43D /* MockWebViewController.swift */; };
+@@ -1839,7 +1840,7 @@
+ 		11764A6B26817FC3007D47F3 /* UserDefaultsValueSync.test.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserDefaultsValueSync.test.swift; sourceTree = "<group>"; };
+ 		117675EE252D5CA80047B1D3 /* WebhookResponseUpdateComplications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebhookResponseUpdateComplications.swift; sourceTree = "<group>"; };
+ 		1178AAFF263E2DF7007BA9D0 /* WKInterfaceLabel+Additions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WKInterfaceLabel+Additions.swift"; sourceTree = "<group>"; };
+-		1178C4E424D5CEB200FDEC3E /* ConnectionURLViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionURLViewController.swift; sourceTree = "<group>"; };
++		1178C4E424D5CEB200FDEC3E /* ConnectionURLView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionURLView.swift; sourceTree = "<group>"; };
+ 		1179E42C24F9FAA100D4E307 /* SensorProviderDependencies.test.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorProviderDependencies.test.swift; sourceTree = "<group>"; };
+ 		117D8A0724A9347F00580913 /* UIColor+CSSRGB.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIColor+CSSRGB.swift"; sourceTree = "<group>"; };
+ 		117D8A0924A9381F00580913 /* UIColor+CSSRGB.test.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIColor+CSSRGB.test.swift"; sourceTree = "<group>"; };
+@@ -2357,6 +2358,7 @@
+ 		42A3B63D2BD918D6007BC0F3 /* MaterialDesignIcons+Encodable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MaterialDesignIcons+Encodable.swift"; sourceTree = "<group>"; };
+ 		42A42A692DC37311000ABBAF /* PrivacyView.test.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyView.test.swift; sourceTree = "<group>"; };
+ 		42A42A6B2DC37F09000ABBAF /* AboutView.test.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.test.swift; sourceTree = "<group>"; };
++		7D692B27EA49CA4E896E1976 /* ConnectionURLView.test.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionURLView.test.swift; sourceTree = "<group>"; };
+ 		42A47A842C45218D00C9B43D /* WebViewExternalMessageHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewExternalMessageHandler.swift; sourceTree = "<group>"; };
+ 		42A47A862C452D5400C9B43D /* WebViewExternalMessageHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewExternalMessageHandlerTests.swift; sourceTree = "<group>"; };
+ 		42A47A892C452DB500C9B43D /* MockWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockWebViewController.swift; sourceTree = "<group>"; };
+@@ -3745,7 +3747,7 @@
+ 			isa = PBXGroup;
+ 			children = (
+ 				B661FB6E226BCCAD00E541DD /* ConnectionSettingsViewController.swift */,
+-				1178C4E424D5CEB200FDEC3E /* ConnectionURLViewController.swift */,
++				1178C4E424D5CEB200FDEC3E /* ConnectionURLView.swift */,
+ 			);
+ 			path = Connection;
+ 			sourceTree = "<group>";
+@@ -5384,6 +5386,7 @@
+ 				42B980DB2DC256A300BC5C08 /* SensorRow.test.swift */,
+ 				42A42A692DC37311000ABBAF /* PrivacyView.test.swift */,
+ 				42A42A6B2DC37F09000ABBAF /* AboutView.test.swift */,
++				7D692B27EA49CA4E896E1976 /* ConnectionURLView.test.swift */,
+ 				42F8D8672DC3B0500022DE43 /* GesturesSetupView.test.swift */,
+ 			);
+ 			path = Settings;
+@@ -8560,7 +8563,7 @@
+ 				B657A8EA1CA646EB00121384 /* AppDelegate.swift in Sources */,
+ 				119DE945263349E50099F7D8 /* HAFormViewController.swift in Sources */,
+ 				420E2AE72C474718004921D8 /* WidgetBasicViewModel.swift in Sources */,
+-				1178C4E524D5CEB200FDEC3E /* ConnectionURLViewController.swift in Sources */,
++				1178C4E524D5CEB200FDEC3E /* ConnectionURLView.swift in Sources */,
+ 				42F1DA6B2B4ED1BF002729BC /* CarPlayAreasZonesTemplate.swift in Sources */,
+ 				11A48D8124CA8ADB0021BDD9 /* NotificationCategory+Observation.swift in Sources */,
+ 				42462E692D9ED75900ECC8A7 /* LocationPermissionView.swift in Sources */,
+@@ -8720,6 +8723,7 @@
+ 				42196ADE2DA5B58200BD501E /* OnboardingNavigationTests.swift in Sources */,
+ 				428ED98E2E9E555D0019113B /* OnboardingPermissionsNavigationViewModelTests.swift in Sources */,
+ 				42A42A6C2DC37F09000ABBAF /* AboutView.test.swift in Sources */,
++				7D692B27EA49CA4E896E1977 /* ConnectionURLView.test.swift in Sources */,
+ 				4272B9A92CDCE15C008CC262 /* CarPlayConfig.test.swift in Sources */,
+ 				42D3E4A12C5BCD1100444BE6 /* WatchContext.test.swift in Sources */,
+ 				428626052DA5CCAE00D58D13 /* CollapsibleViewTests.swift in Sources */,
+diff --git a/Sources/App/Settings/Connection/ConnectionSettingsViewController.swift b/Sources/App/Settings/Connection/ConnectionSettingsViewController.swift
+index 37d4655d70..fb598ce9cd 100644
+--- a/Sources/App/Settings/Connection/ConnectionSettingsViewController.swift
++++ b/Sources/App/Settings/Connection/ConnectionSettingsViewController.swift
+@@ -4,6 +4,7 @@ import HAKit
+ import MBProgressHUD
+ import PromiseKit
+ import Shared
++import SwiftUI
+ import UIKit
+ import Version
+ 
+@@ -146,26 +147,27 @@ class ConnectionSettingsViewController: HAFormViewController, RowControllerType
+                 }
+             }
+ 
+-            <<< ButtonRowWithPresent<ConnectionURLViewController> { row in
++            <<< ButtonRow { row in
+                 row.cellStyle = .value1
+                 row.title = L10n.Settings.ConnectionSection.InternalBaseUrl.title
+                 row.tag = RowTag.internalURL.rawValue
+                 row.displayValueFor = { [server] _ in
+                     server.info.connection.address(for: .internal)?.absoluteString ?? "—"
+                 }
+-                row.presentationMode = .show(controllerProvider: .callback(builder: { [server] in
+-                    ConnectionURLViewController(server: server, urlType: .internal, row: row)
+-                }), onDismiss: { [weak self, navigationController] _ in
+-                    navigationController?.popViewController(animated: true)
+-                    self?.form.forEach { section in
+-                        section.evaluateHidden()
++                row.onCellSelection { [weak self, server] _, _ in
++                    guard let self else { return }
++                    let view = ConnectionURLView(server: server, urlType: .internal) { [weak self] in
++                        self?.navigationController?.popViewController(animated: true)
++                        self?.form.forEach { section in
++                            section.evaluateHidden()
++                        }
+                     }
+-                })
+-
+-                row.evaluateHidden()
++                    let hostingController = UIHostingController(rootView: view)
++                    self.navigationController?.pushViewController(hostingController, animated: true)
++                }
+             }
+ 
+-            <<< ButtonRowWithPresent<ConnectionURLViewController> { row in
++            <<< ButtonRow { row in
+                 row.cellStyle = .value1
+                 row.title = L10n.Settings.ConnectionSection.ExternalBaseUrl.title
+                 row.tag = RowTag.externalURL.rawValue
+@@ -176,16 +178,17 @@ class ConnectionSettingsViewController: HAFormViewController, RowControllerType
+                         return server.info.connection.address(for: .external)?.absoluteString ?? "—"
+                     }
+                 }
+-                row.presentationMode = .show(controllerProvider: .callback(builder: { [server] in
+-                    ConnectionURLViewController(server: server, urlType: .external, row: row)
+-                }), onDismiss: { [weak self, navigationController] _ in
+-                    navigationController?.popViewController(animated: true)
+-                    self?.form.forEach { section in
+-                        section.evaluateHidden()
++                row.onCellSelection { [weak self, server] _, _ in
++                    guard let self else { return }
++                    let view = ConnectionURLView(server: server, urlType: .external) { [weak self] in
++                        self?.navigationController?.popViewController(animated: true)
++                        self?.form.forEach { section in
++                            section.evaluateHidden()
++                        }
+                     }
+-                })
+-
+-                row.evaluateHidden()
++                    let hostingController = UIHostingController(rootView: view)
++                    self.navigationController?.pushViewController(hostingController, animated: true)
++                }
+             }
+ 
+             <<< ButtonRow { row in
+diff --git a/Sources/App/Settings/Connection/ConnectionURLView.swift b/Sources/App/Settings/Connection/ConnectionURLView.swift
+new file mode 100644
+index 0000000000..2d93e74c38
+--- /dev/null
++++ b/Sources/App/Settings/Connection/ConnectionURLView.swift
+@@ -0,0 +1,354 @@
++import CoreLocation
++import Foundation
++import PromiseKit
++import Shared
++import SwiftUI
++
++struct ConnectionURLView: View {
++    let server: Server
++    let urlType: ConnectionInfo.URLType
++    let onDismiss: () -> Void
++    
++    @State private var url: String
++    @State private var useCloud: Bool
++    @State private var localPush: Bool
++    @State private var ssids: [String]
++    @State private var hardwareAddresses: [String]
++    @State private var isChecking = false
++    @State private var showError = false
++    @State private var errorMessage = ""
++    @State private var canCommitAnyway = false
++    
++    init(server: Server, urlType: ConnectionInfo.URLType, onDismiss: @escaping () -> Void) {
++        self.server = server
++        self.urlType = urlType
++        self.onDismiss = onDismiss
++        
++        // Initialize state
++        _url = State(initialValue: server.info.connection.address(for: urlType)?.absoluteString ?? "")
++        _useCloud = State(initialValue: server.info.connection.useCloud)
++        _localPush = State(initialValue: server.info.connection.isLocalPushEnabled)
++        _ssids = State(initialValue: server.info.connection.internalSSIDs ?? [])
++        _hardwareAddresses = State(initialValue: server.info.connection.internalHardwareAddresses ?? [])
++    }
++    
++    var body: some View {
++        Form {
++            if urlType.isAffectedByCloud, server.info.connection.canUseCloud {
++                Section {
++                    Toggle(L10n.Settings.ConnectionSection.HomeAssistantCloud.title, isOn: $useCloud)
++                }
++            }
++            
++            Section {
++                if !useCloud || !urlType.isAffectedByCloud || !server.info.connection.canUseCloud {
++                    TextField(placeholder, text: $url)
++                        .textContentType(.URL)
++                        .keyboardType(.URL)
++                        .autocapitalization(.none)
++                        .autocorrectionDisabled()
++                } else {
++                    Text(L10n.Settings.ConnectionSection.cloudOverridesExternal)
++                        .foregroundColor(.secondary)
++                        .font(.footnote)
++                }
++                
++                if urlType == .internal {
++                    Text(L10n.Settings.ConnectionSection.InternalBaseUrl.SsidRequired.title)
++                        .foregroundColor(.secondary)
++                        .font(.footnote)
++                }
++            }
++            
++            if urlType.isAffectedBySSID {
++                locationPermissionSection
++                
++                Section {
++                    ForEach(ssids.indices, id: \.self) { index in
++                        HStack {
++                            TextField(L10n.Settings.ConnectionSection.InternalUrlSsids.placeholder, text: $ssids[index])
++                                .autocapitalization(.none)
++                                .autocorrectionDisabled()
++                            Button(action: { ssids.remove(at: index) }) {
++                                Image(systemName: "minus.circle.fill")
++                                    .foregroundColor(.red)
++                            }
++                        }
++                    }
++                    .onDelete { indexSet in
++                        ssids.remove(atOffsets: indexSet)
++                    }
++                    
++                    Button(action: addSSID) {
++                        Text(L10n.Settings.ConnectionSection.InternalUrlSsids.addNewSsid)
++                    }
++                } header: {
++                    Text(L10n.Settings.ConnectionSection.InternalUrlSsids.header)
++                } footer: {
++                    Text(L10n.Settings.ConnectionSection.InternalUrlSsids.footer)
++                }
++            }
++            
++            if urlType.isAffectedByHardwareAddress {
++                Section {
++                    ForEach(hardwareAddresses.indices, id: \.self) { index in
++                        HStack {
++                            TextField("aa:bb:cc:dd:ee:ff", text: $hardwareAddresses[index])
++                                .autocapitalization(.none)
++                                .autocorrectionDisabled()
++                            Button(action: { hardwareAddresses.remove(at: index) }) {
++                                Image(systemName: "minus.circle.fill")
++                                    .foregroundColor(.red)
++                            }
++                        }
++                    }
++                    .onDelete { indexSet in
++                        hardwareAddresses.remove(atOffsets: indexSet)
++                    }
++                    
++                    Button(action: addHardwareAddress) {
++                        Text(L10n.Settings.ConnectionSection.InternalUrlHardwareAddresses.addNewSsid)
++                    }
++                } header: {
++                    Text(L10n.Settings.ConnectionSection.InternalUrlHardwareAddresses.header)
++                } footer: {
++                    Text(L10n.Settings.ConnectionSection.InternalUrlHardwareAddresses.footer)
++                }
++            }
++            
++            if urlType.hasLocalPush {
++                Section {
++                    Toggle(L10n.SettingsDetails.Notifications.LocalPush.title, isOn: $localPush)
++                    
++                    Button(action: {
++                        openURLInBrowser(
++                            URL(string: "https://companion.home-assistant.io/app/ios/local-push")!,
++                            nil
++                        )
++                    }) {
++                        Text(L10n.Assist.LearnMore.title)
++                    }
++                } footer: {
++                    Text(L10n.Settings.ConnectionSection.localPushDescription)
++                }
++            }
++        }
++        .navigationTitle(urlType.description)
++        .navigationBarTitleDisplayMode(.inline)
++        .toolbar {
++            ToolbarItem(placement: .cancellationAction) {
++                Button(L10n.cancelLabel) {
++                    onDismiss()
++                }
++            }
++            
++            ToolbarItem(placement: .confirmationAction) {
++                if isChecking {
++                    ProgressView()
++                } else {
++                    Button(L10n.saveLabel) {
++                        save()
++                    }
++                }
++            }
++        }
++        .alert(L10n.Settings.ConnectionSection.ValidateError.title, isPresented: $showError) {
++            if canCommitAnyway {
++                Button(L10n.Settings.ConnectionSection.ValidateError.useAnyway) {
++                    commit()
++                }
++            }
++            Button(L10n.Settings.ConnectionSection.ValidateError.editUrl, role: .cancel) {}
++        } message: {
++            Text(errorMessage)
++        }
++
++    }
++    
++    @ViewBuilder
++    private var locationPermissionSection: some View {
++        if shouldShowLocationPermission {
++            Section {
++                Button(action: handleLocationPermission) {
++                    Text(L10n.Settings.ConnectionSection.ssidPermissionAndAccuracyMessage)
++                        .foregroundColor(.primary)
++                        .multilineTextAlignment(.leading)
++                }
++            }
++        }
++    }
++    
++    private var shouldShowLocationPermission: Bool {
++        let manager = CLLocationManager()
++        if #available(iOS 14.0, *) {
++            return manager.authorizationStatus != .authorizedAlways ||
++                   manager.accuracyAuthorization != .fullAccuracy
++        } else {
++            return manager.authorizationStatus != .authorizedAlways
++        }
++    }
++    
++    private var placeholder: String {
++        switch urlType {
++        case .internal:
++            return L10n.Settings.ConnectionSection.InternalBaseUrl.placeholder
++        case .external:
++            return L10n.Settings.ConnectionSection.ExternalBaseUrl.placeholder
++        case .remoteUI, .none:
++            return ""
++        }
++    }
++    
++    private func addSSID() {
++        let currentSSID = Current.connectivity.currentWiFiSSID()
++        if let currentSSID, !ssids.contains(currentSSID) {
++            ssids.append(currentSSID)
++        } else {
++            ssids.append("")
++        }
++    }
++    
++    private func addHardwareAddress() {
++        let currentAddress = Current.connectivity.currentNetworkHardwareAddress()
++        if let currentAddress, !hardwareAddresses.contains(currentAddress) {
++            hardwareAddresses.append(currentAddress)
++        } else {
++            hardwareAddresses.append("")
++        }
++    }
++    
++    private func handleLocationPermission() {
++        let manager = CLLocationManager()
++        if manager.authorizationStatus == .notDetermined {
++            manager.requestAlwaysAuthorization()
++        } else {
++            UIApplication.shared.openSettings(destination: .location)
++        }
++    }
++    
++    private func save() {
++        let givenURL = url.isEmpty ? nil : URL(string: url)
++        
++        isChecking = true
++        
++        firstly { () -> Promise<Void> in
++            try check(url: givenURL, useCloud: useCloud)
++            
++            if useCloud, let remoteURL = server.info.connection.address(for: .remoteUI) {
++                return Current.webhooks.sendTest(server: server, baseURL: remoteURL)
++            }
++            
++            if let givenURL, !useCloud {
++                return Current.webhooks.sendTest(server: server, baseURL: givenURL)
++            }
++            
++            return .value(())
++        }.ensure {
++            self.isChecking = false
++        }.done {
++            commit()
++        }.catch { error in
++            handleError(error)
++        }
++    }
++    
++    private func check(url: URL?, useCloud: Bool) throws {
++        // Validate hardware addresses
++        if urlType.isAffectedByHardwareAddress {
++            let pattern = "^[a-zA-Z0-9]{2}:[a-zA-Z0-9]{2}:[a-zA-Z0-9]{2}:[a-zA-Z0-9]{2}:[a-zA-Z0-9]{2}:[a-zA-Z0-9]{2}$"
++            let regex = try? NSRegularExpression(pattern: pattern)
++            
++            for address in hardwareAddresses where !address.isEmpty {
++                let range = NSRange(location: 0, length: address.utf16.count)
++                if regex?.firstMatch(in: address, range: range) == nil {
++                    throw SaveError.validation(L10n.Settings.ConnectionSection.InternalUrlHardwareAddresses.invalid)
++                }
++            }
++        }
++        
++        // Check if removing last URL
++        if url == nil {
++            let existingInfo = server.info.connection
++            let other: ConnectionInfo.URLType = urlType == .internal ? .external : .internal
++            if existingInfo.address(for: other) == nil,
++               !useCloud || !existingInfo.useCloud {
++                throw SaveError.lastURL
++            }
++        }
++    }
++    
++    private func commit() {
++        let givenURL = url.isEmpty ? nil : URL(string: url)
++        
++        server.update { info in
++            info.connection.set(address: givenURL, for: urlType)
++            info.connection.useCloud = useCloud
++            info.connection.isLocalPushEnabled = localPush
++            info.connection.internalSSIDs = ssids.filter { !$0.isEmpty }
++            info.connection.internalHardwareAddresses = hardwareAddresses
++                .map { $0.lowercased() }
++                .filter { !$0.isEmpty }
++        }
++        
++        onDismiss()
++    }
++    
++    private func handleError(_ error: Error) {
++        errorMessage = error.localizedDescription
++        
++        if let saveError = error as? SaveError {
++            canCommitAnyway = !saveError.isFinal
++        } else {
++            canCommitAnyway = true
++        }
++        
++        showError = true
++    }
++    
++    enum SaveError: LocalizedError {
++        case lastURL
++        case validation(String)
++        
++        var errorDescription: String? {
++            switch self {
++            case .lastURL:
++                return L10n.Settings.ConnectionSection.Errors.cannotRemoveLastUrl
++            case .validation(let message):
++                return message
++            }
++        }
++        
++        var isFinal: Bool {
++            switch self {
++            case .lastURL, .validation:
++                return true
++            }
++        }
++    }
++}
++
++#if DEBUG
++struct ConnectionURLView_Previews: PreviewProvider {
++    static var previews: some View {
++        Group {
++            NavigationView {
++                ConnectionURLView(
++                    server: ServerManager.shared.server,
++                    urlType: .internal,
++                    onDismiss: {}
++                )
++            }
++            .previewDisplayName("Internal URL")
++            
++            NavigationView {
++                ConnectionURLView(
++                    server: ServerManager.shared.server,
++                    urlType: .external,
++                    onDismiss: {}
++                )
++            }
++            .previewDisplayName("External URL")
++        }
++    }
++}
++#endif
+diff --git a/Sources/App/Settings/Connection/ConnectionURLViewController.swift b/Sources/App/Settings/Connection/ConnectionURLViewController.swift
+deleted file mode 100644
+index d668332504..0000000000
+--- a/Sources/App/Settings/Connection/ConnectionURLViewController.swift
++++ /dev/null
+@@ -1,393 +0,0 @@
+-import CoreLocation
+-import Eureka
+-import Foundation
+-import PromiseKit
+-import Shared
+-
+-final class ConnectionURLViewController: HAFormViewController, TypedRowControllerType {
+-    typealias RowValue = ConnectionURLViewController
+-    var row: RowOf<RowValue>!
+-    var onDismissCallback: ((UIViewController) -> Void)?
+-    let urlType: ConnectionInfo.URLType
+-    let server: Server
+-
+-    init(server: Server, urlType: ConnectionInfo.URLType, row: RowOf<RowValue>) {
+-        self.server = server
+-        self.urlType = urlType
+-        self.row = row
+-
+-        super.init()
+-
+-        self.title = urlType.description
+-        self.isModalInPresentation = true
+-    }
+-
+-    enum SaveError: LocalizedError {
+-        case lastURL
+-        case validation([ValidationError])
+-
+-        var errorDescription: String? {
+-            switch self {
+-            case .lastURL: return L10n.Settings.ConnectionSection.Errors.cannotRemoveLastUrl
+-            case let .validation(errors): return errors.map(\.msg).joined(separator: "\n")
+-            }
+-        }
+-
+-        var isFinal: Bool {
+-            switch self {
+-            case .lastURL: return true
+-            case .validation: return true
+-            }
+-        }
+-    }
+-
+-    private func check(url: URL?, useCloud: Bool?, validationErrors: [ValidationError]) throws {
+-        if !validationErrors.isEmpty {
+-            throw SaveError.validation(validationErrors)
+-        }
+-
+-        if url == nil {
+-            let existingInfo = server.info.connection
+-            let other: ConnectionInfo.URLType = urlType == .internal ? .external : .internal
+-            if existingInfo.address(for: other) == nil,
+-               useCloud == false || (useCloud == nil && !existingInfo.useCloud) {
+-                throw SaveError.lastURL
+-            }
+-        }
+-    }
+-
+-    @objc private func cancel() {
+-        onDismissCallback?(self)
+-    }
+-
+-    @objc private func save() {
+-        let givenURL = (form.rowBy(tag: RowTag.url.rawValue) as? URLRow)?.value
+-        let useCloud = (form.rowBy(tag: RowTag.useCloud.rawValue) as? SwitchRow)?.value
+-        let localPush = (form.rowBy(tag: RowTag.localPush.rawValue) as? SwitchRow)?.value
+-
+-        func commit() {
+-            server.update { info in
+-                info.connection.set(address: givenURL, for: urlType)
+-
+-                if let useCloud {
+-                    info.connection.useCloud = useCloud
+-                }
+-
+-                if let localPush {
+-                    info.connection.isLocalPushEnabled = localPush
+-                }
+-
+-                if let section = form.sectionBy(tag: RowTag.ssids.rawValue) as? MultivaluedSection {
+-                    info.connection.internalSSIDs = section.allRows
+-                        .compactMap { $0 as? TextRow }
+-                        .compactMap(\.value)
+-                        .filter { !$0.isEmpty }
+-                }
+-
+-                if let section = form.sectionBy(tag: RowTag.hardwareAddresses.rawValue) as? MultivaluedSection {
+-                    info.connection.internalHardwareAddresses = section.allRows
+-                        .compactMap { $0 as? TextRow }
+-                        .compactMap(\.value)
+-                        .map { $0.lowercased() }
+-                        .filter { !$0.isEmpty }
+-                }
+-            }
+-
+-            onDismissCallback?(self)
+-        }
+-
+-        updateNavigationItems(isChecking: true)
+-
+-        firstly { () -> Promise<Void> in
+-            try check(url: givenURL, useCloud: useCloud, validationErrors: form.validate())
+-
+-            if useCloud == true, let url = server.info.connection.address(for: .remoteUI) {
+-                return Current.webhooks.sendTest(server: server, baseURL: url)
+-            }
+-
+-            if let givenURL, useCloud != true {
+-                return Current.webhooks.sendTest(server: server, baseURL: givenURL)
+-            }
+-
+-            return .value(())
+-        }.ensure {
+-            self.updateNavigationItems(isChecking: false)
+-        }.done {
+-            commit()
+-        }.catch { error in
+-            let alert = UIAlertController(
+-                title: L10n.Settings.ConnectionSection.ValidateError.title,
+-                message: error.localizedDescription,
+-                preferredStyle: .alert
+-            )
+-
+-            let canCommit: Bool
+-
+-            if let error = error as? SaveError {
+-                canCommit = !error.isFinal
+-            } else {
+-                canCommit = true
+-            }
+-
+-            if canCommit {
+-                alert.addAction(UIAlertAction(
+-                    title: L10n.Settings.ConnectionSection.ValidateError.useAnyway,
+-                    style: .default,
+-                    handler: { _ in commit() }
+-                ))
+-            }
+-
+-            alert.addAction(UIAlertAction(
+-                title: L10n.Settings.ConnectionSection.ValidateError.editUrl,
+-                style: .cancel,
+-                handler: nil
+-            ))
+-            self.present(alert, animated: true, completion: nil)
+-        }
+-    }
+-
+-    fileprivate enum RowTag: String {
+-        case url
+-        case internalURLWarning
+-        case ssids
+-        case hardwareAddresses
+-        case useCloud
+-        case localPush
+-        case alwaysFallbackToInternalURL
+-    }
+-
+-    private func updateNavigationItems(isChecking: Bool) {
+-        navigationItem.leftBarButtonItems = [
+-            UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel)),
+-        ]
+-
+-        if isChecking {
+-            let activityIndicator: UIActivityIndicatorView
+-
+-            activityIndicator = .init(style: .medium)
+-
+-            activityIndicator.startAnimating()
+-
+-            navigationItem.rightBarButtonItems = [
+-                UIBarButtonItem(customView: activityIndicator),
+-            ]
+-        } else {
+-            navigationItem.rightBarButtonItems = [
+-                UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(save)),
+-            ]
+-        }
+-    }
+-
+-    override func viewDidLoad() {
+-        super.viewDidLoad()
+-
+-        updateNavigationItems(isChecking: false)
+-
+-        if urlType.isAffectedByCloud, server.info.connection.canUseCloud {
+-            form +++ SwitchRow {
+-                $0.title = L10n.Settings.ConnectionSection.HomeAssistantCloud.title
+-                $0.tag = RowTag.useCloud.rawValue
+-                $0.value = server.info.connection.useCloud
+-            }
+-        }
+-
+-        form +++ Section()
+-            <<< URLRow(RowTag.url.rawValue) {
+-                $0.value = server.info.connection.address(for: urlType)
+-                $0.hidden = .function([RowTag.useCloud.rawValue], { form in
+-                    if let row = form.rowBy(tag: RowTag.useCloud.rawValue) as? SwitchRow {
+-                        // if cloud's around, hide when it's turned on
+-                        return row.value == true
+-                    } else {
+-                        // never hide if cloud isn't around
+-                        return false
+-                    }
+-                })
+-                $0.placeholder = { () -> String? in
+-                    switch urlType {
+-                    case .internal: return L10n.Settings.ConnectionSection.InternalBaseUrl.placeholder
+-                    case .external: return L10n.Settings.ConnectionSection.ExternalBaseUrl.placeholder
+-                    case .remoteUI, .none: return nil
+-                    }
+-                }()
+-            }
+-
+-            <<< InfoLabelRow {
+-                $0.title = L10n.Settings.ConnectionSection.cloudOverridesExternal
+-                $0.hidden = .function([RowTag.useCloud.rawValue], { form in
+-                    if let row = form.rowBy(tag: RowTag.useCloud.rawValue) as? SwitchRow {
+-                        // this is effectively the visual replacement for the external url, so show when cloud is on
+-                        return row.value == false
+-                    } else {
+-                        // always hide if we're not offering the cloud option
+-                        return true
+-                    }
+-                })
+-            }
+-            <<< InfoLabelRow {
+-                $0.tag = RowTag.internalURLWarning.rawValue
+-                $0.title = L10n.Settings.ConnectionSection.InternalBaseUrl.SsidRequired.title
+-            }
+-
+-        if urlType.isAffectedBySSID {
+-            form +++ locationPermissionSection()
+-
+-            form +++ MultivaluedSection(
+-                tag: .ssids,
+-                header: L10n.Settings.ConnectionSection.InternalUrlSsids.header,
+-                footer: L10n.Settings.ConnectionSection.InternalUrlSsids.footer,
+-                addNewLabel: L10n.Settings.ConnectionSection.InternalUrlSsids.addNewSsid,
+-                placeholder: L10n.Settings.ConnectionSection.InternalUrlSsids.placeholder,
+-                currentValue: Current.connectivity.currentWiFiSSID,
+-                existingValues: server.info.connection.internalSSIDs ?? [],
+-                valueRules: RuleSet<String>()
+-            )
+-        }
+-
+-        if urlType.isAffectedByHardwareAddress {
+-            var rules = RuleSet<String>()
+-            rules.add(rule: RuleRegExp(
+-                regExpr: "^[a-zA-Z0-9]{2}\\:[a-zA-Z0-9]{2}\\:[a-zA-Z0-9]{2}\\:[a-zA-Z0-9]{2}\\:[a-zA-Z0-9]{2}\\:[a-zA-Z0-9]{2}$",
+-                allowsEmpty: true,
+-                msg: L10n.Settings.ConnectionSection.InternalUrlHardwareAddresses.invalid,
+-                id: nil
+-            ))
+-
+-            form +++ MultivaluedSection(
+-                tag: .hardwareAddresses,
+-                header: L10n.Settings.ConnectionSection.InternalUrlHardwareAddresses.header,
+-                footer: L10n.Settings.ConnectionSection.InternalUrlHardwareAddresses.footer,
+-                addNewLabel: L10n.Settings.ConnectionSection.InternalUrlHardwareAddresses.addNewSsid,
+-                placeholder: "aa:bb:cc:dd:ee:ff",
+-                currentValue: Current.connectivity.currentNetworkHardwareAddress,
+-                existingValues: server.info.connection.internalHardwareAddresses ?? [],
+-                valueRules: rules
+-            )
+-        }
+-
+-        if urlType.hasLocalPush {
+-            form +++ Section(
+-                footer: L10n.Settings.ConnectionSection.localPushDescription
+-            ) <<< SwitchRow(RowTag.localPush.rawValue) {
+-                $0.title = L10n.SettingsDetails.Notifications.LocalPush.title
+-                $0.value = server.info.connection.isLocalPushEnabled
+-            } <<< LearnMoreButtonRow {
+-                $0.onCellSelection { cell, _ in
+-                    openURLInBrowser(
+-                        URL(string: "https://companion.home-assistant.io/app/ios/local-push")!,
+-                        cell.formViewController()
+-                    )
+-                }
+-            }
+-        }
+-    }
+-
+-    private func locationPermissionSection() -> Section {
+-        class PermissionWatchingDelegate: NSObject, CLLocationManagerDelegate {
+-            let section: Section
+-
+-            init(section: Section) {
+-                self.section = section
+-            }
+-
+-            func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+-                section.evaluateHidden()
+-            }
+-
+-            func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
+-                section.evaluateHidden()
+-            }
+-        }
+-
+-        let section = Section()
+-        var locationManager: CLLocationManager? = CLLocationManager()
+-        var permissionDelegate: PermissionWatchingDelegate? = PermissionWatchingDelegate(section: section)
+-        locationManager?.delegate = permissionDelegate
+-
+-        section.hidden = .function([], { _ in
+-            if let locationManager {
+-                return locationManager.authorizationStatus == .authorizedAlways &&
+-                    locationManager.accuracyAuthorization == .fullAccuracy
+-            } else {
+-                return locationManager?.authorizationStatus == .authorizedAlways
+-            }
+-        })
+-        section.evaluateHidden()
+-
+-        after(life: self).done {
+-            // we're keeping these lifetimes around longer so they update
+-            locationManager = nil
+-            permissionDelegate = nil
+-        }
+-
+-        section <<< InfoLabelRow {
+-            $0.title = L10n.Settings.ConnectionSection.ssidPermissionAndAccuracyMessage
+-
+-            $0.displayType = .important
+-
+-            $0.cellUpdate { cell, _ in
+-                cell.accessibilityTraits.insert(.button)
+-                cell.selectionStyle = .default
+-            }
+-
+-            $0.onCellSelection { _, _ in
+-                if locationManager?.authorizationStatus == .notDetermined {
+-                    locationManager?.requestAlwaysAuthorization()
+-                } else {
+-                    UIApplication.shared.openSettings(destination: .location)
+-                }
+-            }
+-        }
+-
+-        return section
+-    }
+-}
+-
+-private extension MultivaluedSection {
+-    convenience init(
+-        tag: ConnectionURLViewController.RowTag,
+-        header: String,
+-        footer: String,
+-        addNewLabel: String,
+-        placeholder: String,
+-        currentValue: @escaping () -> String?,
+-        existingValues: [String],
+-        valueRules: RuleSet<String>
+-    ) {
+-        self.init(
+-            multivaluedOptions: [.Insert, .Delete],
+-            header: header,
+-            footer: footer
+-        ) { section in
+-            section.tag = tag.rawValue
+-            section.addButtonProvider = { _ in
+-                ButtonRow {
+-                    $0.title = addNewLabel
+-                }.cellUpdate { cell, _ in
+-                    cell.textLabel?.textAlignment = .natural
+-                    cell.selectionStyle = .default
+-                }
+-            }
+-
+-            func row(for value: String?) -> TextRow {
+-                TextRow {
+-                    $0.placeholder = placeholder
+-                    $0.value = value
+-                    $0.add(ruleSet: valueRules)
+-                }
+-            }
+-
+-            section.multivaluedRowToInsertAt = { _ in
+-                let current = currentValue()
+-
+-                if section.allRows.contains(where: { ($0 as? TextRow)?.value == current }) {
+-                    return row(for: nil)
+-                } else {
+-                    return row(for: current)
+-                }
+-            }
+-
+-            section.append(contentsOf: existingValues.map { row(for: $0) })
+-        }
+-    }
+-}
+diff --git a/Tests/App/Settings/ConnectionURLView.test.swift b/Tests/App/Settings/ConnectionURLView.test.swift
+new file mode 100644
+index 0000000000..24a382a195
+--- /dev/null
++++ b/Tests/App/Settings/ConnectionURLView.test.swift
+@@ -0,0 +1,30 @@
++@testable import HomeAssistant
++import Shared
++import SharedTesting
++import Testing
++
++struct ConnectionURLViewTests {
++    @MainActor
++    @Test func internalURLView() async throws {
++        let server = ServerManager.shared.server
++        let view = ConnectionURLView(
++            server: server,
++            urlType: .internal,
++            onDismiss: {}
++        )
++        
++        assertLightDarkSnapshots(of: view, drawHierarchyInKeyWindow: true)
++    }
++    
++    @MainActor
++    @Test func externalURLView() async throws {
++        let server = ServerManager.shared.server
++        let view = ConnectionURLView(
++            server: server,
++            urlType: .external,
++            onDismiss: {}
++        )
++        
++        assertLightDarkSnapshots(of: view, drawHierarchyInKeyWindow: true)
++    }
++}

@@ -1,0 +1,82 @@
+diff --git a/mlflow/claude_code/hooks.py b/mlflow/claude_code/hooks.py
+index b2d2626071e02..c40c365b8d35e 100644
+--- a/mlflow/claude_code/hooks.py
++++ b/mlflow/claude_code/hooks.py
+@@ -1,6 +1,7 @@
+ """Hook management for Claude Code integration with MLflow."""
+ 
+ import json
++import os
+ import sys
+ from pathlib import Path
+ from typing import Any
+@@ -43,8 +44,9 @@ def upsert_hook(config: dict[str, Any], hook_type: str, handler_name: str) -> No
+     if hook_type not in config[HOOK_FIELD_HOOKS]:
+         config[HOOK_FIELD_HOOKS][hook_type] = []
+ 
++    python_cmd = "uv run python" if os.environ.get("UV") else "python"
+     hook_command = (
+-        f'python -c "from mlflow.claude_code.hooks import {handler_name}; {handler_name}()"'
++        f'{python_cmd} -c "from mlflow.claude_code.hooks import {handler_name}; {handler_name}()"'
+     )
+ 
+     mlflow_hook = {"type": "command", HOOK_FIELD_COMMAND: hook_command}
+diff --git a/tests/claude_code/test_cli.py b/tests/claude_code/test_cli.py
+index 317fd2791d61d..376ea0ef94c5e 100644
+--- a/tests/claude_code/test_cli.py
++++ b/tests/claude_code/test_cli.py
+@@ -1,3 +1,6 @@
++import json
++from pathlib import Path
++
+ import pytest
+ from click.testing import CliRunner
+ 
+@@ -39,3 +42,47 @@ def test_trace_disable_with_no_config(runner):
+         result = runner.invoke(commands, ["claude", "--disable"])
+         assert result.exit_code == 0
+         # Should handle gracefully even if no config exists
++
++
++def _get_hook_command_from_settings() -> str:
++    settings_path = Path(".claude/settings.json")
++    with open(settings_path) as f:
++        config = json.load(f)
++
++    if hooks := config.get("hooks"):
++        for group in hooks.get("Stop", []):
++            for hook in group.get("hooks", []):
++                if command := hook.get("command"):
++                    return command
++
++    raise AssertionError("No hook command found in settings.json")
++
++
++def test_claude_setup_with_uv_env_var(runner, monkeypatch):
++    # Set UV environment variable
++    monkeypatch.setenv("UV", "/path/to/uv")
++
++    with runner.isolated_filesystem():
++        result = runner.invoke(commands, ["claude"])
++        assert result.exit_code == 0
++
++        hook_command = _get_hook_command_from_settings()
++        assert hook_command == (
++            "uv run python -c "
++            '"from mlflow.claude_code.hooks import stop_hook_handler; stop_hook_handler()"'
++        )
++
++
++def test_claude_setup_without_uv_env_var(runner, monkeypatch):
++    # Ensure UV environment variable is not set
++    monkeypatch.delenv("UV", raising=False)
++
++    with runner.isolated_filesystem():
++        result = runner.invoke(commands, ["claude"])
++        assert result.exit_code == 0
++
++        hook_command = _get_hook_command_from_settings()
++        assert hook_command == (
++            "python -c "
++            '"from mlflow.claude_code.hooks import stop_hook_handler; stop_hook_handler()"'
++        )

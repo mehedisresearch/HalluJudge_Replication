@@ -1,0 +1,588 @@
+diff --git a/doc/structural.xxml b/doc/structural.xxml
+index dce982caf55..6e0cdca0949 100644
+--- a/doc/structural.xxml
++++ b/doc/structural.xxml
+@@ -122,6 +122,9 @@
+ <!-- doxrox-include igraph_pagerank -->
+ <!-- doxrox-include igraph_personalized_pagerank -->
+ <!-- doxrox-include igraph_personalized_pagerank_vs -->
++<!-- doxrox-include igraph_linkrank -->
++<!-- doxrox-include igraph_personalized_linkrank -->
++<!-- doxrox-include igraph_personalized_linkrank_vs -->
+ <!-- doxrox-include igraph_constraint -->
+ <!-- doxrox-include igraph_maxdegree -->
+ <!-- doxrox-include igraph_strength -->
+diff --git a/include/igraph_centrality.h b/include/igraph_centrality.h
+index 816815b135a..deb62b8d999 100644
+--- a/include/igraph_centrality.h
++++ b/include/igraph_centrality.h
+@@ -116,6 +116,25 @@ IGRAPH_EXPORT igraph_error_t igraph_personalized_pagerank_vs(const igraph_t *gra
+                                                   igraph_vs_t reset_vids,
+                                                   const igraph_vector_t *weights, igraph_arpack_options_t *options);
+ 
++IGRAPH_EXPORT igraph_error_t igraph_linkrank(const igraph_t *graph, igraph_pagerank_algo_t algo,
++                                  igraph_vector_t *vector,
++                                  igraph_real_t *value, const igraph_es_t eids,
++                                  igraph_bool_t directed, igraph_real_t damping,
++                                  const igraph_vector_t *weights, igraph_arpack_options_t *options);
++IGRAPH_EXPORT igraph_error_t igraph_personalized_linkrank(const igraph_t *graph,
++                                               igraph_pagerank_algo_t algo, igraph_vector_t *vector,
++                                               igraph_real_t *value, const igraph_es_t eids,
++                                               igraph_bool_t directed, igraph_real_t damping,
++                                               const igraph_vector_t *reset,
++                                               const igraph_vector_t *weights, igraph_arpack_options_t *options);
++IGRAPH_EXPORT igraph_error_t igraph_personalized_linkrank_vs(const igraph_t *graph,
++                                                  igraph_pagerank_algo_t algo,
++                                                  igraph_vector_t *vector,
++                                                  igraph_real_t *value, const igraph_es_t eids,
++                                                  igraph_bool_t directed, igraph_real_t damping,
++                                                  igraph_vs_t reset_vids,
++                                                  const igraph_vector_t *weights, igraph_arpack_options_t *options);
++
+ IGRAPH_EXPORT igraph_error_t igraph_eigenvector_centrality(const igraph_t *graph, igraph_vector_t *vector,
+                                                 igraph_real_t *value,
+                                                 igraph_bool_t directed, igraph_bool_t scale,
+diff --git a/interfaces/functions.yaml b/interfaces/functions.yaml
+index 7c192deab4d..c6803bc6c45 100644
+--- a/interfaces/functions.yaml
++++ b/interfaces/functions.yaml
+@@ -735,6 +735,42 @@ igraph_personalized_pagerank_vs:
+         vids ON graph, weights ON graph, vector ON graph vids,
+         options ON algo
+ 
++igraph_linkrank:
++    PARAMS: |-
++        GRAPH graph, PAGERANKALGO algo=PRPACK,
++        OUT EDGE_QTY vector, OUT REAL value,
++        EDGE_SELECTOR eids=ALL, BOOLEAN directed=True,
++        REAL damping=0.85, OPTIONAL EDGEWEIGHTS weights,
++        OPTIONAL INOUT PAGERANKOPT options
++    DEPS: |-
++        eids ON graph, weights ON graph, vector ON graph eids,
++        options ON algo
++
++igraph_personalized_linkrank:
++    PARAMS: |-
++        GRAPH graph, PAGERANKALGO algo=PRPACK,
++        OUT EDGE_QTY vector, OUT REAL value,
++        EDGE_SELECTOR eids=ALL, BOOLEAN directed=True,
++        REAL damping=0.85, OPTIONAL VECTOR personalized,
++        OPTIONAL EDGEWEIGHTS weights,
++        OPTIONAL INOUT PAGERANKOPT options
++    DEPS: |-
++        eids ON graph, weights ON graph, vector ON graph eids,
++        options ON algo
++
++igraph_personalized_linkrank_vs:
++    PARAMS: |-
++        GRAPH graph, PAGERANKALGO algo=PRPACK,
++        PRIMARY OUT EDGE_QTY vector, OUT REAL value,
++        EDGE_SELECTOR eids=ALL, BOOLEAN directed=True,
++        REAL damping=0.85,
++        VERTEX_SELECTOR reset_vids,
++        OPTIONAL EDGEWEIGHTS weights,
++        OPTIONAL INOUT PAGERANKOPT options
++    DEPS: |-
++        eids ON graph, weights ON graph, vector ON graph eids,
++        options ON algo
++
+ igraph_rewire:
+     PARAMS: INOUT GRAPH rewire, INTEGER n, REWIRING_MODE mode=SIMPLE
+ 
+diff --git a/src/centrality/pagerank.c b/src/centrality/pagerank.c
+index 375170b7190..2a0668af8f2 100644
+--- a/src/centrality/pagerank.c
++++ b/src/centrality/pagerank.c
+@@ -713,3 +713,287 @@ static igraph_error_t igraph_i_personalized_pagerank_arpack(const igraph_t *grap
+ 
+     return IGRAPH_SUCCESS;
+ }
++
++/**
++ * \function pagerank_to_linkrank
++ * \brief Helper function to convert PageRank results to LinkRank.
++ *
++ * This function takes PageRank scores for vertices and converts them to LinkRank
++ * scores for edges using the formula: linkrank(e) = pagerank(source(e)) * weight(e) / strength_out(source(e))
++ *
++ * \param graph The input graph.
++ * \param pagerank_scores Vector containing PageRank scores for all vertices.
++ * \param linkrank_result Vector to store the LinkRank scores (will be resized).
++ * \param eids Edge selector specifying which edges to compute LinkRank for.
++ * \param weights Edge weights vector, or NULL for unweighted edges.
++ * \param directed Whether to treat the graph as directed.
++ * \return Error code.
++ */
++static igraph_error_t pagerank_to_linkrank(const igraph_t *graph,
++                                                     const igraph_vector_t *pagerank_scores,
++                                                     igraph_vector_t *linkrank_result,
++                                                     const igraph_es_t eids,
++                                                     const igraph_vector_t *weights,
++                                                     igraph_bool_t directed) {
++    igraph_eit_t eit;
++    igraph_vector_t strength;
++    igraph_integer_t no_of_edges_to_calc;
++    igraph_integer_t i;
++
++    /* Get the edges to calculate LinkRank for */
++    IGRAPH_CHECK(igraph_eit_create(graph, eids, &eit));
++    IGRAPH_FINALLY(igraph_eit_destroy, &eit);
++    no_of_edges_to_calc = IGRAPH_EIT_SIZE(eit);
++
++    /* Calculate vertex strengths (sum of outgoing edge weights) */
++    IGRAPH_VECTOR_INIT_FINALLY(&strength, igraph_vcount(graph));
++    IGRAPH_CHECK(igraph_strength(graph, &strength, igraph_vss_all(),
++                                 directed ? IGRAPH_OUT : IGRAPH_ALL, IGRAPH_LOOPS, weights));
++
++    /* Resize result vector */
++    IGRAPH_CHECK(igraph_vector_resize(linkrank_result, no_of_edges_to_calc));
++
++    /* Calculate LinkRank for each edge */
++    for (IGRAPH_EIT_RESET(eit), i = 0; !IGRAPH_EIT_END(eit); IGRAPH_EIT_NEXT(eit), i++) {
++        igraph_integer_t edge = IGRAPH_EIT_GET(eit);
++        igraph_integer_t from = IGRAPH_FROM(graph, edge);
++        igraph_real_t edge_weight = weights ? VECTOR(*weights)[edge] : 1.0;
++        igraph_real_t vertex_strength = VECTOR(strength)[from];
++        igraph_real_t vertex_pagerank = VECTOR(*pagerank_scores)[from];
++
++        if (vertex_strength > 0) {
++            VECTOR(*linkrank_result)[i] = vertex_pagerank * edge_weight / vertex_strength;
++        } else {
++            /* If vertex has no outgoing edges with positive weight, LinkRank is 0 */
++            VECTOR(*linkrank_result)[i] = 0.0;
++        }
++    }
++
++    igraph_vector_destroy(&strength);
++    igraph_eit_destroy(&eit);
++    IGRAPH_FINALLY_CLEAN(2);
++
++    return IGRAPH_SUCCESS;
++}
++
++/**
++ * \function igraph_linkrank
++ * \brief Calculates the LinkRank for the specified edges.
++ * \experimental
++ *
++ * LinkRank is the edge-based equivalent of PageRank. It represents the fraction 
++ * of time a random walker traversing the graph would spend on each edge.
++ * For each edge, LinkRank is calculated as:
++ * linkrank(e) = pagerank(source(e)) * weight(e) / strength_out(source(e))
++ *
++ * </para><para>
++ * This function first computes PageRank for all vertices, then transforms
++ * the results to LinkRank scores for the specified edges.
++ *
++ * </para><para>
++ * Note that the LinkRank of a given edge depends on the PageRank of its
++ * source vertex, so PageRank must be calculated for all vertices even if
++ * LinkRank is requested for only some edges.
++ *
++ * \param graph The graph object.
++ * \param algo The PageRank implementation to use. Possible values:
++ *    \c IGRAPH_PAGERANK_ALGO_ARPACK, \c IGRAPH_PAGERANK_ALGO_PRPACK.
++ * \param vector Pointer to an initialized vector, the result is
++ *    stored here. It is resized as needed.
++ * \param value Pointer to a real variable. When using \c IGRAPH_PAGERANK_ALGO_ARPACK,
++ *    the largest eigenvalue is stored here. It should be very close to one.
++ *    When using \c IGRAPH_PAGERANK_ALGO_PRPACK, it is set to 1.0.
++ *    This parameter can be a null pointer if not needed.
++ * \param eids Edge selector specifying which edges to compute LinkRank for.
++ * \param directed Boolean, whether to consider the directedness of the graph.
++ *    This is ignored for undirected graphs.
++ * \param damping The damping factor ("d" in the original paper). Must be in [0,1].
++ * \param weights Optional weights for edges. If this is a NULL pointer then 
++ *    every edge has the same weight. The weights are expected to be non-negative.
++ * \param options Options to ARPACK. See \ref igraph_arpack_options_t
++ *    for details. Note that the function overwrites the <code>n</code> (number
++ *    of vertices), <code>nev</code> (1), <code>ncv</code> (3) and <code>which</code>
++ *    (LM) parameters and it always starts the calculation from a non-random vector
++ *    calculated based on the degree of the vertices.
++ * \return Error code:
++ *    \c IGRAPH_EINVAL invalid damping factor, or invalid edge weights.
++ *    \c IGRAPH_ENOMEM not enough memory for temporary data.
++ * 
++ * Time complexity: depends on the input graph, usually it is O(|E|),
++ * the number of edges.
++ *
++ * \sa \ref igraph_pagerank() for the vertex-based PageRank implementation.
++ *
++ * \example examples/simple/igraph_linkrank.c
++ */
++igraph_error_t igraph_linkrank(const igraph_t *graph, igraph_pagerank_algo_t algo,
++                               igraph_vector_t *vector,
++                               igraph_real_t *value, const igraph_es_t eids,
++                               igraph_bool_t directed, igraph_real_t damping,
++                               const igraph_vector_t *weights, igraph_arpack_options_t *options) {
++    return igraph_personalized_linkrank(graph, algo, vector, value, eids,
++                                        directed, damping, NULL, weights,
++                                        options);
++}
++
++/**
++ * \function igraph_personalized_linkrank
++ * \brief Calculates the personalized LinkRank for the specified edges.
++ * \experimental
++ *
++ * The personalized LinkRank is based on personalized PageRank, where the random 
++ * walk restart distribution is specified by the reset vector rather than being uniform.
++ * LinkRank is then calculated as:
++ * linkrank(e) = personalized_pagerank(source(e)) * weight(e) / strength_out(source(e))
++ *
++ * </para><para>
++ * This function first computes personalized PageRank for all vertices using the
++ * specified reset distribution, then transforms the results to LinkRank scores 
++ * for the specified edges.
++ *
++ * </para><para>
++ * Note that the personalized LinkRank of a given edge depends on the personalized
++ * PageRank of its source vertex, so personalized PageRank must be calculated for 
++ * all vertices even if LinkRank is requested for only some edges.
++ *
++ * \param graph The graph object.
++ * \param algo The PageRank implementation to use. Possible values:
++ *    \c IGRAPH_PAGERANK_ALGO_ARPACK, \c IGRAPH_PAGERANK_ALGO_PRPACK.
++ * \param vector Pointer to an initialized vector, the result is
++ *    stored here. It is resized as needed.
++ * \param value Pointer to a real variable. When using \c IGRAPH_PAGERANK_ALGO_ARPACK,
++ *    the largest eigenvalue is stored here. It should be very close to one.
++ *    When using \c IGRAPH_PAGERANK_ALGO_PRPACK, it is set to 1.0.
++ *    This parameter can be a null pointer if not needed.
++ * \param eids Edge selector specifying which edges to compute LinkRank for.
++ * \param directed Boolean, whether to consider the directedness of the graph.
++ *    This is ignored for undirected graphs.
++ * \param damping The damping factor ("d" in the original paper). Must be in [0,1].
++ * \param reset The reset vector for personalized PageRank. This vector should
++ *    contain non-negative numbers; if it does not sum to 1, it will be normalized.
++ *    Supply a NULL pointer here to get the non-personalized LinkRank.
++ * \param weights Optional weights for edges. If this is a NULL pointer then 
++ *    every edge has the same weight. The weights are expected to be non-negative.
++ * \param options Options to ARPACK. See \ref igraph_arpack_options_t
++ *    for details. Note that the function overwrites the <code>n</code> (number
++ *    of vertices), <code>nev</code> (1), <code>ncv</code> (3) and <code>which</code>
++ *    (LM) parameters and it always starts the calculation from a non-random vector
++ *    calculated based on the degree of the vertices.
++ * \return Error code:
++ *    \c IGRAPH_EINVAL invalid damping factor, invalid edge weights,
++ *         \p eids or an invalid reset vector in \p reset.
++ *    \c IGRAPH_ENOMEM not enough memory for temporary data.
++ *
++ * Time complexity: depends on the input graph, usually it is O(|E|),
++ * the number of edges.
++ *
++ * \sa \ref igraph_linkrank() for the non-personalized implementation,
++ * \ref igraph_personalized_pagerank() for the vertex-based personalized PageRank implementation.
++ */
++igraph_error_t igraph_personalized_linkrank(const igraph_t *graph,
++                                            igraph_pagerank_algo_t algo, igraph_vector_t *vector,
++                                            igraph_real_t *value, const igraph_es_t eids,
++                                            igraph_bool_t directed, igraph_real_t damping,
++                                            const igraph_vector_t *reset,
++                                            const igraph_vector_t *weights,
++                                            igraph_arpack_options_t *options) {
++    igraph_vector_t pagerank_scores;
++    igraph_real_t pagerank_eigenvalue; /* Expected to be 1.0 */
++
++    /* Calculate PageRank for all vertices first */
++    IGRAPH_VECTOR_INIT_FINALLY(&pagerank_scores, igraph_vcount(graph));
++    IGRAPH_CHECK(igraph_personalized_pagerank(graph, algo, &pagerank_scores, &pagerank_eigenvalue,
++                                              igraph_vss_all(), directed, damping,
++                                              reset, weights, options));
++
++    /* Convert PageRank to LinkRank */
++    IGRAPH_CHECK(pagerank_to_linkrank(graph, &pagerank_scores, vector,
++                                               eids, weights, directed));
++
++    if (value) {
++        *value = pagerank_eigenvalue;
++    }
++
++    igraph_vector_destroy(&pagerank_scores);
++    IGRAPH_FINALLY_CLEAN(1);
++
++    return IGRAPH_SUCCESS;
++}
++
++/**
++ * \function igraph_personalized_linkrank_vs
++ * \brief Calculates the personalized LinkRank for the specified edges.
++ * \experimental
++ *
++ * This simplified interface takes a vertex sequence and resets the random walk to
++ * one of the vertices in the specified vertex sequence, chosen uniformly. The
++ * LinkRank is then calculated as:
++ * linkrank(e) = personalized_pagerank(source(e)) * weight(e) / strength_out(source(e))
++ *
++ * \param graph The graph object.
++ * \param algo The PageRank implementation to use. Possible values:
++ *    \c IGRAPH_PAGERANK_ALGO_ARPACK, \c IGRAPH_PAGERANK_ALGO_PRPACK.
++ * \param vector Pointer to an initialized vector, the result is
++ *    stored here. It is resized as needed.
++ * \param value Pointer to a real variable. When using \c IGRAPH_PAGERANK_ALGO_ARPACK,
++ *    the largest eigenvalue is stored here. It should be very close to one.
++ *    When using \c IGRAPH_PAGERANK_ALGO_PRPACK, it is set to 1.0.
++ *    This parameter can be a null pointer if not needed.
++ * \param eids Edge selector specifying which edges to compute LinkRank for.
++ * \param directed Boolean, whether to consider the directedness of the graph.
++ *    This is ignored for undirected graphs.
++ * \param damping The damping factor ("d" in the original paper). Must be in [0,1].
++ * \param reset_vids Vertex sequence specifying the vertices used in the reset
++ *    distribution. All vertices in this sequence get equal probability in the
++ *    reset distribution.
++ * \param weights Optional weights for edges. If this is a NULL pointer then 
++ *    every edge has the same weight. The weights are expected to be non-negative.
++ * \param options Options to ARPACK. See \ref igraph_arpack_options_t
++ *    for details. Note that the function overwrites the <code>n</code> (number
++ *    of vertices), <code>nev</code> (1), <code>ncv</code> (3) and <code>which</code>
++ *    (LM) parameters and it always starts the calculation from a non-random vector
++ *    calculated based on the degree of the vertices.
++ * \return Error code:
++ *    \c IGRAPH_EINVAL invalid damping factor, invalid edge weights,
++ *         \p eids or invalid vertex sequence in \p reset_vids.
++ *    \c IGRAPH_ENOMEM not enough memory for temporary data.
++ *
++ * Time complexity: depends on the input graph, usually it is O(|E|),
++ * the number of edges.
++ *
++ * \sa \ref igraph_linkrank() for the non-personalized implementation,
++ * \ref igraph_personalized_linkrank() for the personalized implementation
++ * with an explicit reset vector.
++ */
++igraph_error_t igraph_personalized_linkrank_vs(const igraph_t *graph,
++                                               igraph_pagerank_algo_t algo,
++                                               igraph_vector_t *vector,
++                                               igraph_real_t *value, const igraph_es_t eids,
++                                               igraph_bool_t directed, igraph_real_t damping,
++                                               igraph_vs_t reset_vids,
++                                               const igraph_vector_t *weights,
++                                               igraph_arpack_options_t *options) {
++    igraph_vector_t reset;
++    igraph_vit_t vit;
++
++    IGRAPH_VECTOR_INIT_FINALLY(&reset, igraph_vcount(graph));
++    IGRAPH_CHECK(igraph_vit_create(graph, reset_vids, &vit));
++    IGRAPH_FINALLY(igraph_vit_destroy, &vit);
++
++    while (!IGRAPH_VIT_END(vit)) {
++        VECTOR(reset)[IGRAPH_VIT_GET(vit)]++;
++        IGRAPH_VIT_NEXT(vit);
++    }
++    igraph_vit_destroy(&vit);
++    IGRAPH_FINALLY_CLEAN(1);
++
++    IGRAPH_CHECK(igraph_personalized_linkrank(graph, algo, vector,
++                 value, eids, directed,
++                 damping, &reset, weights,
++                 options));
++
++    igraph_vector_destroy(&reset);
++    IGRAPH_FINALLY_CLEAN(1);
++
++    return IGRAPH_SUCCESS;
++}
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 6af4023fb7f..3a5aac60a5f 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -999,6 +999,7 @@ add_benchmarks(
+   igraph_induced_subgraph
+   igraph_induced_subgraph_edges
+   igraph_layout_umap
++  igraph_linkrank
+   igraph_matrix_transpose
+   igraph_maximal_cliques
+   igraph_neighborhood
+diff --git a/tests/unit/igraph_linkrank.c b/tests/unit/igraph_linkrank.c
+new file mode 100644
+index 00000000000..92fd2d29315
+--- /dev/null
++++ b/tests/unit/igraph_linkrank.c
+@@ -0,0 +1,153 @@
++/* -*- mode: C -*-  */
++/*
++   IGraph library.
++   Copyright (C) 2025  The igraph development team <igraph@igraph.org>
++
++   This program is free software; you can redistribute it and/or modify
++   it under the terms of the GNU General Public License as published by
++   the Free Software Foundation; either version 2 of the License, or
++   (at your option) any later version.
++
++   This program is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++   GNU General Public License for more details.
++
++   You should have received a copy of the GNU General Public License
++   along with this program.  If not, see <https://www.gnu.org/licenses/>.
++*/
++
++#include <igraph.h>
++#include <math.h>
++#include <float.h>
++
++#include "test_utilities.h"
++
++int is_almost_one(igraph_real_t x) {
++    /* 2^5 = 32 is 5 binary digits  of tolerance */
++    if (fabs(x - 1) > 32*DBL_EPSILON) {
++        printf("Expected value to be 1, but actually got %15g.", x);
++        return 0;
++    }
++    return 1;
++}
++
++int main(void) {
++
++    igraph_t g;
++    igraph_vector_t res, reset, weights;
++    igraph_arpack_options_t arpack_options;
++    igraph_real_t value;
++
++    igraph_rng_seed(igraph_rng_default(), 137);
++    igraph_arpack_options_init(&arpack_options);
++
++    /* Test graph taken from PageRank tests - simple directed graph */
++    printf("LinkRank Test 1 - Simple directed graph\n");
++    igraph_small(&g, 4, IGRAPH_DIRECTED, 0, 1, 0, 2, 1, 0, 1, 3, 2, 3, 3, 2, -1);
++
++    igraph_vector_init(&res, 0);
++
++    /* Test unweighted LinkRank for all edges */
++    igraph_linkrank(&g, IGRAPH_PAGERANK_ALGO_PRPACK, &res, &value,
++                    igraph_ess_all(IGRAPH_EDGEORDER_ID), 1, 0.85, 0, 0);
++    printf("PRPACK: "); print_vector(&res);
++    IGRAPH_ASSERT(is_almost_one(value));
++
++    igraph_linkrank(&g, IGRAPH_PAGERANK_ALGO_ARPACK, &res, &value,
++                    igraph_ess_all(IGRAPH_EDGEORDER_ID), 1, 0.85, 0, &arpack_options);
++    printf("ARPACK: "); print_vector(&res);
++    IGRAPH_ASSERT(is_almost_one(value));
++
++    /* Test weighted LinkRank */
++    printf("\nLinkRank Test 2 - Weighted edges\n");
++    igraph_vector_init(&weights, 6);
++    VECTOR(weights)[0] = 2.0;
++    VECTOR(weights)[1] = 1.0;
++    VECTOR(weights)[2] = 3.0;
++    VECTOR(weights)[3] = 1.0;
++    VECTOR(weights)[4] = 2.0;
++    VECTOR(weights)[5] = 1.0;
++
++    igraph_linkrank(&g, IGRAPH_PAGERANK_ALGO_PRPACK, &res, &value,
++                    igraph_ess_all(IGRAPH_EDGEORDER_ID), 1, 0.85, &weights, 0);
++    printf("PRPACK weighted: "); print_vector(&res);
++
++    /* Test personalized LinkRank */
++    printf("\nLinkRank Test 3 - Personalized LinkRank\n");
++    igraph_vector_init(&reset, 4);
++    VECTOR(reset)[0] = 1.0;
++    VECTOR(reset)[1] = 0.0;
++    VECTOR(reset)[2] = 0.0;
++    VECTOR(reset)[3] = 0.0;
++
++    igraph_personalized_linkrank(&g, IGRAPH_PAGERANK_ALGO_PRPACK, &res, &value,
++                                 igraph_ess_all(IGRAPH_EDGEORDER_ID), 1, 0.85, &reset, 0, 0);
++    printf("PRPACK personalized: "); print_vector(&res);
++
++    /* Test personalized LinkRank with vertex selector */
++    printf("\nLinkRank Test 4 - Personalized LinkRank with vertex selector\n");
++    igraph_personalized_linkrank_vs(&g, IGRAPH_PAGERANK_ALGO_PRPACK, &res, &value,
++                                    igraph_ess_all(IGRAPH_EDGEORDER_ID), 1, 0.85, 
++                                    igraph_vss_1(0), 0, 0);
++    printf("PRPACK personalized vs: "); print_vector(&res);
++
++    /* Test edge subset */
++    printf("\nLinkRank Test 5 - Edge subset\n");
++    igraph_es_t es;
++    igraph_vector_int_t edge_vec;
++    igraph_vector_int_init(&edge_vec, 2);
++    VECTOR(edge_vec)[0] = 0;
++    VECTOR(edge_vec)[1] = 3;
++    igraph_es_vector(&es, &edge_vec);
++    igraph_linkrank(&g, IGRAPH_PAGERANK_ALGO_PRPACK, &res, &value,
++                    es, 1, 0.85, 0, 0);
++    printf("PRPACK subset (edges 0,3): "); print_vector(&res);
++    igraph_es_destroy(&es);
++    igraph_vector_int_destroy(&edge_vec);
++
++    /* Test star graph (undirected) */
++    printf("\nLinkRank Test 6 - Undirected star\n");
++    igraph_destroy(&g);
++    igraph_star(&g, 5, IGRAPH_STAR_UNDIRECTED, 0);
++
++    igraph_linkrank(&g, IGRAPH_PAGERANK_ALGO_PRPACK, &res, &value,
++                    igraph_ess_all(IGRAPH_EDGEORDER_ID), 0, 0.85, 0, 0);
++    printf("PRPACK star: "); print_vector(&res);
++
++    /* Test null graph (empty graph with 0 vertices) */
++    printf("\nLinkRank Test 7 - Null graph\n");
++    igraph_destroy(&g);
++    igraph_empty(&g, 0, IGRAPH_DIRECTED);
++
++    igraph_linkrank(&g, IGRAPH_PAGERANK_ALGO_PRPACK, &res, &value,
++                    igraph_ess_all(IGRAPH_EDGEORDER_ID), 1, 0.85, 0, 0);
++    printf("PRPACK null graph: "); print_vector(&res);
++
++    /* Test singleton graph (1 vertex, no edges) */
++    printf("\nLinkRank Test 8 - Singleton graph\n");
++    igraph_destroy(&g);
++    igraph_empty(&g, 1, IGRAPH_DIRECTED);
++
++    igraph_linkrank(&g, IGRAPH_PAGERANK_ALGO_PRPACK, &res, &value,
++                    igraph_ess_all(IGRAPH_EDGEORDER_ID), 1, 0.85, 0, 0);
++    printf("PRPACK singleton: "); print_vector(&res);
++
++    /* Test singleton graph with self-loop */
++    printf("\nLinkRank Test 9 - Singleton graph with self-loop\n");
++    igraph_destroy(&g);
++    igraph_small(&g, 1, IGRAPH_DIRECTED, 0, 0, -1);
++
++    igraph_linkrank(&g, IGRAPH_PAGERANK_ALGO_PRPACK, &res, &value,
++                    igraph_ess_all(IGRAPH_EDGEORDER_ID), 1, 0.85, 0, 0);
++    printf("PRPACK singleton with self-loop: "); print_vector(&res);
++
++    /* Cleanup */
++    igraph_vector_destroy(&res);
++    igraph_vector_destroy(&reset);
++    igraph_vector_destroy(&weights);
++    igraph_destroy(&g);
++
++    VERIFY_FINALLY_STACK();
++    return 0;
++}
+\ No newline at end of file
+diff --git a/tests/unit/igraph_linkrank.out b/tests/unit/igraph_linkrank.out
+new file mode 100644
+index 00000000000..1ffac1ebbe1
+--- /dev/null
++++ b/tests/unit/igraph_linkrank.out
+@@ -0,0 +1,27 @@
++LinkRank Test 1 - Simple directed graph
++PRPACK: ( 0.0326087 0.0326087 0.0326087 0.0326087 0.434783 0.434783 )
++ARPACK: ( 0.0326087 0.0326087 0.0326087 0.0326087 0.434783 0.434783 )
++
++LinkRank Test 2 - Weighted edges
++PRPACK weighted: ( 0.06409 0.032045 0.0689824 0.0229941 0.408023 0.403865 )
++
++LinkRank Test 3 - Personalized LinkRank
++PRPACK personalized: ( 0.0915332 0.0915332 0.0389016 0.0389016 0.381656 0.357474 )
++
++LinkRank Test 4 - Personalized LinkRank with vertex selector
++PRPACK personalized vs: ( 0.0915332 0.0915332 0.0389016 0.0389016 0.381656 0.357474 )
++
++LinkRank Test 5 - Edge subset
++PRPACK subset (edges 0,3): ( 0.0326087 0.0326087 )
++
++LinkRank Test 6 - Undirected star
++PRPACK star: ( 0.131081 0.131081 0.131081 0.131081 )
++
++LinkRank Test 7 - Null graph
++PRPACK null graph: (  )
++
++LinkRank Test 8 - Singleton graph
++PRPACK singleton: (  )
++
++LinkRank Test 9 - Singleton graph with self-loop
++PRPACK singleton with self-loop: ( 1 )

@@ -1,0 +1,163 @@
+diff --git a/.github/workflows/go-tests.yml b/.github/workflows/go-tests.yml
+new file mode 100644
+index 0000000..d26f9eb
+--- /dev/null
++++ b/.github/workflows/go-tests.yml
+@@ -0,0 +1,16 @@
++name: Go Tests
++
++on:
++  push:
++    branches: [ master ]
++
++jobs:
++  test:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-go@v5
++        with:
++          go-version: '1.24'
++      - name: Run tests
++        run: go test ./...
+diff --git a/examples/customTemplate/main.go b/examples/customTemplate/main.go
+index 4659d7f..5ad52a2 100644
+--- a/examples/customTemplate/main.go
++++ b/examples/customTemplate/main.go
+@@ -4,7 +4,7 @@ import "github.com/integrii/flaggy"
+ 
+ // The custom help message template.
+ // For rendering text/template will be used: https://godoc.org/text/template
+-// Object propperties can be looked up here: https://github.com/integrii/flaggy/blob/master/helpValues.go
++// Object properties can be looked up here: https://github.com/integrii/flaggy/blob/master/helpValues.go
+ const helpTemplate = `{{.CommandName}}{{if .Description}} - {{.Description}}{{end}}{{if .PrependMessage}}
+ {{.PrependMessage}}{{end}}
+ {{if .UsageString}}
+diff --git a/examples/trailingArguments/main.go b/examples/trailingArguments/main.go
+index 418e696..d41a83d 100644
+--- a/examples/trailingArguments/main.go
++++ b/examples/trailingArguments/main.go
+@@ -29,7 +29,7 @@ func main() {
+ 	// Parse the subcommand and all flags
+ 	flaggy.Parse()
+ 
+-	// here you will see all arguments passsed after the first positional 'testPositional' string is parsed
++	// here you will see all arguments passed after the first positional 'testPositional' string is parsed
+ 	fmt.Println(flaggy.TrailingArguments)
+ 	// Input:
+ 	// ./trailingArguments one two three
+diff --git a/flaggy_test.go b/flaggy_test.go
+index 5bee0c9..ea4bb3f 100644
+--- a/flaggy_test.go
++++ b/flaggy_test.go
+@@ -57,7 +57,7 @@ func TestTrailingArgumentsNoDashes(t *testing.T) {
+ }
+ 
+ // TestComplexNesting tests various levels of nested subcommands and
+-// positional values intermixed with eachother.
++// positional values intermixed with each other.
+ func TestComplexNesting(t *testing.T) {
+ 
+ 	flaggy.DebugMode = true
+diff --git a/go.mod b/go.mod
+index 23ad7c5..3a61a3e 100644
+--- a/go.mod
++++ b/go.mod
+@@ -1,5 +1,5 @@
+ module github.com/integrii/flaggy
+ 
+-go 1.12
++go 1.24
+ 
+ require github.com/google/go-cmp v0.5.6 // for tests only
+diff --git a/helpValues.go b/helpValues.go
+index 08e885c..3d79277 100644
+--- a/helpValues.go
++++ b/helpValues.go
+@@ -250,7 +250,7 @@ func getLongestNameLength(slice interface{}, min int) int {
+ 
+ 	s := reflect.ValueOf(slice)
+ 	if s.Kind() != reflect.Slice {
+-		log.Panicf("Paremeter given to getLongestNameLength() is of type %s. Expected slice", s.Kind())
++		log.Panicf("Parameter given to getLongestNameLength() is of type %s. Expected slice", s.Kind())
+ 	}
+ 
+ 	for i := 0; i < s.Len(); i++ {
+diff --git a/helpValues_blackbox_test.go b/helpValues_blackbox_test.go
+index 35f8eef..0dfdea4 100644
+--- a/helpValues_blackbox_test.go
++++ b/helpValues_blackbox_test.go
+@@ -64,7 +64,7 @@ func TestHelpWithMissingSCName(t *testing.T) {
+ 	flaggy.ParseArgs([]string{"x"})
+ }
+ 
+-// TestHelpOutput tests the dislay of help with -h
++// TestHelpOutput tests the display of help with -h
+ func TestHelpOutput(t *testing.T) {
+ 	flaggy.ResetParser()
+ 	// flaggy.DebugMode = true
+diff --git a/parsedValue.go b/parsedValue.go
+index 04ada32..e3a8455 100644
+--- a/parsedValue.go
++++ b/parsedValue.go
+@@ -1,6 +1,6 @@
+ package flaggy
+ 
+-// parsedValue represents a flag or subcommand that was parsed.  Primairily used
++// parsedValue represents a flag or subcommand that was parsed.  Primarily used
+ // to account for all parsed values in order to determine if unknown values were
+ // passed to the root parser after all subcommands have been parsed.
+ type parsedValue struct {
+@@ -13,7 +13,7 @@ type parsedValue struct {
+ // supplied values set
+ func newParsedValue(key string, value string, isPositional bool) parsedValue {
+ 	if len(key) == 0 && len(value) == 0 {
+-		panic("cant add parsed value with no key or value")
++		panic("can't add parsed value with no key or value")
+ 	}
+ 	return parsedValue{
+ 		Key:          key,
+diff --git a/subCommand.go b/subCommand.go
+index c82c081..0e80bb4 100644
+--- a/subCommand.go
++++ b/subCommand.go
+@@ -276,7 +276,7 @@ func (sc *Subcommand) parse(p *Parser, args []string, depth int) error {
+ 		for _, cmd := range sc.Subcommands {
+ 			// debugPrint("Subcommand being compared", relativeDepth, "==", cmd.Position, "and", v, "==", cmd.Name, "==", cmd.ShortName)
+ 			if relativeDepth == cmd.Position && (v == cmd.Name || v == cmd.ShortName) {
+-				debugPrint("Decending into positional subcommand", cmd.Name, "at relativeDepth", relativeDepth, "and absolute depth", depth+1)
++				debugPrint("Descending into positional subcommand", cmd.Name, "at relativeDepth", relativeDepth, "and absolute depth", depth+1)
+ 				return cmd.parse(p, args, depth+parsedArgCount) // continue recursive positional parsing
+ 			}
+ 		}
+diff --git a/subcommand_test.go b/subcommand_test.go
+index d47c3ee..209b2ea 100644
+--- a/subcommand_test.go
++++ b/subcommand_test.go
+@@ -52,7 +52,7 @@ func TestExitOnUnknownFlag(t *testing.T) {
+ 	var expectedFlag string
+ 	var expectedPositional string
+ 	flaggy.ResetParser()
+-	flaggy.String(&expectedFlag, "f", "flag", "an expected positonal flag")
++	flaggy.String(&expectedFlag, "f", "flag", "an expected positional flag")
+ 	flaggy.AddPositionalValue(&expectedPositional, "positionalTest", 1, true, "A test positional value")
+ 	flaggy.ParseArgs([]string{"positionalHere", "-f", "flagHere", "unexpectedValue"})
+ }
+@@ -74,7 +74,7 @@ func TestExitOnUnknownFlagWithValue(t *testing.T) {
+ 	var expectedFlag string
+ 	var expectedPositional string
+ 	flaggy.ResetParser()
+-	flaggy.String(&expectedFlag, "f", "flag", "an expected positonal flag")
++	flaggy.String(&expectedFlag, "f", "flag", "an expected positional flag")
+ 	flaggy.AddPositionalValue(&expectedPositional, "positionalTest", 1, true, "A test positional value")
+ 	flaggy.ParseArgs([]string{"positionalHere", "-f", "flagHere", "--unexpectedValue=true"})
+ }
+@@ -100,7 +100,7 @@ func TestNextArgDoesNotExist(t *testing.T) {
+ 	defer func() {
+ 		r := recover()
+ 		if r == nil {
+-			t.Fatal("Expected crash when next arg not specifid")
++			t.Fatal("Expected crash when next arg not specified")
+ 		}
+ 	}()
+ 	flaggy.ResetParser()

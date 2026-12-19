@@ -1,0 +1,216 @@
+diff --git a/pkg/provider/github/acl.go b/pkg/provider/github/acl.go
+index 7d6692d93e..e4f420d160 100644
+--- a/pkg/provider/github/acl.go
++++ b/pkg/provider/github/acl.go
+@@ -209,10 +209,7 @@ func (v *Provider) aclCheckAll(ctx context.Context, rev *info.Event) (bool, erro
+ 	// This can only happen with GithubApp and Bots.
+ 	// Ex: dependabot, bots
+ 	if rev.PullRequestNumber != 0 {
+-		isSameCloneURL, err := v.checkPullRequestForSameURL(ctx, rev)
+-		if err != nil {
+-			return false, err
+-		}
++		isSameCloneURL := v.checkPullRequestForSameURL(ctx, rev)
+ 		if isSameCloneURL {
+ 			return true, nil
+ 		}
+@@ -242,25 +239,17 @@ func (v *Provider) aclCheckAll(ctx context.Context, rev *info.Event) (bool, erro
+ }
+ 
+ // checkPullRequestForSameURL checks If PullRequests are for same clone URL and different branches
+-// means if the user has access to create a branch in the repository without forking or having any permissions then PAC should allow to run CI.
++// means if the user has access to create a branch in the repository without forking or having any
++// permissions then PAC should allow to run CI.
+ //
+ //	ex: dependabot, *[bot] etc...
+-func (v *Provider) checkPullRequestForSameURL(ctx context.Context, runevent *info.Event) (bool, error) {
+-	pr, resp, err := wrapAPI(v, "get_pull_request", func() (*github.PullRequest, *github.Response, error) {
+-		return v.Client().PullRequests.Get(ctx, runevent.Organization, runevent.Repository, runevent.PullRequestNumber)
+-	})
+-	if err != nil {
+-		return false, err
+-	}
+-	if resp != nil && resp.StatusCode == http.StatusNotFound {
+-		return false, nil
+-	}
+-
+-	if pr.GetHead().GetRepo().GetCloneURL() == pr.GetBase().GetRepo().GetCloneURL() && pr.GetHead().GetRef() != pr.GetBase().GetRef() {
+-		return true, nil
++//
++// HeadURL is set by getPullRequest() before aclCheckAll; if missing, fall through to other ACL checks.
++func (v *Provider) checkPullRequestForSameURL(_ context.Context, runevent *info.Event) bool {
++	if runevent.HeadURL == "" {
++		return false
+ 	}
+-
+-	return false, nil
++	return runevent.HeadURL == runevent.BaseURL && runevent.HeadBranch != runevent.BaseBranch
+ }
+ 
+ // checkSenderOrgMembership Get sender user's organization. We can
+diff --git a/pkg/provider/github/acl_test.go b/pkg/provider/github/acl_test.go
+index d957d16551..0e709932b4 100644
+--- a/pkg/provider/github/acl_test.go
++++ b/pkg/provider/github/acl_test.go
+@@ -2,7 +2,6 @@ package github
+ 
+ import (
+ 	"encoding/base64"
+-	"encoding/json"
+ 	"fmt"
+ 	"net/http"
+ 	"testing"
+@@ -690,12 +689,10 @@ func TestAclCheckAll(t *testing.T) {
+ }
+ 
+ func TestIfPullRequestIsForSameRepoWithoutFork(t *testing.T) {
+-	iddd := int64(1234)
+ 	tests := []struct {
+ 		name              string
+ 		event             *info.Event
+ 		commitFiles       []*github.CommitFile
+-		pullRequest       *github.PullRequest
+ 		pullRequestNumber int
+ 		allowed           bool
+ 		wantError         bool
+@@ -707,53 +704,25 @@ func TestIfPullRequestIsForSameRepoWithoutFork(t *testing.T) {
+ 				Sender:            "nonowner",
+ 				Repository:        "repo",
+ 				PullRequestNumber: 1,
+-			},
+-			pullRequest: &github.PullRequest{
+-				ID:     &iddd,
+-				Number: github.Ptr(1),
+-				Head: &github.PullRequestBranch{
+-					Ref: github.Ptr("main"),
+-					Repo: &github.Repository{
+-						CloneURL: github.Ptr("http://org.com/owner/repo"),
+-					},
+-				},
+-				Base: &github.PullRequestBranch{
+-					Ref: github.Ptr("dependabot"),
+-					Repo: &github.Repository{
+-						CloneURL: github.Ptr("http://org.com/owner/repo"),
+-					},
+-				},
++				HeadURL:           "http://org.com/owner/repo",
++				BaseURL:           "http://org.com/owner/repo",
++				HeadBranch:        "main",
++				BaseBranch:        "dependabot",
+ 			},
+ 			pullRequestNumber: 1,
+ 			allowed:           true,
+ 			wantError:         false,
+ 		}, {
+-			name: "failed to get Pull Request",
++			name: "when HeadURL is not populated on the event",
+ 			event: &info.Event{
+ 				Organization:      "owner",
+ 				Sender:            "nonowner",
+ 				Repository:        "repo",
+-				PullRequestNumber: 2,
+-			},
+-			pullRequest: &github.PullRequest{
+-				ID:     &iddd,
+-				Number: github.Ptr(1),
+-				Head: &github.PullRequestBranch{
+-					Ref: github.Ptr("main"),
+-					Repo: &github.Repository{
+-						CloneURL: github.Ptr("http://org.com/owner/repo"),
+-					},
+-				},
+-				Base: &github.PullRequestBranch{
+-					Ref: github.Ptr("dependabot"),
+-					Repo: &github.Repository{
+-						CloneURL: github.Ptr("http://org.com/owner/repo"),
+-					},
+-				},
++				PullRequestNumber: 1,
+ 			},
+ 			pullRequestNumber: 1,
+ 			allowed:           false,
+-			wantError:         true,
++			wantError:         false,
+ 		}, {
+ 			name: "when pull request raised by non owner to the repository where non owner don't have any permissions",
+ 			event: &info.Event{
+@@ -761,22 +730,10 @@ func TestIfPullRequestIsForSameRepoWithoutFork(t *testing.T) {
+ 				Sender:            "nonowner",
+ 				Repository:        "repo",
+ 				PullRequestNumber: 1,
+-			},
+-			pullRequest: &github.PullRequest{
+-				ID:     &iddd,
+-				Number: github.Ptr(1),
+-				Head: &github.PullRequestBranch{
+-					Ref: github.Ptr("main"),
+-					Repo: &github.Repository{
+-						CloneURL: github.Ptr("http://org.com/owner/repo"),
+-					},
+-				},
+-				Base: &github.PullRequestBranch{
+-					Ref: github.Ptr("dependabot"),
+-					Repo: &github.Repository{
+-						CloneURL: github.Ptr("http://org.com/owner/repo1"),
+-					},
+-				},
++				HeadURL:           "http://org.com/owner/repo",
++				BaseURL:           "http://org.com/owner/repo1",
++				HeadBranch:        "main",
++				BaseBranch:        "dependabot",
+ 			},
+ 			pullRequestNumber: 1,
+ 			allowed:           false,
+@@ -785,14 +742,9 @@ func TestIfPullRequestIsForSameRepoWithoutFork(t *testing.T) {
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+-			fakeclient, mux, _, teardown := ghtesthelper.SetupGH()
++			fakeclient, _, _, teardown := ghtesthelper.SetupGH()
+ 			defer teardown()
+ 			ctx, _ := rtesting.SetupFakeContext(t)
+-			mux.HandleFunc(fmt.Sprintf("/repos/%s/%s/pulls/%d",
+-				tt.event.Organization, tt.event.Repository, tt.pullRequestNumber), func(rw http.ResponseWriter, _ *http.Request) {
+-				b, _ := json.Marshal(tt.pullRequest)
+-				fmt.Fprint(rw, string(b))
+-			})
+ 
+ 			repo := &v1alpha1.Repository{Spec: v1alpha1.RepositorySpec{
+ 				Settings: &v1alpha1.Settings{},
+diff --git a/pkg/provider/github/github.go b/pkg/provider/github/github.go
+index 9a680416ac..766c7ee265 100644
+--- a/pkg/provider/github/github.go
++++ b/pkg/provider/github/github.go
+@@ -63,6 +63,7 @@ type Provider struct {
+ 	triggerEvent       string
+ 	cachedChangedFiles *changedfiles.ChangedFiles
+ 	commitInfo         *github.Commit
++	cachedPullRequest  *github.PullRequest
+ 	pacUserLogin       string // user/bot login used by PAC
+ }
+ 
+@@ -499,14 +500,18 @@ func (v *Provider) concatAllYamlFiles(ctx context.Context, objects []*github.Tre
+ 	return allTemplates, nil
+ }
+ 
+-// getPullRequest get a pull request details.
++// getPullRequest get a pull request details, caching the result for the lifetime of the event.
+ func (v *Provider) getPullRequest(ctx context.Context, runevent *info.Event) (*info.Event, error) {
+-	pr, _, err := wrapAPI(v, "get_pull_request", func() (*github.PullRequest, *github.Response, error) {
+-		return v.Client().PullRequests.Get(ctx, runevent.Organization, runevent.Repository, runevent.PullRequestNumber)
+-	})
+-	if err != nil {
+-		return runevent, err
++	if v.cachedPullRequest == nil {
++		pr, _, err := wrapAPI(v, "get_pull_request", func() (*github.PullRequest, *github.Response, error) {
++			return v.Client().PullRequests.Get(ctx, runevent.Organization, runevent.Repository, runevent.PullRequestNumber)
++		})
++		if err != nil {
++			return runevent, err
++		}
++		v.cachedPullRequest = pr
+ 	}
++	pr := v.cachedPullRequest
+ 	// Make sure to use the Base for Default BaseBranch or there would be a potential hijack
+ 	runevent.DefaultBranch = pr.GetBase().GetRepo().GetDefaultBranch()
+ 	runevent.URL = pr.GetBase().GetRepo().GetHTMLURL()

@@ -1,0 +1,767 @@
+diff --git a/OTGW-ModUpdateServer-impl.h b/OTGW-ModUpdateServer-impl.h
+index 8900df2909..2fdd352b7d 100644
+--- a/OTGW-ModUpdateServer-impl.h
++++ b/OTGW-ModUpdateServer-impl.h
+@@ -27,11 +27,8 @@
+ #include "StreamString.h"
+ #include "Wire.h"
+ #include "OTGW-ModUpdateServer.h"
+-#include <Hash.h>
+-
+ // External flag to track ESP flashing state
+ extern bool isESPFlashing;
+-#include <base64.h>
+ 
+ #ifndef Debug
+   //#warning Debug() was not defined!
+@@ -45,9 +42,6 @@ extern bool isESPFlashing;
+ namespace esp8266httpupdateserver {
+ using namespace esp8266webserver;
+ 
+-// RFC 6455 WebSocket Protocol - supported version
+-static const char WEBSOCKET_VERSION[] = "13";
+-
+ /**
+ static const char serverIndex2[] PROGMEM =
+   R"(<html charset="UTF-8">
+@@ -77,10 +71,6 @@ ESP8266HTTPUpdateServerTemplate<ServerType>::ESP8266HTTPUpdateServerTemplate(boo
+   _username = emptyString;
+   _password = emptyString;
+   _authenticated = false;
+-  _eventClientActive = false;
+-  _isWebSocket = false;
+-  _lastEventMs = 0;
+-  _lastEventPhase = UPDATE_IDLE;
+   _lastDogFeedTime = 0;
+   _lastFeedbackBytes = 0;
+   _lastFeedbackTime = 0;
+@@ -107,11 +97,6 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+       _setStatus(UPDATE_WRITE, _status.target, _status.flash_written, _status.flash_total, _status.filename, emptyString);
+     });
+ 
+-    // Collect headers needed for WebSocket handshake
+-    const char * headerkeys[] = {"Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version"};
+-    size_t headerkeyssize = sizeof(headerkeys)/sizeof(char*);
+-    _server->collectHeaders(headerkeys, headerkeyssize);
+-
+     // handler for the /update form page
+     _server->on(path.c_str(), HTTP_GET, [&](){
+       if(_username != emptyString && _password != emptyString && !_server->authenticate(_username.c_str(), _password.c_str()))
+@@ -125,99 +110,13 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+       _sendStatusJson();
+     });
+ 
+-    _server->on("/events", HTTP_GET, [&](){
+-      if(_username != emptyString && _password != emptyString && !_server->authenticate(_username.c_str(), _password.c_str()))
+-        return _server->requestAuthentication();
+-
+-      // Check for WebSocket Upgrade
+-      if (_server->header("Upgrade").equalsIgnoreCase("websocket")) {
+-          // RFC 6455: Validate Sec-WebSocket-Version header
+-          String version = _server->header("Sec-WebSocket-Version");
+-          if (version.isEmpty()) {
+-              // Missing version header
+-              _server->sendHeader("Sec-WebSocket-Version", WEBSOCKET_VERSION);
+-              _server->send(400, "text/plain", "Missing Sec-WebSocket-Version header");
+-              return;
+-          }
+-          if (version != WEBSOCKET_VERSION) {
+-              // Unsupported version
+-              _server->sendHeader("Sec-WebSocket-Version", WEBSOCKET_VERSION);
+-              _server->send(400, "text/plain", "WebSocket version not supported");
+-              return;
+-          }
+-
+-          String keyHeader = _server->header("Sec-WebSocket-Key");
+-          // RFC 6455 requires WebSocket key to be exactly 24 base64 characters (16 bytes encoded)
+-          if (keyHeader.length() != 24) {
+-              // Invalid or missing key
+-              _server->send(400, "text/plain", "Invalid Sec-WebSocket-Key header");
+-              return;
+-          }
+-          
+-          // Calculate Sec-WebSocket-Accept
+-          // Use char buffer to avoid heap fragmentation from String concatenation
+-          // Buffer size: 24 (validated key) + 36 (magic string) + 1 (null) = 61 bytes
+-          // Allocated 64 bytes for alignment and safety margin
+-          char keyWithMagic[64];
+-          snprintf(keyWithMagic, sizeof(keyWithMagic), "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", keyHeader.c_str());
+-          
+-          uint8_t hash[20];
+-          sha1(keyWithMagic, &hash[0]);
+-          String accept = base64::encode(hash, 20);
+-
+-          _server->sendHeader("Upgrade", "websocket");
+-          _server->sendHeader("Connection", "Upgrade");
+-          _server->sendHeader("Sec-WebSocket-Accept", accept);
+-          _server->send(101);
+-
+-          // Clean up any previously active event client before assigning a new one
+-          if (_eventClientActive) {
+-            if (_eventClient.connected()) {
+-              _eventClient.stop();
+-            }
+-            _eventClientActive = false;
+-          }
+-
+-          _eventClient = _server->client();
+-          _eventClientActive = true;
+-          _isWebSocket = true;
+-          if (_serial_output) Debugln("WS: Connected");
+-          return;
+-      }
+-
+-      // Fallback to SSE
+-      _server->sendHeader(F("Cache-Control"), F("no-cache"));
+-      _server->sendHeader(F("Connection"), F("keep-alive"));
+-      _server->setContentLength(CONTENT_LENGTH_UNKNOWN);
+-      _server->send(200, F("text/event-stream"), "");
+-
+-      // Clean up any previously active event client before assigning a new one
+-      if (_eventClientActive) {
+-        if (_eventClient.connected()) {
+-          _eventClient.stop();
+-        }
+-        _eventClientActive = false;
+-      }
+-
+-      _eventClient = _server->client();
+-      _eventClient.setNoDelay(true);
+-      _isWebSocket = false;
+-
+-      // Only mark the client active and send an event if the connection is valid
+-      if (_eventClient.connected()) {
+-        _eventClientActive = true;
+-        _sendStatusEvent();
+-      }
+-    });
+-
+     // handler for the /update form POST (once file upload finishes)
+     _server->on(path.c_str(), HTTP_POST, [&](){
+       if(!_authenticated)
+         return _server->requestAuthentication();
+       if (Update.hasError()) {
+         _setStatus(UPDATE_ERROR, _status.target, _status.received, _status.total, _status.filename, _updaterError);
+-        _sendStatusEvent();
+-        _server->send(200, F("text/html"), String(F("Update error: ")) + _updaterError);
++        _server->send(200, F("text/html"), String(F("Flash error: ")) + _updaterError);
+       } else {
+         _server->client().setNoDelay(true);
+         _server->send_P(200, PSTR("text/html"), _serverSuccess);
+@@ -245,7 +144,6 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+           _status.flash_written = 0;
+           _status.flash_total = 0;
+           _setStatus(UPDATE_ERROR, "unknown", 0, 0, upload.filename, "unauthenticated");
+-          _sendStatusEvent();
+           return;
+         }
+ 
+@@ -293,29 +191,23 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+           if (uploadTotal > 0 && uploadTotal > fsSize) {
+             _updaterError = F("filesystem image too large");
+             _setStatus(UPDATE_ERROR, "filesystem", 0, uploadTotal, upload.filename, _updaterError);
+-            _sendStatusEvent();
+           } else if (!Update.begin(uploadTotal > 0 ? uploadTotal : fsSize, U_FS)){//start with max available size
+             if (_serial_output) Update.printError(OTGWSerial);
+             _setUpdaterError();
+             _setStatus(UPDATE_ERROR, "filesystem", 0, uploadTotal, upload.filename, _updaterError);
+-            _sendStatusEvent();
+           } else {
+             _setStatus(UPDATE_START, "filesystem", 0, uploadTotal, upload.filename, emptyString);
+-            _sendStatusEvent();
+           }
+         } else {
+           uint32_t maxSketchSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
+           if (uploadTotal > 0 && uploadTotal > maxSketchSpace) {
+             _updaterError = F("firmware image too large");
+             _setStatus(UPDATE_ERROR, "firmware", 0, uploadTotal, upload.filename, _updaterError);
+-            _sendStatusEvent();
+           } else if (!Update.begin(uploadTotal > 0 ? uploadTotal : maxSketchSpace, U_FLASH)){//start with max available size
+             _setUpdaterError();
+             _setStatus(UPDATE_ERROR, "firmware", 0, uploadTotal, upload.filename, _updaterError);
+-            _sendStatusEvent();
+           } else {
+             _setStatus(UPDATE_START, "firmware", 0, uploadTotal, upload.filename, emptyString);
+-            _sendStatusEvent();
+           }
+         }
+       } else if(_authenticated && upload.status == UPLOAD_FILE_WRITE && !_updaterError.length()){
+@@ -326,15 +218,10 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+         
+         size_t written = Update.write(upload.buf, upload.currentSize);
+         _status.upload_received = upload.totalSize;
+-        _status.flash_written += written;
+         
+         if (written != upload.currentSize) {
+           _setUpdaterError();
+           _setStatus(UPDATE_ERROR, _status.target.c_str(), _status.flash_written, _status.flash_total, _status.filename, _updaterError);
+-          _sendStatusEvent();
+-        } else {
+-          _setStatus(UPDATE_WRITE, _status.target.c_str(), _status.flash_written, _status.flash_total, _status.filename, emptyString);
+-          _sendStatusEvent();
+         }
+       } else if(_authenticated && upload.status == UPLOAD_FILE_END && !_updaterError.length()){
+         if(Update.end(true)){ //true to set the size to the current progress
+@@ -382,14 +269,12 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+             _status.flash_written = upload.totalSize;
+           }
+           _setStatus(UPDATE_END, _status.target.c_str(), _status.flash_written, _status.flash_total, _status.filename, emptyString);
+-          _sendStatusEvent();
+           
+           // Clear global flag - flash completed successfully
+           ::isESPFlashing = false;
+         } else {
+           _setUpdaterError();
+           _setStatus(UPDATE_ERROR, _status.target.c_str(), _status.flash_written, _status.flash_total, _status.filename, _updaterError);
+-          _sendStatusEvent();
+           
+           // Clear global flag - flash failed
+           ::isESPFlashing = false;
+@@ -407,7 +292,6 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+           _status.flash_total = upload.totalSize;
+         }
+         _setStatus(UPDATE_ABORT, _status.target.c_str(), _status.flash_written, _status.flash_total, _status.filename, emptyString);
+-        _sendStatusEvent();
+         
+         // Clear global flag - flash aborted
+         ::isESPFlashing = false;
+@@ -450,7 +334,6 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::_resetStatus()
+   _status.flash_total = 0;
+   _status.filename = emptyString;
+   _status.error = emptyString;
+-  _eventClientActive = false;
+ }
+ 
+ template <typename ServerType>
+@@ -545,130 +428,4 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::_sendStatusJson()
+   _server->send(200, F("application/json"), buf);
+ }
+ 
+-template <typename ServerType>
+-void ESP8266HTTPUpdateServerTemplate<ServerType>::_sendStatusEvent()
+-{
+-  if (!_eventClientActive) return;
+-  if (!_eventClient || !_eventClient.connected()) {
+-    if (_serial_output) Debugln("SSE: Client disconnected");
+-    _eventClientActive = false;
+-    return;
+-  }
+-  unsigned long now = millis();
+-  // Use int32_t cast to handle millis() overflow correctly (wraps every ~49 days)
+-  // Throttle to 100ms to be responsive but not flood
+-  if (_status.phase == _lastEventPhase && (int32_t)(now - _lastEventMs) < 100) {
+-    return;
+-  }
+-  // Note: _lastEventMs and _lastEventPhase are updated ONLY after successful send
+-
+-  constexpr size_t JSON_STATUS_BUFFER_SIZE = 512;
+-  char buf[JSON_STATUS_BUFFER_SIZE];
+-  char filenameEsc[64];
+-  char errorEsc[96];
+-  _jsonEscape(_status.filename, filenameEsc, sizeof(filenameEsc));
+-  _jsonEscape(_status.error, errorEsc, sizeof(errorEsc));
+-  int written = snprintf(
+-    buf,
+-    sizeof(buf),
+-    "{\"state\":\"%s\",\"target\":\"%s\",\"received\":%u,\"total\":%u,\"upload_received\":%u,\"upload_total\":%u,\"flash_written\":%u,\"flash_total\":%u,\"filename\":\"%s\",\"error\":\"%s\"}",
+-    _phaseToString(_status.phase),
+-    _status.target.length() ? _status.target.c_str() : "unknown",
+-    static_cast<unsigned>(_status.received),
+-    static_cast<unsigned>(_status.total),
+-    static_cast<unsigned>(_status.upload_received),
+-    static_cast<unsigned>(_status.upload_total),
+-    static_cast<unsigned>(_status.flash_written),
+-    static_cast<unsigned>(_status.flash_total),
+-    filenameEsc,
+-    errorEsc
+-  );
+-  
+-  // Check if the output was truncated
+-  if (written >= (int)sizeof(buf)) {
+-    if (_serial_output) {
+-      Debugf("Warning: Status JSON truncated (%d chars needed, %d available)\r\n", 
+-             written, (int)sizeof(buf));
+-    }
+-    // Don't send truncated/malformed JSON
+-    return;
+-  }
+-  
+-  // Build WebSocket frame header or calculate SSE message length
+-  char wsHeader[4];  // Max 4 bytes for WebSocket frame header
+-  size_t headerLen = 0;
+-  size_t msgLen;
+-  
+-  if (_isWebSocket) {
+-      // WebSocket Frame: FIN + Text (0x81)
+-      // Build frame header directly in a buffer to avoid String heap fragmentation
+-      size_t payloadLen = written;
+-      
+-      // Note: JSON payload is max 512 bytes (JSON_STATUS_BUFFER_SIZE), so we only need
+-      // to handle payloadLen < 65536. Payloads >= 65536 would need 8-byte extended length.
+-      wsHeader[0] = 0x81;  // FIN + Text opcode
+-      if (payloadLen < 126) {
+-          wsHeader[1] = (char)payloadLen;
+-          headerLen = 2;
+-      } else {  // 126 <= payloadLen < 65536
+-          wsHeader[1] = 126;
+-          wsHeader[2] = (char)((payloadLen >> 8) & 0xFF);
+-          wsHeader[3] = (char)(payloadLen & 0xFF);
+-          headerLen = 4;
+-      }
+-      
+-      msgLen = headerLen + payloadLen;
+-  } else {
+-      // SSE Format: "event: status\n" (14) + "data: " (6) + JSON + "\n\n" (2) = 22 overhead
+-      msgLen = written + 22;
+-  }
+-  
+-  // Robustness: Check if we can write without blocking
+-  // CRITICAL FIX: During UPLOAD_WRITE, we MUST send status to keep WebSocket alive
+-  // If buffer is full, wait for it to drain to prevent client timeout at ~51%
+-  size_t available = _eventClient.availableForWrite();
+-
+-  // Determine if this is a critical update that MUST be sent
+-  // Final states + WRITE phase during upload (to prevent timeout)
+-  bool isCriticalUpdate = (_status.phase == UPDATE_END || 
+-                          _status.phase == UPDATE_ERROR || 
+-                          _status.phase == UPDATE_ABORT ||
+-                          _status.phase == UPDATE_WRITE);  // WRITE is critical to keep WebSocket alive
+-  
+-  if (available < msgLen && isCriticalUpdate) {
+-      // Wait for buffer to drain (max 1000ms)
+-      unsigned long maxWait = 1000;
+-      unsigned long startWait = millis();
+-      // Cast the millis() difference to int32_t so the timeout remains correct even when
+-      // millis() wraps around (standard rollover-safe timing idiom on 32-bit counters).
+-      while (available < msgLen && (int32_t)(millis() - startWait) < (int32_t)maxWait) {
+-          _eventClient.flush();  // Force flush to drain buffer faster
+-          available = _eventClient.availableForWrite();
+-      }
+-  }
+-
+-  if (available >= msgLen) {
+-      if (_isWebSocket) {
+-          // Send WebSocket frame header followed by JSON payload
+-          _eventClient.write((const uint8_t*)wsHeader, headerLen);
+-          _eventClient.write((const uint8_t*)buf, written);
+-      } else {
+-          // SSE Format - build and send as String
+-          String msg;
+-          msg.reserve(msgLen);  // Already calculated as written + 22
+-          msg = F("event: status\n");
+-          msg += F("data: ");
+-          msg += buf;
+-          msg += F("\n\n");
+-          _eventClient.print(msg);
+-      }
+-      _lastEventMs = now;
+-      _lastEventPhase = _status.phase;
+-  } else {
+-      if (_serial_output) {
+-          Debugf("WS: Buffer full (avail: %u, need: %u). Skipping update.\r\n", available, msgLen);
+-      }
+-  }
+-}
+-
+ };
+diff --git a/OTGW-ModUpdateServer.h b/OTGW-ModUpdateServer.h
+index a4046e64d7..d0a4a0403d 100644
+--- a/OTGW-ModUpdateServer.h
++++ b/OTGW-ModUpdateServer.h
+@@ -63,7 +63,6 @@ class ESP8266HTTPUpdateServerTemplate
+     void _resetStatus();
+     void _setStatus(uint8_t phase, const String &target, size_t received, size_t total, const String &filename, const String &error);
+     void _sendStatusJson();
+-    void _sendStatusEvent();
+     void _jsonEscape(const String &in, char *out, size_t outSize);
+     const char *_phaseToString(uint8_t phase);
+ 
+@@ -104,11 +103,6 @@ class ESP8266HTTPUpdateServerTemplate
+     unsigned long _lastDogFeedTime;
+     int _lastProgressPerc;
+     UpdateStatus _status;
+-    WiFiClient _eventClient;
+-    bool _eventClientActive;
+-    bool _isWebSocket;
+-    unsigned long _lastEventMs;
+-    UpdatePhase _lastEventPhase;
+ };
+ 
+ };
+diff --git a/updateServerHtml.h b/updateServerHtml.h
+index fb9d8b7d4d..83d5a79ee6 100644
+--- a/updateServerHtml.h
++++ b/updateServerHtml.h
+@@ -20,7 +20,7 @@ static const char UpdateServerIndex[] PROGMEM =
+         #updatePanel { margin-top: 10px; padding: 10px; background: #e8f4ff; border: 1px solid #7aaad6; max-width: 520px; color: black; }
+         html.dark #updatePanel { background: #333; border: 1px solid #555; color: white; }
+         
+-        #updateProgress, #flashProgress { width: 100%; height: 18px; }
++        #updateProgress { width: 100%; height: 18px; }
+         #updateError { color: #b00020; font-weight: bold; }
+         html.dark #updateError { color: #ff5555; }
+         .small { font-size: 0.9em; }
+@@ -59,15 +59,11 @@ static const char UpdateServerIndex[] PROGMEM =
+        <div id='updatePanel'>
+          <div >File: <span id='updateFilename'>-</span></div>
+          <div >Flashing: <span id='updateTarget'>-</span></div>
+-         <div id='uploadState'>Flash Status: idle</div>
+-         <div id='deviceState'>Action: idle</div>
++         <div id='updateStatus'>Status: idle</div>
+          <progress id='updateProgress' value='0' max='100'></progress>
+-         <div id='updateProgressText'>Upload: 0% (0 B / 0 B)</div>
+-         <progress id='flashProgress' value='0' max='100'></progress>
+-         <div id='flashProgressText'>Flashing: 0% (0 B / 0 B)</div>
+          <div id='updateError'></div>
+          <div id='successPanel' class='small' style='display: none; border-top: 1px solid #ccc; margin-top: 10px; padding-top: 5px;'>
+-           <div id='successMessage'>Update successful. Rebooting device...</div>
++           <div id='successMessage'>Flashing successful. Rebooting device...</div>
+            <div>Wait <span id='successCountdown'>60</span> seconds. <a id='successLink' href='/'>Go back to main page</a></div>
+          </div>
+        </div>
+@@ -87,26 +83,20 @@ static const char UpdateServerIndex[] PROGMEM =
+          var pageForm = document.getElementById('pageForm');
+          var pageProgress = document.getElementById('pageProgress');
+          var progressTitle = document.getElementById('progressTitle');
+-         var uploadStateEl = document.getElementById('uploadState');
+-         var deviceStateEl = document.getElementById('deviceState');
++         var statusEl = document.getElementById('updateStatus');
+          var fileEl = document.getElementById('updateFilename');
+          var targetEl = document.getElementById('updateTarget');
+          var progressEl = document.getElementById('updateProgress');
+-         var progressTextEl = document.getElementById('updateProgressText');
+-         var flashProgressEl = document.getElementById('flashProgress');
+-         var flashProgressTextEl = document.getElementById('flashProgressText');
+          var errorEl = document.getElementById('updateError');
+          var successPanel = document.getElementById('successPanel');
+          var successMessageEl = document.getElementById('successMessage');
+          var successCountdownEl = document.getElementById('successCountdown');
+-         var eventSource = null;
+         var pollTimer = null;
+         var pollIntervalMs = 100;
+         var pollMinMs = 100;
+         var pollMaxMs = 3000;
+         var pollInFlight = false;
+         var pollActive = false;
+-         var reconnectTimer = null;
+          var uploadInFlight = false;
+          var localUploadDone = false;
+          var successTimer = null;
+@@ -128,44 +118,23 @@ static const char UpdateServerIndex[] PROGMEM =
+            return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+          }
+ 
+-         function setUploadProgress(loaded, total) {
++         function setProgress(loaded, total, label) {
+            var pct = 0;
+            if (total > 0) {
+              pct = Math.round((loaded / total) * 100);
+              if (pct > 100) pct = 100;
++             if (!progressEl.hasAttribute('value')) {
++               progressEl.setAttribute('value', '0');
++             }
++             progressEl.value = pct;
++           } else {
++             if (progressEl.hasAttribute('value')) {
++               progressEl.removeAttribute('value');
++             }
+            }
+-           if (!progressEl.hasAttribute('value')) {
+-             progressEl.setAttribute('value', '0');
+-           }
+-           progressEl.value = pct;
+-           progressTextEl.textContent = 'Upload: ' + pct + '% (' + formatBytes(loaded) + ' / ' + (total > 0 ? formatBytes(total) : '?') + ')';
+-         }
+-
+-         function setUploadProgressUnknown(loaded) {
+-           if (progressEl.hasAttribute('value')) {
+-             progressEl.removeAttribute('value');
+-           }
+-           progressTextEl.textContent = 'Upload: ? (' + formatBytes(loaded) + ' / ?)';
+-         }
+-
+-         function setFlashProgress(loaded, total) {
+-           var pct = 0;
+-           if (total > 0) {
+-             pct = Math.round((loaded / total) * 100);
+-             if (pct > 100) pct = 100;
+-           }
+-           if (!flashProgressEl.hasAttribute('value')) {
+-             flashProgressEl.setAttribute('value', '0');
+-           }
+-           flashProgressEl.value = pct;
+-           flashProgressTextEl.textContent = 'Flashing: ' + pct + '% (' + formatBytes(loaded) + ' / ' + (total > 0 ? formatBytes(total) : '?') + ')';
+-         }
+-
+-         function setFlashProgressUnknown(loaded) {
+-           if (flashProgressEl.hasAttribute('value')) {
+-             flashProgressEl.removeAttribute('value');
++           if (statusEl) {
++             statusEl.textContent = label + ' ' + (total > 0 ? (pct + '%') : '?') + ' (' + formatBytes(loaded) + ' / ' + (total > 0 ? formatBytes(total) : '?') + ')';
+            }
+-           flashProgressTextEl.textContent = 'Flashing: ? (' + formatBytes(loaded) + ' / ?)';
+          }
+ 
+         function startSuccessCountdown() {
+@@ -191,7 +160,7 @@ static const char UpdateServerIndex[] PROGMEM =
+                successTimer = null;
+                successCountdownEl.textContent = '0';
+                if (successMessageEl) {
+-                 successMessageEl.textContent = 'Update successful. Redirecting...';
++                successMessageEl.textContent = 'Flashing successful. Redirecting...';
+                }
+                window.location.href = "/";
+                return;
+@@ -208,7 +177,7 @@ static const char UpdateServerIndex[] PROGMEM =
+           }
+           if (successPanel) successPanel.style.display = 'none';
+           if (successCountdownEl) successCountdownEl.textContent = '60';
+-          if (successMessageEl) successMessageEl.textContent = 'Update successful. Rebooting device...';
++          if (successMessageEl) successMessageEl.textContent = 'Flashing successful. Rebooting device...';
+         }
+ 
+         function updateDeviceStatus(status) {
+@@ -220,14 +189,13 @@ static const char UpdateServerIndex[] PROGMEM =
+           }
+            
+           var stateMap = {
+-             'start': 'starting flash...',
+-             'write': 'writing to flash...',
+-             'end': 'flashing complete',
+-             'error': 'error flashing',
+-             'abort': 'flashing aborted',
+-             'idle': 'idle'
++             'start': 'Flashing',
++             'write': 'Flashing',
++             'end': 'Flashing complete',
++             'error': 'Flash error',
++             'abort': 'Flash aborted',
++             'idle': 'Idle'
+            };
+-           deviceStateEl.textContent = 'Device: ' + (stateMap[state] || state);
+ 
+            if (status.filename) fileEl.textContent = status.filename;
+            if (status.target) targetEl.textContent = status.target;
+@@ -236,42 +204,33 @@ static const char UpdateServerIndex[] PROGMEM =
+            } else {
+              errorEl.textContent = '';
+            }
+-           var uploadReceived = status.upload_received || status.received || 0;
+-           var uploadTotal = status.upload_total || status.total || 0;
+            var flashWritten = status.flash_written || status.received || 0;
+            var flashTotal = status.flash_total || status.total || 0;
+-           if (!uploadInFlight && uploadReceived && uploadTotal) {
+-             if (localUploadDone) {
+-               setUploadProgress(uploadTotal, uploadTotal);
+-             } else {
+-               setUploadProgress(uploadReceived, uploadTotal);
+-             }
+-           } else if (!uploadInFlight && uploadReceived) {
+-             setUploadProgressUnknown(uploadReceived);
+-           }
+-           if (flashWritten && flashTotal) {
+-             setFlashProgress(flashWritten, flashTotal);
+-           } else if (flashWritten) {
+-             setFlashProgressUnknown(flashWritten);
++           if (!uploadInFlight && flashWritten) {
++             setProgress(flashWritten, flashTotal, stateMap[state] || 'Flashing');
++           } else if (!uploadInFlight && state !== 'idle') {
++             if (statusEl) statusEl.textContent = stateMap[state] || 'Flashing';
++           } else if (!uploadInFlight && state === 'idle') {
++             if (statusEl) statusEl.textContent = 'Status: idle';
+            }
+            if (state === 'end') {
+-             progressTitle.textContent = 'Update finished';
++             progressTitle.textContent = 'Flashing finished';
+              successShown = true;
+              if (successPanel) successPanel.style.display = 'block';
+              startSuccessCountdown();
+-             stopEvents();
++             stopPolling();
+              localUploadDone = false;
+            } else if (state === 'error') {
+-             progressTitle.textContent = 'Update error';
++             progressTitle.textContent = 'Flashing error';
+              successShown = false;
+              if (successPanel) successPanel.style.display = 'none';
+-             stopEvents();
++             stopPolling();
+              localUploadDone = false;
+            } else if (state === 'abort') {
+-             progressTitle.textContent = 'Update aborted';
++             progressTitle.textContent = 'Flashing aborted';
+              successShown = false;
+              if (successPanel) successPanel.style.display = 'none';
+-             stopEvents();
++             stopPolling();
+              localUploadDone = false;
+            } else {
+              progressTitle.textContent = 'Flashing in progress';
+@@ -343,79 +302,6 @@ static const char UpdateServerIndex[] PROGMEM =
+           }
+         }
+ 
+-        function startEvents() {
+-          if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+-          if (!!window.WebSocket) {
+-            stopPolling();
+-            if (eventSource) return;
+-             var protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+-             var wsUrl = protocol + window.location.host + '/events';
+-             eventSource = new WebSocket(wsUrl);
+-             
+-             eventSource.onopen = function(e) {
+-               console.log("WS Connected");
+-             };
+-             
+-             eventSource.onmessage = function(e) {
+-               // console.log("WS Message", e.data);
+-               try {
+-                 var json = JSON.parse(e.data);
+-                 updateDeviceStatus(json);
+-               } catch (err) {
+-                 console.log("WS JSON Error", err);
+-               }
+-             };
+-             
+-             eventSource.onerror = function(e) {
+-               console.log("WS Error", e);
+-             };
+-             
+-            eventSource.onclose = function(e) {
+-              console.log("WS Disconnected");
+-              eventSource = null;
+-              // Try to reconnect after 1s
+-              reconnectTimer = setTimeout(startEvents, 1000);
+-            };
+-          } else if (!!window.EventSource) {
+-            stopPolling();
+-            if (eventSource) return;
+-            eventSource = new EventSource('/events');
+-             eventSource.addEventListener('open', function(e) {
+-               console.log("Events Connected");
+-             }, false);
+-             eventSource.addEventListener('error', function(e) {
+-               if (e.target.readyState != EventSource.OPEN) {
+-                 console.log("Events Disconnected");
+-               }
+-             }, false);
+-             eventSource.addEventListener('status', function(e) {
+-               var json = JSON.parse(e.data);
+-               updateDeviceStatus(json);
+-             }, false);
+-          } else {
+-            if (!pollActive && !pollInFlight) {
+-              startPolling();
+-            }
+-          }
+-        }
+-
+-         function stopEvents() {
+-           if (reconnectTimer) {
+-             clearTimeout(reconnectTimer);
+-             reconnectTimer = null;
+-           }
+-           if (eventSource) {
+-             // Prevent onclose/onerror from triggering fallback when we intentionally close
+-             if (eventSource instanceof WebSocket) {
+-                eventSource.onclose = null;
+-                eventSource.onerror = null;
+-             }
+-             eventSource.close();
+-             eventSource = null;
+-           }
+-          stopPolling();
+-        }
+-
+ 
+          function initUploadForm(formId, targetName) {
+            var form = document.getElementById(formId);
+@@ -443,7 +329,7 @@ static const char UpdateServerIndex[] PROGMEM =
+              showProgressPage('Flashing in progress');
+              fileEl.textContent = input.files[0].name || '-';
+              targetEl.textContent = targetName;
+-             uploadStateEl.textContent = 'Upload: starting...';
++             if (statusEl) statusEl.textContent = 'Uploading...';
+              errorEl.textContent = '';
+              if (!window.FormData || !window.XMLHttpRequest) {
+                return;
+@@ -480,50 +366,41 @@ static const char UpdateServerIndex[] PROGMEM =
+                var total = ev.lengthComputable ? ev.total : 0;
+                lastUploadLoaded = ev.loaded;
+                lastUploadTotal = total;
+-               setUploadProgress(ev.loaded, total);
++               setProgress(ev.loaded, total, 'Uploading');
+                if (total > 0) {
+                  var pct = Math.round((ev.loaded / total) * 100);
+                  if (pct >= 100) {
+-                   uploadStateEl.textContent = 'Upload: complete upload...';
++                   if (statusEl) statusEl.textContent = 'Upload complete. Waiting for flash...';
+                  } else {
+-                   uploadStateEl.textContent = 'Upload: ' + pct + '%';
++                   if (statusEl) statusEl.textContent = 'Uploading ' + pct + '% (' + formatBytes(ev.loaded) + ' / ' + formatBytes(total) + ')';
+                  }
+                } else {
+-                 uploadStateEl.textContent = 'Upload: ' + formatBytes(ev.loaded);
++                 if (statusEl) statusEl.textContent = 'Uploading ' + formatBytes(ev.loaded);
+                }
+              };
+              xhr.onload = function() {
+                console.log('Upload finished, status:', xhr.status);
+                if (xhr.status >= 200 && xhr.status < 300) {
+                  var responseText = xhr.responseText || '';
+-                 if (responseText.indexOf('Update error') !== -1) {
+-                   uploadStateEl.textContent = 'Upload: failed';
++                if (responseText.indexOf('Flash error') !== -1) {
++                   if (statusEl) statusEl.textContent = 'Upload failed';
+                    errorEl.textContent = responseText;
+-                   progressTitle.textContent = 'Update error';
++                  progressTitle.textContent = 'Flashing error';
+                    successShown = false;
+                    if (successPanel) successPanel.style.display = 'none';
+                  } else {
+-                   uploadStateEl.textContent = 'Upload: complete upload...';
++                   if (statusEl) statusEl.textContent = 'Upload complete. Waiting for flash...';
+                    localUploadDone = true;
+-                   if (lastUploadTotal > 0) {
+-                     setFlashProgress(lastUploadTotal, lastUploadTotal);
+-                   } else if (lastUploadLoaded > 0) {
+-                     setFlashProgressUnknown(lastUploadLoaded);
+-                   }
+-                   progressTitle.textContent = 'Update finished';
+-                   successShown = true;
+-                   if (successPanel) successPanel.style.display = 'block';
+-                   startSuccessCountdown();
+                  }
+                  uploadInFlight = false;
+                } else {
+-                 uploadStateEl.textContent = 'Upload: failed';
++                 if (statusEl) statusEl.textContent = 'Upload failed';
+                  errorEl.textContent = 'Upload failed: ' + xhr.status;
+                  uploadInFlight = false;
+                }
+              };
+              xhr.onerror = function() {
+-               uploadStateEl.textContent = 'Upload: error';
++               if (statusEl) statusEl.textContent = 'Upload error';
+                errorEl.textContent = 'Upload error';
+                uploadInFlight = false;
+              };
+@@ -534,7 +411,7 @@ static const char UpdateServerIndex[] PROGMEM =
+          initUploadForm('fwForm', 'flash');
+          initUploadForm('fsForm', 'filesystem');
+         fetchStatus().catch(function() {});
+-        startEvents();
++        startPolling();
+ 
+          // Clean up and notify when leaving flash page
+          window.addEventListener('beforeunload', function() {
+@@ -568,7 +445,7 @@ static const char UpdateServerSuccess[] PROGMEM =
+       <body>
+       <h1>OTGW firmware Flash utility</h1>
+       <br/>
+-      <h2>Update successful!</h2>
++      <h2>Flashing successful!</h2>
+       <br/>
+       <br/>Wait for the OTGW firmware to reboot and start the HTTP server
+       <br/>

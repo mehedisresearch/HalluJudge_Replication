@@ -1,0 +1,62 @@
+diff --git a/src/fastmcp/server/auth/providers/aws.py b/src/fastmcp/server/auth/providers/aws.py
+index 1e4f913b66..8f9e329f76 100644
+--- a/src/fastmcp/server/auth/providers/aws.py
++++ b/src/fastmcp/server/auth/providers/aws.py
+@@ -147,6 +147,7 @@ def __init__(
+         # Store Cognito-specific info for claim filtering
+         self.user_pool_id = user_pool_id
+         self.aws_region = aws_region
++        self.client_id = client_id
+ 
+         # Initialize OIDC proxy with Cognito discovery
+         super().__init__(
+@@ -189,7 +190,7 @@ def get_token_verifier(
+         """
+         return AWSCognitoTokenVerifier(
+             issuer=str(self.oidc_config.issuer),
+-            audience=audience,
++            audience=audience or self.client_id,
+             algorithm=algorithm,
+             jwks_uri=str(self.oidc_config.jwks_uri),
+             required_scopes=required_scopes,
+diff --git a/tests/server/auth/providers/test_aws.py b/tests/server/auth/providers/test_aws.py
+index 9831dfaf87..59d51e4c83 100644
+--- a/tests/server/auth/providers/test_aws.py
++++ b/tests/server/auth/providers/test_aws.py
+@@ -102,6 +102,36 @@ def test_oidc_discovery_integration(self):
+             assert provider._upstream_token_endpoint is not None
+             assert "amazoncognito.com" in provider._upstream_authorization_endpoint
+ 
++    def test_token_verifier_defaults_audience_to_client_id(self):
++        """Test Cognito token verifier enforces the configured client ID by default."""
++        with mock_cognito_oidc_discovery():
++            provider = AWSCognitoProvider(
++                user_pool_id="us-east-1_XXXXXXXXX",
++                client_id="test_client",
++                client_secret="test_secret",
++                base_url="https://example.com",
++                jwt_signing_key="test-secret",
++            )
++
++            verifier = provider.get_token_verifier()
++
++            assert verifier.audience == "test_client"
++
++    def test_token_verifier_supports_audience_override(self):
++        """Test Cognito token verifier still allows explicit audience overrides."""
++        with mock_cognito_oidc_discovery():
++            provider = AWSCognitoProvider(
++                user_pool_id="us-east-1_XXXXXXXXX",
++                client_id="test_client",
++                client_secret="test_secret",
++                base_url="https://example.com",
++                jwt_signing_key="test-secret",
++            )
++
++            verifier = provider.get_token_verifier(audience="custom-audience")
++
++            assert verifier.audience == "custom-audience"
++
+ 
+ # Token verification functionality is now tested as part of the OIDC provider integration
+ # The CognitoTokenVerifier class is an internal implementation detail

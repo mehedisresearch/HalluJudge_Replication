@@ -1,0 +1,2516 @@
+===== ITEM A0872 =====
+FILE: pkg/provider/github/parse_payload_test.go
+COMMENT IS ON: line 932, RIGHT (new code) side
+PR DIFF (113 lines, all files):
+diff --git a/docs/content/docs/install/settings.md b/docs/content/docs/install/settings.md
+index 7ca358dcd2..2aefa204c6 100644
+--- a/docs/content/docs/install/settings.md
++++ b/docs/content/docs/install/settings.md
+@@ -164,6 +164,9 @@ There are a few things you can configure through the ConfigMap
+ 
+   Default: `true`
+ 
++  **Note:** This setting does not apply to git tag push events. Tag push events will always trigger
++  pipeline runs regardless of whether the tagged commit is part of an open pull request.
++
+ {{< support_matrix github_app="true" github_webhook="true" gitea="false" gitlab="false" bitbucket_cloud="false" bitbucket_datacenter="false" >}}
+ 
+ ### Global Cancel In Progress Settings
+diff --git a/pkg/provider/github/parse_payload.go b/pkg/provider/github/parse_payload.go
+index 32a19670db..de61ce339d 100644
+--- a/pkg/provider/github/parse_payload.go
++++ b/pkg/provider/github/parse_payload.go
+@@ -346,8 +346,10 @@ func (v *Provider) processEvent(ctx context.Context, event *info.Event, eventInt
+ 			v.Logger.Warnf("Error getting pull requests associated with the commit in this push event: %v", err)
+ 		}
+ 
+-		// Only check if the flag is enabled and there are pull requests associated with this commit.
+-		if v.pacInfo.SkipPushEventForPRCommits && len(prs) > 0 {
++		isGitTagEvent := strings.HasPrefix(gitEvent.GetRef(), "refs/tags/")
++
++		// Only check if the flag is enabled, and there are pull requests associated with this commit, and it's not a tag push event.
++		if v.pacInfo.SkipPushEventForPRCommits && len(prs) > 0 && !isGitTagEvent {
+ 			isPartOfPR, prNumber := v.isCommitPartOfPullRequest(sha, org, repoName, prs)
+ 
+ 			// If the commit is part of a PR, skip processing the push event
+diff --git a/pkg/provider/github/parse_payload_test.go b/pkg/provider/github/parse_payload_test.go
+index b77c009d2d..55b77b38e1 100644
+--- a/pkg/provider/github/parse_payload_test.go
++++ b/pkg/provider/github/parse_payload_test.go
+@@ -356,6 +356,18 @@ func TestParsePayLoad(t *testing.T) {
+ 	samplePRNoRepo.Repo = nil
+ 	samplePrEventClosed := samplePRevent
+ 	samplePrEventClosed.Action = github.Ptr("closed")
++
++	sampleGhPRs := []*github.PullRequest{
++		{
++			Number: github.Ptr(41),
++			State:  github.Ptr("closed"),
++		},
++		{
++			Number: github.Ptr(42),
++			State:  github.Ptr("open"),
++		},
++	}
++
+ 	tests := []struct {
+ 		name                       string
+ 		wantErrString              string
+@@ -371,6 +383,7 @@ func TestParsePayLoad(t *testing.T) {
+ 		wantedBranchName           string
+ 		wantedTagName              string
+ 		isCancelPipelineRunEnabled bool
++		skipPushEventForPRCommits  bool
+ 	}{
+ 		{
+ 			name:          "bad/unknown event",
+@@ -897,6 +910,41 @@ func TestParsePayLoad(t *testing.T) {
+ 			wantedBranchName:  "main",
+ 			wantErrString:     "provided SHA samplePRshanew is not the HEAD commit of the branch main",
+ 		},
++		{
++			name:          "good/skip push event for skip-pr-commits setting",
++			eventType:     "push",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.PushEvent{
++				Ref: github.Ptr("refs/heads/main"),
++				Repo: &github.PushEventRepository{
++					Owner: &github.User{Login: github.Ptr("owner")},
++					Name:  github.Ptr("pushRepo"),
++				},
++				HeadCommit: &github.HeadCommit{ID: github.Ptr("SHAPush")},
++			},
++			shaRet:                    "SHAPush",
++			skipPushEventForPRCommits: true,
++			muxReplies:                map[string]any{"/repos/owner/pushRepo/commits/SHAPush/pulls": sampleGhPRs},
++			wantErrString:             "commit SHAPush is part of pull request #42, skipping push event",
++		},
++		{
++			name:          "good/skip tag push event for skip-pr-commits setting",
++			eventType:     "push",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.PushEvent{
++				Ref: github.Ptr("refs/tags/v1.0.0"),
++				Repo: &github.PushEventRepository{
++					Owner: &github.User{Login: github.Ptr("owner")},
++					Name:  github.Ptr("pushRepo"),
++				},
++				HeadCommit: &github.HeadCommit{ID: github.Ptr("SHAPush")},
++			},
++			shaRet:                    "SHAPush",
++			skipPushEventForPRCommits: true,
++			muxReplies:                map[string]any{"/repos/owner/pushRepo/commits/SHAPush/pulls": sampleGhPRs},
++		},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+@@ -969,7 +1017,7 @@ func TestParsePayLoad(t *testing.T) {
+ 				ghClient: ghClient,
+ 				Logger:   logger,
+ 				pacInfo: &info.PacOpts{
+-					Settings: settings.Settings{},
++					Settings: settings.Settings{SkipPushEventForPRCommits: tt.skipPushEventForPRCommits},
+ 				},
+ 			}
+ 			request := &http.Request{Header: map[string][]string{}}
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The name of this test case is a bit misleading. It suggests that the tag push event will be skipped, but the test actually verifies that it is *not* skipped (since `wantErrString` is not set). A clearer name would accurately reflect the test's intent and behavior, improving the clarity and maintainability of the test suite.
+
+```suggestion
+name:          "good/do not skip tag push event for skip-pr-commits setting",
+```
+===== END A0872 =====
+
+===== ITEM A0873 =====
+FILE: pkg/provider/github/status.go
+COMMENT IS ON: lines 242-244, RIGHT (new code) side
+PR DIFF (69 lines, all files):
+diff --git a/pkg/provider/github/status.go b/pkg/provider/github/status.go
+index 43c242657b..a99463346e 100644
+--- a/pkg/provider/github/status.go
++++ b/pkg/provider/github/status.go
+@@ -114,7 +114,13 @@ func (v *Provider) createCheckRunStatus(ctx context.Context, runevent *info.Even
+ 	checkrunoption := github.CreateCheckRunOptions{
+ 		Name:       provider.GetCheckName(status, v.pacInfo),
+ 		HeadSHA:    runevent.SHA,
+-		Status:     github.Ptr("in_progress"),
++		Status:     github.Ptr(status.Status),     // take status from statusOpts because it can be in_progress, queued, or failure
++		Conclusion: github.Ptr(status.Conclusion), // same for conclusion as well
++		Output: &github.CheckRunOutput{
++			Title:   github.Ptr(status.Title),
++			Summary: github.Ptr(status.Summary),
++			Text:    github.Ptr(status.Text),
++		},
+ 		DetailsURL: github.Ptr(status.DetailsURL),
+ 		ExternalID: github.Ptr(status.PipelineRunName),
+ 		StartedAt:  &now,
+@@ -232,7 +238,11 @@ func (v *Provider) getOrUpdateCheckRunStatus(ctx context.Context, runevent *info
+ 				return err
+ 			}
+ 		}
+-		if statusOpts.PipelineRun != nil {
++
++		// Patch the pipelineRun with the checkRunID and logURL only when the pipelineRun is not nil and has a name
++		// because on validation failed PipelineRun will provide PipelineRun struct but it is not a valid resource
++		// created in cluster so if its only validation error report then ignore patching the pipelineRun.
++		if statusOpts.PipelineRun != nil && (statusOpts.PipelineRun.GetName() != "" || statusOpts.PipelineRun.GetGenerateName() != "") {
+ 			if _, err := action.PatchPipelineRun(ctx, v.Logger, "checkRunID and logURL", v.Run.Clients.Tekton, statusOpts.PipelineRun, metadataPatch(checkRunID, statusOpts.DetailsURL)); err != nil {
+ 				return err
+ 			}
+diff --git a/pkg/provider/github/status_test.go b/pkg/provider/github/status_test.go
+index b8367509b8..79c6eddff9 100644
+--- a/pkg/provider/github/status_test.go
++++ b/pkg/provider/github/status_test.go
+@@ -336,6 +336,20 @@ func TestGithubProviderCreateStatus(t *testing.T) {
+ 			want:    &github.CheckRun{ID: &resultid},
+ 			wantErr: false,
+ 		},
++		{
++			name: "validation failure",
++			args: args{
++				runevent:    runEvent,
++				status:      "completed",
++				conclusion:  "failure",
++				text:        "There was an error creating the PipelineRun: ```admission webhook \"validation.webhook.pipeline.tekton.dev\" denied the request: validation failed: invalid value: 0s```",
++				detailsURL:  "https://cireport.com",
++				titleSubstr: "Failed",
++				githubApps:  true,
++			},
++			want:    &github.CheckRun{ID: &resultid},
++			wantErr: false,
++		},
+ 		{
+ 			name: "failure from bot",
+ 			args: args{
+diff --git a/test/github_pullrequest_test.go b/test/github_pullrequest_test.go
+index 09d4355517..923a2786dc 100644
+--- a/test/github_pullrequest_test.go
++++ b/test/github_pullrequest_test.go
+@@ -264,6 +264,7 @@ func TestGithubPullRequestInvalidSpecValues(t *testing.T) {
+ 			break
+ 		}
+ 		time.Sleep(5 * time.Second)
++		counter++
+ 	}
+ 
+ 	assert.Equal(t, len(res.CheckRuns), 1)
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The comment explaining why the patch is conditional is helpful. It could be made more concise and clear for future maintainability.
+
+```suggestion
+// Patch the PipelineRun only if it corresponds to a valid cluster resource.
+// On validation failure, a PipelineRun object is created in-memory but not on the cluster,
+// so it won't have a name. In this case, we must not attempt to patch it.
+```
+===== END A0873 =====
+
+===== ITEM A0880 =====
+FILE: docs/content/docs/guide/matchingevents.md
+COMMENT IS ON: line 62, RIGHT (new code) side
+PR DIFF (15 lines, all files):
+diff --git a/docs/content/docs/guide/matchingevents.md b/docs/content/docs/guide/matchingevents.md
+index 10b69f2a11..9e2e892cab 100644
+--- a/docs/content/docs/guide/matchingevents.md
++++ b/docs/content/docs/guide/matchingevents.md
+@@ -58,6 +58,10 @@ annotations:
+ This will match the pipeline `pipeline-push-on-1.0-tags` when you push the 1.0
+ tags into your repository.
+ 
++{{< hint warning >}}
++GitHub does not send webhook events when more than three tags are pushed simultaneously e.g `git push origin --tags`. Each tag must be pushed individually to trigger a pipeline run. [See GitHub's docs here](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#create).
++{{< /hint >}}
++
+ Matching annotations are currently required; otherwise, Pipelines-as-Code will not
+ match your `PipelineRun`.
+ 
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The statement 'Each tag must be pushed individually to trigger a pipeline run' is slightly inaccurate. According to the linked GitHub documentation, webhooks are sent for up to three tags pushed simultaneously. The issue arises only when *more than three* tags are pushed at once. To improve clarity and accuracy, I suggest rephrasing this part to clarify that batches of up to three tags are supported.
+
+```suggestion
+GitHub does not send webhook events when more than three tags are pushed simultaneously (e.g., with `git push origin --tags`). To ensure pipeline runs are triggered for all tags, push them in batches of three or fewer. [See GitHub's docs here](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#create).
+```
+===== END A0880 =====
+
+===== ITEM A0881 =====
+FILE: pkg/pipelineascode/pipelineascode_startpr_test.go
+COMMENT IS ON: lines 770-777, RIGHT (new code) side
+PR DIFF (46 lines, all files):
+diff --git a/pkg/pipelineascode/pipelineascode.go b/pkg/pipelineascode/pipelineascode.go
+index aa56e90220..4ec9808942 100644
+--- a/pkg/pipelineascode/pipelineascode.go
++++ b/pkg/pipelineascode/pipelineascode.go
+@@ -300,9 +300,11 @@ func (p *PacRun) startPR(ctx context.Context, match matcher.Match) (*tektonv1.Pi
+ 	if len(patchAnnotations) > 0 || len(patchLabels) > 0 {
+ 		pr, err = action.PatchPipelineRun(ctx, p.logger, whatPatching, p.run.Clients.Tekton, pr, getMergePatch(patchAnnotations, patchLabels))
+ 		if err != nil {
+-			// we still return the created PR with error, and allow caller to decide what to do with the PR, and avoid
+-			// unneeded SIGSEGV's
+-			return pr, fmt.Errorf("cannot patch pipelinerun %s: %w", pr.GetGenerateName(), err)
++			// if PipelineRun patch is failed then do not return error, just log the error
++			// because its a false negative and on startPR return a failed check is being created
++			// due to this.
++			p.logger.Errorf("cannot patch pipelinerun %s: %w", pr.GetGenerateName(), err)
++			return pr, nil
+ 		}
+ 		currentReason := ""
+ 		if len(pr.Status.GetConditions()) > 0 {
+diff --git a/pkg/pipelineascode/pipelineascode_startpr_test.go b/pkg/pipelineascode/pipelineascode_startpr_test.go
+index 28ab6a109a..9d268ccf55 100644
+--- a/pkg/pipelineascode/pipelineascode_startpr_test.go
++++ b/pkg/pipelineascode/pipelineascode_startpr_test.go
+@@ -768,18 +768,12 @@ func TestStartPR_PatchBehavior(t *testing.T) {
+ 		verifyAnnotations   bool // whether to verify annotations were set correctly
+ 	}{
+ 		{
+-			name:               "successful patch - all annotations set",
+-			simulatePatchError: false,
+-			expectError:        false,
+-			verifyAnnotations:  true,
++			name:              "successful patch - all annotations set",
++			verifyAnnotations: true,
+ 		},
+ 		{
+-			name:                "patch failure - PR still returned with error",
+-			simulatePatchError:  true,
+-			patchErrorMsg:       "etcd unavailable",
+-			expectError:         true,
+-			expectErrorContains: []string{"cannot patch pipelinerun", "etcd unavailable"},
+-			verifyAnnotations:   false,
++			name:              "patch failure - PR still returned with error",
++			verifyAnnotations: false,
+ 		},
+ 	}
+ 
+
+REVIEW COMMENT:
+![high](https://www.gstatic.com/codereviewagent/high-priority.svg)
+
+This change breaks the test for the patch failure scenario. The test case `patch failure - PR still returned with error` no longer sets `simulatePatchError: true`, so the failure is never simulated. The test logic starting at line 782 relies on this field to set up the patch failure simulation.
+
+To fix this, you should restore the test cases and adjust them for the new behavior (i.e., no error is returned). You will also need to adjust the test logic to handle `expectError: false` correctly in the `if tt.simulatePatchError` block (around line 868) by adding an `else` block to assert that the error is `nil`.
+
+Here is a suggestion for the updated test cases:
+
+```go
+ 		{
+ 			name:               "successful patch - all annotations set",
+ 			simulatePatchError: false,
+ 			expectError:        false,
+ 			verifyAnnotations:  true,
+ 		},
+ 		{
+ 			name:               "patch failure - PR returned without error",
+ 			simulatePatchError: true,
+ 			patchErrorMsg:      "etcd unavailable",
+ 			expectError:        false,
+ 			verifyAnnotations:  false,
+ 		},
+```
+===== END A0881 =====
+
+===== ITEM A0882 =====
+FILE: pkg/provider/gitlab/gitlab.go
+COMMENT IS ON: lines 332-334, RIGHT (new code) side
+PR DIFF (158 lines, all files):
+diff --git a/pkg/provider/gitlab/gitlab.go b/pkg/provider/gitlab/gitlab.go
+index 145ac18626..37a68e71db 100644
+--- a/pkg/provider/gitlab/gitlab.go
++++ b/pkg/provider/gitlab/gitlab.go
+@@ -318,12 +318,25 @@ func (v *Provider) CreateStatus(_ context.Context, event *info.Event, statusOpts
+ 		v.Logger.Debugf("created commit status on source project ID %d", event.TargetProjectID)
+ 		return nil
+ 	}
+-	if _, _, err2 := v.Client().Commits.SetCommitStatus(event.TargetProjectID, event.SHA, opt); err2 == nil {
++	_, _, err2 := v.Client().Commits.SetCommitStatus(event.TargetProjectID, event.SHA, opt)
++	if err2 == nil {
+ 		v.Logger.Debugf("created commit status on target project ID %d", event.TargetProjectID)
+ 		// we managed to set the status on the target repo, all good we are done
+ 		return nil
+ 	}
+-	v.Logger.Debugf("cannot set status with the GitLab token on the target project: %v", err)
++	v.Logger.Debugf("cannot set status with the GitLab token on the target project: %v", err2)
++
++	// Only fall back to creating MR comments if either error is a permission issue (401/403).
++	// For other errors (e.g., state transition errors like "Cannot transition status via :run from :running"),
++	// the status might already be set, so we should not create a comment.
++	isPermErr := func(e error) bool {
++		return e != nil && (strings.Contains(e.Error(), "401") || strings.Contains(e.Error(), "403"))
++	}
++	if !isPermErr(err) && !isPermErr(err2) {
++		v.Logger.Debugf("skipping MR comment as error is not a permission issue")
++		return nil
++	}
++
+ 	// we only show the first error as it's likely something the user has more control to fix
+ 	// the second err is cryptic as it needs a dummy gitlab pipeline to start
+ 	// with and will only give more confusion in the event namespace
+diff --git a/pkg/provider/gitlab/gitlab_test.go b/pkg/provider/gitlab/gitlab_test.go
+index 34be3d2437..70eefe1c1a 100644
+--- a/pkg/provider/gitlab/gitlab_test.go
++++ b/pkg/provider/gitlab/gitlab_test.go
+@@ -258,7 +258,7 @@ func TestCreateStatus(t *testing.T) {
+ 			},
+ 		},
+ 		{
+-			name:       "commit status fails on both projects but continues",
++			name:       "commit status fails on both projects with non-permission error skips MR comment",
+ 			wantClient: true,
+ 			wantErr:    false,
+ 			fields: fields{
+@@ -270,10 +270,50 @@ func TestCreateStatus(t *testing.T) {
+ 				},
+ 				event: &info.Event{
+ 					TriggerTarget:   "pull_request",
+-					SourceProjectID: 404, // Will fail
+-					TargetProjectID: 405, // Will fail
++					SourceProjectID: 400, // Will fail with 400 (not permission error)
++					TargetProjectID: 405, // Will fail with 400 (not permission error)
+ 					SHA:             "abc123",
+ 				},
++				postStr: "", // No MR comment expected for non-permission errors
++			},
++		},
++		{
++			name:       "permission error 403 on source creates MR comment",
++			wantClient: true,
++			wantErr:    false,
++			fields: fields{
++				targetProjectID: 100,
++			},
++			args: args{
++				statusOpts: provider.StatusOpts{
++					Conclusion: "success",
++				},
++				event: &info.Event{
++					TriggerTarget:   "pull_request",
++					SourceProjectID: 403, // Will fail with 403 Forbidden
++					TargetProjectID: 400, // Will fail with 400 (not permission error)
++					SHA:             "abc123def",
++				},
++				postStr: "has successfully",
++			},
++		},
++		{
++			name:       "permission error 401 on source creates MR comment",
++			wantClient: true,
++			wantErr:    false,
++			fields: fields{
++				targetProjectID: 100,
++			},
++			args: args{
++				statusOpts: provider.StatusOpts{
++					Conclusion: "success",
++				},
++				event: &info.Event{
++					TriggerTarget:   "pull_request",
++					SourceProjectID: 401, // Will fail with 401 Unauthorized
++					TargetProjectID: 400, // Will fail with 400 (not permission error)
++					SHA:             "abc123ghi",
++				},
+ 				postStr: "has successfully",
+ 			},
+ 		},
+@@ -315,15 +355,23 @@ func TestCreateStatus(t *testing.T) {
+ 					// Mock source project commit status endpoint
+ 					sourceStatusPath := fmt.Sprintf("/projects/%d/statuses/%s", tt.args.event.SourceProjectID, tt.args.event.SHA)
+ 					mux.HandleFunc(sourceStatusPath, func(rw http.ResponseWriter, _ *http.Request) {
+-						if tt.args.event.SourceProjectID == 404 {
+-							// Simulate failure on source project
++						switch tt.args.event.SourceProjectID {
++						case 400:
++							rw.WriteHeader(http.StatusBadRequest)
++							fmt.Fprint(rw, `{"message": "400 Bad Request"}`)
++						case 401:
++							rw.WriteHeader(http.StatusUnauthorized)
++							fmt.Fprint(rw, `{"message": "401 Unauthorized"}`)
++						case 403:
++							rw.WriteHeader(http.StatusForbidden)
++							fmt.Fprint(rw, `{"message": "403 Forbidden"}`)
++						case 404:
+ 							rw.WriteHeader(http.StatusNotFound)
+ 							fmt.Fprint(rw, `{"message": "404 Project Not Found"}`)
+-							return
++						default:
++							rw.WriteHeader(http.StatusCreated)
++							fmt.Fprint(rw, `{}`)
+ 						}
+-						// Success on source project
+-						rw.WriteHeader(http.StatusCreated)
+-						fmt.Fprint(rw, `{}`)
+ 					})
+ 				}
+ 
+@@ -331,15 +379,23 @@ func TestCreateStatus(t *testing.T) {
+ 					// Mock target project commit status endpoint
+ 					targetStatusPath := fmt.Sprintf("/projects/%d/statuses/%s", tt.args.event.TargetProjectID, tt.args.event.SHA)
+ 					mux.HandleFunc(targetStatusPath, func(rw http.ResponseWriter, _ *http.Request) {
+-						if tt.args.event.TargetProjectID == 404 {
+-							// Simulate failure on target project
++						switch tt.args.event.TargetProjectID {
++						case 400, 405:
++							rw.WriteHeader(http.StatusBadRequest)
++							fmt.Fprint(rw, `{"message": "400 Bad Request"}`)
++						case 401:
++							rw.WriteHeader(http.StatusUnauthorized)
++							fmt.Fprint(rw, `{"message": "401 Unauthorized"}`)
++						case 403:
++							rw.WriteHeader(http.StatusForbidden)
++							fmt.Fprint(rw, `{"message": "403 Forbidden"}`)
++						case 404:
+ 							rw.WriteHeader(http.StatusNotFound)
+ 							fmt.Fprint(rw, `{"message": "404 Project Not Found"}`)
+-							return
++						default:
++							rw.WriteHeader(http.StatusCreated)
++							fmt.Fprint(rw, `{}`)
+ 						}
+-						// Success on target project
+-						rw.WriteHeader(http.StatusCreated)
+-						fmt.Fprint(rw, `{}`)
+ 					})
+ 				}
+ 
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+Checking for permission errors by matching strings in the error message is fragile and can lead to false positives (e.g., if a project ID or part of a SHA contains '401'). The `go-gitlab` client library returns a `*gitlab.ErrorResponse` on API errors, which includes the HTTP status code. It's more robust to check the status code directly.
+
+You will need to add `"errors"` and `"net/http"` to your imports for this change.
+
+```go
+isPermErr := func(e error) bool {
+	var errResp *gitlab.ErrorResponse
+	return errors.As(e, &errResp) && (errResp.Response.StatusCode == http.StatusUnauthorized || errResp.Response.StatusCode == http.StatusForbidden)
+}
+```
+===== END A0882 =====
+
+===== ITEM A0884 =====
+FILE: pkg/cmd/tknpac/cel/cel.go
+COMMENT IS ON: lines 381-397, RIGHT (new code) side
+PR DIFF (45 lines, all files):
+diff --git a/pkg/cmd/tknpac/cel/cel.go b/pkg/cmd/tknpac/cel/cel.go
+index d1f7b8914e..6e78878ce6 100644
+--- a/pkg/cmd/tknpac/cel/cel.go
++++ b/pkg/cmd/tknpac/cel/cel.go
+@@ -378,14 +378,23 @@ func splitCurlCommand(command string) ([]string, error) {
+ // It looks for patterns like "curl" commands with typical gosmee characteristics.
+ func isGosmeeScript(content string) bool {
+ 	lines := strings.Split(content, "\n")
++	hasCurl := false
++	hasHeaders := false
+ 	for _, line := range lines {
+ 		trimmed := strings.TrimSpace(line)
+ 		// Look for curl commands that contain -H flags (typical of webhook scripts)
+-		if strings.HasPrefix(trimmed, "curl") && strings.Contains(trimmed, "-H") {
+-			return true
++		// Look for curl and -H separately in order to support multi-line curl commands such as
++		// curl -X POST "http://localhost:8080/" \
++		// -H "Content-Type: application/json" \
++		// ...
++		if strings.HasPrefix(trimmed, "curl") {
++			hasCurl = true
++		}
++		if strings.Contains(trimmed, "-H") {
++			hasHeaders = true
+ 		}
+ 	}
+-	return false
++	return hasCurl && hasHeaders
+ }
+ 
+ // parseGosmeeScript extracts headers from a gosmee-generated shell script.
+@@ -396,7 +405,12 @@ func parseGosmeeScript(content string) (map[string]string, error) {
+ 
+ 	for _, line := range lines {
+ 		trimmed := strings.TrimSpace(line)
+-		if strings.HasPrefix(trimmed, "curl") && strings.Contains(trimmed, "-H") {
++		// Only parse through lines which have headers and not necessarily starting with curl
++		// to additionally support multi-line curl commands such as
++		// curl -X POST "http://localhost:8080/" \
++		// -H "Content-Type: application/json" \
++		// ...
++		if strings.Contains(trimmed, "-H") {
+ 			// Parse headers from this curl command
+ 			curlHeaders, err := parseCurlHeaders(trimmed)
+ 			if err != nil {
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The current implementation iterates through all lines of the script, even if `hasCurl` and `hasHeaders` have both been found. For better performance, especially with large scripts, you can exit the loop early once both conditions are met.
+
+Additionally, you can avoid redundant string operations by only performing the checks if the corresponding boolean flag is not yet `true`.
+
+```go
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		// Look for curl commands that contain -H flags (typical of webhook scripts)
+		// Look for curl and -H separately in order to support multi-line curl commands such as
+		// curl -X POST "http://localhost:8080/" \
+		// -H "Content-Type: application/json" \
+		// ...
+		if !hasCurl {
+			hasCurl = strings.HasPrefix(trimmed, "curl")
+		}
+		if !hasHeaders {
+			hasHeaders = strings.Contains(trimmed, "-H")
+		}
+		if hasCurl && hasHeaders {
+			return true
+		}
+	}
+	return false
+```
+===== END A0884 =====
+
+===== ITEM A0888 =====
+FILE: pkg/provider/bitbucketcloud/test/bbcloudtest.go
+COMMENT IS ON: lines 157-158, RIGHT (new code) side
+PR DIFF (126 lines, all files):
+diff --git a/pkg/provider/bitbucketcloud/bitbucket.go b/pkg/provider/bitbucketcloud/bitbucket.go
+index 99dcbb993a..a0fcdff568 100644
+--- a/pkg/provider/bitbucketcloud/bitbucket.go
++++ b/pkg/provider/bitbucketcloud/bitbucket.go
+@@ -109,7 +109,7 @@ func (v *Provider) CreateStatus(_ context.Context, event *info.Event, statusopts
+ 	}
+ 
+ 	cso := &bitbucket.CommitStatusOptions{
+-		Key:         v.pacInfo.ApplicationName,
++		Key:         provider.GetCheckName(statusopts, v.pacInfo),
+ 		Url:         detailsURL,
+ 		State:       statusopts.Conclusion,
+ 		Description: statusopts.Title,
+diff --git a/pkg/provider/bitbucketcloud/bitbucket_test.go b/pkg/provider/bitbucketcloud/bitbucket_test.go
+index 4aedddb414..04a884d218 100644
+--- a/pkg/provider/bitbucketcloud/bitbucket_test.go
++++ b/pkg/provider/bitbucketcloud/bitbucket_test.go
+@@ -273,6 +273,7 @@ func TestGetCommitInfo(t *testing.T) {
+ }
+ 
+ func TestCreateStatus(t *testing.T) {
++	originalPipelineRunName := "hello-af9ch"
+ 	tests := []struct {
+ 		name                  string
+ 		wantErr               bool
+@@ -283,23 +284,26 @@ func TestCreateStatus(t *testing.T) {
+ 		{
+ 			name: "skipped",
+ 			status: provider.StatusOpts{
+-				Conclusion: "skipped",
++				Conclusion:              "skipped",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "Skipping",
+ 		},
+ 		{
+ 			name: "neutral",
+ 			status: provider.StatusOpts{
+-				Conclusion: "neutral",
++				Conclusion:              "neutral",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "stopped",
+ 		},
+ 		{
+ 			name: "completed with comment",
+ 			status: provider.StatusOpts{
+-				Conclusion: "success",
+-				Status:     "completed",
+-				Text:       "Happy as a bunny",
++				Conclusion:              "success",
++				Status:                  "completed",
++				OriginalPipelineRunName: originalPipelineRunName,
++				Text:                    "Happy as a bunny",
+ 			},
+ 			expectedDescSubstr:    "validated",
+ 			expectedCommentSubstr: "Happy as a bunny",
+@@ -307,36 +311,41 @@ func TestCreateStatus(t *testing.T) {
+ 		{
+ 			name: "failed",
+ 			status: provider.StatusOpts{
+-				Conclusion: "failure",
++				Conclusion:              "failure",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "Failed",
+ 		},
+ 		{
+ 			name: "details url",
+ 			status: provider.StatusOpts{
+-				Conclusion: "failure",
+-				DetailsURL: "http://fail.com",
++				Conclusion:              "failure",
++				DetailsURL:              "http://fail.com",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "Failed",
+ 		},
+ 		{
+ 			name: "pending",
+ 			status: provider.StatusOpts{
+-				Conclusion: "pending",
++				Conclusion:              "pending",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "started",
+ 		},
+ 		{
+ 			name: "success",
+ 			status: provider.StatusOpts{
+-				Conclusion: "success",
++				Conclusion:              "success",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "validated",
+ 		},
+ 		{
+ 			name: "completed",
+ 			status: provider.StatusOpts{
+-				Conclusion: "completed",
++				Conclusion:              "completed",
++				OriginalPipelineRunName: originalPipelineRunName,
+ 			},
+ 			expectedDescSubstr: "Completed",
+ 		},
+diff --git a/pkg/provider/bitbucketcloud/test/bbcloudtest.go b/pkg/provider/bitbucketcloud/test/bbcloudtest.go
+index 81b2b17dcd..0dc425f489 100644
+--- a/pkg/provider/bitbucketcloud/test/bbcloudtest.go
++++ b/pkg/provider/bitbucketcloud/test/bbcloudtest.go
+@@ -13,6 +13,7 @@ import (
+ 
+ 	"github.com/ktrysmt/go-bitbucket"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/info"
++	"github.com/openshift-pipelines/pipelines-as-code/pkg/params/settings"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider"
+ 	"github.com/openshift-pipelines/pipelines-as-code/pkg/provider/bitbucketcloud/types"
+ 	"gotest.tools/v3/assert"
+@@ -153,6 +154,8 @@ func MuxCreateCommitstatus(t *testing.T, mux *http.ServeMux, event *info.Event,
+ 		bit, _ := io.ReadAll(r.Body)
+ 		err := json.Unmarshal(bit, cso)
+ 		assert.NilError(t, err)
++		pacOpts := &info.PacOpts{Settings: settings.Settings{ApplicationName: settings.PACApplicationNameDefaultValue}}
++		assert.Equal(t, provider.GetCheckName(expStatus, pacOpts), cso.Key)
+ 
+ 		if expStatus.DetailsURL != "" {
+ 			assert.Equal(t, expStatus.DetailsURL, cso.Url)
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The test assertion for the commit status key is hardcoded to use the default application name. This means the test doesn't verify the behavior for custom application names.
+
+To make the test more robust, I suggest parameterizing `TestCreateStatus` to run with both a default and a custom `ApplicationName`.
+
+This would involve a few changes:
+
+1.  Update `MuxCreateCommitstatus` signature to accept `pacInfo`:
+    ```go
+    func MuxCreateCommitstatus(t *testing.T, mux *http.ServeMux, event *info.Event, expectedDescSubstr string, expStatus provider.StatusOpts, pacInfo *info.PacOpts)
+    ```
+
+2.  In `MuxCreateCommitstatus`, use the passed `pacInfo` for the assertion instead of creating a local one:
+    ```go
+    assert.Equal(t, provider.GetCheckName(expStatus, pacInfo), cso.Key)
+    ```
+
+3.  Update the call to `MuxCreateCommitstatus` in `TestCreateStatus` (`pkg/provider/bitbucketcloud/bitbucket_test.go`) and consider adding a test case for a custom application name.
+
+This will ensure that the status key generation is tested for different configurations.
+===== END A0888 =====
+
+===== ITEM A0896 =====
+FILE: pkg/params/settings/default.go
+COMMENT IS ON: lines 93-96, RIGHT (new code) side
+PR DIFF (72 lines, all files):
+diff --git a/pkg/params/settings/default.go b/pkg/params/settings/default.go
+index f0ea70ec8d..d09ea3f0ec 100644
+--- a/pkg/params/settings/default.go
++++ b/pkg/params/settings/default.go
+@@ -90,7 +90,10 @@ func getHubCatalogs(logger *zap.SugaredLogger, catalogs *sync.Map, config map[st
+ 				catalogName := config[fmt.Sprintf("%s-name", cPrefix)]
+ 				catalogType := config[fmt.Sprintf("%s-type", cPrefix)]
+ 				if catalogType == "" {
+-					catalogType = hubtypes.ArtifactHubType // default to artifact hub if not specified
++					catalogType = hubtypes.ArtifactHubType
++					if config[fmt.Sprintf("%s-url", cPrefix)] != "" {
++						catalogType = getHubCatalogTypeViaAPI(config[fmt.Sprintf("%s-url", cPrefix)])
++					}
+ 				}
+ 
+ 				value, ok := catalogs.Load(catalogID)
+diff --git a/pkg/params/settings/default_test.go b/pkg/params/settings/default_test.go
+index 150a2ec66e..cf66c35407 100644
+--- a/pkg/params/settings/default_test.go
++++ b/pkg/params/settings/default_test.go
+@@ -21,11 +21,12 @@ func TestGetCatalogHub(t *testing.T) {
+ 		Name:  "tekton",
+ 	})
+ 	tests := []struct {
+-		name        string
+-		config      map[string]string
+-		numCatalogs int
+-		wantLog     string
+-		hubCatalogs *sync.Map
++		name           string
++		config         map[string]string
++		numCatalogs    int
++		wantLog        string
++		hubCatalogs    *sync.Map
++		wantCustomType map[string]string
+ 	}{
+ 		{
+ 			name:        "good/default catalog",
+@@ -144,6 +145,19 @@ func TestGetCatalogHub(t *testing.T) {
+ 			hubCatalogs: &sync.Map{},
+ 			wantLog:     `CONFIG: invalid hub type invalid, defaulting to artifacthub`,
+ 		},
++		{
++			name: "custom catalog type detection via API",
++			config: map[string]string{
++				"catalog-1-id":   "example",
++				"catalog-1-url":  "https://hub-example-test.com",
++				"catalog-1-name": "tekton",
++			},
++			numCatalogs: 3,
++			hubCatalogs: &sync.Map{},
++			wantCustomType: map[string]string{
++				"example": hubtypes.TektonHubType, // API call fails for unreachable URL, defaults to tektonhub
++			},
++		},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+@@ -162,6 +176,13 @@ func TestGetCatalogHub(t *testing.T) {
+ 			if tt.wantLog != "" {
+ 				assert.Assert(t, len(catcher.FilterMessageSnippet(tt.wantLog).TakeAll()) > 0, "could not find log message: got ", catcher)
+ 			}
++			for catalogID, expectedType := range tt.wantCustomType {
++				value, ok := catalogs.Load(catalogID)
++				assert.Assert(t, ok, "catalog %s should exist", catalogID)
++				catalog, ok := value.(HubCatalog)
++				assert.Assert(t, ok, "catalog %s should be HubCatalog type", catalogID)
++				assert.Equal(t, catalog.Type, expectedType)
++			}
+ 			cmp.Equal(catalogs, tt.hubCatalogs)
+ 		})
+ 	}
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+There's some redundant logic here. The assignment on line 93 is always overwritten on line 95. The check for a non-empty URL on line 94 is also redundant, as there are checks on lines 65-77 that ensure the URL is present and not empty before this code is reached.
+
+You can simplify this block to be more concise.
+
+```go
+					catalogType = getHubCatalogTypeViaAPI(config[fmt.Sprintf("%s-url", cPrefix)])
+
+```
+===== END A0896 =====
+
+===== ITEM A0897 =====
+FILE: pkg/params/settings/default_test.go
+COMMENT IS ON: lines 148-160, RIGHT (new code) side
+PR DIFF (72 lines, all files):
+diff --git a/pkg/params/settings/default.go b/pkg/params/settings/default.go
+index f0ea70ec8d..d09ea3f0ec 100644
+--- a/pkg/params/settings/default.go
++++ b/pkg/params/settings/default.go
+@@ -90,7 +90,10 @@ func getHubCatalogs(logger *zap.SugaredLogger, catalogs *sync.Map, config map[st
+ 				catalogName := config[fmt.Sprintf("%s-name", cPrefix)]
+ 				catalogType := config[fmt.Sprintf("%s-type", cPrefix)]
+ 				if catalogType == "" {
+-					catalogType = hubtypes.ArtifactHubType // default to artifact hub if not specified
++					catalogType = hubtypes.ArtifactHubType
++					if config[fmt.Sprintf("%s-url", cPrefix)] != "" {
++						catalogType = getHubCatalogTypeViaAPI(config[fmt.Sprintf("%s-url", cPrefix)])
++					}
+ 				}
+ 
+ 				value, ok := catalogs.Load(catalogID)
+diff --git a/pkg/params/settings/default_test.go b/pkg/params/settings/default_test.go
+index 150a2ec66e..cf66c35407 100644
+--- a/pkg/params/settings/default_test.go
++++ b/pkg/params/settings/default_test.go
+@@ -21,11 +21,12 @@ func TestGetCatalogHub(t *testing.T) {
+ 		Name:  "tekton",
+ 	})
+ 	tests := []struct {
+-		name        string
+-		config      map[string]string
+-		numCatalogs int
+-		wantLog     string
+-		hubCatalogs *sync.Map
++		name           string
++		config         map[string]string
++		numCatalogs    int
++		wantLog        string
++		hubCatalogs    *sync.Map
++		wantCustomType map[string]string
+ 	}{
+ 		{
+ 			name:        "good/default catalog",
+@@ -144,6 +145,19 @@ func TestGetCatalogHub(t *testing.T) {
+ 			hubCatalogs: &sync.Map{},
+ 			wantLog:     `CONFIG: invalid hub type invalid, defaulting to artifacthub`,
+ 		},
++		{
++			name: "custom catalog type detection via API",
++			config: map[string]string{
++				"catalog-1-id":   "example",
++				"catalog-1-url":  "https://hub-example-test.com",
++				"catalog-1-name": "tekton",
++			},
++			numCatalogs: 3,
++			hubCatalogs: &sync.Map{},
++			wantCustomType: map[string]string{
++				"example": hubtypes.TektonHubType, // API call fails for unreachable URL, defaults to tektonhub
++			},
++		},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+@@ -162,6 +176,13 @@ func TestGetCatalogHub(t *testing.T) {
+ 			if tt.wantLog != "" {
+ 				assert.Assert(t, len(catcher.FilterMessageSnippet(tt.wantLog).TakeAll()) > 0, "could not find log message: got ", catcher)
+ 			}
++			for catalogID, expectedType := range tt.wantCustomType {
++				value, ok := catalogs.Load(catalogID)
++				assert.Assert(t, ok, "catalog %s should exist", catalogID)
++				catalog, ok := value.(HubCatalog)
++				assert.Assert(t, ok, "catalog %s should be HubCatalog type", catalogID)
++				assert.Equal(t, catalog.Type, expectedType)
++			}
+ 			cmp.Equal(catalogs, tt.hubCatalogs)
+ 		})
+ 	}
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+This test case is a good start, but it has a couple of areas for improvement:
+
+*   It only covers the failure scenario where the auto-detection falls back to `TektonHubType`. It would be beneficial to also have a test case for the success scenario where `ArtifactHubType` is detected.
+*   It relies on `https://hub-example-test.com` being unreachable, which could make the test flaky if that domain ever becomes resolvable.
+
+Consider replacing this test case with two more explicit and robust tests: one for success using `httptest.NewServer`, and one for failure using a URL that is guaranteed to be unreachable (e.g., a `.test` domain).
+
+You'll need to set up the `httptest.NewServer` before the `tests` slice is defined. Here's an example:
+
+```go
+func TestGetCatalogHub(t *testing.T) {
+	// ... other setup
+	artifactHubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer artifactHubServer.Close()
+
+	tests := []struct {
+		// ...
+	}{
+		// ... other tests
+		{
+			name: "custom catalog type detection via API - success (ArtifactHub)",
+			config: map[string]string{
+				"catalog-1-id":   "example-ah",
+				"catalog-1-url":  artifactHubServer.URL,
+				"catalog-1-name": "artifact",
+			},
+			numCatalogs: 3,
+			hubCatalogs: &sync.Map{},
+			wantCustomType: map[string]string{
+				"example-ah": hubtypes.ArtifactHubType,
+			},
+		},
+		{
+			name: "custom catalog type detection via API - failure (TektonHub)",
+			config: map[string]string{
+				"catalog-1-id":   "example-th",
+				"catalog-1-url":  "https://this-is-not-a-real-hub.test",
+				"catalog-1-name": "tekton",
+			},
+			numCatalogs: 3,
+			hubCatalogs: &sync.Map{},
+			wantCustomType: map[string]string{
+				"example-th": hubtypes.TektonHubType,
+			},
+		},
+	}
+	// ... test runner loop
+}
+```
+===== END A0897 =====
+
+===== ITEM A0901 =====
+FILE: php/WP_CLI/Runner.php
+COMMENT IS ON: lines 618-621, RIGHT (new code) side
+PR DIFF (96 lines, all files):
+diff --git a/features/aliases.feature b/features/aliases.feature
+index 4ad79bd9b5..34d4e4eeef 100644
+--- a/features/aliases.feature
++++ b/features/aliases.feature
+@@ -664,3 +664,36 @@ Feature: Create shortcuts to specific WordPress installs
+       @foo:
+         path: {TEST_DIR}/foo
+       """
++
++  Scenario: Error message when SSH alias is misconfigured with separate path key
++    Given an empty directory
++    And a wp-cli.yml file:
++      """
++      @local:
++        ssh: vagrant@www.site1.test
++        path: /srv/www/site1.test/htdocs/
++      """
++
++    When I try `wp @local core version`
++    Then STDERR should contain:
++      """
++      Error: Alias '@local' is misconfigured. When 'ssh' is specified, 'path' should be included in the SSH connection string (e.g., 'user@host:/path/to/wordpress'), not as a separate key.
++      """
++    And the return code should be 1
++
++  Scenario: Error message when SSH alias is misconfigured with url key
++    Given an empty directory
++    And a wp-cli.yml file:
++      """
++      @remote:
++        ssh: user@example.com
++        url: https://example.com
++        path: /var/www/html
++      """
++
++    When I try `wp @remote core version`
++    Then STDERR should contain:
++      """
++      Error: Alias '@remote' is misconfigured. When 'ssh' is specified, 'path' should be included in the SSH connection string (e.g., 'user@host:/path/to/wordpress'), not as a separate key.
++      """
++    And the return code should be 1
+diff --git a/php/WP_CLI/Configurator.php b/php/WP_CLI/Configurator.php
+index 829a5194de..87266a6802 100644
+--- a/php/WP_CLI/Configurator.php
++++ b/php/WP_CLI/Configurator.php
+@@ -148,9 +148,12 @@ public function get_aliases() {
+ 			foreach ( (array) json_decode( $runtime_alias, true ) as $key => $value ) {
+ 				if ( preg_match( '#' . self::ALIAS_REGEX . '#', $key ) ) {
+ 					$returned_aliases[ $key ] = [];
+-					foreach ( self::$alias_spec as $i ) {
+-						if ( isset( $value[ $i ] ) ) {
+-							$returned_aliases[ $key ][ $i ] = $value[ $i ];
++					// Ensure $value is an array before iterating.
++					if ( is_array( $value ) ) {
++						foreach ( self::$alias_spec as $i ) {
++							if ( isset( $value[ $i ] ) ) {
++								$returned_aliases[ $key ][ $i ] = $value[ $i ];
++							}
+ 						}
+ 					}
+ 				}
+diff --git a/php/WP_CLI/Runner.php b/php/WP_CLI/Runner.php
+index 2fbc15a06a..bea4a81bd6 100644
+--- a/php/WP_CLI/Runner.php
++++ b/php/WP_CLI/Runner.php
+@@ -614,6 +614,12 @@ private function run_ssh_command( $connection_string ): void {
+ 		if ( $this->alias && ! empty( $wp_args[0] ) && $this->alias === $wp_args[0] ) {
+ 			array_shift( $wp_args );
+ 			$runtime_alias = [];
++
++			// Validate that alias configuration is an array before iteration.
++			if ( ! is_array( $this->aliases[ $this->alias ] ) ) {
++				WP_CLI::error( "Alias '{$this->alias}' is misconfigured. Alias configuration must be an associative array of settings." );
++			}
++
+ 			foreach ( $this->aliases[ $this->alias ] as $key => $value ) {
+ 				if ( 'ssh' === $key ) {
+ 					continue;
+@@ -1217,6 +1223,17 @@ private function run_alias_group( $aliases ): void {
+ 	private function set_alias( $alias ): void {
+ 		$orig_config  = $this->config;
+ 		$alias_config = $this->aliases[ $alias ];
++
++		// Validate that alias configuration is an array.
++		if ( ! is_array( $alias_config ) ) {
++			WP_CLI::error( "Alias '{$alias}' is misconfigured. Alias configuration must be an associative array of settings." );
++		}
++
++		// Validate SSH alias configuration.
++		if ( isset( $alias_config['ssh'] ) && isset( $alias_config['path'] ) ) {
++			WP_CLI::error( "Alias '{$alias}' is misconfigured. When 'ssh' is specified, 'path' should be included in the SSH connection string (e.g., 'user@host:/path/to/wordpress'), not as a separate key." );
++		}
++
+ 		$this->config = array_merge( $orig_config, $alias_config );
+ 		foreach ( $alias_config as $key => $_ ) {
+ 			if ( isset( $orig_config[ $key ] ) && ! is_null( $orig_config[ $key ] ) ) {
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+This validation is redundant. The `set_alias()` method is called before `run_ssh_command()` when an alias is used, and it already performs this same check. Since `WP_CLI::error()` terminates execution on failure, this block is unreachable if the alias configuration isn't an array. You can remove this redundant check to simplify the code.
+===== END A0901 =====
+
+===== ITEM A0906 =====
+FILE: app/android/settings.gradle
+COMMENT IS ON: line 21, RIGHT (new code) side
+PR DIFF (19 lines, all files):
+diff --git a/app/android/settings.gradle b/app/android/settings.gradle
+index f9769bea5..976bd6c22 100644
+--- a/app/android/settings.gradle
++++ b/app/android/settings.gradle
+@@ -18,11 +18,11 @@ pluginManagement {
+ 
+ plugins {
+     id "dev.flutter.flutter-plugin-loader" version "1.0.0"
+-    id "com.android.application" version '8.6.0' apply false
++    id "com.android.application" version '8.9.1' apply false
+     id "org.jetbrains.kotlin.android" version "2.1.0" apply false
+     id "com.google.gms.google-services" version "4.4.0" apply false
+     id "com.google.firebase.crashlytics" version "2.9.9" apply false
+     id "com.google.firebase.firebase-perf" version "1.4.2" apply false
+ }
+ 
+-include ":app"
+\ No newline at end of file
++include ":app"
+
+REVIEW COMMENT:
+![critical](https://www.gstatic.com/codereviewagent/critical.svg)
+
+Upgrading the Android Gradle Plugin to `8.9.1` requires a compatible Gradle version, typically Gradle 8.9. The pull request description states that no builds or tests were performed for this change, which introduces a critical risk of breaking the Android build. The corresponding Gradle version needs to be updated (usually in `gradle/wrapper/gradle-wrapper.properties`), and the project must be built and tested thoroughly to confirm that the application builds and functions as expected.
+===== END A0906 =====
+
+===== ITEM A0910 =====
+FILE: test/gitlab_merge_request_test.go
+COMMENT IS ON: lines 916-925, RIGHT (new code) side
+PR DIFF (26 lines, all files):
+diff --git a/test/gitlab_merge_request_test.go b/test/gitlab_merge_request_test.go
+index 304c0b7b71..863383da2f 100644
+--- a/test/gitlab_merge_request_test.go
++++ b/test/gitlab_merge_request_test.go
+@@ -913,19 +913,15 @@ func TestGitlabConsistentCommitStatusOnMR(t *testing.T) {
+ 		BaseRefName:   projectinfo.DefaultBranch,
+ 		PushForce:     true,
+ 	}
+-	_ = scm.PushFilesToRefGit(t, scmOpts, entries)
++	newSHA := scm.PushFilesToRefGit(t, scmOpts, entries)
+ 	runcnx.Clients.Log.Infof("Pushed good .tekton files to branch: %s", targetRefName)
+ 
+-	// get latest MR because of last commit it is update
+-	mr, _, err = glprovider.Client().MergeRequests.GetMergeRequest(projectinfo.ID, mr.IID, nil)
+-	assert.NilError(t, err)
+-
+ 	sopt = twait.SuccessOpt{
+ 		Title:           commitTitle,
+ 		OnEvent:         "Merge Request",
+ 		TargetNS:        targetNS,
+ 		NumberofPRMatch: 2,
+-		SHA:             mr.SHA,
++		SHA:             newSHA,
+ 	}
+ 
+ 	twait.Succeeded(ctx, t, runcnx, opts, sopt)
+
+REVIEW COMMENT:
+![critical](https://www.gstatic.com/codereviewagent/critical.svg)
+
+While this change correctly uses the new SHA for `twait.Succeeded`, it leaves subsequent checks in the test using the stale `mr.SHA` from before the force push. This will cause the test to fail.
+
+You should update `mr.SHA` with `newSHA` to ensure all parts of the test use the correct commit SHA.
+
+```suggestion
+ 	newSHA := scm.PushFilesToRefGit(t, scmOpts, entries)
+ 	runcnx.Clients.Log.Infof("Pushed good .tekton files to branch: %s", targetRefName)
+ 	mr.SHA = newSHA
+
+ 	sopt = twait.SuccessOpt{
+ 		Title:           commitTitle,
+ 		OnEvent:         "Merge Request",
+ 		TargetNS:        targetNS,
+ 		NumberofPRMatch: 2,
+ 		SHA:             newSHA,
+ 	}
+```
+===== END A0910 =====
+
+===== ITEM A0911 =====
+FILE: test/github_pullrequest_retest_test.go
+COMMENT IS ON: line 1, LEFT (old code) side
+PR DIFF (124 lines, all files):
+diff --git a/pkg/pipelineascode/pipelineascode.go b/pkg/pipelineascode/pipelineascode.go
+index ae96bfe8e7..241870094f 100644
+--- a/pkg/pipelineascode/pipelineascode.go
++++ b/pkg/pipelineascode/pipelineascode.go
+@@ -157,8 +157,12 @@ func (p *PacRun) Run(ctx context.Context) error {
+ 				errMsg := fmt.Sprintf("There was an error starting the PipelineRun %s, %s", match.PipelineRun.GetGenerateName(), err.Error())
+ 				errMsgM := fmt.Sprintf("There was an error creating the PipelineRun: <b>%s</b>\n\n%s", match.PipelineRun.GetGenerateName(), err.Error())
+ 				p.eventEmitter.EmitMessage(repo, zap.ErrorLevel, "RepositoryPipelineRun", errMsg)
++				prName := match.PipelineRun.GetName()
++				if prName == "" {
++					prName = match.PipelineRun.GetGenerateName()
++				}
+ 				createStatusErr := p.vcx.CreateStatus(ctx, p.event, provider.StatusOpts{
+-					PipelineRunName:          match.PipelineRun.GetName(),
++					PipelineRunName:          prName,
+ 					PipelineRun:              match.PipelineRun,
+ 					OriginalPipelineRunName:  match.PipelineRun.GetAnnotations()[keys.OriginalPRName],
+ 					Status:                   CompletedStatus,
+diff --git a/test/github_pullrequest_retest_test.go b/test/github_pullrequest_retest_test.go
+index f470d9a2dc..7bc082917f 100644
+--- a/test/github_pullrequest_retest_test.go
++++ b/test/github_pullrequest_retest_test.go
+@@ -1,11 +1,10 @@
+-//go:build e2e
+-
+ package test
+ 
+ import (
+ 	"context"
+ 	"fmt"
+ 	"os"
++	"strings"
+ 	"testing"
+ 
+ 	"github.com/google/go-github/v81/github"
+@@ -145,3 +144,61 @@ func TestGithubSecondPullRequestGitopsCommentCancel(t *testing.T) {
+ 	assert.Equal(t, succeededCount, 2, "should have two succeeded PipelineRuns")
+ 	assert.Equal(t, unknownCount, 0, "should have zero unknown PipelineRuns: %+v", pruns.Items)
+ }
++
++func TestGithubRetestWithMultipleFailedPipelineRuns(t *testing.T) {
++	ctx := context.Background()
++	g := &tgithub.PRTest{
++		Label: "Github Retest with multiple failed PipelineRuns",
++		YamlFiles: []string{
++			"testdata/pipelinerun-tekton-validation.yaml",
++			"testdata/failures/pipelinerun-exit-1.yaml", // failed pipelinerun to be re-trigger after retest
++		},
++		NoStatusCheck: true,
++	}
++	g.RunPullRequest(ctx, t)
++	defer g.TearDown(ctx, t)
++
++	err := twait.UntilPipelineRunCreated(ctx, g.Cnx.Clients, twait.Opts{
++		RepoName:        g.TargetNamespace,
++		Namespace:       g.TargetNamespace,
++		MinNumberStatus: 1,
++		TargetSHA:       g.SHA,
++		PollTimeout:     twait.DefaultTimeout,
++	})
++	assert.NilError(t, err)
++
++	pruns, err := g.Cnx.Clients.Tekton.TektonV1().PipelineRuns(g.TargetNamespace).List(ctx, metav1.ListOptions{
++		LabelSelector: fmt.Sprintf("%s=%s", keys.SHA, g.SHA),
++	})
++	assert.NilError(t, err)
++	assert.Equal(t, len(pruns.Items), 1)
++
++	_, _, err = g.Provider.Client().Issues.CreateComment(ctx,
++		g.Options.Organization,
++		g.Options.Repo,
++		g.PRNumber,
++		&github.IssueComment{Body: github.Ptr("/retest")},
++	)
++	assert.NilError(t, err)
++
++	// here we only need to check that we have two failed check runs and nothing is gone
++	// after making the retest comment.
++	res, _, err := g.Provider.Client().Checks.ListCheckRunsForRef(ctx,
++		g.Options.Organization,
++		g.Options.Repo,
++		g.SHA,
++		&github.ListCheckRunsOptions{},
++	)
++	assert.NilError(t, err)
++
++	assert.Equal(t, len(res.CheckRuns), 2)
++
++	containsFailedPLRName := false
++	for _, checkRun := range res.CheckRuns {
++		// check if the check run is for the validation failed pipelinerun
++		if strings.Contains(checkRun.GetExternalID(), "pipelinerun-tekton-validation") {
++			containsFailedPLRName = true
++		}
++	}
++	assert.Equal(t, containsFailedPLRName, true)
++}
+diff --git a/test/testdata/pipelinerun-tekton-validation.yaml b/test/testdata/pipelinerun-tekton-validation.yaml
+new file mode 100644
+index 0000000000..c2d9ae0838
+--- /dev/null
++++ b/test/testdata/pipelinerun-tekton-validation.yaml
+@@ -0,0 +1,20 @@
++---
++apiVersion: tekton.dev/v1beta1
++kind: PipelineRun
++metadata:
++  name: "\\ .PipelineName //"
++  annotations:
++    pipelinesascode.tekton.dev/target-namespace: "\\ .TargetNamespace //"
++    pipelinesascode.tekton.dev/on-target-branch: "[\\ .TargetBranch //]"
++    pipelinesascode.tekton.dev/on-event: "[\\ .TargetEvent //]"
++spec:
++  pipelineSpec:
++    tasks:
++      - name: task
++        taskSpec:
++          stepsos:
++            - name: step
++              image: registry.access.redhat.com/ubi9/ubi-micro
++              script: |
++                echo "HELLOMOTO"
++                exit 0
+\ No newline at end of file
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The `//go:build e2e` tag has been removed. This tag is important for separating end-to-end tests from unit tests. Without it, these potentially long-running tests will be executed with the standard test suite, which may be unintended. The new test `TestGithubRetestWithMultipleFailedPipelineRuns` doesn't have a conditional skip, so it will run every time. If these are e2e tests, please consider restoring the build tag to avoid slowing down the CI process for regular unit tests.
+===== END A0911 =====
+
+===== ITEM A0912 =====
+FILE: pkg/provider/github/github.go
+COMMENT IS ON: lines 768-772, RIGHT (new code) side
+PR DIFF (111 lines, all files):
+diff --git a/pkg/provider/github/github.go b/pkg/provider/github/github.go
+index 0f5fa58e0e..f771dd2665 100644
+--- a/pkg/provider/github/github.go
++++ b/pkg/provider/github/github.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"encoding/base64"
+ 	"fmt"
++	"math/rand"
+ 	"net/http"
+ 	"net/url"
+ 	"regexp"
+@@ -749,6 +750,29 @@ func (v *Provider) GetTemplate(commentType provider.CommentType) string {
+ 	return provider.GetHTMLTemplate(commentType)
+ }
+ 
++// listAndFindComment lists comments on a PR and returns the first one matching the marker.
++func (v *Provider) listAndFindComment(ctx context.Context, event *info.Event, marker string) (*github.IssueComment, error) {
++	comments, _, err := wrapAPI(v, "list_comments", func() ([]*github.IssueComment, *github.Response, error) {
++		return v.Client().Issues.ListComments(ctx, event.Organization, event.Repository, event.PullRequestNumber, &github.IssueListCommentsOptions{
++			ListOptions: github.ListOptions{
++				Page:    1,
++				PerPage: 100,
++			},
++		})
++	})
++	if err != nil {
++		return nil, err
++	}
++
++	re := regexp.MustCompile(regexp.QuoteMeta(marker))
++	for _, comment := range comments {
++		if re.MatchString(comment.GetBody()) {
++			return comment, nil
++		}
++	}
++	return nil, nil
++}
++
+ // CreateComment creates a comment on a Pull Request.
+ func (v *Provider) CreateComment(ctx context.Context, event *info.Event, commit, updateMarker string) error {
+ 	if v.ghClient == nil {
+@@ -759,36 +783,45 @@ func (v *Provider) CreateComment(ctx context.Context, event *info.Event, commit,
+ 		return fmt.Errorf("create comment only works on pull requests")
+ 	}
+ 
+-	// List last page of the comments of the PR
+ 	if updateMarker != "" {
+-		comments, _, err := wrapAPI(v, "list_comments", func() ([]*github.IssueComment, *github.Response, error) {
+-			return v.Client().Issues.ListComments(ctx, event.Organization, event.Repository, event.PullRequestNumber, &github.IssueListCommentsOptions{
+-				ListOptions: github.ListOptions{
+-					Page:    1,
+-					PerPage: 100,
+-				},
+-			})
+-		})
++		existingComment, err := v.listAndFindComment(ctx, event, updateMarker)
+ 		if err != nil {
+ 			return err
+ 		}
+ 
+-		re := regexp.MustCompile(regexp.QuoteMeta(updateMarker))
+-		for _, comment := range comments {
+-			if re.MatchString(comment.GetBody()) {
+-				// No edit required if the comment is exactly the same.
+-				if comment.GetBody() == commit {
+-					return nil
+-				}
+-				if _, _, err := wrapAPI(v, "edit_comment", func() (*github.IssueComment, *github.Response, error) {
+-					return v.Client().Issues.EditComment(ctx, event.Organization, event.Repository, comment.GetID(), &github.IssueComment{
+-						Body: github.Ptr(commit),
+-					})
+-				}); err != nil {
+-					return err
+-				}
++		if existingComment != nil {
++			// No edit required if the comment is exactly the same.
++			if existingComment.GetBody() == commit {
+ 				return nil
+ 			}
++			if _, _, err := wrapAPI(v, "edit_comment", func() (*github.IssueComment, *github.Response, error) {
++				return v.Client().Issues.EditComment(ctx, event.Organization, event.Repository, existingComment.GetID(), &github.IssueComment{
++					Body: github.Ptr(commit),
++				})
++			}); err != nil {
++				return err
++			}
++			return nil
++		}
++
++		// HACK: Workaround for duplicate comment creation issue.
++		// In E2E tests, we occasionally see two identical comments created on a PR when
++		// there should only be one. The root cause is unclear, despite only one
++		// create_comment API call being logged, two comments appear on the PR.
++		//
++		// This workaround adds a random sleep (0-500ms) before re-checking for existing
++		// comments. This reduces the window where parallel processes might both
++		// see no existing comment and both decide to create one.
++		//nolint:gosec // No need for crypto/rand here, just reducing timing window
++		time.Sleep(time.Duration(rand.Intn(500)) * time.Millisecond)
++
++		// Re-check if a comment exists now
++		existingComment, err = v.listAndFindComment(ctx, event, updateMarker)
++		if err != nil {
++			return err
++		}
++		if existingComment != nil {
++			return nil
+ 		}
+ 	}
+ 
+
+REVIEW COMMENT:
+![security-medium](https://www.gstatic.com/codereviewagent/security-medium-priority.svg) ![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The `listAndFindComment` function identifies comments to update solely based on a regex match of a marker string in the comment body. It does not verify that the comment was authored by the Pipelines as Code (PAC) GitHub App itself. An attacker can post a comment containing the marker string, causing PAC to identify that comment as its own and overwrite it, allowing unauthorized modification and potential hijacking of the PAC status display. Furthermore, this function only fetches the first 100 comments. For active PRs, this can lead to failing to find recent comments, causing duplicate comments, PR flooding, and API exhaustion. It is crucial to implement author verification and proper pagination to address these security and functional issues.
+
+```go
+func (v *Provider) listAndFindComment(ctx context.Context, event *info.Event, marker string) (*github.IssueComment, error) {
+	re := regexp.MustCompile(regexp.QuoteMeta(marker))
+	opts := &github.IssueListCommentsOptions{
+		ListOptions: github.ListOptions{PerPage: 100},
+	}
+
+	for {
+		comments, resp, err := wrapAPI(v, "list_comments", func() ([]*github.IssueComment, *github.Response, error) {
+			return v.Client().Issues.ListComments(ctx, event.Organization, event.Repository, event.PullRequestNumber, opts)
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		for _, comment := range comments {
+			if re.MatchString(comment.GetBody()) {
+				return comment, nil
+			}
+		}
+
+		if resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+
+	return nil, nil
+}
+```
+===== END A0912 =====
+
+===== ITEM A0915 =====
+FILE: docs/content/docs/install/bitbucket_cloud.md
+COMMENT IS ON: lines 13-17, RIGHT (new code) side
+PR DIFF (74 lines, all files):
+diff --git a/docs/content/docs/install/bitbucket_cloud.md b/docs/content/docs/install/bitbucket_cloud.md
+index 216543719a..c3d0eac756 100644
+--- a/docs/content/docs/install/bitbucket_cloud.md
++++ b/docs/content/docs/install/bitbucket_cloud.md
+@@ -8,26 +8,24 @@ Pipelines-as-Code supports [Bitbucket Cloud](https://bitbucket.org) through a we
+ 
+ Follow the Pipelines-as-Code [installation](/docs/install/installation) according to your Kubernetes cluster.
+ 
+-## Create Bitbucket Cloud App Password
++## Bitbucket Cloud App Password
+ 
+-Follow this guide to create an app password:
++{{< hint danger >}}
+ 
+-<https://support.atlassian.com/bitbucket-cloud/docs/app-passwords/>
++App passwords are now replaced with [API Tokens](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/), you cannot create a new app password now and All existing app passwords will be disabled on June 9, 2026.
+ 
+-Check these boxes to add the permissions to the token:
++{{< /hint >}}
+ 
+-- Account: `Email`, `Read`
+-- Workspace membership: `Read`, `Write`
+-- Projects: `Read`, `Write`
+-- Issues: `Read`, `Write`
+-- Pull requests: `Read`, `Write`
++## Create Bitbucket API Token
+ 
+-**NOTE:** If you are going to configure webhook through CLI, you must also add additional permission
++Follow [this guide](https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/) to create an API token.
+ 
+-- Webhooks: `Read and write`
++Check these boxes to add the permissions to the token:
+ 
+-[Refer to this screenshot](/images/bitbucket-cloud-create-secrete.png) to verify
+-you have properly configured the app password.
++  - **read:workspace:bitbucket**
++  - **read:pullrequest:bitbucket**
++  - **read:repository:bitbucket**
++  - **write:repository:bitbucket**
+ 
+ Keep the generated token noted somewhere, or otherwise you will have to recreate it.
+ 
+@@ -121,16 +119,15 @@ $ tkn pac create repo
+   spec:
+     url: "https://bitbucket.com/workspace/repo"
+     git_provider:
+-      user: "yourbitbucketusername"
++      user: "your_atlassian_email_id"
+       secret:
+         name: "bitbucket-cloud-token"
+         # Set this if you have a different key in your secret
+         # key: “provider.token“
+ ```
+ 
+-Please note that the workspace name is different from your username. To view your username in the Bitbucket UI, click on the settings icon, navigate to the
+-Personal Bitbucket Settings, and there you will find your username there, as shown in image below `zakisk-admin` is username:
+-![GitOps Commits For Comments](/images/bitbucket-cloud-username-settings.png)
++After the deprecation of App passwords, you must use your Bitbucket/Atlassian account email address in the `user` field of the `Repository` CR. To find your email address, click on your profile icon at the top-left corner in the Bitbucket Cloud UI (see image below), go to **Account Settings**, and scroll down to locate your email address.
++![Bitbucket Cloud Account Settings](/images/bitbucket-cloud-account-settings.png)
+ 
+ ## Bitbucket Cloud Notes
+ 
+diff --git a/docs/static/images/bitbucket-cloud-account-settings.png b/docs/static/images/bitbucket-cloud-account-settings.png
+new file mode 100644
+index 0000000000..3abd8470fc
+Binary files /dev/null and b/docs/static/images/bitbucket-cloud-account-settings.png differ
+diff --git a/docs/static/images/bitbucket-cloud-create-secrete.png b/docs/static/images/bitbucket-cloud-create-secrete.png
+deleted file mode 100644
+index 8f81f0728c..0000000000
+Binary files a/docs/static/images/bitbucket-cloud-create-secrete.png and /dev/null differ
+diff --git a/docs/static/images/bitbucket-cloud-username-settings.png b/docs/static/images/bitbucket-cloud-username-settings.png
+deleted file mode 100644
+index c68b94f12c..0000000000
+Binary files a/docs/static/images/bitbucket-cloud-username-settings.png and /dev/null differ
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The general rules for this repository state to "Avoid using 'hint' blocks in documentation." While the information about app password deprecation is crucial, it should be integrated directly into the text rather than using a `hint danger` block.
+
+```suggestion
+App passwords are now replaced with [API Tokens](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/). You cannot create a new app password, and all existing app passwords will be disabled on June 9, 2026.
+```
+
+<details>
+<summary>References</summary>
+
+1. Avoid using 'hint' blocks in documentation.
+</details>
+===== END A0915 =====
+
+===== ITEM A0918 =====
+FILE: .github/pull_request_template.md
+COMMENT IS ON: line 20, RIGHT (new code) side
+PR DIFF (21 lines, all files):
+diff --git a/.github/pull_request_template.md b/.github/pull_request_template.md
+index a68d93898e..52712a4412 100644
+--- a/.github/pull_request_template.md
++++ b/.github/pull_request_template.md
+@@ -17,9 +17,14 @@ Fixes #
+ - [ ] ✨ New feature (`feat:`)
+ - [ ] 💥 Breaking change (`feat!:`, `fix!:`)
+ - [ ] 📚 Documentation update (`docs:`)
+-- [ ] ⚙️ Chore (`chore:`)
++- [ ] 🎨 Style (`style:`)
+ - [ ] 💅 Refactor (`refactor:`)
+-- [ ] 🔧 Enhancement (`enhance:`)
++- [ ] ⚡ Performance (`perf:`)
++- [ ] ✅ Test (`test:`)
++- [ ] 🏗️ Build (`build:`)
++- [ ] 👷 CI (`ci:`)
++- [ ] ⚙️ Chore (`chore:`)
++- [ ] ⏪ Revert (`revert:`)
+ - [ ] 📦 Dependency update (`deps:`)
+ 
+ ## 🧪 Testing Strategy
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The `fix:` type appears to be missing from the list of changes in the PR template. It's a standard conventional commit type and is even referenced in the `Breaking change` item (`fix!:`). Consider adding it for completeness.
+
+```suggestion
+- [ ] 🐛 Bug fix (`fix:`)
+- [ ] 🎨 Style (`style:`)
+```
+===== END A0918 =====
+
+===== ITEM A0921 =====
+FILE: tests/models/registry.py
+COMMENT IS ON: lines 1255-1256, RIGHT (new code) side
+PR DIFF (42 lines, all files):
+diff --git a/tests/models/registry.py b/tests/models/registry.py
+index 7f806064f6f82..1d82e279e5a7c 100644
+--- a/tests/models/registry.py
++++ b/tests/models/registry.py
+@@ -286,7 +286,7 @@ def check_available_online(
+         min_transformers_version="5.0.0",
+     ),
+     "GlmMoeDsaForCausalLM": _HfExamplesInfo(
+-        "zai-org/GLM-5", min_transformers_version="5.0.1", is_available_online=False
++        "zai-org/GLM-5", min_transformers_version="5.0.1"
+     ),
+     "GPT2LMHeadModel": _HfExamplesInfo("openai-community/gpt2", {"alias": "gpt2"}),
+     "GPTBigCodeForCausalLM": _HfExamplesInfo(
+@@ -971,7 +971,7 @@ def check_available_online(
+         trust_remote_code=True,
+     ),
+     "NemotronH_Nano_VL_V2": _HfExamplesInfo(
+-        "nano_vl_dummy", is_available_online=False, trust_remote_code=True
++        "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16", trust_remote_code=True
+     ),
+     "OpenCUAForConditionalGeneration": _HfExamplesInfo(
+         "xlangai/OpenCUA-7B", trust_remote_code=True
+@@ -1252,9 +1252,8 @@ def check_available_online(
+         speculative_model="XiaomiMiMo/MiMo-7B-RL",
+     ),
+     "NemotronHMTPModel": _HfExamplesInfo(
+-        "nvidia/Nemotron-Super-Placeholder",
+-        speculative_model="nvidia/Nemotron-Super-Placeholder",
+-        is_available_online=False,
++        "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
++        speculative_model="nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+     ),
+     "OpenPanguMTPModel": _HfExamplesInfo(
+         "FreedomIntelligence/openPangu-Ultra-MoE-718B-V1.1",
+@@ -1278,7 +1277,6 @@ def check_available_online(
+         use_original_num_layers=True,
+         # Initialize at least one MoE layer
+         hf_overrides={"num_hidden_layers": 4},
+-        is_available_online=False,
+     ),
+ }
+ 
+
+REVIEW COMMENT:
+![critical](https://www.gstatic.com/codereviewagent/critical.svg)
+
+Using a 120B parameter model (`NVIDIA-Nemotron-3-Super-120B-A12B-BF16`) as its own speculative draft model is highly problematic for CI tests. Speculative decoding is meant to use a smaller draft model to accelerate a larger target model. Using the same large model for both roles will not provide any speed-up and will be extremely resource-intensive, likely causing CI jobs to fail due to timeout or out-of-memory errors.
+
+It is strongly recommended to use a much smaller, appropriate draft model. If a suitable draft model is not available, it may be better to keep this model disabled in CI (by re-adding `is_available_online=False`) until one is identified.
+===== END A0921 =====
+
+===== ITEM A0922 =====
+FILE: tests/models/registry.py
+COMMENT IS ON: line 974, RIGHT (new code) side
+PR DIFF (42 lines, all files):
+diff --git a/tests/models/registry.py b/tests/models/registry.py
+index 7f806064f6f82..1d82e279e5a7c 100644
+--- a/tests/models/registry.py
++++ b/tests/models/registry.py
+@@ -286,7 +286,7 @@ def check_available_online(
+         min_transformers_version="5.0.0",
+     ),
+     "GlmMoeDsaForCausalLM": _HfExamplesInfo(
+-        "zai-org/GLM-5", min_transformers_version="5.0.1", is_available_online=False
++        "zai-org/GLM-5", min_transformers_version="5.0.1"
+     ),
+     "GPT2LMHeadModel": _HfExamplesInfo("openai-community/gpt2", {"alias": "gpt2"}),
+     "GPTBigCodeForCausalLM": _HfExamplesInfo(
+@@ -971,7 +971,7 @@ def check_available_online(
+         trust_remote_code=True,
+     ),
+     "NemotronH_Nano_VL_V2": _HfExamplesInfo(
+-        "nano_vl_dummy", is_available_online=False, trust_remote_code=True
++        "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16", trust_remote_code=True
+     ),
+     "OpenCUAForConditionalGeneration": _HfExamplesInfo(
+         "xlangai/OpenCUA-7B", trust_remote_code=True
+@@ -1252,9 +1252,8 @@ def check_available_online(
+         speculative_model="XiaomiMiMo/MiMo-7B-RL",
+     ),
+     "NemotronHMTPModel": _HfExamplesInfo(
+-        "nvidia/Nemotron-Super-Placeholder",
+-        speculative_model="nvidia/Nemotron-Super-Placeholder",
+-        is_available_online=False,
++        "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
++        speculative_model="nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+     ),
+     "OpenPanguMTPModel": _HfExamplesInfo(
+         "FreedomIntelligence/openPangu-Ultra-MoE-718B-V1.1",
+@@ -1278,7 +1277,6 @@ def check_available_online(
+         use_original_num_layers=True,
+         # Initialize at least one MoE layer
+         hf_overrides={"num_hidden_layers": 4},
+-        is_available_online=False,
+     ),
+ }
+ 
+
+REVIEW COMMENT:
+![high](https://www.gstatic.com/codereviewagent/high-priority.svg)
+
+Enabling a 12B parameter model (`NVIDIA-Nemotron-Nano-12B-v2-VL-BF16`) for CI testing could be problematic due to its size. It may lead to slow test execution or out-of-memory errors on CI runners. Please verify that the CI environment has sufficient resources to handle this model. If not, consider using a smaller model for testing or keeping this disabled for now.
+===== END A0922 =====
+
+===== ITEM A0923 =====
+FILE: tests/PySubtransTests/test_CustomClient.py
+COMMENT IS ON: line 162, RIGHT (new code) side
+PR DIFF (122 lines, all files):
+diff --git a/PySubtrans/Providers/Clients/CustomClient.py b/PySubtrans/Providers/Clients/CustomClient.py
+index f48c1145..c45294c7 100644
+--- a/PySubtrans/Providers/Clients/CustomClient.py
++++ b/PySubtrans/Providers/Clients/CustomClient.py
+@@ -380,8 +380,10 @@ def _process_api_response(self, content: dict[str, Any], result: httpx.Response)
+                 response['finish_reason'] = choice.get('finish_reason')
+                 if 'reasoning_content' in message:
+                     response['reasoning'] = message['reasoning_content']
++                elif 'reasoning' in message:
++                    response['reasoning'] = message['reasoning']
+ 
+-                response['text'] = message.get('content')
++                response['text'] = message.get('content') or response.get('reasoning')
+                 break
+ 
+             if 'text' in choice:
+diff --git a/tests/PySubtransTests/test_CustomClient.py b/tests/PySubtransTests/test_CustomClient.py
+index 6fa63040..d2c8f225 100644
+--- a/tests/PySubtransTests/test_CustomClient.py
++++ b/tests/PySubtransTests/test_CustomClient.py
+@@ -8,6 +8,7 @@
+ from PySubtrans.SubtitleError import (
+     ClientResponseError,
+     TranslationImpossibleError,
++    TranslationResponseError,
+ )
+ from PySubtrans.TranslationPrompt import TranslationPrompt
+ from PySubtrans.TranslationRequest import TranslationRequest
+@@ -153,3 +154,93 @@ def test_streaming_error_calls_response_read(self) -> None:
+                 pass
+ 
+         self.assertLoggedTrue("response.read() was called", mock_resp.read.called)
++
++
++class TestCustomClientProcessApiResponse(LoggedTestCase):
++    """Tests for _process_api_response handling of reasoning fields."""
++
++    def _make_api_response_body(self, content : str, message_extra : dict = None) -> str:
++        """Build a minimal /v1/chat/completions response body."""
++        message = {'role': 'assistant', 'content': content}
++        if message_extra:
++            message.update(message_extra)
++        return json.dumps({
++            'model': 'test-model',
++            'choices': [{'message': message, 'finish_reason': 'stop'}],
++            'usage': {'prompt_tokens': 10, 'completion_tokens': 20, 'total_tokens': 30},
++        })
++
++    def test_standard_content_is_returned(self) -> None:
++        """Normal responses with content are returned unchanged."""
++        client = CustomClient(_create_test_settings())
++        mock_resp = _mock_response(200, self._make_api_response_body('Hello world'))
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            result = client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedEqual("text", 'Hello world', result.get('text'))
++        self.assertLoggedEqual("reasoning not set", None, result.get('reasoning'))
++
++    def test_reasoning_content_field_is_captured(self) -> None:
++        """OpenAI-style reasoning_content field is captured into response['reasoning']."""
++        client = CustomClient(_create_test_settings())
++        body = self._make_api_response_body('The answer.', {'reasoning_content': 'I thought about it.'})
++        mock_resp = _mock_response(200, body)
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            result = client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedEqual("text", 'The answer.', result.get('text'))
++        self.assertLoggedEqual("reasoning", 'I thought about it.', result.get('reasoning'))
++
++    def test_ollama_reasoning_field_is_captured(self) -> None:
++        """Ollama-style 'reasoning' field is captured into response['reasoning']."""
++        client = CustomClient(_create_test_settings())
++        body = self._make_api_response_body('The answer.', {'reasoning': 'I thought about it.'})
++        mock_resp = _mock_response(200, body)
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            result = client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedEqual("text", 'The answer.', result.get('text'))
++        self.assertLoggedEqual("reasoning", 'I thought about it.', result.get('reasoning'))
++
++    def test_ollama_thinking_model_empty_content_falls_back_to_reasoning(self) -> None:
++        """When content is empty and reasoning is set (Ollama Qwen3), text falls back to reasoning."""
++        client = CustomClient(_create_test_settings())
++        body = self._make_api_response_body('', {'reasoning': 'The real translation.'})
++        mock_resp = _mock_response(200, body)
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            result = client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedEqual("text falls back to reasoning", 'The real translation.', result.get('text'))
++        self.assertLoggedEqual("reasoning preserved", 'The real translation.', result.get('reasoning'))
++
++    @skip_if_debugger_attached
++    def test_empty_content_and_no_reasoning_raises_error(self) -> None:
++        """Empty content with no reasoning raises TranslationResponseError."""
++        client = CustomClient(_create_test_settings())
++        mock_resp = _mock_response(200, self._make_api_response_body(''))
++
++        mock_httpx_client = MagicMock()
++        mock_httpx_client.post.return_value = mock_resp
++
++        with patch('httpx.Client', return_value=mock_httpx_client):
++            with self.assertRaises(TranslationResponseError) as ctx:
++                client._make_request(_create_test_request(), temperature=0.0)
++
++        self.assertLoggedIsInstance("error type", ctx.exception, TranslationResponseError)
++
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+For better type safety and clarity, it's recommended to use a more specific type hint for the `message_extra` parameter. Instead of `dict`, you can use `dict[str, Any]|None` to explicitly indicate that it's a dictionary with string keys and that it can be `None`.
+
+```suggestion
+    def _make_api_response_body(self, content : str, message_extra : dict[str, Any]|None = None) -> str:
+```
+
+<details>
+<summary>References</summary>
+
+1. The project style guide emphasizes using type hints for parameters (line 26). Using a more specific type like `dict[str, Any]|None` instead of a generic `dict` improves code clarity and allows static analysis tools to catch potential errors. This also adheres to the specified format for union types, e.g., `str|None` (line 27). <sup>([link](https://github.com/machinewrapped/llm-subtrans/blob/main/.gemini/styleguide.md))</sup>
+</details>
+===== END A0923 =====
+
+===== ITEM A0926 =====
+FILE: spec/services/helper_user_info_service_spec.rb
+COMMENT IS ON: line 37, RIGHT (new code) side
+PR DIFF (30 lines, all files):
+diff --git a/app/services/helper_user_info_service.rb b/app/services/helper_user_info_service.rb
+index 129ba6a1a18..1c184ea3a95 100644
+--- a/app/services/helper_user_info_service.rb
++++ b/app/services/helper_user_info_service.rb
+@@ -35,7 +35,7 @@ def metadata
+       email: user.email,
+       value: [
+         user.sales_cents_total,
+-        purchases_cents_total(after: 28.days.ago)
++        purchases_cents_total(after: 90.days.ago)
+       ].max,
+       links: {
+         "Impersonate": admin_impersonate_helper_action_url(user_id: user.external_id, host: UrlService.domain_with_protocol)
+diff --git a/spec/services/helper_user_info_service_spec.rb b/spec/services/helper_user_info_service_spec.rb
+index c2a1e00768b..776d60ec4ea 100644
+--- a/spec/services/helper_user_info_service_spec.rb
++++ b/spec/services/helper_user_info_service_spec.rb
+@@ -32,9 +32,9 @@
+     context "value calculation" do
+       let(:product) { create(:product, user:, price_cents: 100_00) }
+ 
+-      it "returns the higher value between lifetime sales and last-28-day purchases" do
+-        # Bought $10.00 of products in the last 28 days.
+-        create(:purchase, purchaser: user, price_cents: 10_00, created_at: 30.days.ago)
++      it "returns the higher value between lifetime sales and last-90-day purchases" do
++        # Bought $10.00 of products in the last 90 days.
++        create(:purchase, purchaser: user, price_cents: 10_00, created_at: 95.days.ago)
+         create(:purchase, purchaser: user, price_cents: 10_00, created_at: 1.day.ago)
+         index_model_records(Purchase)
+ 
+
+REVIEW COMMENT:
+The purchase created at `95.days.ago` falls outside the 90-day window being tested, which conflicts with the comment on line 36 stating "Bought $10.00 of products in the last 90 days." To accurately test the 90-day window calculation, either:
+
+1. Move this purchase within the window (e.g., `85.days.ago`), or
+2. Update the comment to clarify that only the second purchase (at `1.day.ago`) should count toward the $10.00 in the 90-day window
+
+This ensures the test correctly validates the behavior of the updated time window.
+```suggestion
+        create(:purchase, purchaser: user, price_cents: 10_00, created_at: 85.days.ago)
+```
+  
+
+*Spotted by [Diamond](https://app.graphite.dev/diamond/?org=antiwork&ref=ai-review-comment)*<i class='graphite__hidden'><br /><br />Is this helpful? React 👍 or 👎 to let us know.</i>
+===== END A0926 =====
+
+===== ITEM A0928 =====
+FILE: .github/workflows/claude.yml
+COMMENT IS ON: lines 21-30, RIGHT (new code) side
+PR DIFF (43 lines, all files):
+diff --git a/.github/workflows/claude.yml b/.github/workflows/claude.yml
+new file mode 100644
+index 00000000000..bcd8ef5933f
+--- /dev/null
++++ b/.github/workflows/claude.yml
+@@ -0,0 +1,37 @@
++name: Claude Code
++
++on:
++  issue_comment:
++    types: [created]
++  pull_request_review_comment:
++    types: [created]
++  issues:
++    types: [opened, assigned]
++  pull_request_review:
++    types: [submitted]
++
++jobs:
++  claude:
++    if: |
++      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
++      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
++      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
++      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
++    runs-on: ubuntu-latest
++    permissions:
++      contents: read
++      pull-requests: read
++      issues: read
++      id-token: write
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@v4
++        with:
++          fetch-depth: 1
++
++      - name: Run Claude Code
++        id: claude
++        uses: anthropics/claude-code-action@beta
++        with:
++          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
++
+
+REVIEW COMMENT:
+The current permissions configuration only grants read access to repository contents and pull requests, which will limit Claude's ability to respond effectively. For Claude to create comments, make commits, or implement code changes, the workflow needs write permissions for these resources. 
+
+Consider updating the permissions block to:
+
+```yaml
+permissions:
+  contents: write
+  pull-requests: write
+  issues: read
+  id-token: write
+```
+
+This will allow Claude to fully interact with the repository when responding to requests.
+```suggestion
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+      id-token: write
+```
+  
+
+*Spotted by [Diamond](https://app.graphite.dev/diamond/?org=nrwl&ref=ai-review-comment)*<i class='graphite__hidden'><br /><br />Is this helpful? React 👍 or 👎 to let us know.</i>
+===== END A0928 =====
+
+===== ITEM A0940 =====
+FILE: .circleci/config.yml
+COMMENT IS ON: line 964, RIGHT (new code) side
+PR DIFF (88 lines, all files):
+diff --git a/.circleci/config.yml b/.circleci/config.yml
+index eabe79a6f6d..d6be9257c03 100644
+--- a/.circleci/config.yml
++++ b/.circleci/config.yml
+@@ -47,6 +47,9 @@ parameters:
+   contracts_coverage_dispatch:
+     type: boolean
+     default: false
++  heavy_fuzz_dispatch:
++    type: boolean
++    default: false
+   acceptance_tests_dispatch:
+     type: boolean
+     default: false
+@@ -924,6 +927,50 @@ jobs:
+             - "/root/.cache/go-build"
+       - notify-failures-on-develop
+ 
++  contracts-bedrock-heavy-fuzz-nightly:
++    circleci_ip_ranges: true
++    docker:
++      - image: <<pipeline.parameters.default_docker_image>>
++    resource_class: xlarge
++    steps:
++      - checkout-from-workspace
++      - run:
++          name: Print dependencies
++          command: just dep-status
++          working_directory: packages/contracts-bedrock
++      - run:
++          name: Print forge version
++          command: forge --version
++          working_directory: packages/contracts-bedrock
++      - run:
++          name: Pull artifacts
++          command: bash scripts/ops/pull-artifacts.sh
++          working_directory: packages/contracts-bedrock
++      - run:
++          name: Build go-ffi
++          command: just build-go-ffi
++          working_directory: packages/contracts-bedrock
++      - run:
++          name: Run heavy fuzz tests
++          command: just test
++          environment:
++            FOUNDRY_PROFILE: ciheavy
++          working_directory: packages/contracts-bedrock
++          no_output_timeout: 90m
++      - run:
++          name: Print failed test traces
++          command: just test-rerun
++          environment:
++            FOUNDRY_PROFILE: ciheavy
++          working_directory: packages/contracts-bedrock
++          when: on_fail
++      - save_cache:
++          name: Save Go build cache
++          key: golang-build-cache-contracts-bedrock-heavy-fuzz-{{ checksum "go.sum" }}
++          paths:
++            - "/root/.cache/go-build"
++      - notify-failures-on-develop
++
+   contracts-bedrock-coverage:
+     circleci_ip_ranges: true
+     docker:
+@@ -2729,6 +2776,22 @@ workflows:
+               network_preset: ["op-sepolia", "base-sepolia", "unichain-sepolia", "op-mainnet", "base-mainnet"]
+               l2_cl_syncmode: ["consensus-layer", "execution-layer"]
+ 
++  scheduled-heavy-fuzz-tests:
++    when:
++      or:
++        - equal: [build_daily, <<pipeline.schedule.name>>]
++        - equal: [true, << pipeline.parameters.heavy_fuzz_dispatch >>]
++    jobs:
++      - initialize:
++          context:
++            - circleci-repo-readonly-authenticated-github-token
++      - contracts-bedrock-heavy-fuzz-nightly:
++          context:
++            - slack
++            - circleci-repo-readonly-authenticated-github-token
++          requires:
++            - initialize
++
+   # Acceptance tests (post-merge to develop)
+   acceptance-tests:
+     when:
+
+REVIEW COMMENT:
+The `test-rerun` step should use the `ci` profile rather than `ciheavy` for cleaner failure traces, as noted in the PR description checklist. This ensures that when tests fail, the output will be more readable and easier to debug, while still maintaining the comprehensive testing in the main run.
+```suggestion
+            FOUNDRY_PROFILE: ci
+```
+  
+
+*Spotted by [Diamond](https://app.graphite.dev/diamond/?org=ethereum-optimism&ref=ai-review-comment)*<i class='graphite__hidden'><br /><br /><a href="https://app.graphite.dev/github/pr/ethereum-optimism/optimism/17668?chatWithGeneratedComment=2fecb535-9a0f-4da8-a255-c612bb547a54"><picture><source media="(prefers-color-scheme: dark)" srcset="https://static.graphite.dev/github-diamond-fix-in-graphite-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://static.graphite.dev/github-diamond-fix-in-graphite-light.svg"><img alt="Fix in Graphite" src="https://static.graphite.dev/github-diamond-fix-in-graphite-dark.svg"></picture></a></i><i class='graphite__hidden'><br /><br />Is this helpful? React 👍 or 👎 to let us know.</i>
+===== END A0940 =====
+
+===== ITEM A0943 =====
+FILE: scripts/makefiles/BuildBinaries.mk
+COMMENT IS ON: lines 11-14, RIGHT (new code) side
+PR DIFF (168 lines, all files):
+diff --git a/.gitignore b/.gitignore
+index fd319be252..54fd3e8820 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -21,22 +21,16 @@ vendor/
+ # Jaeger binaries
+ examples/hotrod/hotrod
+ examples/hotrod/hotrod-*
+-cmd/all-in-one/all-in-one-*
+ cmd/agent/agent
+ cmd/agent/agent-*
+ cmd/anonymizer/anonymizer
+ cmd/anonymizer/anonymizer-*
+-cmd/collector/collector
+-cmd/collector/collector-*
+-cmd/ingester/ingester
+-cmd/ingester/ingester-*
+ cmd/jaeger/internal/integration/results
+ cmd/remote-storage/remote-storage
+ cmd/remote-storage/remote-storage-*
+ cmd/es-index-cleaner/es-index-cleaner-*
+ cmd/es-rollover/es-rollover-*
+-cmd/query/query
+-cmd/query/query-*
++cmd/esmapping-generator/esmapping-generator-*
+ cmd/tracegen/tracegen
+ cmd/tracegen/tracegen-*
+ crossdock/crossdock-*
+diff --git a/AGENTS.md b/AGENTS.md
+new file mode 100644
+index 0000000000..614498c8e5
+--- /dev/null
++++ b/AGENTS.md
+@@ -0,0 +1,43 @@
++# AGENTS.md
++
++## Overview
++This file provides context and instructions for AI agents working on the Jaeger repository. Jaeger is a distributed tracing platform.
++
++## Project Structure
++- `cmd/`: Main applications and binaries.
++    - `jaeger/`: The main Jaeger v2 binary based on the OpenTelemetry Collector.
++    - Other tools and utilities.
++- `internal/`: Private library code.
++    - `storage/`: Various implementations of storage backends.
++- `jaeger-ui/`: Submodule for the frontend (React).
++- `idl/`: Submodule for data models (Protobuf, Thrift).
++- `scripts/`: Build and maintenance scripts.
++
++## Development Workflow
++
++### Setup
++Run the following to initialize submodules and tools:
++```bash
++git submodule update --init --recursive
++make install-tools
++```
++
++### Build
++- **Binaries**: `make build-binaries` or specific targets like `make build-jaeger`.
++
++### Test
++- **Unit Tests**: `make test` matches standard `go test` but includes tags for specific storages.
++- **Lint**: `make lint` runs `golangci-lint` and other checks.
++- **Format**: `make fmt` runs `gofumpt` and updates license headers. Note: Run this before submitting changes.
++
++## Agent Guidelines
++- **Testing**: Always run `make test` after changes.
++- **Linting**: If `make lint` fails, try `make fmt` to fix formatting issues automatically.
++- **Submodules**: Be aware that `jaeger-ui` and `idl` are submodules. Modifications there might require PRs to their respective repositories.
++- **Context**: Refer to `CONTRIBUTING.md` for human-centric guidelines like DCO signing and PR etiquette.
++
++## Do Not Edit
++The following files are auto-generated. Do not edit them manually:
++- `*.pb.go`
++- `*_mock.go`
++- `internal/proto-gen/`
+diff --git a/scripts/makefiles/BuildBinaries.mk b/scripts/makefiles/BuildBinaries.mk
+index 27b1680128..438af79174 100644
+--- a/scripts/makefiles/BuildBinaries.mk
++++ b/scripts/makefiles/BuildBinaries.mk
+@@ -1,9 +1,20 @@
+ # Copyright (c) 2023 The Jaeger Authors.
+ # SPDX-License-Identifier: Apache-2.0
+ 
+-# This command expects $GOOS/$GOARCH env variables set to reflect the desired target platform.
+-GOBUILD=echo "building binary for $$(go env GOOS)-$$(go env GOARCH)"; \
+-  CGO_ENABLED=0 installsuffix=cgo $(GO) build -trimpath
++GOBUILD_EXEC := CGO_ENABLED=0 installsuffix=cgo $(GO) build -trimpath
++STYLE_BOLD_BLUE := \e[1m\e[34m
++STYLE_BOLD_ORANGE := \033[1m\033[38;5;208m
++STYLE_RESET := \e[39m\e[0m
++
++# This macro expects $GOOS/$GOARCH env variables set to reflect the desired target platform.
++# It also expects one argument: the name of the binary being built.
++define GOBUILD
++@printf "🚧 building binary '$(STYLE_BOLD_ORANGE)%s$(STYLE_RESET)' for $$(go env GOOS)-$$(go env GOARCH)\n" "$1"
++$(GOBUILD_EXEC)
++endef
++
++# GOBUILD=echo "$($(BUILD_ICON)) building binary for $$(go env GOOS)-$$(go env GOARCH)"; \
++#   CGO_ENABLED=0 installsuffix=cgo $(GO) build -trimpath
+ 
+ ifeq ($(DEBUG_BINARY),)
+ 	DISABLE_OPTIMIZATIONS =
+@@ -43,30 +54,30 @@ build-examples:
+ 
+ .PHONY: build-tracegen
+ build-tracegen:
+-	$(GOBUILD) $(BUILD_INFO) -o ./cmd/tracegen/tracegen-$(GOOS)-$(GOARCH) ./cmd/tracegen/
++	$(call GOBUILD,tracegen) -o ./cmd/tracegen/tracegen-$(GOOS)-$(GOARCH) ./cmd/tracegen/
+ 
+ .PHONY: build-anonymizer
+ build-anonymizer:
+-	$(GOBUILD) $(BUILD_INFO) -o ./cmd/anonymizer/anonymizer-$(GOOS)-$(GOARCH) ./cmd/anonymizer/
++	$(call GOBUILD,anonymizer) -o ./cmd/anonymizer/anonymizer-$(GOOS)-$(GOARCH) ./cmd/anonymizer/
+ 
+ .PHONY: build-esmapping-generator
+ build-esmapping-generator:
+-	$(GOBUILD) $(BUILD_INFO) -o ./cmd/esmapping-generator/esmapping-generator-$(GOOS)-$(GOARCH) ./cmd/esmapping-generator/
++	$(call GOBUILD,esmapping-generator) -o ./cmd/esmapping-generator/esmapping-generator-$(GOOS)-$(GOARCH) ./cmd/esmapping-generator/
+ 
+ .PHONY: build-es-index-cleaner
+ build-es-index-cleaner:
+-	$(GOBUILD) $(BUILD_INFO) -o ./cmd/es-index-cleaner/es-index-cleaner-$(GOOS)-$(GOARCH) ./cmd/es-index-cleaner/
++	$(call GOBUILD,es-index-cleaner) -o ./cmd/es-index-cleaner/es-index-cleaner-$(GOOS)-$(GOARCH) ./cmd/es-index-cleaner/
+ 
+ .PHONY: build-es-rollover
+ build-es-rollover:
+-	$(GOBUILD) $(BUILD_INFO) -o ./cmd/es-rollover/es-rollover-$(GOOS)-$(GOARCH) ./cmd/es-rollover/
++	$(call GOBUILD,es-rollover) -o ./cmd/es-rollover/es-rollover-$(GOOS)-$(GOARCH) ./cmd/es-rollover/
+ 
+ # Requires variables: $(BIN_NAME) $(BIN_PATH) $(GO_TAGS) $(DISABLE_OPTIMIZATIONS) $(SUFFIX) $(GOOS) $(GOARCH) $(BUILD_INFO)
+ # Other targets can depend on this one but with a unique suffix to ensure it is always executed.
+ BIN_PATH = ./cmd/$(BIN_NAME)
+ .PHONY: _build-a-binary
+ _build-a-binary-%:
+-	$(GOBUILD) $(DISABLE_OPTIMIZATIONS) $(GO_TAGS) -o $(BIN_PATH)/$(BIN_NAME)$(SUFFIX)-$(GOOS)-$(GOARCH) $(BUILD_INFO) $(BIN_PATH)
++	$(call GOBUILD,$(BIN_PATH)) $(DISABLE_OPTIMIZATIONS) $(GO_TAGS) -o $(BIN_PATH)/$(BIN_NAME)$(SUFFIX)-$(GOOS)-$(GOARCH) $(BUILD_INFO) $(BIN_PATH)
+ 
+ .PHONY: build-jaeger
+ build-jaeger: BIN_NAME = jaeger
+@@ -81,7 +92,7 @@ build-jaeger: build-ui _build-a-binary-jaeger$(SUFFIX)-$(GOOS)-$(GOARCH)
+ 		want=$(GIT_CLOSEST_TAG) ; \
+ 		have=$$(./cmd/jaeger/jaeger-$(GOOS)-$(GOARCH) version 2>/dev/null | jq -r .gitVersion) ; \
+ 		if [ "$$want" == "$$have" ]; then \
+-			echo "🟢 versions match: want=$$want, have=$$have" ; \
++			echo "☑️ versions match: want=$$want, have=$$have" ; \
+ 		else \
+ 			echo "❌ ERROR: version mismatch: want=$$want, have=$$have" ; \
+ 			false; \
+@@ -91,12 +102,14 @@ build-jaeger: build-ui _build-a-binary-jaeger$(SUFFIX)-$(GOOS)-$(GOARCH)
+ 		echo ".. see build-binaries-$(GOOS)-$(GOARCH)" ; \
+ 	fi
+ 
+-
+-
+ .PHONY: build-remote-storage
+ build-remote-storage: BIN_NAME = remote-storage
+ build-remote-storage: _build-a-binary-remote-storage$(SUFFIX)-$(GOOS)-$(GOARCH)
+ 
++# build all binaries for the current platform
++.PHONY: build-binaries
++build-binaries: _build-platform-binaries
++
+ .PHONY: build-binaries-linux-amd64
+ build-binaries-linux-amd64:
+ 	GOOS=linux GOARCH=amd64 $(MAKE) _build-platform-binaries
+
+REVIEW COMMENT:
+Critical bug: The `GOBUILD` macro will cause build failures. Each line in a makefile recipe is executed as a separate shell command. When this macro is invoked with additional arguments (e.g., `$(call GOBUILD,tracegen) -o output.bin`), the arguments after the macro call become a separate shell command that will fail.
+
+For example, line 57 expands to:
+```makefile
+@printf "building binary..."
+CGO_ENABLED=0 installsuffix=cgo go build -trimpath
+-o ./cmd/tracegen/tracegen-$(GOOS)-$(GOARCH) ./cmd/tracegen/
+```
+
+The third line `-o ./cmd/tracegen/...` executes as a standalone command and fails since `-o` is not a valid command.
+
+**Fix**: Add a line continuation backslash after `$(GOBUILD_EXEC)` or restructure the macro to include all build arguments:
+```makefile
+define GOBUILD
+@printf "..."
+$(GOBUILD_EXEC) \
+endef
+```
+
+*Spotted by [Graphite Agent](https://app.graphite.com/diamond/?org=jaegertracing&ref=ai-review-comment)*<i class='graphite__hidden'><br /><br /><a href="https://app.graphite.com/github/pr/jaegertracing/jaeger/7700?chatWithGeneratedComment=e2d2bddf-4059-41b8-959d-150cab95d744"><picture><source media="(prefers-color-scheme: dark)" srcset="https://static.graphite.dev/github-diamond-fix-in-graphite-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://static.graphite.dev/github-diamond-fix-in-graphite-light.svg"><img alt="Fix in Graphite" src="https://static.graphite.dev/github-diamond-fix-in-graphite-dark.svg"></picture></a></i><i class='graphite__hidden'><br /><br />Is this helpful? React 👍 or 👎 to let us know.</i>
+===== END A0943 =====
+
+===== ITEM A0944 =====
+FILE: packages/contracts-bedrock/test/governance/MintManager.t.sol
+COMMENT IS ON: line 138, RIGHT (new code) side
+PR DIFF (81 lines, all files):
+diff --git a/packages/contracts-bedrock/test/governance/MintManager.t.sol b/packages/contracts-bedrock/test/governance/MintManager.t.sol
+index b7e1f1a8b14..62c0de45da2 100644
+--- a/packages/contracts-bedrock/test/governance/MintManager.t.sol
++++ b/packages/contracts-bedrock/test/governance/MintManager.t.sol
+@@ -55,14 +55,14 @@ contract MintManager_Constructor_Test is MintManager_TestInit {
+ /// @title MintManager_Mint_Test
+ /// @notice Tests the `mint` function of the `MintManager` contract.
+ contract MintManager_Mint_Test is MintManager_TestInit {
+-    /// @notice Tests that the mint function properly mints tokens when called by the owner.
+-    function test_mint_fromOwner_succeeds() external {
+-        // Mint once.
++    /// @notice Tests that the first mint can be any amount since no cap applies.
++    function testFuzz_mint_firstMint_succeeds(uint256 _amount) external {
++        _amount = bound(_amount, 0, type(uint192).max);
++
+         vm.prank(owner);
+-        manager.mint(owner, 100);
++        manager.mint(owner, _amount);
+ 
+-        // Token balance increases.
+-        assertEq(gov.balanceOf(owner), 100);
++        assertEq(gov.balanceOf(owner), _amount);
+     }
+ 
+     /// @notice Tests that the mint function reverts when called by a non-owner.
+@@ -73,23 +73,23 @@ contract MintManager_Mint_Test is MintManager_TestInit {
+         manager.mint(owner, 100);
+     }
+ 
+-    /// @notice Tests that the mint function properly mints tokens when called by the owner a
+-    ///         second time after the mint period has elapsed.
+-    function test_mint_afterPeriodElapsed_succeeds() external {
+-        // Mint once.
++    /// @notice Tests that subsequent mints succeed when within cap after period elapsed.
++    function testFuzz_mint_afterPeriodElapsed_succeeds(uint256 _initialAmount, uint256 _secondAmount) external {
++        _initialAmount = bound(_initialAmount, 1, type(uint192).max);
++
+         vm.prank(owner);
+-        manager.mint(owner, 100);
++        manager.mint(owner, _initialAmount);
+ 
+-        // Token balance increases.
+-        assertEq(gov.balanceOf(owner), 100);
++        assertEq(gov.balanceOf(owner), _initialAmount);
++
++        uint256 maxMint = (_initialAmount * manager.MINT_CAP()) / manager.DENOMINATOR();
++        _secondAmount = bound(_secondAmount, 0, maxMint);
+ 
+-        // Mint again after period elapsed (2% max).
+         vm.warp(block.timestamp + manager.MINT_PERIOD() + 1);
+         vm.prank(owner);
+-        manager.mint(owner, 2);
++        manager.mint(owner, _secondAmount);
+ 
+-        // Token balance increases.
+-        assertEq(gov.balanceOf(owner), 102);
++        assertEq(gov.balanceOf(owner), _initialAmount + _secondAmount);
+     }
+ 
+     /// @notice Tests that the mint function always reverts when called before the mint period has
+@@ -134,14 +134,14 @@ contract MintManager_Mint_Test is MintManager_TestInit {
+ /// @title MintManager_Upgrade_Test
+ /// @notice Tests the `upgrade` function of the `MintManager` contract.
+ contract MintManager_Upgrade_Test is MintManager_TestInit {
+-    /// @notice Tests that the owner can upgrade the mint manager.
+-    function test_upgrade_fromOwner_succeeds() external {
+-        // Upgrade to new manager.
++    /// @notice Tests that the owner can upgrade to any non-zero address.
++    function testFuzz_upgrade_fromOwner_succeeds(address _newManager) external {
++        vm.assume(_newManager != address(0));
++
+         vm.prank(owner);
+-        manager.upgrade(rando);
++        manager.upgrade(_newManager);
+ 
+-        // New manager is rando.
+-        assertEq(gov.owner(), rando);
++        assertEq(gov.owner(), _newManager);
+     }
+ 
+     /// @notice Tests that the upgrade function reverts when called by a non-owner.
+
+REVIEW COMMENT:
+Test function naming violates the Optimism Solidity Style Guide. The function name 'testFuzz_upgrade_fromOwner_succeeds' does not follow the required pattern '[method]_[functionName]_[reason]_[status]'. While it has the correct method 'testFuzz', function name 'upgrade', and status 'succeeds', the reason 'fromOwner' should be positioned between the function name and status according to the pattern.
+
+*Spotted by [Graphite Agent](https://app.graphite.com/diamond/?org=ethereum-optimism&ref=ai-review-comment) (based on custom rule: [Solidity Style Guide](https://app.graphite.com/diamond/?org=ethereum-optimism&ref=ai-review-comment&view=settings&rule=gt_reviewer_rule_01k88pgr39evsbbb8tc8xmj6zy))*<i class='graphite__hidden'><br /><br /><a href="https://app.graphite.com/github/pr/ethereum-optimism/optimism/18744?chatWithGeneratedComment=6d3b32be-1b8b-4efa-8623-835b1d72d375"><picture><source media="(prefers-color-scheme: dark)" srcset="https://static.graphite.dev/github-diamond-fix-in-graphite-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://static.graphite.dev/github-diamond-fix-in-graphite-light.svg"><img alt="Fix in Graphite" src="https://static.graphite.dev/github-diamond-fix-in-graphite-dark.svg"></picture></a></i><i class='graphite__hidden'><br /><br />Is this helpful? React 👍 or 👎 to let us know.</i>
+===== END A0944 =====
+
+===== ITEM A0947 =====
+FILE: tutorials/examples/test_scripts.py
+COMMENT IS ON: line 364, RIGHT (new code) side
+PR DIFF (166 lines, all files):
+diff --git a/src/gfn/env.py b/src/gfn/env.py
+index bb485c33..fa268c50 100644
+--- a/src/gfn/env.py
++++ b/src/gfn/env.py
+@@ -874,7 +874,7 @@ def validate(
+             )
+             return {}, sampled_terminating_states
+ 
+-        l1_dist = (final_states_dist - true_dist).abs().mean().item()
++        l1_dist = (final_states_dist - true_dist).abs().sum().item()
+         validation_info: Dict[str, float] = {"l1_dist": l1_dist}
+ 
+         # Report logZ difference if both sides are available.
+diff --git a/tutorials/examples/test_scripts.py b/tutorials/examples/test_scripts.py
+index de19c64a..621109b0 100644
+--- a/tutorials/examples/test_scripts.py
++++ b/tutorials/examples/test_scripts.py
+@@ -323,20 +323,20 @@ def test_hypergrid_tb(ndim: int, height: int, replay_buffer_size: int):
+ 
+     if ndim == 2 and height == 8:
+         if replay_buffer_size == 0:
+-            tgt = 2.975e-3  # 8.78e-4
+-            atol = 1e-3
++            tgt = 0.1904  # 2.975e-3 * 64 (n_terminating_states)
++            atol = 0.064
+             assert np.isclose(
+                 final_l1_dist, tgt, atol=atol
+             ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+         else:
+-            tgt = 3.1364e-3  # 6.68e-4
+-            atol = 1e-3
++            tgt = 0.2007  # 3.1364e-3 * 64 (n_terminating_states)
++            atol = 0.064
+             assert np.isclose(
+                 final_l1_dist, tgt, atol=atol
+             ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+     elif ndim == 2 and height == 16:
+-        tgt = 1.224e-3  # 2.62e-4
+-        atol = 1e-3
++        tgt = 0.3133  # 1.224e-3 * 256 (n_terminating_states)
++        atol = 0.256
+         # TODO: Why is this skipped?
+         if replay_buffer_size != 0:
+             pytest.skip("Skipping test for replay buffer size != 0")
+@@ -344,15 +344,15 @@ def test_hypergrid_tb(ndim: int, height: int, replay_buffer_size: int):
+             final_l1_dist, tgt, atol=atol
+         ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+     elif ndim == 4 and height == 8:
+-        tgt = 1.6e-4
+-        atol = 1e-4
++        tgt = 0.6554  # 1.6e-4 * 4096 (n_terminating_states)
++        atol = 0.4096
+         if replay_buffer_size == 0:
+             assert np.isclose(
+                 final_l1_dist, tgt, atol=atol
+             ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+         else:
+-            tgt = 1.7123e-4  # 6.65e-05
+-            atol = 1e-4
++            tgt = 0.7014  # 1.7123e-4 * 4096 (n_terminating_states)
++            atol = 0.4096
+             assert np.isclose(
+                 final_l1_dist, tgt, atol=atol
+             ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+@@ -360,8 +360,8 @@ def test_hypergrid_tb(ndim: int, height: int, replay_buffer_size: int):
+         # TODO: Why is this skipped?
+         if replay_buffer_size != 0:
+             pytest.skip("Skipping test for replay buffer size != 0")
+-        tgt = 2.224e-05  # 6.89e-6
+-        atol = 1e-5
++        tgt = 1.4582  # 2.224e-5 * 65536 (n_terminating_states)
++        atol = 0.6554
+         assert np.isclose(
+             final_l1_dist, tgt, atol=atol
+         ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+@@ -381,27 +381,27 @@ def test_hypergrid_fm(ndim: int, replay_buffer_size: int):
+     final_l1_dist = logs["l1_dist"]
+     if ndim == 2:
+         if replay_buffer_size == 0:
+-            tgt = 5.024e-3  # 5.1e-4
+-            atol = 1e-3
++            tgt = 0.3215  # 5.024e-3 * 64 (n_terminating_states)
++            atol = 0.064
+             assert np.isclose(
+                 final_l1_dist, tgt, atol=atol
+             ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+         else:
+-            tgt = 1.376e-2  # 9.85e-4
+-            atol = 1e-2
++            tgt = 0.8806  # 1.376e-2 * 64 (n_terminating_states)
++            atol = 0.64
+             assert np.isclose(
+                 final_l1_dist, tgt, atol=atol
+             ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+     elif ndim == 4:
+         if replay_buffer_size == 0:
+-            tgt = 2.3227e-4  # 6.28e-5
+-            atol = 1e-4
++            tgt = 0.9516  # 2.3227e-4 * 4096 (n_terminating_states)
++            atol = 0.4096
+             assert np.isclose(
+                 final_l1_dist, tgt, atol=atol
+             ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+         else:
+-            tgt = 3.2208e-4  # 9.47e-5
+-            atol = 1e-4
++            tgt = 1.3196  # 3.2208e-4 * 4096 (n_terminating_states)
++            atol = 0.4096
+             assert np.isclose(
+                 final_l1_dist, tgt, atol=atol
+             ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+@@ -432,27 +432,27 @@ def test_discreteebm(ndim: int, alpha: float):
+     args = DiscreteEBMArgs(ndim=ndim, alpha=alpha, n_trajectories=16000)
+     final_l1_dist = train_discreteebm_main(args)
+     if ndim == 2 and alpha == 0.1:
+-        tgt = 2.6972e-2  # 2.97e-3
+-        atol = 1e-1  # TODO: this tolerance is very suspicious.
++        tgt = 0.1079  # 2.6972e-2 * 4 (n_terminating_states)
++        atol = 0.4  # TODO: this tolerance is very suspicious.
+         assert np.isclose(
+             final_l1_dist, tgt, atol=atol
+         ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+     elif ndim == 2 and alpha == 1.0:
+-        tgt = 1.3159e-1  # 0.017
+-        atol = 1e-1
++        tgt = 0.5264  # 1.3159e-1 * 4 (n_terminating_states)
++        atol = 0.4
+         assert np.isclose(
+             final_l1_dist, tgt, atol=atol
+         ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+     elif ndim == 4 and alpha == 0.1:
+-        tgt = 2.46e-2  # 0.009
+-        atol = 1e-2
++        tgt = 0.3936  # 2.46e-2 * 16 (n_terminating_states)
++        atol = 0.16
+         assert np.isclose(
+             final_l1_dist, tgt, atol=atol
+         ), f"final_l1_dist: {final_l1_dist} vs {tgt}"
+     elif ndim == 4 and alpha == 1.0:
+-        tgt1 = 8.675e-2  # 0.062
+-        tgt2 = 6.2e-2
+-        atol = 1e-2
++        tgt1 = 1.388  # 8.675e-2 * 16 (n_terminating_states)
++        tgt2 = 0.992  # 6.2e-2 * 16 (n_terminating_states)
++        atol = 0.16
+         test_1 = np.isclose(final_l1_dist, tgt1, atol=atol)
+         test_2 = np.isclose(final_l1_dist, tgt2, atol=atol)
+ 
+@@ -662,13 +662,13 @@ def test_bitsequence(seq_size: int, n_modes: int):
+     assert final_l1_dist is not None
+     # print(f"[DEBUG] BitSequence seq_size={seq_size}, n_modes={n_modes}, l1={final_l1_dist}")
+     if seq_size == 4 and n_modes == 2:
+-        assert final_l1_dist <= 9e-5
++        assert final_l1_dist <= 1.44e-3  # 9e-5 * 16 (n_terminating_states)
+     if seq_size == 4 and n_modes == 4:
+-        assert final_l1_dist <= 1e-4
++        assert final_l1_dist <= 1.6e-3  # 1e-4 * 16 (n_terminating_states)
+     if seq_size == 8 and n_modes == 2:
+-        assert final_l1_dist <= 1e-3
++        assert final_l1_dist <= 0.256  # 1e-3 * 256 (n_terminating_states)
+     if seq_size == 8 and n_modes == 4:
+-        assert final_l1_dist <= 2e-4
++        assert final_l1_dist <= 5.12e-2  # 2e-4 * 256 (n_terminating_states)
+ 
+ 
+ @pytest.mark.parametrize("gflownet", ["tb", "db", "subtb", "fm"])
+
+REVIEW COMMENT:
+The tolerance value is incorrect. Should be `0.65536` (1e-5 * 65536), but is set to `0.6554` which appears to be copied from the target value on line 347. This will cause the test to use an incorrect tolerance threshold.
+
+```python
+atol = 0.65536  # 1e-5 * 65536
+```
+```suggestion
+        atol = 0.65536
+```
+  
+
+*Spotted by [Graphite](https://app.graphite.com/diamond/?org=GFNOrg&ref=ai-review-comment)*<i class='graphite__hidden'><br /><br /><a href="https://app.graphite.com/github/pr/GFNOrg/torchgfn/488?chatWithGeneratedComment=fd00c4fa-a831-4d89-bddd-f591398d0916"><picture><source media="(prefers-color-scheme: dark)" srcset="https://static.graphite.dev/github-diamond-fix-in-graphite-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://static.graphite.dev/github-diamond-fix-in-graphite-light.svg"><img alt="Fix in Graphite" src="https://static.graphite.dev/github-diamond-fix-in-graphite-dark.svg"></picture></a></i><i class='graphite__hidden'><br /><br />Is this helpful? React 👍 or 👎 to let us know.</i>
+===== END A0947 =====

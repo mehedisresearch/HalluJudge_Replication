@@ -1,0 +1,111 @@
+diff --git a/PyPackage/trainGPT.py b/PyPackage/trainGPT.py
+index 0ba8002..5f97db8 100644
+--- a/PyPackage/trainGPT.py
++++ b/PyPackage/trainGPT.py
+@@ -6,7 +6,7 @@ def ParseOptions(config_json):
+     opts = Seq2SeqOptions()
+     opts.Task = ModeEnums.Train
+     opts.PaddingType = PaddingEnums.AllowPadding
+-    opts.ProcessorType = ProcessorTypeEnums.GPU
++    opts.ProcessorType = ProcessorTypeEnums.CUDA
+     opts.DecoderType = DecoderTypeEnums.GPTDecoder
+     opts.ModelFilePath = "gpt_test.model"
+     opts.RunValidEveryUpdates = int(config_json['RunValidEveryUpdates'])
+diff --git a/Seq2SeqSharp/Applications/Options.cs b/Seq2SeqSharp/Applications/Options.cs
+index f2ae072..f6aab31 100644
+--- a/Seq2SeqSharp/Applications/Options.cs
++++ b/Seq2SeqSharp/Applications/Options.cs
+@@ -169,9 +169,9 @@ public class Options
+         [Arg("The prompt for output. It's a input file along with InputTestFile", nameof(OutputPromptFile))]
+         public string OutputPromptFile = null;
+ 
+-        [Arg("The processor type: GPU, CPU, CPU_MKL, GGML", nameof(ProcessorType))]
+-        [RegularExpression("GPU|CPU|CPU_MKL|GGML")]
+-        public ProcessorTypeEnums ProcessorType = ProcessorTypeEnums.GPU;
++        [Arg("The processor type: CUDA, CPU, CPU_MKL, GGML_METAL", nameof(ProcessorType))]
++        [RegularExpression("CUDA|CPU|CPU_MKL|GGML_METAL")]
++        public ProcessorTypeEnums ProcessorType = ProcessorTypeEnums.CUDA;
+ 
+         [Arg("The instructions used in CPU_MKL processor type", nameof(MKLInstructions))]
+         [RegularExpression("AVX|AVX2|AVX2_E1|AVX512|AVX512_E1|AVX512_E2|AVX512_E3|AVX512_E4|SSE4_2")]
+diff --git a/Seq2SeqSharp/Utils/ArchEnums.cs b/Seq2SeqSharp/Utils/ArchEnums.cs
+index b843f5a..979d2aa 100644
+--- a/Seq2SeqSharp/Utils/ArchEnums.cs
++++ b/Seq2SeqSharp/Utils/ArchEnums.cs
+@@ -2,17 +2,17 @@ namespace Seq2SeqSharp.Utils
+ {
+     public enum ProcessorTypeEnums
+     {
+-        GPU,
++        CUDA,
+         CPU,
+         CPU_MKL,
+-        GGML
++        GGML_METAL
+     }
+ 
+     public static class ProcessorTypeEnumExtensions
+     {
+         public static bool IsCuda(this ProcessorTypeEnums processorType)
+         {
+-            return processorType == ProcessorTypeEnums.GPU;
++            return processorType == ProcessorTypeEnums.CUDA;
+         }
+ 
+         public static bool IsCpu(this ProcessorTypeEnums processorType)
+@@ -22,12 +22,12 @@ public static bool IsCpu(this ProcessorTypeEnums processorType)
+ 
+         public static bool IsGGML(this ProcessorTypeEnums processorType)
+         {
+-            return processorType == ProcessorTypeEnums.GGML;
++            return processorType == ProcessorTypeEnums.GGML_METAL;
+         }
+ 
+         public static bool UsesAccelerator(this ProcessorTypeEnums processorType)
+         {
+-            return processorType == ProcessorTypeEnums.GPU || processorType == ProcessorTypeEnums.GGML;
++            return processorType == ProcessorTypeEnums.CUDA || processorType == ProcessorTypeEnums.GGML_METAL;
+         }
+     }
+ 
+diff --git a/TensorSharp.GGML/GgmlAllocator.cs b/TensorSharp.GGML/GgmlAllocator.cs
+index 0a43ccb..57190ac 100644
+--- a/TensorSharp.GGML/GgmlAllocator.cs
++++ b/TensorSharp.GGML/GgmlAllocator.cs
+@@ -14,7 +14,7 @@ public GgmlAllocator(GgmlContext context, int deviceId)
+             this.deviceId = deviceId;
+         }
+ 
+-        public BlasEnum BlasEnum => BlasEnum.GGML;
++        public BlasEnum BlasEnum => BlasEnum.GGML_METAL;
+ 
+         public int DeviceId => deviceId;
+ 
+diff --git a/TensorSharp/IAllocator.cs b/TensorSharp/IAllocator.cs
+index b0df10e..7fc4440 100644
+--- a/TensorSharp/IAllocator.cs
++++ b/TensorSharp/IAllocator.cs
+@@ -5,7 +5,7 @@ public enum BlasEnum
+         DotNet,
+         MKL,
+         CUDA,
+-        GGML
++        GGML_METAL
+     }
+ 
+ 
+diff --git a/Tests/Seq2SeqSharp.Tests/GgmlOpsComparison_Tests.cs b/Tests/Seq2SeqSharp.Tests/GgmlOpsComparison_Tests.cs
+index 3616b73..617e93f 100644
+--- a/Tests/Seq2SeqSharp.Tests/GgmlOpsComparison_Tests.cs
++++ b/Tests/Seq2SeqSharp.Tests/GgmlOpsComparison_Tests.cs
+@@ -62,8 +62,8 @@ private static void CompareBackends(string opName, bool contiguous,
+             using var cpuResult = runCpu(ProcessorTypeEnums.CPU);
+             var cpuArr = ReadTensor(cpuResult);
+ 
+-            TensorAllocator.InitDevices(ProcessorTypeEnums.GGML, new[] { 0 });
+-            using var ggmlResult = runGgml(ProcessorTypeEnums.GGML);
++            TensorAllocator.InitDevices(ProcessorTypeEnums.GGML_METAL, new[] { 0 });
++            using var ggmlResult = runGgml(ProcessorTypeEnums.GGML_METAL);
+             var ggmlArr = ReadTensor(ggmlResult);
+ 
+             AssertTensorsClose(cpuArr, ggmlArr, opName, contiguous ? "contiguous" : "non-contiguous");

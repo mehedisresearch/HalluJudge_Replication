@@ -1,0 +1,72 @@
+diff --git a/pkg/params/settings/default.go b/pkg/params/settings/default.go
+index f0ea70ec8d..d09ea3f0ec 100644
+--- a/pkg/params/settings/default.go
++++ b/pkg/params/settings/default.go
+@@ -90,7 +90,10 @@ func getHubCatalogs(logger *zap.SugaredLogger, catalogs *sync.Map, config map[st
+ 				catalogName := config[fmt.Sprintf("%s-name", cPrefix)]
+ 				catalogType := config[fmt.Sprintf("%s-type", cPrefix)]
+ 				if catalogType == "" {
+-					catalogType = hubtypes.ArtifactHubType // default to artifact hub if not specified
++					catalogType = hubtypes.ArtifactHubType
++					if config[fmt.Sprintf("%s-url", cPrefix)] != "" {
++						catalogType = getHubCatalogTypeViaAPI(config[fmt.Sprintf("%s-url", cPrefix)])
++					}
+ 				}
+ 
+ 				value, ok := catalogs.Load(catalogID)
+diff --git a/pkg/params/settings/default_test.go b/pkg/params/settings/default_test.go
+index 150a2ec66e..cf66c35407 100644
+--- a/pkg/params/settings/default_test.go
++++ b/pkg/params/settings/default_test.go
+@@ -21,11 +21,12 @@ func TestGetCatalogHub(t *testing.T) {
+ 		Name:  "tekton",
+ 	})
+ 	tests := []struct {
+-		name        string
+-		config      map[string]string
+-		numCatalogs int
+-		wantLog     string
+-		hubCatalogs *sync.Map
++		name           string
++		config         map[string]string
++		numCatalogs    int
++		wantLog        string
++		hubCatalogs    *sync.Map
++		wantCustomType map[string]string
+ 	}{
+ 		{
+ 			name:        "good/default catalog",
+@@ -144,6 +145,19 @@ func TestGetCatalogHub(t *testing.T) {
+ 			hubCatalogs: &sync.Map{},
+ 			wantLog:     `CONFIG: invalid hub type invalid, defaulting to artifacthub`,
+ 		},
++		{
++			name: "custom catalog type detection via API",
++			config: map[string]string{
++				"catalog-1-id":   "example",
++				"catalog-1-url":  "https://hub-example-test.com",
++				"catalog-1-name": "tekton",
++			},
++			numCatalogs: 3,
++			hubCatalogs: &sync.Map{},
++			wantCustomType: map[string]string{
++				"example": hubtypes.TektonHubType, // API call fails for unreachable URL, defaults to tektonhub
++			},
++		},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+@@ -162,6 +176,13 @@ func TestGetCatalogHub(t *testing.T) {
+ 			if tt.wantLog != "" {
+ 				assert.Assert(t, len(catcher.FilterMessageSnippet(tt.wantLog).TakeAll()) > 0, "could not find log message: got ", catcher)
+ 			}
++			for catalogID, expectedType := range tt.wantCustomType {
++				value, ok := catalogs.Load(catalogID)
++				assert.Assert(t, ok, "catalog %s should exist", catalogID)
++				catalog, ok := value.(HubCatalog)
++				assert.Assert(t, ok, "catalog %s should be HubCatalog type", catalogID)
++				assert.Equal(t, catalog.Type, expectedType)
++			}
+ 			cmp.Equal(catalogs, tt.hubCatalogs)
+ 		})
+ 	}

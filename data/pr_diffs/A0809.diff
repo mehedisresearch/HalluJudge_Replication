@@ -1,0 +1,425 @@
+diff --git a/development/ts-migration-dashboard/files-to-convert.json b/development/ts-migration-dashboard/files-to-convert.json
+index 330a2e3c867c..2efbd1f534ef 100644
+--- a/development/ts-migration-dashboard/files-to-convert.json
++++ b/development/ts-migration-dashboard/files-to-convert.json
+@@ -285,9 +285,7 @@
+   "shared/lib/swaps-utils.test.js",
+   "shared/lib/swaps.utils.js",
+   "shared/lib/switch-direction.js",
+-  "shared/lib/transaction-controller-utils.test.js",
+   "shared/lib/transaction.utils.test.js",
+-  "shared/lib/transactions-controller-utils.js",
+   "shared/lib/updateTxData.js",
+   "shared/lib/updateTxData.test.js",
+   "test/data/mock-data.js",
+diff --git a/shared/lib/transaction-controller-utils.test.js b/shared/lib/transactions-controller-utils.test.ts
+similarity index 87%
+rename from shared/lib/transaction-controller-utils.test.js
+rename to shared/lib/transactions-controller-utils.test.ts
+index d6207b9b870d..a448ee2a10d1 100644
+--- a/shared/lib/transaction-controller-utils.test.js
++++ b/shared/lib/transactions-controller-utils.test.ts
+@@ -1,4 +1,8 @@
+-import { TransactionEnvelopeType } from '@metamask/transaction-controller';
++/* eslint-disable @typescript-eslint/naming-convention */
++import {
++  TransactionEnvelopeType,
++  TransactionMeta,
++} from '@metamask/transaction-controller';
+ import BigNumber from 'bignumber.js';
+ import { EtherDenomination } from '../constants/common';
+ import { CHAIN_IDS } from '../constants/network';
+@@ -59,7 +63,8 @@ describe('transaction controller utils', () => {
+       ],
+     ])(
+       'returns the value %s divided by 10^%s = %s',
+-      (value, decimals, expected) => {
++      // eslint-disable-next-line @typescript-eslint/no-explicit-any
++      (value: any, decimals: any, expected: any) => {
+         expect(calcTokenAmount(value, decimals).toString()).toBe(expected);
+       },
+     );
+@@ -67,17 +72,24 @@ describe('transaction controller utils', () => {
+ 
+   describe('getSwapsTokensReceivedFromTxMeta', () => {
+     it('returns null if txMeta is not well formed', () => {
+-      expect(getSwapsTokensReceivedFromTxMeta('ETH', {}, '0x00')).toBe(null);
++      expect(
++        getSwapsTokensReceivedFromTxMeta(
++          'ETH',
++          {} as unknown as TransactionMeta,
++          '0x00',
++        ),
++      ).toBe(null);
+     });
+ 
+     it('returns null if tokenSymbol is the default for network but txMeta does not contain a receipt', () => {
+       expect(
+         getSwapsTokensReceivedFromTxMeta(
+           'ETH',
+-          {},
++          {} as unknown as TransactionMeta,
+           '0x00',
+           '8',
+-          {},
++          undefined,
++          undefined,
+           CHAIN_IDS.MAINNET,
+         ),
+       ).toBe(null);
+@@ -87,10 +99,11 @@ describe('transaction controller utils', () => {
+       expect(
+         getSwapsTokensReceivedFromTxMeta(
+           'ETH',
+-          { txReceipt: {}, postTxBalance: '0xe' },
++          { txReceipt: {}, postTxBalance: '0xe' } as unknown as TransactionMeta,
+           '0x00',
+           '8',
+-          {},
++          undefined,
++          undefined,
+           CHAIN_IDS.MAINNET,
+         ),
+       ).toBe(null);
+@@ -100,10 +113,11 @@ describe('transaction controller utils', () => {
+       expect(
+         getSwapsTokensReceivedFromTxMeta(
+           'ETH',
+-          { txReceipt: {}, preTxBalance: '0xe' },
++          { txReceipt: {}, preTxBalance: '0xe' } as unknown as TransactionMeta,
+           '0x00',
+           '8',
+-          {},
++          undefined,
++          undefined,
+           CHAIN_IDS.MAINNET,
+         ),
+       ).toBe(null);
+@@ -118,11 +132,11 @@ describe('transaction controller utils', () => {
+             preTxBalance: '0xe',
+             postTxBalance: '0xe',
+             swapMetaData: { token_to_amount: '0x1' },
+-          },
++          } as unknown as TransactionMeta,
+           '0x00',
+           '0x00',
+           '8',
+-          {},
++          {} as unknown as TransactionMeta,
+           CHAIN_IDS.MAINNET,
+         ),
+       ).toBe('0x1');
+@@ -150,11 +164,11 @@ describe('transaction controller utils', () => {
+             preTxBalance: preTxBalance.toPrefixedHexString(),
+             postTxBalance: postTxBalance.toPrefixedHexString(),
+             swapMetaData: { token_to_amount: '0x1' },
+-          },
++          } as unknown as TransactionMeta,
+           '0x00',
+           '0x00',
+           '8',
+-          {},
++          {} as unknown as TransactionMeta,
+           CHAIN_IDS.MAINNET,
+         ),
+       ).toBe(ethReceived.toString());
+@@ -190,7 +204,7 @@ describe('transaction controller utils', () => {
+             preTxBalance: preTxBalance.toPrefixedHexString(),
+             postTxBalance: postTxBalance.toPrefixedHexString(),
+             swapMetaData: { token_to_amount: '0x1' },
+-          },
++          } as unknown as TransactionMeta,
+           '0x00',
+           '0x00',
+           '8',
+@@ -200,7 +214,7 @@ describe('transaction controller utils', () => {
+               effectiveGasPrice: effectiveGasPriceApproval,
+               type: TransactionEnvelopeType.feeMarket,
+             },
+-          },
++          } as unknown as TransactionMeta,
+           CHAIN_IDS.MAINNET,
+         ),
+       ).toBe(ethReceived.toString());
+@@ -235,7 +249,7 @@ describe('transaction controller utils', () => {
+             preTxBalance: preTxBalance.toPrefixedHexString(),
+             postTxBalance: postTxBalance.toPrefixedHexString(),
+             swapMetaData: { token_to_amount: '0x1' },
+-          },
++          } as unknown as TransactionMeta,
+           '0x00',
+           '0x00',
+           '8',
+@@ -247,7 +261,7 @@ describe('transaction controller utils', () => {
+             txParams: {
+               gasPrice: gasPriceApproval,
+             },
+-          },
++          } as unknown as TransactionMeta,
+           CHAIN_IDS.MAINNET,
+         ),
+       ).toBe(ethReceived.toString());
+@@ -266,16 +280,16 @@ describe('transaction controller utils', () => {
+           'USDC',
+           {
+             txReceipt: { logs, status: '0x1' },
+-          },
++          } as unknown as TransactionMeta,
+           '0x00',
+           '0x00',
+           '8',
+           {
+             txReceipt: {},
+-          },
++          } as unknown as TransactionMeta,
+           CHAIN_IDS.MAINNET,
+         ),
+-      ).toBe(calcTokenAmount(logs[0].data, 8).toString(10), 6);
++      ).toBe(calcTokenAmount(logs[0].data, 8).toString(10));
+     });
+   });
+ 
+@@ -293,7 +307,7 @@ describe('transaction controller utils', () => {
+       .minus(preTxBalance.minus(gasCost, 16))
+       .toDenomination(EtherDenomination.ETH);
+ 
+-    const get = (precision) =>
++    const get = (precision: number | null) =>
+       getSwapsTokensReceivedFromTxMeta(
+         'ETH',
+         {
+@@ -305,11 +319,11 @@ describe('transaction controller utils', () => {
+           preTxBalance: preTxBalance.toPrefixedHexString(),
+           postTxBalance: postTxBalance.toPrefixedHexString(),
+           swapMetaData: { token_to_amount: '0x1' },
+-        },
++        } as unknown as TransactionMeta,
+         '0x00',
+         '0x00',
+         '8',
+-        {},
++        {} as unknown as TransactionMeta,
+         CHAIN_IDS.MAINNET,
+         precision,
+       );
+@@ -329,14 +343,14 @@ describe('transaction controller utils', () => {
+       },
+     ];
+     const fullPrecision = calcTokenAmount(logs[0].data, 8);
+-    const get = (precision) =>
++    const get = (precision: number | null) =>
+       getSwapsTokensReceivedFromTxMeta(
+         'USDC',
+-        { txReceipt: { logs, status: '0x1' } },
++        { txReceipt: { logs, status: '0x1' } } as unknown as TransactionMeta,
+         '0x00',
+         '0x00',
+         '8',
+-        { txReceipt: {} },
++        { txReceipt: {} } as unknown as TransactionMeta,
+         CHAIN_IDS.MAINNET,
+         precision,
+       );
+diff --git a/shared/lib/transactions-controller-utils.js b/shared/lib/transactions-controller-utils.ts
+similarity index 53%
+rename from shared/lib/transactions-controller-utils.js
+rename to shared/lib/transactions-controller-utils.ts
+index 6fb78498b9f0..1d97926a6755 100644
+--- a/shared/lib/transactions-controller-utils.js
++++ b/shared/lib/transactions-controller-utils.ts
+@@ -1,5 +1,8 @@
+ import BigNumber from 'bignumber.js';
+-import { TransactionEnvelopeType } from '@metamask/transaction-controller';
++import {
++  TransactionEnvelopeType,
++  TransactionMeta,
++} from '@metamask/transaction-controller';
+ 
+ import { EtherDenomination } from '../constants/common';
+ import { Numeric } from './Numeric';
+@@ -15,7 +18,10 @@ export const TRANSFER_SINFLE_LOG_TOPIC_HASH =
+ 
+ export const TEN_SECONDS_IN_MILLISECONDS = 10_000;
+ 
+-export function calcGasTotal(gasLimit = '0', gasPrice = '0') {
++export function calcGasTotal(
++  gasLimit: string | number = '0',
++  gasPrice: string | number = '0',
++): string {
+   return new Numeric(gasLimit, 16).times(new Numeric(gasPrice, 16)).toString();
+ }
+ 
+@@ -24,42 +30,52 @@ export function calcGasTotal(gasLimit = '0', gasPrice = '0') {
+  * significant digits, but without any trailing zeros after the decimal point To be used when wishing
+  * to display only as much digits to the user as necessary
+  *
+- * @param {string | number | BigNumber} n - The number to format
+- * @param {number} precision - The maximum number of significant digits in the return value
+- * @returns {string} The number in decimal form, with <= precision significant digits and no decimal trailing zeros
++ * @param n - The number to format
++ * @param precision - The maximum number of significant digits in the return value
++ * @returns The number in decimal form, with <= precision significant digits and no decimal trailing zeros
+  */
+-export function toPrecisionWithoutTrailingZeros(n, precision) {
+-  return new BigNumber(n)
++export function toPrecisionWithoutTrailingZeros(
++  n: string | number | BigNumber,
++  precision: number,
++): string {
++  return new BigNumber(n as string | number)
+     .toPrecision(precision)
+     .replace(/(\.[0-9]*[1-9])0*|(\.0*)/u, '$1');
+ }
+ 
+ /**
+- * @param {number|string|BigNumber} value
+- * @param {number=} decimals
+- * @returns {BigNumber}
++ * @param value - The token amount value
++ * @param decimals - The number of decimals for the token
++ * @returns The token amount as a BigNumber
+  */
+-export function calcTokenAmount(value, decimals) {
++export function calcTokenAmount(
++  value: string | number | BigNumber,
++  decimals: number | undefined,
++): BigNumber {
+   const divisor = new BigNumber(10).pow(decimals ?? 0);
+   return new BigNumber(String(value)).div(divisor);
+ }
+ 
+ export function getSwapsTokensReceivedFromTxMeta(
+-  tokenSymbol,
+-  txMeta,
+-  tokenAddress,
+-  senderAddress,
+-  tokenDecimals,
+-  approvalTxMeta,
+-  chainId,
+-  precision = 6,
+-) {
++  tokenSymbol?: string,
++  txMeta?: TransactionMeta | null,
++  tokenAddress?: string | null,
++  senderAddress?: string,
++  tokenDecimals?: number | string,
++  approvalTxMeta?: TransactionMeta | null,
++  chainId?: string | number,
++  precision: number | null = 6,
++): string | null {
+   const accountAddress = txMeta?.swapAndSendRecipient ?? senderAddress;
+ 
+   const txReceipt = txMeta?.txReceipt;
++  // The `type` property is not in the official TransactionReceipt type but is
++  // set by MetaMask to reflect the EIP-2718 envelope type of the transaction.
++  const txReceiptType = (txReceipt as { type?: string } | undefined)?.type;
+   const networkAndAccountSupports1559 =
+-    txMeta?.txReceipt?.type === TransactionEnvelopeType.feeMarket;
+-  if (isSwapsDefaultTokenSymbol(tokenSymbol, chainId)) {
++    txReceiptType === TransactionEnvelopeType.feeMarket;
++
++  if (isSwapsDefaultTokenSymbol(tokenSymbol as string, chainId as string)) {
+     if (
+       !txReceipt ||
+       !txMeta ||
+@@ -72,7 +88,7 @@ export function getSwapsTokensReceivedFromTxMeta(
+     if (txMeta.swapMetaData && txMeta.preTxBalance === txMeta.postTxBalance) {
+       // If preTxBalance and postTxBalance are equal, postTxBalance hasn't been updated on time
+       // because of the RPC provider delay, so we return an estimated receiving amount instead.
+-      return txMeta.swapMetaData.token_to_amount;
++      return txMeta.swapMetaData.token_to_amount as string;
+     }
+ 
+     let approvalTxGasCost = new Numeric('0x0', 16);
+@@ -82,7 +98,7 @@ export function getSwapsTokensReceivedFromTxMeta(
+           approvalTxMeta.txReceipt.gasUsed,
+           networkAndAccountSupports1559
+             ? approvalTxMeta.txReceipt.effectiveGasPrice // Base fee + priority fee.
+-            : approvalTxMeta.txParams.gasPrice,
++            : approvalTxMeta.txParams?.gasPrice,
+         ),
+         16,
+       );
+@@ -92,7 +108,7 @@ export function getSwapsTokensReceivedFromTxMeta(
+       txReceipt.gasUsed,
+       networkAndAccountSupports1559
+         ? txReceipt.effectiveGasPrice
+-        : txMeta.txParams.gasPrice,
++        : txMeta.txParams?.gasPrice,
+     );
+     const totalGasCost = new Numeric(gasCost, 16).add(approvalTxGasCost);
+ 
+@@ -111,30 +127,42 @@ export function getSwapsTokensReceivedFromTxMeta(
+ 
+     return (
+       precision === null ? ethReceived : ethReceived.round(precision)
+-    ).toFixed();
++    ).toString();
+   }
+   const txReceiptLogs = txReceipt?.logs;
+   if (txReceiptLogs && txReceipt?.status !== '0x0') {
+-    const tokenTransferLog = txReceiptLogs.find((txReceiptLog) => {
+-      const isTokenTransfer =
+-        txReceiptLog.topics &&
+-        txReceiptLog.topics[0] === TOKEN_TRANSFER_LOG_TOPIC_HASH;
+-      const isTransferFromGivenToken =
+-        txReceiptLog.address?.toLowerCase() === tokenAddress?.toLowerCase();
+-      const isTransferFromGivenAddress =
+-        txReceiptLog.topics &&
+-        txReceiptLog.topics[2] &&
+-        (txReceiptLog.topics[2] === accountAddress ||
+-          txReceiptLog.topics[2].match(accountAddress?.slice(2)));
+-      return (
+-        isTokenTransfer &&
+-        isTransferFromGivenToken &&
+-        isTransferFromGivenAddress
+-      );
+-    });
++    // The `Log.topics` type in @metamask/transaction-controller is `string`
++    // but in practice it is an array of hex strings per the Ethereum spec.
++    type LogWithTopicsArray = {
++      topics?: string[];
++      address?: string;
++      data?: string;
++    };
++    const tokenTransferLog = (txReceiptLogs as LogWithTopicsArray[]).find(
++      (txReceiptLog) => {
++        const isTokenTransfer =
++          txReceiptLog.topics &&
++          txReceiptLog.topics[0] === TOKEN_TRANSFER_LOG_TOPIC_HASH;
++        const isTransferFromGivenToken =
++          txReceiptLog.address?.toLowerCase() === tokenAddress?.toLowerCase();
++        const isTransferFromGivenAddress =
++          txReceiptLog.topics &&
++          txReceiptLog.topics[2] &&
++          (txReceiptLog.topics[2] === accountAddress ||
++            txReceiptLog.topics[2].match(accountAddress?.slice(2) ?? ''));
++        return (
++          isTokenTransfer &&
++          isTransferFromGivenToken &&
++          isTransferFromGivenAddress
++        );
++      },
++    );
+ 
+     if (tokenTransferLog) {
+-      const tokenAmount = calcTokenAmount(tokenTransferLog.data, tokenDecimals);
++      const tokenAmount = calcTokenAmount(
++        tokenTransferLog.data ?? '0',
++        tokenDecimals as number,
++      );
+       return precision === null
+         ? tokenAmount.toFixed()
+         : toPrecisionWithoutTrailingZeros(tokenAmount, precision);
+diff --git a/ui/components/app/transaction-breakdown/transaction-breakdown-utils.ts b/ui/components/app/transaction-breakdown/transaction-breakdown-utils.ts
+index 2ef02cb55ea9..c335b3ba4bd7 100644
+--- a/ui/components/app/transaction-breakdown/transaction-breakdown-utils.ts
++++ b/ui/components/app/transaction-breakdown/transaction-breakdown-utils.ts
+@@ -66,7 +66,6 @@ export const getTransactionBreakdownData = ({
+         destinationTokenDecimals,
+         undefined,
+         undefined,
+-        // @ts-expect-error TODO: fix this, ported directly from original code
+         null,
+       );
+ 

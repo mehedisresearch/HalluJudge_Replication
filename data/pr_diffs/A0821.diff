@@ -1,0 +1,501 @@
+diff --git a/GUI/UnitTests/test_DataModel.py b/GUI/UnitTests/test_DataModel.py
+index 86ad12e3..a71ecf5b 100644
+--- a/GUI/UnitTests/test_DataModel.py
++++ b/GUI/UnitTests/test_DataModel.py
+@@ -4,6 +4,7 @@
+ from PySubtitle.Helpers.Tests import log_input_expected_result, log_test_name
+ from PySubtitle.Options import Options, SettingsType
+ from PySubtitle.Subtitles import Subtitles
++from PySubtitle.Formats.SrtFileHandler import SrtFileHandler
+ from PySubtitle.SubtitleProject import SubtitleProject
+ from GUI.UnitTests.TestData.chinese_dinner import chinese_dinner_data
+ 
+@@ -25,7 +26,7 @@ def test_ProjectOptionsDecoupling(self):
+         project = SubtitleProject(global_options)
+         
+         # Simulate loading a subtitle file with project settings
+-        project_file = Subtitles()
++        project_file = Subtitles(SrtFileHandler())
+         original_subtitles = chinese_dinner_data.get_str('original')
+         if original_subtitles is None:
+             self.fail("Couldn't load subtitles")
+@@ -140,7 +141,7 @@ def test_ProjectOptionsIsolation(self):
+         
+         # Create first project
+         project1 = SubtitleProject(global_options)
+-        project1_file = Subtitles()
++        project1_file = Subtitles(SrtFileHandler())
+         original_subtitles1 = chinese_dinner_data.get_str('original')
+         if original_subtitles1 is None:
+             self.fail("Couldn't load subtitles")
+@@ -155,7 +156,7 @@ def test_ProjectOptionsIsolation(self):
+         
+         # Create second project
+         project2 = SubtitleProject(global_options)
+-        project2_file = Subtitles()
++        project2_file = Subtitles(SrtFileHandler())
+         original_subtitles2 = chinese_dinner_data.get_str('original')
+         if original_subtitles2 is None:
+             self.fail("Couldn't load subtitles")
+@@ -235,7 +236,7 @@ def test_ProviderSettingsIsolation(self):
+         
+         # Create project with different provider settings
+         project = SubtitleProject(global_options)
+-        project_file = Subtitles()
++        project_file = Subtitles(SrtFileHandler())
+         original_subtitles3 = chinese_dinner_data.get_str('original')
+         if original_subtitles3 is None:
+             self.fail("Couldn't load subtitles")
+diff --git a/PySubtitle/Formats/VoidFileHandler.py b/PySubtitle/Formats/VoidFileHandler.py
+new file mode 100644
+index 00000000..ab4d16e1
+--- /dev/null
++++ b/PySubtitle/Formats/VoidFileHandler.py
+@@ -0,0 +1,20 @@
++from typing import Iterator, TextIO
++
++from PySubtitle.SubtitleFileHandler import SubtitleFileHandler
++from PySubtitle.SubtitleLine import SubtitleLine
++
++
++class VoidFileHandler(SubtitleFileHandler):
++    """Placeholder handler used before a real format is determined."""
++
++    def parse_file(self, file_obj: TextIO) -> Iterator[SubtitleLine]:
++        raise NotImplementedError("VoidFileHandler cannot parse files")
++
++    def parse_string(self, content: str) -> Iterator[SubtitleLine]:
++        raise NotImplementedError("VoidFileHandler cannot parse strings")
++
++    def compose_lines(self, lines: list[SubtitleLine], reindex: bool = True) -> str:
++        raise NotImplementedError("VoidFileHandler cannot compose lines")
++
++    def get_file_extensions(self) -> list[str]:
++        return []
+diff --git a/PySubtitle/Formats/demo_architecture.py b/PySubtitle/Formats/demo_architecture.py
+index 185c2863..c0373421 100644
+--- a/PySubtitle/Formats/demo_architecture.py
++++ b/PySubtitle/Formats/demo_architecture.py
+@@ -115,7 +115,7 @@ def demo_format_agnostic_architecture():
+     
+     # 5. Show backward compatibility
+     print("5. Backward Compatibility:")
+-    sf = Subtitles()
++    sf = Subtitles(SrtFileHandler())
+     sf.LoadSubtitlesFromString(sample_srt)
+     if sf.originals:
+         print(f"   Loaded {len(sf.originals)} subtitles into SubtitleFile")
+diff --git a/PySubtitle/Helpers/TestCases.py b/PySubtitle/Helpers/TestCases.py
+index 8caca474..59448201 100644
+--- a/PySubtitle/Helpers/TestCases.py
++++ b/PySubtitle/Helpers/TestCases.py
+@@ -9,6 +9,7 @@
+ from PySubtitle.SubtitleBatch import SubtitleBatch
+ from PySubtitle.SubtitleError import TranslationError
+ from PySubtitle.Subtitles import Subtitles
++from PySubtitle.Formats.SrtFileHandler import SrtFileHandler
+ from PySubtitle.SubtitleLine import SubtitleLine
+ from PySubtitle.SubtitleScene import SubtitleScene
+ from PySubtitle.Translation import Translation
+@@ -92,7 +93,7 @@ def PrepareSubtitles(subtitle_data : dict, key : str = 'original') -> Subtitles:
+     """
+     Prepares a SubtitleFile object from subtitle data.
+     """
+-    subtitles : Subtitles = Subtitles()
++    subtitles: Subtitles = Subtitles(SrtFileHandler())
+     subtitles.LoadSubtitlesFromString(subtitle_data[key])
+     subtitles.UpdateProjectSettings(SettingsType(subtitle_data))
+     return subtitles
+diff --git a/PySubtitle/Helpers/Tests.py b/PySubtitle/Helpers/Tests.py
+index ff9216bf..37179d0a 100644
+--- a/PySubtitle/Helpers/Tests.py
++++ b/PySubtitle/Helpers/Tests.py
+@@ -5,6 +5,7 @@
+ 
+ from PySubtitle.SettingsType import SettingsType
+ from PySubtitle.Subtitles import Subtitles
++from PySubtitle.Formats.SrtFileHandler import SrtFileHandler
+ 
+ separator = "".center(60, "-")
+ wide_separator = "".center(120, "-")
+@@ -130,7 +131,7 @@ def RunTestOnAllSrtFiles(run_test, test_options: list[dict], directory_path: str
+         logger.info(separator)
+ 
+         try:
+-            subtitles = Subtitles(filepath)
++            subtitles = Subtitles(SrtFileHandler(), filepath)
+             subtitles.LoadSubtitles()
+ 
+             for options in test_options:
+diff --git a/PySubtitle/SubtitleFormatRegistry.py b/PySubtitle/SubtitleFormatRegistry.py
+index ea650fe7..91f42ae2 100644
+--- a/PySubtitle/SubtitleFormatRegistry.py
++++ b/PySubtitle/SubtitleFormatRegistry.py
+@@ -30,6 +30,25 @@ def get_handler_by_extension(cls, extension : str) -> type[SubtitleFileHandler]:
+             raise ValueError(f"Unknown subtitle format: {extension}")
+         return cls._handlers[ext]
+ 
++    @classmethod
++    def create_handler(cls, extension: str) -> SubtitleFileHandler:
++        """Instantiate a subtitle file handler for the given extension."""
++        handler_cls = cls.get_handler_by_extension(extension)
++        return handler_cls()
++
++    @classmethod
++    def get_handler_by_name(cls, name: str) -> type[SubtitleFileHandler]:
++        cls._ensure_discovered()
++        for handler_cls in set(cls._handlers.values()):
++            if handler_cls.__name__ == name:
++                return handler_cls
++        raise ValueError(f"Unknown subtitle handler class: {name}")
++
++    @classmethod
++    def create_handler_by_name(cls, name: str) -> SubtitleFileHandler:
++        handler_cls = cls.get_handler_by_name(name)
++        return handler_cls()
++
+     @classmethod
+     def enumerate_formats(cls) -> list[str]:
+         cls._ensure_discovered()
+diff --git a/PySubtitle/SubtitleProject.py b/PySubtitle/SubtitleProject.py
+index 1812f5fe..62120051 100644
+--- a/PySubtitle/SubtitleProject.py
++++ b/PySubtitle/SubtitleProject.py
+@@ -9,6 +9,9 @@
+ from PySubtitle.SettingsType import SettingsType
+ from PySubtitle.SubtitleError import SubtitleError, TranslationAbortedError
+ from PySubtitle.Subtitles import Subtitles
++from PySubtitle.SubtitleFormatRegistry import SubtitleFormatRegistry
++from PySubtitle.SubtitleFileHandler import SubtitleFileHandler
++from PySubtitle.Formats.VoidFileHandler import VoidFileHandler
+ 
+ from PySubtitle.SubtitleBatch import SubtitleBatch
+ from PySubtitle.SubtitleScene import SubtitleScene
+@@ -29,7 +32,7 @@ def __init__(self, options : Options):
+         
+         :param options: Only used to set the project mode
+         """
+-        self.subtitles : Subtitles = Subtitles()
++        self.subtitles: Subtitles = Subtitles(VoidFileHandler())
+         self.events = TranslationEvents()
+         self.projectfile : str|None = None
+         self.read_project : bool = False
+@@ -56,13 +59,19 @@ def any_translated(self) -> bool:
+         with self.lock:
+             return True if self.subtitles and self.subtitles.translated else False
+ 
+-    def InitialiseProject(self, filepath : str, outputpath : str|None = None, reload_subtitles : bool = False):
++    def InitialiseProject(
++        self,
++        filepath: str,
++        outputpath: str | None = None,
++        reload_subtitles: bool = False,
++    ):
+         """
+         Initialize the project by either loading an existing project file or creating a new one.
+         Load the subtitles to be translated, either from the project file or the source file.
+ 
+-        :param filepath: the path to the project or a source subtitle file (in .srt format) to be translated
+-        :param outputpath: the path to write the translated subtitles too (a default path is used if None specified)
++        :param filepath: the path to the project or a source subtitle file
++        :param outputpath: the path to write the translated subtitles to
++        :param reload_subtitles: force reloading subtitles from source file
+         """
+         filepath = os.path.normpath(filepath)
+         sourcepath : str = filepath
+@@ -153,16 +162,27 @@ def GetBackupFilepath(self, filepath : str) -> str:
+         projectfile = self.GetProjectFilepath(filepath)
+         return f"{projectfile}-backup"
+ 
+-    def LoadSubtitleFile(self, filepath : str) -> Subtitles:
+-        """
+-        Load subtitles from a file
+-        """
++    def LoadSubtitleFile(self, filepath: str) -> Subtitles:
++        """Load subtitles from a file, auto-detecting the format by extension"""
++        extension = os.path.splitext(filepath)[1]
++        handler: SubtitleFileHandler = SubtitleFormatRegistry.create_handler(extension)
+         with self.lock:
+-            self.subtitles = Subtitles(filepath)
++            self.subtitles = Subtitles(handler, filepath)
+             self.subtitles.LoadSubtitles()
+ 
+         return self.subtitles
+ 
++    def ConvertFormat(self, target_format: str) -> None:
++        """Convert current subtitles to a different format"""
++        new_handler: SubtitleFileHandler = SubtitleFormatRegistry.create_handler(target_format)
++        new_subs = Subtitles(new_handler, self.subtitles.sourcepath, self.subtitles.outputpath)
++        new_subs.originals = self.subtitles.originals
++        new_subs.translated = self.subtitles.translated
++        new_subs.start_line_number = self.subtitles.start_line_number
++        new_subs.scenes = self.subtitles.scenes
++        new_subs.settings = self.subtitles.settings
++        self.subtitles = new_subs
++
+     def SaveProjectFile(self, projectfile : str|None = None) -> None:
+         """
+         Write a set of subtitles to a project file
+@@ -218,6 +238,16 @@ def ReadProjectFile(self, filepath : str|None = None) -> Subtitles|None:
+                 with open(filepath, 'r', encoding=default_encoding, newline='') as f:
+                     subtitles: Subtitles = json.load(f, cls=SubtitleDecoder)
+ 
++                handler_name = getattr(subtitles, 'file_handler_class', None)
++                try:
++                    if handler_name:
++                        subtitles.file_handler = SubtitleFormatRegistry.create_handler_by_name(handler_name)
++                    elif subtitles.outputpath:
++                        ext = os.path.splitext(subtitles.outputpath)[1]
++                        subtitles.file_handler = SubtitleFormatRegistry.create_handler(ext)
++                except ValueError:
++                    subtitles.file_handler = VoidFileHandler()
++
+                 subtitles.Sanitise()
+                 self.subtitles = subtitles
+                 return subtitles
+@@ -369,7 +399,7 @@ def _update_project_mode(self, options : Options) -> None:
+         """
+         Update the project mode based on the settings... yes, this is a dumb system
+         """
+-        project_mode = options.get_str('project', '')
++        project_mode = options.get_str('project')
+         if project_mode:
+             project_mode = project_mode.lower()
+ 
+diff --git a/PySubtitle/SubtitleSerialisation.py b/PySubtitle/SubtitleSerialisation.py
+index 8505ec5b..242364c2 100644
+--- a/PySubtitle/SubtitleSerialisation.py
++++ b/PySubtitle/SubtitleSerialisation.py
+@@ -9,6 +9,7 @@
+ from PySubtitle.SubtitleScene import SubtitleScene
+ from PySubtitle.Translation import Translation
+ from PySubtitle.TranslationPrompt import TranslationPrompt
++from PySubtitle.Formats.VoidFileHandler import VoidFileHandler
+ 
+ # Serialisation helpers
+ def classname(obj):
+@@ -44,6 +45,7 @@ def serialize_object(self, obj):
+                 "sourcepath": obj.sourcepath,
+                 "outputpath": obj.outputpath,
+                 "scenecount": len(obj.scenes),
++                "file_handler": classname(obj.file_handler),
+                 "settings": getattr(obj, 'settings') or getattr(obj, 'context'),
+                 "scenes": obj.scenes,
+             }
+@@ -115,9 +117,10 @@ def _object_hook(dct):
+         if class_name in {classname(Subtitles), "SubtitleFile"}:      # Backward compatibility
+             sourcepath = dct.get('sourcepath')
+             outpath = dct.get('outputpath') or dct.get('filename')
+-            obj = Subtitles(sourcepath, outpath)
++            obj = Subtitles(VoidFileHandler(), sourcepath, outpath)
+             obj.settings = dct.get('settings', {}) or dct.get('context', {})
+             obj.scenes = dct.get('scenes', [])
++            obj.file_handler_class = dct.get('file_handler')
+             obj.UpdateProjectSettings(SettingsType()) # Force update for legacy files
+             return obj
+         elif class_name == classname(SubtitleScene):
+diff --git a/PySubtitle/Subtitles.py b/PySubtitle/Subtitles.py
+index e72a024f..a191d7ca 100644
+--- a/PySubtitle/Subtitles.py
++++ b/PySubtitle/Subtitles.py
+@@ -22,7 +22,6 @@
+ from PySubtitle.SubtitleScene import SubtitleScene, UnbatchScenes
+ from PySubtitle.SubtitleLine import SubtitleLine
+ from PySubtitle.SubtitleBatcher import SubtitleBatcher
+-from PySubtitle.Formats.SrtFileHandler import SrtFileHandler
+ 
+ default_encoding = os.getenv('DEFAULT_ENCODING', 'utf-8')
+ fallback_encoding = os.getenv('DEFAULT_ENCODING', 'iso-8859-1')
+@@ -49,20 +48,24 @@ class Subtitles:
+         'instruction_file': None
+     })
+ 
+-    def __init__(self, filepath: str|None = None, outputpath: str|None = None) -> None:
+-        self.originals : list[SubtitleLine]|None = None
+-        self.translated : list[SubtitleLine]|None = None
+-        self.start_line_number : int = 1
+-        self._scenes : list[SubtitleScene] = []
++    def __init__(
++        self,
++        file_handler: SubtitleFileHandler,
++        filepath: str | None = None,
++        outputpath: str | None = None,
++    ) -> None:
++        self.originals: list[SubtitleLine] | None = None
++        self.translated: list[SubtitleLine] | None = None
++        self.start_line_number: int = 1
++        self._scenes: list[SubtitleScene] = []
+         self.lock = threading.RLock()
+ 
+-        self.sourcepath : str|None = GetInputPath(filepath)
+-        self.outputpath : str|None = outputpath or None
++        self.sourcepath: str | None = GetInputPath(filepath)
++        self.outputpath: str | None = outputpath or None
+ 
+-        # TODO: file format should be configurable/extensible with a router system
+-        self.file_handler : SubtitleFileHandler = SrtFileHandler()
++        self.file_handler: SubtitleFileHandler = file_handler
+ 
+-        self.settings : SettingsType = deepcopy(self.DEFAULT_PROJECT_SETTINGS)
++        self.settings: SettingsType = deepcopy(self.DEFAULT_PROJECT_SETTINGS)
+ 
+     @property
+     def movie_name(self) -> str|None:
+diff --git a/PySubtitle/UnitTests/test_ChineseDinner.py b/PySubtitle/UnitTests/test_ChineseDinner.py
+index c6ba47d6..3a171591 100644
+--- a/PySubtitle/UnitTests/test_ChineseDinner.py
++++ b/PySubtitle/UnitTests/test_ChineseDinner.py
+@@ -5,6 +5,7 @@
+ from PySubtitle.SubtitleBatch import SubtitleBatch
+ from PySubtitle.SubtitleBatcher import SubtitleBatcher
+ from PySubtitle.Subtitles import Subtitles
++from PySubtitle.Formats.SrtFileHandler import SrtFileHandler
+ from PySubtitle.SubtitleLine import SubtitleLine
+ from PySubtitle.SubtitleProject import SubtitleProject
+ from PySubtitle.SubtitleScene import SubtitleScene
+@@ -19,7 +20,7 @@ def __init__(self, methodName):
+     def test_ChineseDinner(self):
+         log_test_name("Chinese Dinner Tests")
+ 
+-        subtitles : Subtitles = Subtitles()
++        subtitles: Subtitles = Subtitles(SrtFileHandler())
+ 
+         with self.subTest("Load subtitles from string"):
+             log_test_name("Load subtitles from string")
+diff --git a/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+index f7df5da2..edb5f9a3 100644
+--- a/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
++++ b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+@@ -49,6 +49,18 @@ def test_EnumerateFormats(self):
+         log_input_expected_result('contains .srt', True, '.srt' in formats)
+         self.assertIn('.srt', formats)
+ 
++    def test_CreateHandler(self):
++        log_test_name("CreateHandler")
++        handler = SubtitleFormatRegistry.create_handler('.srt')
++        log_input_expected_result('.srt', SrtFileHandler, type(handler))
++        self.assertIsInstance(handler, SrtFileHandler)
++
++    def test_CreateHandlerByName(self):
++        log_test_name("CreateHandlerByName")
++        handler = SubtitleFormatRegistry.create_handler_by_name('SrtFileHandler')
++        log_input_expected_result('SrtFileHandler', SrtFileHandler, type(handler))
++        self.assertIsInstance(handler, SrtFileHandler)
++
+     def test_DuplicateRegistrationPriority(self):
+         log_test_name("DuplicateRegistrationPriority")
+         SubtitleFormatRegistry.register_handler(DummySrtHandler, priority=1)
+diff --git a/PySubtitle/UnitTests/test_SubtitleProjectFormats.py b/PySubtitle/UnitTests/test_SubtitleProjectFormats.py
+new file mode 100644
+index 00000000..f54d26d6
+--- /dev/null
++++ b/PySubtitle/UnitTests/test_SubtitleProjectFormats.py
+@@ -0,0 +1,74 @@
++import tempfile
++import unittest
++
++from PySubtitle.Options import Options
++from PySubtitle.SubtitleProject import SubtitleProject
++from PySubtitle.SubtitleFormatRegistry import SubtitleFormatRegistry
++from PySubtitle.SubtitleFileHandler import SubtitleFileHandler
++from PySubtitle.SubtitleLine import SubtitleLine
++from PySubtitle.Formats.SrtFileHandler import SrtFileHandler
++from PySubtitle.Formats.VoidFileHandler import VoidFileHandler
++from PySubtitle.SubtitleSerialisation import SubtitleEncoder
++from typing import Iterator, TextIO
++
++
++class DummyHandler(SubtitleFileHandler):
++    def parse_file(self, file_obj: TextIO) -> Iterator[SubtitleLine]:
++        return iter([])
++
++    def parse_string(self, content: str) -> Iterator[SubtitleLine]:
++        return iter([])
++
++    def compose_lines(self, lines: list[SubtitleLine], reindex: bool = True) -> str:
++        return ""
++
++    def get_file_extensions(self) -> list[str]:
++        return [".dummy"]
++
++
++class TestSubtitleProjectFormats(unittest.TestCase):
++    def setUp(self):
++        SubtitleFormatRegistry.register_handler(DummyHandler)
++
++    def _create_temp_srt(self) -> str:
++        content = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
++        f = tempfile.NamedTemporaryFile(delete=False, suffix=".srt")
++        f.write(content.encode("utf-8"))
++        f.flush()
++        f.close()
++        return f.name
++
++    def test_auto_detect_srt(self):
++        path = self._create_temp_srt()
++        project = SubtitleProject(Options())
++        self.assertIsInstance(project.subtitles.file_handler, VoidFileHandler)
++        project.InitialiseProject(path)
++        self.assertIsInstance(project.subtitles.file_handler, SrtFileHandler)
++
++    def test_format_conversion(self):
++        path = self._create_temp_srt()
++        project = SubtitleProject(Options())
++        project.InitialiseProject(path)
++        original = project.subtitles
++        project.ConvertFormat(".dummy")
++        self.assertIsNot(project.subtitles, original)
++        self.assertIsInstance(project.subtitles.file_handler, DummyHandler)
++
++    def test_project_file_roundtrip_preserves_handler(self):
++        path = self._create_temp_srt()
++        project = SubtitleProject(Options())
++        project.InitialiseProject(path)
++        self.assertIsInstance(project.subtitles.file_handler, SrtFileHandler)
++
++        tmp_project = tempfile.NamedTemporaryFile(delete=False, suffix=".subtrans")
++        tmp_project.close()
++        project.WriteProjectToFile(tmp_project.name, encoder_class=SubtitleEncoder)
++
++        project2 = SubtitleProject(Options())
++        project2.ReadProjectFile(tmp_project.name)
++        self.assertIsInstance(project2.subtitles.file_handler, SrtFileHandler)
++
++
++if __name__ == "__main__":
++    unittest.main()
++
+diff --git a/docs/multi-format-support-proposal.md b/docs/multi-format-support-proposal.md
+index cc42eddf..88157ee0 100644
+--- a/docs/multi-format-support-proposal.md
++++ b/docs/multi-format-support-proposal.md
+@@ -24,7 +24,6 @@ This document proposes a comprehensive implementation plan to extend LLM-Subtran
+ ### Responsibility Separation
+ **SubtitleProject** becomes responsible for:
+ - Format detection and handler selection via `SubtitleFormatRegistry`
+-- Managing format preferences (input format vs output format)
+ - Orchestrating format conversions by creating new `Subtitles` instances
+ - Coordinating file I/O operations with appropriate handlers
+ 
+@@ -87,15 +86,14 @@ The implementation prioritizes **subtitle translation** over format conversion:
+ - Update `SubtitleProject` to handle format detection and handler selection
+ - Implement format conversion logic in `SubtitleProject`
+ - Maintain backward compatibility through `SubtitleProject`
+-- Add support for explicitly specifying input/output formats
+ 
+ **Acceptance Tests**:
+-- [ ] Existing SRT files continue to load without changes via `SubtitleProject`
+-- [ ] `SubtitleProject` detects format automatically by file extension
+-- [ ] Format can be explicitly specified via `SubtitleProject` parameters
+-- [ ] Format conversion creates new `Subtitles` instance with different handler
+-- [ ] `Subtitles` constructor requires `file_handler` parameter
+-- [ ] All existing unit tests continue to pass
++ - [x] Existing SRT files continue to load without changes via `SubtitleProject`
++ - [x] `SubtitleProject` detects format automatically by file extension
++ - [x] Format conversion creates new `Subtitles` instance with different handler
++ - [x] `Subtitles` constructor requires `file_handler` parameter
++ - [x] All existing unit tests continue to pass
++ - [x] Project files record handler class and resolve it when loading
+ 
+ **Files to Modify**:
+ - `PySubtitle/Subtitles.py`: Require `file_handler` parameter, remove hardcoded SRT handler

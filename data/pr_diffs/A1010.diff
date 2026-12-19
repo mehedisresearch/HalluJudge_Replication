@@ -1,0 +1,26 @@
+diff --git a/sp_api/api/data_kiosk/data_kiosk.py b/sp_api/api/data_kiosk/data_kiosk.py
+index 72fda369f..1df2af232 100644
+--- a/sp_api/api/data_kiosk/data_kiosk.py
++++ b/sp_api/api/data_kiosk/data_kiosk.py
+@@ -197,7 +197,7 @@ def get_document(
+         )
+         if download or file or ("decrypt" in kwargs and kwargs["decrypt"]):
+             with httpx.Client(
+-                proxies=self.proxies,
++                proxy=self.proxies,
+                 verify=self.verify,
+             ) as client:
+                 document_response = client.get(res.payload.get("documentUrl"))
+diff --git a/sp_api/api/reports/reports.py b/sp_api/api/reports/reports.py
+index d55b6e977..613b1078f 100644
+--- a/sp_api/api/reports/reports.py
++++ b/sp_api/api/reports/reports.py
+@@ -367,7 +367,7 @@ def get_report_document(
+         if download or file or ("decrypt" in kwargs and kwargs["decrypt"]):
+             compression_algorithm = res.payload.get("compressionAlgorithm")
+             with httpx.Client(
+-                proxies=self.proxies,
++                proxy=self.proxies,
+                 verify=self.verify,
+                 timeout=timeout,
+             ) as client:

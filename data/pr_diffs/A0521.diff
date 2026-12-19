@@ -1,0 +1,429 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 9ba830fe..7d89a3ec 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -105,6 +105,9 @@ dev = [
+ [project.urls]
+ Homepage = "https://github.com/castorini/rank_llm"
+ 
++[project.scripts]
++rank-llm = "rank_llm.cli.main:main"
++
+ [tool.bumpver]
+ current_version = "0.25.7"
+ version_pattern = "MAJOR.MINOR.PATCH"
+@@ -127,10 +130,13 @@ where = ["src"]
+ include = [
+     "rank_llm",
+     "rank_llm.analysis",
++    "rank_llm.cli",
+     "rank_llm.evaluation",
+     "rank_llm.rerank",
+     "rank_llm.rerank.*",
+     "rank_llm.retrieve",
++    "rank_llm.server",
++    "rank_llm.server.*",
+ ]
+ namespaces = false
+ 
+diff --git a/src/rank_llm/cli/__init__.py b/src/rank_llm/cli/__init__.py
+new file mode 100644
+index 00000000..72fbdd3d
+--- /dev/null
++++ b/src/rank_llm/cli/__init__.py
+@@ -0,0 +1 @@
++"""Packaged CLI surface for RankLLM."""
+diff --git a/src/rank_llm/cli/adapters.py b/src/rank_llm/cli/adapters.py
+new file mode 100644
+index 00000000..4f71d263
+--- /dev/null
++++ b/src/rank_llm/cli/adapters.py
+@@ -0,0 +1,19 @@
++from __future__ import annotations
++
++from typing import Any
++
++
++def make_data_artifact(name: str, value: Any) -> dict[str, Any]:
++    return {
++        "name": name,
++        "kind": "data",
++        "value": value,
++    }
++
++
++def make_file_artifact(name: str, path: str) -> dict[str, Any]:
++    return {
++        "name": name,
++        "kind": "file",
++        "path": path,
++    }
+diff --git a/src/rank_llm/cli/config.py b/src/rank_llm/cli/config.py
+new file mode 100644
+index 00000000..6a163260
+--- /dev/null
++++ b/src/rank_llm/cli/config.py
+@@ -0,0 +1,11 @@
++from __future__ import annotations
++
++from pathlib import Path
++from typing import Any
++
++
++def load_config() -> dict[str, Any]:
++    """Placeholder for repo-local CLI defaults introduced in later PRs."""
++
++    _ = Path.cwd()
++    return {}
+diff --git a/src/rank_llm/cli/main.py b/src/rank_llm/cli/main.py
+new file mode 100644
+index 00000000..c8203722
+--- /dev/null
++++ b/src/rank_llm/cli/main.py
+@@ -0,0 +1,152 @@
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from collections.abc import Sequence
++from typing import Any, NoReturn
++
++from rank_llm.cli.config import load_config
++from rank_llm.cli.responses import CommandResponse
++from rank_llm.cli.spec import EXIT_CODES, KNOWN_COMMANDS, TOP_LEVEL_EXAMPLES
++
++
++class CLIError(Exception):
++    def __init__(
++        self,
++        message: str,
++        *,
++        exit_code: int,
++        status: str,
++        error_code: str,
++        command: str = "unknown",
++        details: dict[str, Any] | None = None,
++    ) -> None:
++        super().__init__(message)
++        self.message = message
++        self.exit_code = exit_code
++        self.status = status
++        self.error_code = error_code
++        self.command = command
++        self.details = details or {}
++
++
++class CLIArgumentParser(argparse.ArgumentParser):
++    def error(self, message: str) -> NoReturn:
++        if message == "the following arguments are required: command":
++            raise CLIError(
++                _build_missing_command_message(),
++                exit_code=EXIT_CODES["invalid_arguments"],
++                status="validation_error",
++                error_code="missing_command",
++                details={
++                    "available_commands": list(KNOWN_COMMANDS),
++                    "examples": list(TOP_LEVEL_EXAMPLES),
++                    "help_hint": "Run `rank-llm --help` for full usage.",
++                },
++            )
++        raise CLIError(
++            message,
++            exit_code=EXIT_CODES["invalid_arguments"],
++            status="validation_error",
++            error_code="invalid_arguments",
++            command=_detect_command(sys.argv[1:]),
++        )
++
++
++def build_parser() -> argparse.ArgumentParser:
++    parser = CLIArgumentParser(
++        prog="rank-llm",
++        description="Packaged CLI entrypoint for RankLLM.",
++    )
++    parser.add_argument(
++        "--output",
++        choices=("text", "json"),
++        default="text",
++        help="Render command output as plain text or JSON envelope.",
++    )
++    subparsers = parser.add_subparsers(dest="command", required=True)
++    for command in KNOWN_COMMANDS:
++        subparsers.add_parser(command, help=argparse.SUPPRESS)
++    return parser
++
++
++def _detect_command(argv: Sequence[str]) -> str:
++    for token in argv:
++        if token in KNOWN_COMMANDS:
++            return token
++    return "unknown"
++
++
++def _build_missing_command_message() -> str:
++    command_list = ", ".join(KNOWN_COMMANDS)
++    examples = "\n".join(f"  {example}" for example in TOP_LEVEL_EXAMPLES)
++    return (
++        "No command provided. Choose one of: "
++        f"{command_list}\n"
++        "Examples:\n"
++        f"{examples}\n"
++        "Run `rank-llm --help` for full usage."
++    )
++
++
++def _wants_json(argv: Sequence[str]) -> bool:
++    for index, token in enumerate(argv):
++        if token == "--output" and index + 1 < len(argv):
++            return argv[index + 1] == "json"
++    return False
++
++
++def _emit_json(data: dict[str, Any]) -> None:
++    sys.stdout.write(json.dumps(data) + "\n")
++
++
++def _build_error_response(error: CLIError) -> CommandResponse:
++    return CommandResponse(
++        command=error.command,
++        status=error.status,
++        exit_code=error.exit_code,
++        errors=[
++            {
++                "code": error.error_code,
++                "message": error.message,
++                "details": error.details,
++                "retryable": False,
++            }
++        ],
++    )
++
++
++def _run_command(args: argparse.Namespace) -> CommandResponse:
++    return CommandResponse(
++        command=args.command,
++        status="success",
++        resolved={"config": load_config()},
++        warnings=[f"{args.command} is not implemented yet."],
++    )
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    argv = list(argv) if argv is not None else sys.argv[1:]
++    parser = build_parser()
++    try:
++        args = parser.parse_args(argv)
++        response = _run_command(args)
++    except CLIError as error:
++        response = _build_error_response(error)
++        if _wants_json(argv):
++            _emit_json(response.to_envelope())
++        else:
++            sys.stderr.write(f"{error.message}\n")
++        return error.exit_code
++
++    if args.output == "json":
++        _emit_json(response.to_envelope())
++    else:
++        if response.warnings:
++            sys.stdout.write("\n".join(response.warnings) + "\n")
++    return response.exit_code
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/src/rank_llm/cli/responses.py b/src/rank_llm/cli/responses.py
+new file mode 100644
+index 00000000..6bf0c07d
+--- /dev/null
++++ b/src/rank_llm/cli/responses.py
+@@ -0,0 +1,36 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from typing import Any
++
++
++@dataclass
++class CommandResponse:
++    command: str
++    mode: str = "execute"
++    status: str = "success"
++    exit_code: int = 0
++    inputs: dict[str, Any] = field(default_factory=dict)
++    resolved: dict[str, Any] = field(default_factory=dict)
++    artifacts: list[dict[str, Any]] = field(default_factory=list)
++    validation: dict[str, Any] = field(default_factory=dict)
++    metrics: dict[str, Any] = field(default_factory=dict)
++    warnings: list[str] = field(default_factory=list)
++    errors: list[dict[str, Any]] = field(default_factory=list)
++
++    def to_envelope(self) -> dict[str, Any]:
++        return {
++            "schema_version": "castorini.cli.v1",
++            "repo": "rank_llm",
++            "command": self.command,
++            "mode": self.mode,
++            "status": self.status,
++            "exit_code": self.exit_code,
++            "inputs": self.inputs,
++            "resolved": self.resolved,
++            "artifacts": self.artifacts,
++            "validation": self.validation,
++            "metrics": self.metrics,
++            "warnings": self.warnings,
++            "errors": self.errors,
++        }
+diff --git a/src/rank_llm/cli/spec.py b/src/rank_llm/cli/spec.py
+new file mode 100644
+index 00000000..51d1068e
+--- /dev/null
++++ b/src/rank_llm/cli/spec.py
+@@ -0,0 +1,26 @@
++EXIT_CODES = {
++    "success": 0,
++    "invalid_arguments": 2,
++    "missing_resource": 4,
++    "validation_error": 5,
++    "runtime_error": 6,
++}
++
++KNOWN_COMMANDS = (
++    "rerank",
++    "evaluate",
++    "analyze",
++    "retrieve-cache",
++    "serve",
++    "view",
++    "prompt",
++    "describe",
++    "schema",
++    "doctor",
++    "validate",
++)
++
++TOP_LEVEL_EXAMPLES = (
++    "rank-llm rerank --help",
++    "rank-llm doctor --output json",
++)
+diff --git a/src/rank_llm/server/__init__.py b/src/rank_llm/server/__init__.py
+new file mode 100644
+index 00000000..bbca4cb1
+--- /dev/null
++++ b/src/rank_llm/server/__init__.py
+@@ -0,0 +1 @@
++"""Server entrypoints for RankLLM transports."""
+diff --git a/src/rank_llm/server/flask/__init__.py b/src/rank_llm/server/flask/__init__.py
+new file mode 100644
+index 00000000..070084e3
+--- /dev/null
++++ b/src/rank_llm/server/flask/__init__.py
+@@ -0,0 +1 @@
++"""Flask compatibility server for RankLLM."""
+diff --git a/src/rank_llm/server/mcp/__init__.py b/src/rank_llm/server/mcp/__init__.py
+new file mode 100644
+index 00000000..cb725c73
+--- /dev/null
++++ b/src/rank_llm/server/mcp/__init__.py
+@@ -0,0 +1 @@
++"""MCP server for RankLLM."""
+diff --git a/test/test_cli_packaging.py b/test/test_cli_packaging.py
+new file mode 100644
+index 00000000..a93a6e03
+--- /dev/null
++++ b/test/test_cli_packaging.py
+@@ -0,0 +1,35 @@
++import importlib
++import subprocess
++import unittest
++from pathlib import Path
++from shutil import which
++
++REPO_ROOT = Path(__file__).resolve().parents[1]
++
++
++class TestCLIPackaging(unittest.TestCase):
++    def test_cli_module_imports(self):
++        module = importlib.import_module("rank_llm.cli.main")
++        self.assertTrue(callable(module.main))
++
++    def test_server_mcp_module_imports(self):
++        module = importlib.import_module("rank_llm.server.mcp")
++        self.assertIsNotNone(module)
++
++    def test_console_entrypoint_help_resolves(self):
++        cli = which("rank-llm")
++        self.assertIsNotNone(cli, msg="rank-llm is not installed in PATH")
++
++        help_result = subprocess.run(
++            [cli, "--help"],
++            cwd=REPO_ROOT,
++            check=False,
++            capture_output=True,
++            text=True,
++        )
++        self.assertEqual(help_result.returncode, 0, msg=help_result.stderr)
++        self.assertIn("Packaged CLI entrypoint for RankLLM", help_result.stdout)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/test/test_cli_scaffolding.py b/test/test_cli_scaffolding.py
+new file mode 100644
+index 00000000..0dcbd9d1
+--- /dev/null
++++ b/test/test_cli_scaffolding.py
+@@ -0,0 +1,52 @@
++import contextlib
++import io
++import json
++import unittest
++
++from rank_llm.cli.main import main
++from rank_llm.cli.responses import CommandResponse
++
++
++class TestCLIResponses(unittest.TestCase):
++    def test_command_response_envelope(self):
++        response = CommandResponse(command="doctor", warnings=["stub"])
++        envelope = response.to_envelope()
++        self.assertEqual(envelope["schema_version"], "castorini.cli.v1")
++        self.assertEqual(envelope["repo"], "rank_llm")
++        self.assertEqual(envelope["command"], "doctor")
++        self.assertEqual(envelope["warnings"], ["stub"])
++
++
++class TestCLIParserAndOutput(unittest.TestCase):
++    def test_missing_command_text_error(self):
++        stdout = io.StringIO()
++        stderr = io.StringIO()
++        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
++            exit_code = main([])
++        self.assertEqual(exit_code, 2)
++        self.assertIn("No command provided. Choose one of:", stderr.getvalue())
++        self.assertEqual("", stdout.getvalue())
++
++    def test_invalid_argument_json_error(self):
++        stdout = io.StringIO()
++        stderr = io.StringIO()
++        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
++            exit_code = main(["--output", "json", "bogus"])
++        self.assertEqual(exit_code, 2)
++        self.assertEqual("", stderr.getvalue())
++        payload = json.loads(stdout.getvalue())
++        self.assertEqual(payload["status"], "validation_error")
++        self.assertEqual(payload["errors"][0]["code"], "invalid_arguments")
++
++    def test_not_implemented_command_text_warning(self):
++        stdout = io.StringIO()
++        stderr = io.StringIO()
++        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
++            exit_code = main(["doctor"])
++        self.assertEqual(exit_code, 0)
++        self.assertEqual("", stderr.getvalue())
++        self.assertIn("doctor is not implemented yet.", stdout.getvalue())
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,310 @@
+diff --git a/.env.example b/.env.example
+index c5180ecf52..0bc7981a19 100644
+--- a/.env.example
++++ b/.env.example
+@@ -128,9 +128,9 @@ NEXT_PUBLIC_DISABLE_SESSION_RECORDING=true
+ 
+ # --- Externalization ---
+ # Disabled by default in OSS
+-TRACECAT__RESULT_EXTERNALIZATION_ENABLED=false
++TRACECAT__RESULT_EXTERNALIZATION_ENABLED=true
+ # Disabled by default
+-TRACECAT__COLLECTION_MANIFESTS_ENABLED=false
++TRACECAT__COLLECTION_MANIFESTS_ENABLED=true
+ # Threshold in bytes above which payloads are externalized to blob storage.
+ TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES=128000
+ 
+diff --git a/deployments/helm/tracecat/templates/_helpers.tpl b/deployments/helm/tracecat/templates/_helpers.tpl
+index defe797173..75edacb9a3 100644
+--- a/deployments/helm/tracecat/templates/_helpers.tpl
++++ b/deployments/helm/tracecat/templates/_helpers.tpl
+@@ -711,10 +711,6 @@ Merges: common + temporal + postgres + redis + api-specific
+ - name: SAML_METADATA_CERT
+   value: {{ .Values.tracecat.saml.metadataCert | quote }}
+ {{- end }}
+-{{- /* Streaming */}}
+-- name: TRACECAT__UNIFIED_AGENT_STREAMING_ENABLED
+-  value: "true"
+-{{- end }}
+ 
+ {{/*
+ Worker service environment variables
+diff --git a/docker-compose.dev.yml b/docker-compose.dev.yml
+index 3693b6fcf3..3f991fb279 100644
+--- a/docker-compose.dev.yml
++++ b/docker-compose.dev.yml
+@@ -65,8 +65,6 @@ services:
+       TRACECAT__LOCAL_REPOSITORY_ENABLED: ${TRACECAT__LOCAL_REPOSITORY_ENABLED}
+       # Redis
+       REDIS_URL: ${REDIS_URL}
+-      # Agent
+-      TRACECAT__UNIFIED_AGENT_STREAMING_ENABLED: ${TRACECAT__UNIFIED_AGENT_STREAMING_ENABLED}
+ 
+     volumes:
+       - ./tracecat:/app/tracecat
+diff --git a/docker-compose.local.yml b/docker-compose.local.yml
+index 48de2ca1cd..41d50a2090 100644
+--- a/docker-compose.local.yml
++++ b/docker-compose.local.yml
+@@ -82,8 +82,6 @@ services:
+       TRACECAT__LOCAL_REPOSITORY_ENABLED: ${TRACECAT__LOCAL_REPOSITORY_ENABLED}
+       # Redis
+       REDIS_URL: ${REDIS_URL}
+-      # Agent
+-      TRACECAT__UNIFIED_AGENT_STREAMING_ENABLED: ${TRACECAT__UNIFIED_AGENT_STREAMING_ENABLED}
+     volumes:
+       - ${TRACECAT__LOCAL_REPOSITORY_PATH}:/app/local_registry
+     depends_on:
+diff --git a/docker-compose.yml b/docker-compose.yml
+index e37060755c..e031eba89b 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -46,8 +46,8 @@ services:
+       TRACECAT__EE_MULTI_TENANT: ${TRACECAT__EE_MULTI_TENANT:-false}
+       TRACECAT__CONTEXT_COMPRESSION_ENABLED: ${TRACECAT__CONTEXT_COMPRESSION_ENABLED:-false}
+       TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB: ${TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB:-16}
+-      TRACECAT__RESULT_EXTERNALIZATION_ENABLED: ${TRACECAT__RESULT_EXTERNALIZATION_ENABLED:-false}
+-      TRACECAT__COLLECTION_MANIFESTS_ENABLED: ${TRACECAT__COLLECTION_MANIFESTS_ENABLED:-false}
++      TRACECAT__RESULT_EXTERNALIZATION_ENABLED: "true"
++      TRACECAT__COLLECTION_MANIFESTS_ENABLED: "true"
+       TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES: ${TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES}
+       # SAML SSO
+       SAML_IDP_METADATA_URL: ${SAML_IDP_METADATA_URL}
+@@ -75,8 +75,6 @@ services:
+       TRACECAT__LOCAL_REPOSITORY_ENABLED: ${TRACECAT__LOCAL_REPOSITORY_ENABLED}
+       # Redis
+       REDIS_URL: ${REDIS_URL}
+-      # Agent
+-      TRACECAT__UNIFIED_AGENT_STREAMING_ENABLED: ${TRACECAT__UNIFIED_AGENT_STREAMING_ENABLED}
+     volumes:
+       - ${TRACECAT__LOCAL_REPOSITORY_PATH}:/app/local_registry
+     depends_on:
+@@ -117,8 +115,8 @@ services:
+       TRACECAT__EE_MULTI_TENANT: ${TRACECAT__EE_MULTI_TENANT:-false}
+       TRACECAT__CONTEXT_COMPRESSION_ENABLED: ${TRACECAT__CONTEXT_COMPRESSION_ENABLED:-false}
+       TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB: ${TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB:-16}
+-      TRACECAT__RESULT_EXTERNALIZATION_ENABLED: ${TRACECAT__RESULT_EXTERNALIZATION_ENABLED:-false}
+-      TRACECAT__COLLECTION_MANIFESTS_ENABLED: ${TRACECAT__COLLECTION_MANIFESTS_ENABLED:-false}
++      TRACECAT__RESULT_EXTERNALIZATION_ENABLED: "true"
++      TRACECAT__COLLECTION_MANIFESTS_ENABLED: "true"
+       TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES: ${TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES}
+       # Temporal
+       TEMPORAL__CLUSTER_URL: ${TEMPORAL__CLUSTER_URL}
+@@ -180,8 +178,8 @@ services:
+       # Compression (must match worker for codec compatibility)
+       TRACECAT__CONTEXT_COMPRESSION_ENABLED: ${TRACECAT__CONTEXT_COMPRESSION_ENABLED:-false}
+       TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB: ${TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB:-16}
+-      TRACECAT__RESULT_EXTERNALIZATION_ENABLED: ${TRACECAT__RESULT_EXTERNALIZATION_ENABLED:-false}
+-      TRACECAT__COLLECTION_MANIFESTS_ENABLED: ${TRACECAT__COLLECTION_MANIFESTS_ENABLED:-false}
++      TRACECAT__RESULT_EXTERNALIZATION_ENABLED: "true"
++      TRACECAT__COLLECTION_MANIFESTS_ENABLED: "true"
+       TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES: ${TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES}
+       # Registry
+       TRACECAT__UNSAFE_DISABLE_SM_MASKING: ${TRACECAT__UNSAFE_DISABLE_SM_MASKING:-false}
+@@ -252,8 +250,8 @@ services:
+         # Compression (must match worker for codec compatibility)
+         TRACECAT__CONTEXT_COMPRESSION_ENABLED: ${TRACECAT__CONTEXT_COMPRESSION_ENABLED:-false}
+         TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB: ${TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB:-16}
+-        TRACECAT__RESULT_EXTERNALIZATION_ENABLED: ${TRACECAT__RESULT_EXTERNALIZATION_ENABLED:-false}
+-        TRACECAT__COLLECTION_MANIFESTS_ENABLED: ${TRACECAT__COLLECTION_MANIFESTS_ENABLED:-false}
++        TRACECAT__RESULT_EXTERNALIZATION_ENABLED: "true"
++        TRACECAT__COLLECTION_MANIFESTS_ENABLED: "true"
+         TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES: ${TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES}
+         # Registry
+         TRACECAT__UNSAFE_DISABLE_SM_MASKING: ${TRACECAT__UNSAFE_DISABLE_SM_MASKING:-false}
+diff --git a/tests/unit/test_case_trigger_consumer.py b/tests/unit/test_case_trigger_consumer.py
+index 0baefd3af7..25d0935070 100644
+--- a/tests/unit/test_case_trigger_consumer.py
++++ b/tests/unit/test_case_trigger_consumer.py
+@@ -1,9 +1,13 @@
++import asyncio
+ import uuid
++from concurrent.futures import Future
+ from types import SimpleNamespace
+ from unittest.mock import AsyncMock
+ 
+ import pytest
++from redis.exceptions import ResponseError
+ from sqlalchemy.ext.asyncio import AsyncSession
++from tenacity import RetryError
+ 
+ from tracecat.auth.types import AccessLevel, Role
+ from tracecat.cases.triggers.consumer import CaseTriggerConsumer
+@@ -220,3 +224,29 @@ async def test_case_trigger_consumer_missing_definition_no_ack():
+     }
+     should_ack = await consumer._process_message(fields)
+     assert should_ack is False
++
++
++def _nogroup_retry_error() -> RetryError:
++    future: Future[object] = Future()
++    future.set_exception(
++        ResponseError(
++            "NOGROUP No such key 'case-events' or consumer group 'case-triggers' "
++            "in XREADGROUP with GROUP option"
++        )
++    )
++    return RetryError(future)
++
++
++@pytest.mark.anyio
++async def test_case_trigger_consumer_recovers_from_nogroup():
++    client = AsyncMock()
++    client.xreadgroup = AsyncMock(
++        side_effect=[_nogroup_retry_error(), asyncio.CancelledError()]
++    )
++    consumer = CaseTriggerConsumer(client=client)
++    consumer._ensure_group = AsyncMock()
++
++    with pytest.raises(asyncio.CancelledError):
++        await consumer.run()
++
++    assert consumer._ensure_group.await_count == 2
+diff --git a/tests/unit/test_redis_client.py b/tests/unit/test_redis_client.py
+index 94f1f6254d..1b3d82f8f9 100644
+--- a/tests/unit/test_redis_client.py
++++ b/tests/unit/test_redis_client.py
+@@ -28,6 +28,7 @@ def reset(cls) -> None:
+ class DummyRedis:
+     instances: list[DummyRedis] = []
+     xadd_call_count = 0
++    expire_call_count = 0
+     _xadd_raised_once = False
+     raise_on_xadd_once = False
+ 
+@@ -50,6 +51,7 @@ async def xadd(self, *args, **kwargs) -> str:
+         return "1-0"
+ 
+     async def expire(self, *args, **kwargs) -> None:
++        DummyRedis.expire_call_count += 1
+         return None
+ 
+     async def xread(
+@@ -64,6 +66,7 @@ async def xrange(self, *args, **kwargs) -> list[tuple[str, dict[str, str]]]:
+     def reset(cls) -> None:
+         cls.instances.clear()
+         cls.xadd_call_count = 0
++        cls.expire_call_count = 0
+         cls._xadd_raised_once = False
+         cls.raise_on_xadd_once = False
+ 
+@@ -147,3 +150,19 @@ def test_xadd_retries_after_transport_error() -> None:
+     # Pool is reinitialized after the reset
+     assert len(DummyConnectionPool.instances) >= 2
+     assert DummyRedis.instances[0].closed is True
++
++
++def test_xadd_applies_default_ttl() -> None:
++    client = RedisClient()
++
++    asyncio.run(client.xadd("stream", {"field": "value"}))
++
++    assert DummyRedis.expire_call_count == 1
++
++
++def test_xadd_allows_disabling_ttl() -> None:
++    client = RedisClient()
++
++    asyncio.run(client.xadd("stream", {"field": "value"}, expire_seconds=None))
++
++    assert DummyRedis.expire_call_count == 0
+diff --git a/tracecat/cases/triggers/consumer.py b/tracecat/cases/triggers/consumer.py
+index cb2c50783c..85d19b012e 100644
+--- a/tracecat/cases/triggers/consumer.py
++++ b/tracecat/cases/triggers/consumer.py
+@@ -11,6 +11,7 @@
+ from redis.exceptions import ResponseError
+ from sqlalchemy import select
+ from sqlalchemy.orm import selectinload
++from tenacity import RetryError
+ 
+ from tracecat import config
+ from tracecat.auth.types import AccessLevel, Role
+@@ -59,13 +60,25 @@ async def run(self) -> None:
+         last_pending_check = monotonic()
+         try:
+             while True:
+-                messages = await self.client.xreadgroup(
+-                    group_name=self.group,
+-                    consumer_name=self.consumer_name,
+-                    streams={self.stream_key: ">"},
+-                    count=self.batch,
+-                    block=self.block_ms,
+-                )
++                try:
++                    messages = await self.client.xreadgroup(
++                        group_name=self.group,
++                        consumer_name=self.consumer_name,
++                        streams={self.stream_key: ">"},
++                        count=self.batch,
++                        block=self.block_ms,
++                    )
++                except (ResponseError, RetryError) as e:
++                    if self._is_nogroup_error(e):
++                        logger.warning(
++                            "Redis case trigger stream/group missing; recreating",
++                            stream_key=self.stream_key,
++                            group=self.group,
++                            error=str(e),
++                        )
++                        await self._ensure_group()
++                        continue
++                    raise
+                 if messages:
+                     for _stream, entries in messages:
+                         for message_id, fields in entries:
+@@ -83,6 +96,14 @@ async def run(self) -> None:
+             logger.error("Case trigger consumer stopped due to error", error=str(e))
+             raise
+ 
++    def _is_nogroup_error(self, error: Exception) -> bool:
++        if isinstance(error, ResponseError):
++            return "NOGROUP" in str(error)
++        if isinstance(error, RetryError):
++            last_exc = error.last_attempt.exception()
++            return isinstance(last_exc, ResponseError) and "NOGROUP" in str(last_exc)
++        return False
++
+     async def _ensure_group(self) -> None:
+         try:
+             await self.client.xgroup_create(
+diff --git a/tracecat/cases/triggers/publisher.py b/tracecat/cases/triggers/publisher.py
+index 24995b5537..65ae8012b4 100644
+--- a/tracecat/cases/triggers/publisher.py
++++ b/tracecat/cases/triggers/publisher.py
+@@ -37,6 +37,7 @@ async def publish_case_event_payload(
+         fields=payload,
+         maxlen=config.TRACECAT__CASE_TRIGGERS_MAXLEN,
+         approximate=True,
++        expire_seconds=None,
+     )
+ 
+ 
+diff --git a/tracecat/redis/client.py b/tracecat/redis/client.py
+index ec07a8fdaf..fec5c0261a 100644
+--- a/tracecat/redis/client.py
++++ b/tracecat/redis/client.py
+@@ -121,7 +121,7 @@ async def xadd(
+         fields: dict[str, Any],
+         maxlen: int | None = None,
+         approximate: bool = True,
+-        expire_seconds: int | None = None,
++        expire_seconds: int | None = REDIS_CHAT_TTL_SECONDS,
+     ) -> str:
+         """Add an entry to a Redis stream with retry logic.
+ 
+@@ -130,12 +130,12 @@ async def xadd(
+             fields: Dictionary of field-value pairs to add
+             maxlen: Maximum stream length (approximate if approximate=True)
+             approximate: Whether to use approximate trimming for better performance
+-            expire_seconds: TTL in seconds for the stream key (None for no expiration)
++            expire_seconds: TTL in seconds for the stream key. Set to None to disable
++                expiration.
+ 
+         Returns:
+             The ID of the added entry
+         """
+-        expire_seconds = expire_seconds or REDIS_CHAT_TTL_SECONDS
+         try:
+             client = await self._get_client()
+             kwargs: dict[str, Any] = {"fields": fields}

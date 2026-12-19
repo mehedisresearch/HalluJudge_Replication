@@ -1,0 +1,2275 @@
+===== ITEM A0106 =====
+FILE: mlflow/claude_code/hooks.py
+COMMENT IS ON: line 47, RIGHT (new code) side
+PR DIFF (82 lines, all files):
+diff --git a/mlflow/claude_code/hooks.py b/mlflow/claude_code/hooks.py
+index b2d2626071e02..c40c365b8d35e 100644
+--- a/mlflow/claude_code/hooks.py
++++ b/mlflow/claude_code/hooks.py
+@@ -1,6 +1,7 @@
+ """Hook management for Claude Code integration with MLflow."""
+ 
+ import json
++import os
+ import sys
+ from pathlib import Path
+ from typing import Any
+@@ -43,8 +44,9 @@ def upsert_hook(config: dict[str, Any], hook_type: str, handler_name: str) -> No
+     if hook_type not in config[HOOK_FIELD_HOOKS]:
+         config[HOOK_FIELD_HOOKS][hook_type] = []
+ 
++    python_cmd = "uv run python" if os.environ.get("UV") else "python"
+     hook_command = (
+-        f'python -c "from mlflow.claude_code.hooks import {handler_name}; {handler_name}()"'
++        f'{python_cmd} -c "from mlflow.claude_code.hooks import {handler_name}; {handler_name}()"'
+     )
+ 
+     mlflow_hook = {"type": "command", HOOK_FIELD_COMMAND: hook_command}
+diff --git a/tests/claude_code/test_cli.py b/tests/claude_code/test_cli.py
+index 317fd2791d61d..376ea0ef94c5e 100644
+--- a/tests/claude_code/test_cli.py
++++ b/tests/claude_code/test_cli.py
+@@ -1,3 +1,6 @@
++import json
++from pathlib import Path
++
+ import pytest
+ from click.testing import CliRunner
+ 
+@@ -39,3 +42,47 @@ def test_trace_disable_with_no_config(runner):
+         result = runner.invoke(commands, ["claude", "--disable"])
+         assert result.exit_code == 0
+         # Should handle gracefully even if no config exists
++
++
++def _get_hook_command_from_settings() -> str:
++    settings_path = Path(".claude/settings.json")
++    with open(settings_path) as f:
++        config = json.load(f)
++
++    if hooks := config.get("hooks"):
++        for group in hooks.get("Stop", []):
++            for hook in group.get("hooks", []):
++                if command := hook.get("command"):
++                    return command
++
++    raise AssertionError("No hook command found in settings.json")
++
++
++def test_claude_setup_with_uv_env_var(runner, monkeypatch):
++    # Set UV environment variable
++    monkeypatch.setenv("UV", "/path/to/uv")
++
++    with runner.isolated_filesystem():
++        result = runner.invoke(commands, ["claude"])
++        assert result.exit_code == 0
++
++        hook_command = _get_hook_command_from_settings()
++        assert hook_command == (
++            "uv run python -c "
++            '"from mlflow.claude_code.hooks import stop_hook_handler; stop_hook_handler()"'
++        )
++
++
++def test_claude_setup_without_uv_env_var(runner, monkeypatch):
++    # Ensure UV environment variable is not set
++    monkeypatch.delenv("UV", raising=False)
++
++    with runner.isolated_filesystem():
++        result = runner.invoke(commands, ["claude"])
++        assert result.exit_code == 0
++
++        hook_command = _get_hook_command_from_settings()
++        assert hook_command == (
++            "python -c "
++            '"from mlflow.claude_code.hooks import stop_hook_handler; stop_hook_handler()"'
++        )
+
+REVIEW COMMENT:
+🟡 **MODERATE:** UV detection uses `os.environ.get("UV")`, which treats an empty-string value as unset. Elsewhere in the repo the convention for detecting `uv run` is checking key presence (`"UV" in os.environ`), so this may fail to generate `uv run python` in some uv-managed contexts. Consider switching to a presence check for consistency.
+```suggestion
+    python_cmd = "uv run python" if "UV" in os.environ else "python"
+```
+===== END A0106 =====
+
+===== ITEM A0111 =====
+FILE: test/Polly.Core.Tests/CircuitBreaker/Controller/ScheduledTaskExecutorTests.cs
+COMMENT IS ON: lines 150-152, RIGHT (new code) side
+PR DIFF (129 lines, all files):
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 0b5b277b2b5..a7fcd391210 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -7,10 +7,6 @@ on:
+       - release/*
+     tags: [ '*' ]
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   workflow_dispatch:
+ 
+ env:
+diff --git a/.github/workflows/code-ql.yml b/.github/workflows/code-ql.yml
+index 5846078d234..c7ac4f0e22e 100644
+--- a/.github/workflows/code-ql.yml
++++ b/.github/workflows/code-ql.yml
+@@ -6,10 +6,6 @@ on:
+       - main
+       - release/*
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   schedule:
+     - cron: '0 8 * * MON'
+   workflow_dispatch:
+diff --git a/.github/workflows/dependency-review.yml b/.github/workflows/dependency-review.yml
+index 23ccb78883d..55a79810898 100644
+--- a/.github/workflows/dependency-review.yml
++++ b/.github/workflows/dependency-review.yml
+@@ -2,10 +2,6 @@ name: dependency-review
+ 
+ on:
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+ 
+ permissions: {}
+ 
+diff --git a/.github/workflows/gh-pages.yml b/.github/workflows/gh-pages.yml
+index a99d9ae7cc9..c8e7084da03 100644
+--- a/.github/workflows/gh-pages.yml
++++ b/.github/workflows/gh-pages.yml
+@@ -6,10 +6,6 @@ on:
+       - main
+       - release/*
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   workflow_dispatch:
+ 
+ permissions: {}
+diff --git a/.github/workflows/lint.yml b/.github/workflows/lint.yml
+index 819694eb97d..40c922431d6 100644
+--- a/.github/workflows/lint.yml
++++ b/.github/workflows/lint.yml
+@@ -10,10 +10,6 @@ on:
+       - '**/*.gitignore'
+       - '**/*.md'
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   workflow_dispatch:
+ 
+ permissions: {}
+diff --git a/.github/workflows/mutation-tests.yml b/.github/workflows/mutation-tests.yml
+index 949d9c48ee1..c4db8439227 100644
+--- a/.github/workflows/mutation-tests.yml
++++ b/.github/workflows/mutation-tests.yml
+@@ -6,10 +6,6 @@ on:
+       - main
+       - release/*
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   workflow_dispatch:
+ 
+ env:
+diff --git a/.github/workflows/updater-approve.yml b/.github/workflows/updater-approve.yml
+index a3ec47edb95..648338ecb89 100644
+--- a/.github/workflows/updater-approve.yml
++++ b/.github/workflows/updater-approve.yml
+@@ -2,10 +2,6 @@ name: updater-approve
+ 
+ on:
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+ 
+ permissions: {}
+ 
+diff --git a/test/Polly.Core.Tests/CircuitBreaker/Controller/ScheduledTaskExecutorTests.cs b/test/Polly.Core.Tests/CircuitBreaker/Controller/ScheduledTaskExecutorTests.cs
+index eb096574ebd..640715479ce 100644
+--- a/test/Polly.Core.Tests/CircuitBreaker/Controller/ScheduledTaskExecutorTests.cs
++++ b/test/Polly.Core.Tests/CircuitBreaker/Controller/ScheduledTaskExecutorTests.cs
+@@ -132,7 +132,7 @@ public void Dispose_WhenScheduledTaskExecuting()
+     [Fact]
+     public void ScheduleTask_InlineContinuationDoesNotDeadlock()
+     {
+-        var timeout = TimeSpan.FromSeconds(1);
++        var timeout = TimeSpan.FromSeconds(10);
+         using var scheduler = new ScheduledTaskExecutor();
+ 
+         var firstTask = scheduler.ScheduleTask(() => Task.CompletedTask);
+@@ -147,7 +147,9 @@ public void ScheduleTask_InlineContinuationDoesNotDeadlock()
+             TaskContinuationOptions.ExecuteSynchronously,
+             TaskScheduler.Default);
+ 
+-        continuationTask.Wait(timeout).ShouldBeTrue();
++#pragma warning disable xUnit1031
++        Task.WaitAll([firstTask, continuationTask], timeout).ShouldBeTrue();
++#pragma warning restore xUnit1031
+     }
+ 
+     [Fact]
+
+REVIEW COMMENT:
+The new xUnit1031 suppression is missing the explanatory comment that other suppressions in this repo/file include (e.g., line 65 in this file). Please add the standard reason comment to keep warning suppressions auditable.
+===== END A0111 =====
+
+===== ITEM A0112 =====
+FILE: .github/workflows/mutation-tests.yml
+COMMENT IS ON: lines 6-9, RIGHT (new code) side
+PR DIFF (129 lines, all files):
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 0b5b277b2b5..a7fcd391210 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -7,10 +7,6 @@ on:
+       - release/*
+     tags: [ '*' ]
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   workflow_dispatch:
+ 
+ env:
+diff --git a/.github/workflows/code-ql.yml b/.github/workflows/code-ql.yml
+index 5846078d234..c7ac4f0e22e 100644
+--- a/.github/workflows/code-ql.yml
++++ b/.github/workflows/code-ql.yml
+@@ -6,10 +6,6 @@ on:
+       - main
+       - release/*
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   schedule:
+     - cron: '0 8 * * MON'
+   workflow_dispatch:
+diff --git a/.github/workflows/dependency-review.yml b/.github/workflows/dependency-review.yml
+index 23ccb78883d..55a79810898 100644
+--- a/.github/workflows/dependency-review.yml
++++ b/.github/workflows/dependency-review.yml
+@@ -2,10 +2,6 @@ name: dependency-review
+ 
+ on:
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+ 
+ permissions: {}
+ 
+diff --git a/.github/workflows/gh-pages.yml b/.github/workflows/gh-pages.yml
+index a99d9ae7cc9..c8e7084da03 100644
+--- a/.github/workflows/gh-pages.yml
++++ b/.github/workflows/gh-pages.yml
+@@ -6,10 +6,6 @@ on:
+       - main
+       - release/*
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   workflow_dispatch:
+ 
+ permissions: {}
+diff --git a/.github/workflows/lint.yml b/.github/workflows/lint.yml
+index 819694eb97d..40c922431d6 100644
+--- a/.github/workflows/lint.yml
++++ b/.github/workflows/lint.yml
+@@ -10,10 +10,6 @@ on:
+       - '**/*.gitignore'
+       - '**/*.md'
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   workflow_dispatch:
+ 
+ permissions: {}
+diff --git a/.github/workflows/mutation-tests.yml b/.github/workflows/mutation-tests.yml
+index 949d9c48ee1..c4db8439227 100644
+--- a/.github/workflows/mutation-tests.yml
++++ b/.github/workflows/mutation-tests.yml
+@@ -6,10 +6,6 @@ on:
+       - main
+       - release/*
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+   workflow_dispatch:
+ 
+ env:
+diff --git a/.github/workflows/updater-approve.yml b/.github/workflows/updater-approve.yml
+index a3ec47edb95..648338ecb89 100644
+--- a/.github/workflows/updater-approve.yml
++++ b/.github/workflows/updater-approve.yml
+@@ -2,10 +2,6 @@ name: updater-approve
+ 
+ on:
+   pull_request:
+-    branches:
+-      - main
+-      - release/*
+-      - dotnet-vnext
+ 
+ permissions: {}
+ 
+diff --git a/test/Polly.Core.Tests/CircuitBreaker/Controller/ScheduledTaskExecutorTests.cs b/test/Polly.Core.Tests/CircuitBreaker/Controller/ScheduledTaskExecutorTests.cs
+index eb096574ebd..640715479ce 100644
+--- a/test/Polly.Core.Tests/CircuitBreaker/Controller/ScheduledTaskExecutorTests.cs
++++ b/test/Polly.Core.Tests/CircuitBreaker/Controller/ScheduledTaskExecutorTests.cs
+@@ -132,7 +132,7 @@ public void Dispose_WhenScheduledTaskExecuting()
+     [Fact]
+     public void ScheduleTask_InlineContinuationDoesNotDeadlock()
+     {
+-        var timeout = TimeSpan.FromSeconds(1);
++        var timeout = TimeSpan.FromSeconds(10);
+         using var scheduler = new ScheduledTaskExecutor();
+ 
+         var firstTask = scheduler.ScheduleTask(() => Task.CompletedTask);
+@@ -147,7 +147,9 @@ public void ScheduleTask_InlineContinuationDoesNotDeadlock()
+             TaskContinuationOptions.ExecuteSynchronously,
+             TaskScheduler.Default);
+ 
+-        continuationTask.Wait(timeout).ShouldBeTrue();
++#pragma warning disable xUnit1031
++        Task.WaitAll([firstTask, continuationTask], timeout).ShouldBeTrue();
++#pragma warning restore xUnit1031
+     }
+ 
+     [Fact]
+
+REVIEW COMMENT:
+This removes the pull_request branches filter, which changes the workflow to run for PRs targeting any branch (not just main/release/*/dotnet-vnext). Since this isn't mentioned in the PR description, please confirm it's intentional or revert to the previous filter.
+===== END A0112 =====
+
+===== ITEM A0113 =====
+FILE: spec/requests/badges_spec.rb
+COMMENT IS ON: lines 16-18, RIGHT (new code) side
+PR DIFF (52 lines, all files):
+diff --git a/app/views/badges/index.html.erb b/app/views/badges/index.html.erb
+index 6eb26b2887c90..607d634138571 100644
+--- a/app/views/badges/index.html.erb
++++ b/app/views/badges/index.html.erb
+@@ -22,9 +22,9 @@
+           <%= badge.title %>
+       </p>
+ 
+-      <div id="badge-<%= badge.id %>" class="hidden">
++      <template id="badge-<%= badge.id %>">
+         <%= render partial: "badge_detail", locals: { badge: badge } %>
+-      </div>
++      </template>
+     </div>
+     <% end %>
+   </div>
+diff --git a/app/views/users/_badges_area.html.erb b/app/views/users/_badges_area.html.erb
+index 18e801fe9a513..84c0834617cd1 100644
+--- a/app/views/users/_badges_area.html.erb
++++ b/app/views/users/_badges_area.html.erb
+@@ -21,9 +21,9 @@
+           <% if badge_achievements.length > 1 %><div class="badge-indicator" title="<%= t("views.badges.indicator", user: @user.name, number: badge_achievements.length) %>"><%= badge_achievements.length %></div><% end %>
+         </div>
+ 
+-        <div id="badge-<%= achievement.badge_id %>" class="hidden">
++        <template id="badge-<%= achievement.badge_id %>">
+           <%= render partial: "badges/badge_detail", locals: { badge: achievement.badge } %>
+-        </div>
++        </template>
+       <% end %>
+     </div>
+ 
+diff --git a/spec/requests/badges_spec.rb b/spec/requests/badges_spec.rb
+index 1937294dc3590..212985441d9ba 100644
+--- a/spec/requests/badges_spec.rb
++++ b/spec/requests/badges_spec.rb
+@@ -14,6 +14,7 @@
+         expect(response.body).to include "Badges"
+         badges.each do |badge|
+           expect(response.body).to include CGI.escapeHTML(badge.badge_image_url)
++          expect(response.body).to match(%r{<template id="badge-#{badge.id}">.*?</template>}m)
+         end
+       end
+     end
+@@ -24,6 +25,7 @@
+         expect(response.body).to include "Badges"
+         badges.each do |badge|
+           expect(response.body).to include CGI.escapeHTML(badge.badge_image_url)
++          expect(response.body).to match(%r{<template id="badge-#{badge.id}">.*?</template>}m)
+         end
+       end
+     end
+
+REVIEW COMMENT:
+The new expectation uses a raw HTML regex (`<template id="badge-...">.*?</template>`) which is quite brittle (e.g., it will fail if the `<template>` gains any additional attributes or if formatting changes) and also re-scans the full response body once per badge. Consider parsing `response.body` with Nokogiri once and asserting a `template#badge-<id>` node exists (and optionally that it contains expected modal markup), which will be more robust to harmless HTML changes.
+===== END A0113 =====
+
+===== ITEM A0118 =====
+FILE: entity-framework/core/providers/sql-server/vector-search.md
+COMMENT IS ON: line 144, RIGHT (new code) side
+PR DIFF (111 lines, all files):
+diff --git a/entity-framework/core/providers/sql-server/vector-search.md b/entity-framework/core/providers/sql-server/vector-search.md
+index 5c648aa749..19b2871d1b 100644
+--- a/entity-framework/core/providers/sql-server/vector-search.md
++++ b/entity-framework/core/providers/sql-server/vector-search.md
+@@ -66,6 +66,9 @@ await context.SaveChangesAsync();
+ 
+ Once you have embeddings saved to your database, you're ready to perform vector similarity search over them.
+ 
++> [!NOTE]
++> Starting with EF Core 11, vector properties are not loaded by default when querying entities, since vectors are typically large and are rarely needed to be read back. Prior to EF Core 11, vector properties were always loaded like any other property.
++
+ ## Exact search with VECTOR_DISTANCE()
+ 
+ The [`EF.Functions.VectorDistance()`](/sql/t-sql/functions/vector-distance-transact-sql) function computes the *exact* distance between two vectors. Use it to perform similarity search for a given user query:
+@@ -138,7 +141,7 @@ foreach (var (article, score) in blogs)
+ This translates to the following SQL:
+ 
+ ```sql
+-SELECT [v].[Id], [v].[Embedding], [v].[Name]
++SELECT [v].[Id], [v].[Name]
+ FROM VECTOR_SEARCH([Blogs], 'Embedding', @__embedding, 'metric = cosine', @__topN)
+ ```
+ 
+@@ -205,7 +208,7 @@ This query:
+ The query produces the following SQL:
+ 
+ ```sql
+-SELECT TOP(@p3) [a0].[Id], [a0].[Content], [a0].[Embedding], [a0].[Title]
++SELECT TOP(@p3) [a0].[Id], [a0].[Content], [a0].[Title]
+ FROM FREETEXTTABLE([Articles], *, @p, @p1) AS [f]
+ LEFT JOIN VECTOR_SEARCH(
+     TABLE = [Articles] AS [a0],
+diff --git a/entity-framework/core/what-is-new/ef-core-11.0/breaking-changes.md b/entity-framework/core/what-is-new/ef-core-11.0/breaking-changes.md
+index 047b586890..b17a46ad7a 100644
+--- a/entity-framework/core/what-is-new/ef-core-11.0/breaking-changes.md
++++ b/entity-framework/core/what-is-new/ef-core-11.0/breaking-changes.md
+@@ -22,6 +22,7 @@ This page documents API and behavior changes that have the potential to break ex
+ | [EF Core now throws by default when no migrations are found](#migrations-not-found)                             | Low        |
+ | [`EFOptimizeContext` MSBuild property has been removed](#ef-optimize-context-removed)                            | Low        |
+ | [EF tools packages no longer reference Microsoft.EntityFrameworkCore.Design](#ef-tools-no-design-dep) | Low        |
++| [SqlVector properties are no longer loaded by default](#sqlvector-not-auto-loaded)                              | Low        |
+ 
+ ## Medium-impact changes
+ 
+@@ -141,3 +142,36 @@ If your project relies on `Microsoft.EntityFrameworkCore.Design` being brought i
+ ```xml
+ <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.0" PrivateAssets="all" />
+ ```
++
++<a name="sqlvector-not-auto-loaded"></a>
++
++### SqlVector properties are no longer loaded by default
++
++[Tracking Issue #37279](https://github.com/dotnet/efcore/issues/37279)
++
++#### Old behavior
++
++Previously, when querying entities with `SqlVector<T>` properties, EF Core included the vector column in `SELECT` statements and populated the property on the returned entity.
++
++#### New behavior
++
++Starting with EF Core 11.0, `SqlVector<T>` properties are no longer included in `SELECT` statements when materializing entities. The property will be `null` on returned entities.
++
++Vector properties can still be used in `WHERE` and `ORDER BY` clauses—including with `VectorDistance()` and `VectorSearch()`—they just won't be included in the entity projection.
++
++#### Why
++
++Vector columns can be very large, containing hundreds or thousands of floating-point values. In the vast majority of cases, vectors are written to the database and then used for search, without needing to be read back. Excluding them from `SELECT` by default avoids unnecessary data transfer.
++
++#### Mitigations
++
++> [!NOTE]
++> A mechanism for opting vector properties back into automatic loading will be introduced later in the EF Core 11 release.
++
++If you need to read back vector values, use an explicit projection:
++
++```csharp
++var embeddings = await context.Blogs
++    .Select(b => new { b.Id, b.Embedding })
++    .ToListAsync();
++```
+diff --git a/entity-framework/core/what-is-new/ef-core-11.0/whatsnew.md b/entity-framework/core/what-is-new/ef-core-11.0/whatsnew.md
+index a519703cec..255fee72ec 100644
+--- a/entity-framework/core/what-is-new/ef-core-11.0/whatsnew.md
++++ b/entity-framework/core/what-is-new/ef-core-11.0/whatsnew.md
+@@ -312,6 +312,25 @@ This translates to the SQL Server [`VECTOR_SEARCH()`](/sql/t-sql/functions/vecto
+ 
+ For more information, see the [full documentation on vector search](xref:core/providers/sql-server/vector-search).
+ 
++<a name="sqlserver-vector-not-auto-loaded"></a>
++
++### Vector properties not loaded by default
++
++EF Core 11 changes how vector properties are loaded: `SqlVector<T>` columns are no longer included in `SELECT` statements when materializing entities. Since vectors can be quite large—containing hundreds or thousands of floating-point numbers—this avoids unnecessary data transfer in the common case where vectors are ingested and used for search but not read back.
++
++```csharp
++// Vector column is excluded from the projected entity
++var blogs = await context.Blogs.OrderBy(b => b.Name).ToListAsync();
++// Generates: SELECT [b].[Id], [b].[Name] FROM [Blogs] AS [b]
++
++// Explicit projection still loads the vector
++var embeddings = await context.Blogs
++    .Select(b => new { b.Id, b.Embedding })
++    .ToListAsync();
++```
++
++Vector properties can still be used in `WHERE` and `ORDER BY` clauses—including with `VectorDistance()` and `VectorSearch()`—and EF will correctly include them in the SQL, just not in the entity projection.
++
+ <a name="sqlserver-full-text-tvf"></a>
+ 
+ ### Full-text search table-valued functions
+
+REVIEW COMMENT:
+This SQL snippet likely needs to project the distance/score column as well. The C# example enumerates `(article, score)` from `VectorSearch()` results, and later in the doc the generated SQL refers to `[v].[Distance]`, so omitting it here makes the "translates to the following SQL" example misleading/incomplete.
+```suggestion
+SELECT [v].[Id], [v].[Name], [v].[Distance]
+```
+===== END A0118 =====
+
+===== ITEM A0119 =====
+FILE: src/Core/Services/OpenAPI/OpenApiDocumentor.cs
+COMMENT IS ON: lines 337-343, RIGHT (new code) side
+PR DIFF (128 lines, all files):
+diff --git a/src/Core/Services/OpenAPI/OpenApiDocumentor.cs b/src/Core/Services/OpenAPI/OpenApiDocumentor.cs
+index c3ccf7b47f..2eccf279bb 100644
+--- a/src/Core/Services/OpenAPI/OpenApiDocumentor.cs
++++ b/src/Core/Services/OpenAPI/OpenApiDocumentor.cs
+@@ -201,7 +201,9 @@ private OpenApiDocument BuildOpenApiDocument(RuntimeConfig runtimeConfig, string
+                 Schemas = CreateComponentSchemas(runtimeConfig.Entities, runtimeConfig.DefaultDataSourceName, role, isRequestBodyStrict: runtimeConfig.IsRequestBodyStrict)
+             };
+ 
+-            List<OpenApiTag> globalTags = new();
++            // Store tags in a dictionary keyed by normalized REST path to ensure we can
++            // reuse the same tag instances in BuildPaths, preventing duplicate groups in Swagger UI.
++            Dictionary<string, OpenApiTag> globalTagsDict = new();
+             foreach (KeyValuePair<string, Entity> kvp in runtimeConfig.Entities)
+             {
+                 Entity entity = kvp.Value;
+@@ -210,8 +212,12 @@ private OpenApiDocument BuildOpenApiDocument(RuntimeConfig runtimeConfig, string
+                     continue;
+                 }
+ 
+-                string restPath = entity.Rest?.Path ?? kvp.Key;
+-                globalTags.Add(new OpenApiTag
++                // Use GetEntityRestPath to ensure consistent path normalization (with leading slash trimmed)
++                // matching the same computation used in BuildPaths.
++                string restPath = GetEntityRestPath(entity.Rest, kvp.Key);
++
++                // First entity's description wins when multiple entities share the same REST path.
++                globalTagsDict.TryAdd(restPath, new OpenApiTag
+                 {
+                     Name = restPath,
+                     Description = string.IsNullOrWhiteSpace(entity.Description) ? null : entity.Description
+@@ -229,9 +235,9 @@ private OpenApiDocument BuildOpenApiDocument(RuntimeConfig runtimeConfig, string
+                 {
+                     new() { Url = url }
+                 },
+-                Paths = BuildPaths(runtimeConfig.Entities, runtimeConfig.DefaultDataSourceName, role),
++                Paths = BuildPaths(runtimeConfig.Entities, runtimeConfig.DefaultDataSourceName, globalTagsDict, role),
+                 Components = components,
+-                Tags = globalTags
++                Tags = globalTagsDict.Values.ToList()
+             };
+         }
+ 
+@@ -291,9 +297,10 @@ public void CreateDocument(bool doOverrideExistingDocument = false)
+         /// A path with no primary key nor parameter representing the primary key value:
+         /// "/EntityName"
+         /// </example>
++        /// <param name="globalTags">Dictionary of global tags keyed by normalized REST path for reuse.</param>
+         /// <param name="role">Optional role to filter permissions. If null, returns superset of all roles.</param>
+         /// <returns>All possible paths in the DAB engine's REST API endpoint.</returns>
+-        private OpenApiPaths BuildPaths(RuntimeEntities entities, string defaultDataSourceName, string? role = null)
++        private OpenApiPaths BuildPaths(RuntimeEntities entities, string defaultDataSourceName, Dictionary<string, OpenApiTag> globalTags, string? role = null)
+         {
+             OpenApiPaths pathsCollection = new();
+ 
+@@ -327,18 +334,17 @@ private OpenApiPaths BuildPaths(RuntimeEntities entities, string defaultDataSour
+                     continue;
+                 }
+ 
+-                // Set the tag's Description property to the entity's semantic description if present.
+-                OpenApiTag openApiTag = new()
++                // Reuse the existing tag from the global tags dictionary instead of creating a new instance.
++                // This ensures Swagger UI displays only one group per entity by using the same object reference.
++                if (!globalTags.TryGetValue(entityRestPath, out OpenApiTag? existingTag))
+                 {
+-                    Name = entityRestPath,
+-                    Description = string.IsNullOrWhiteSpace(entity.Description) ? null : entity.Description
+-                };
++                    _logger.LogWarning("Tag for REST path '{EntityRestPath}' not found in global tags dictionary. This indicates a key mismatch between BuildOpenApiDocument and BuildPaths.", entityRestPath);
++                    continue;
++                }
+ 
+-                // The OpenApiTag will categorize all paths created using the entity's name or overridden REST path value.
+-                // The tag categorization will instruct OpenAPI document visualization tooling to display all generated paths together.
+                 List<OpenApiTag> tags = new()
+                 {
+-                    openApiTag
++                    existingTag
+                 };
+ 
+                 Dictionary<OperationType, bool> configuredRestOperations = GetConfiguredRestOperations(entity, dbObject, role);
+diff --git a/src/Service.Tests/OpenApiDocumentor/StoredProcedureGeneration.cs b/src/Service.Tests/OpenApiDocumentor/StoredProcedureGeneration.cs
+index ffd5aaadde..cb3ede0461 100644
+--- a/src/Service.Tests/OpenApiDocumentor/StoredProcedureGeneration.cs
++++ b/src/Service.Tests/OpenApiDocumentor/StoredProcedureGeneration.cs
+@@ -149,6 +149,43 @@ public void OpenApiDocumentor_TagsIncludeEntityDescription()
+                 $"Expected tag for '{entityName}' with description '{expectedDescription}' not found.");
+         }
+ 
++        /// <summary>
++        /// Integration test validating that there are no duplicate tags in the OpenAPI document.
++        /// This test ensures that tags created in CreateDocument are reused in BuildPaths,
++        /// preventing Swagger UI from showing duplicate entity groups.
++        /// </summary>
++        [TestMethod]
++        public void OpenApiDocumentor_NoDuplicateTags()
++        {
++            // Act: Get the tags from the OpenAPI document
++            IList<OpenApiTag> tags = _openApiDocument.Tags;
++
++            // Get all tag names
++            List<string> tagNames = tags.Select(t => t.Name).ToList();
++
++            // Get distinct tag names
++            List<string> distinctTagNames = tagNames.Distinct().ToList();
++
++            // Assert: The number of tags should equal the number of distinct tag names (no duplicates)
++            Assert.AreEqual(distinctTagNames.Count, tagNames.Count,
++                $"Duplicate tags found in OpenAPI document. Tags: {string.Join(", ", tagNames)}");
++
++            // Additionally, verify that each operation references tags that are in the global tags list
++            foreach (KeyValuePair<string, OpenApiPathItem> path in _openApiDocument.Paths)
++            {
++                foreach (KeyValuePair<OperationType, OpenApiOperation> operation in path.Value.Operations)
++                {
++                    foreach (OpenApiTag operationTag in operation.Value.Tags)
++                    {
++                        // Verify that the operation's tag is the same instance as one in the global tags
++                        bool foundMatchingTag = tags.Any(globalTag => ReferenceEquals(globalTag, operationTag));
++                        Assert.IsTrue(foundMatchingTag,
++                            $"Operation tag '{operationTag.Name}' at path '{path.Key}' is not the same instance as the global tag");
++                    }
++                }
++            }
++        }
++
+         /// <summary>
+         /// Validates that the provided OpenApiReference object has the expected schema reference id
+         /// and that that id is present in the list of component schema in the OpenApi document.
+
+REVIEW COMMENT:
+`BuildPaths` logs a warning and `continue`s when the tag isn’t found in `globalTags`. This can happen in normal, non-mismatch scenarios for role-filtered documents: `BuildOpenApiDocument` only adds tags when `HasAnyAvailableOperations(entity, role)` is true, but `BuildPaths` iterates all REST-enabled entities from metadata and attempts the tag lookup before checking `configuredRestOperations`. This can produce noisy warnings and also couples path generation to tag presence. Consider moving the permission/operation filtering (e.g., `HasAnyAvailableOperations` or `configuredRestOperations.ContainsValue(true)`) before the tag lookup, and only warn/throw when an entity should be included but the tag key is still missing.
+===== END A0119 =====
+
+===== ITEM A0120 =====
+FILE: src/Service.Tests/OpenApiDocumentor/StoredProcedureGeneration.cs
+COMMENT IS ON: lines 158-171, RIGHT (new code) side
+PR DIFF (128 lines, all files):
+diff --git a/src/Core/Services/OpenAPI/OpenApiDocumentor.cs b/src/Core/Services/OpenAPI/OpenApiDocumentor.cs
+index c3ccf7b47f..2eccf279bb 100644
+--- a/src/Core/Services/OpenAPI/OpenApiDocumentor.cs
++++ b/src/Core/Services/OpenAPI/OpenApiDocumentor.cs
+@@ -201,7 +201,9 @@ private OpenApiDocument BuildOpenApiDocument(RuntimeConfig runtimeConfig, string
+                 Schemas = CreateComponentSchemas(runtimeConfig.Entities, runtimeConfig.DefaultDataSourceName, role, isRequestBodyStrict: runtimeConfig.IsRequestBodyStrict)
+             };
+ 
+-            List<OpenApiTag> globalTags = new();
++            // Store tags in a dictionary keyed by normalized REST path to ensure we can
++            // reuse the same tag instances in BuildPaths, preventing duplicate groups in Swagger UI.
++            Dictionary<string, OpenApiTag> globalTagsDict = new();
+             foreach (KeyValuePair<string, Entity> kvp in runtimeConfig.Entities)
+             {
+                 Entity entity = kvp.Value;
+@@ -210,8 +212,12 @@ private OpenApiDocument BuildOpenApiDocument(RuntimeConfig runtimeConfig, string
+                     continue;
+                 }
+ 
+-                string restPath = entity.Rest?.Path ?? kvp.Key;
+-                globalTags.Add(new OpenApiTag
++                // Use GetEntityRestPath to ensure consistent path normalization (with leading slash trimmed)
++                // matching the same computation used in BuildPaths.
++                string restPath = GetEntityRestPath(entity.Rest, kvp.Key);
++
++                // First entity's description wins when multiple entities share the same REST path.
++                globalTagsDict.TryAdd(restPath, new OpenApiTag
+                 {
+                     Name = restPath,
+                     Description = string.IsNullOrWhiteSpace(entity.Description) ? null : entity.Description
+@@ -229,9 +235,9 @@ private OpenApiDocument BuildOpenApiDocument(RuntimeConfig runtimeConfig, string
+                 {
+                     new() { Url = url }
+                 },
+-                Paths = BuildPaths(runtimeConfig.Entities, runtimeConfig.DefaultDataSourceName, role),
++                Paths = BuildPaths(runtimeConfig.Entities, runtimeConfig.DefaultDataSourceName, globalTagsDict, role),
+                 Components = components,
+-                Tags = globalTags
++                Tags = globalTagsDict.Values.ToList()
+             };
+         }
+ 
+@@ -291,9 +297,10 @@ public void CreateDocument(bool doOverrideExistingDocument = false)
+         /// A path with no primary key nor parameter representing the primary key value:
+         /// "/EntityName"
+         /// </example>
++        /// <param name="globalTags">Dictionary of global tags keyed by normalized REST path for reuse.</param>
+         /// <param name="role">Optional role to filter permissions. If null, returns superset of all roles.</param>
+         /// <returns>All possible paths in the DAB engine's REST API endpoint.</returns>
+-        private OpenApiPaths BuildPaths(RuntimeEntities entities, string defaultDataSourceName, string? role = null)
++        private OpenApiPaths BuildPaths(RuntimeEntities entities, string defaultDataSourceName, Dictionary<string, OpenApiTag> globalTags, string? role = null)
+         {
+             OpenApiPaths pathsCollection = new();
+ 
+@@ -327,18 +334,17 @@ private OpenApiPaths BuildPaths(RuntimeEntities entities, string defaultDataSour
+                     continue;
+                 }
+ 
+-                // Set the tag's Description property to the entity's semantic description if present.
+-                OpenApiTag openApiTag = new()
++                // Reuse the existing tag from the global tags dictionary instead of creating a new instance.
++                // This ensures Swagger UI displays only one group per entity by using the same object reference.
++                if (!globalTags.TryGetValue(entityRestPath, out OpenApiTag? existingTag))
+                 {
+-                    Name = entityRestPath,
+-                    Description = string.IsNullOrWhiteSpace(entity.Description) ? null : entity.Description
+-                };
++                    _logger.LogWarning("Tag for REST path '{EntityRestPath}' not found in global tags dictionary. This indicates a key mismatch between BuildOpenApiDocument and BuildPaths.", entityRestPath);
++                    continue;
++                }
+ 
+-                // The OpenApiTag will categorize all paths created using the entity's name or overridden REST path value.
+-                // The tag categorization will instruct OpenAPI document visualization tooling to display all generated paths together.
+                 List<OpenApiTag> tags = new()
+                 {
+-                    openApiTag
++                    existingTag
+                 };
+ 
+                 Dictionary<OperationType, bool> configuredRestOperations = GetConfiguredRestOperations(entity, dbObject, role);
+diff --git a/src/Service.Tests/OpenApiDocumentor/StoredProcedureGeneration.cs b/src/Service.Tests/OpenApiDocumentor/StoredProcedureGeneration.cs
+index ffd5aaadde..cb3ede0461 100644
+--- a/src/Service.Tests/OpenApiDocumentor/StoredProcedureGeneration.cs
++++ b/src/Service.Tests/OpenApiDocumentor/StoredProcedureGeneration.cs
+@@ -149,6 +149,43 @@ public void OpenApiDocumentor_TagsIncludeEntityDescription()
+                 $"Expected tag for '{entityName}' with description '{expectedDescription}' not found.");
+         }
+ 
++        /// <summary>
++        /// Integration test validating that there are no duplicate tags in the OpenAPI document.
++        /// This test ensures that tags created in CreateDocument are reused in BuildPaths,
++        /// preventing Swagger UI from showing duplicate entity groups.
++        /// </summary>
++        [TestMethod]
++        public void OpenApiDocumentor_NoDuplicateTags()
++        {
++            // Act: Get the tags from the OpenAPI document
++            IList<OpenApiTag> tags = _openApiDocument.Tags;
++
++            // Get all tag names
++            List<string> tagNames = tags.Select(t => t.Name).ToList();
++
++            // Get distinct tag names
++            List<string> distinctTagNames = tagNames.Distinct().ToList();
++
++            // Assert: The number of tags should equal the number of distinct tag names (no duplicates)
++            Assert.AreEqual(distinctTagNames.Count, tagNames.Count,
++                $"Duplicate tags found in OpenAPI document. Tags: {string.Join(", ", tagNames)}");
++
++            // Additionally, verify that each operation references tags that are in the global tags list
++            foreach (KeyValuePair<string, OpenApiPathItem> path in _openApiDocument.Paths)
++            {
++                foreach (KeyValuePair<OperationType, OpenApiOperation> operation in path.Value.Operations)
++                {
++                    foreach (OpenApiTag operationTag in operation.Value.Tags)
++                    {
++                        // Verify that the operation's tag is the same instance as one in the global tags
++                        bool foundMatchingTag = tags.Any(globalTag => ReferenceEquals(globalTag, operationTag));
++                        Assert.IsTrue(foundMatchingTag,
++                            $"Operation tag '{operationTag.Name}' at path '{path.Key}' is not the same instance as the global tag");
++                    }
++                }
++            }
++        }
++
+         /// <summary>
+         /// Validates that the provided OpenApiReference object has the expected schema reference id
+         /// and that that id is present in the list of component schema in the OpenApi document.
+
+REVIEW COMMENT:
+This test verifies reference equality between global and operation tags, but it doesn’t exercise the reported key-mismatch scenario where an entity has a REST path with a leading slash (e.g., `"/Actor"`). As written, `_runtimeEntities` uses the default REST path, so the test would pass even if slash-normalization regressed. Consider setting the test entity’s `Rest.Path` to a value with a leading slash (e.g., `"/sp1"`) and asserting that both the global tag name and the operation tag name are normalized (no leading slash) and reference the same instance.
+===== END A0120 =====
+
+===== ITEM A0131 =====
+FILE: src/commands/executeFunction/eventGrid/EventGridTypeStep.ts
+COMMENT IS ON: line 17, RIGHT (new code) side
+PR DIFF (19 lines, all files):
+diff --git a/src/commands/executeFunction/eventGrid/EventGridTypeStep.ts b/src/commands/executeFunction/eventGrid/EventGridTypeStep.ts
+index 5a7b873fd..57e94d3a7 100644
+--- a/src/commands/executeFunction/eventGrid/EventGridTypeStep.ts
++++ b/src/commands/executeFunction/eventGrid/EventGridTypeStep.ts
+@@ -8,10 +8,13 @@ import { localize } from "../../../localize";
+ import { feedUtils } from "../../../utils/feedUtils";
+ import { type EventGridExecuteFunctionContext } from "./EventGridExecuteFunctionContext";
+ 
++// Using a specific commit SHA to fetch EventGrid sample files since they were removed from main branch
++// See: https://github.com/Azure/azure-rest-api-specs/issues/38235
++// See: https://github.com/Azure/azure-rest-api-specs/pull/38236
+ const sampleFilesUrl =
+     'https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/eventgrid/data-plane/' +
+     '{eventSource}' +
+-    '/stable/2018-01-01/examples/cloud-events-schema/';
++    '/stable/2018-01-01/examples/cloud-events-schema?ref=752dade436619ed28bd03ca2e77cfa5acf6222dd';
+ 
+ type FileMetadata = {
+     name: string;
+
+REVIEW COMMENT:
+This change removes the trailing slash that was previously part of the directory path (`.../cloud-events-schema/`). For GitHub’s Contents API, a missing trailing slash can alter behavior (e.g., redirects or path interpretation) and is an unnecessary behavior change alongside adding `ref`. Consider preserving the original path structure by using `.../cloud-events-schema/?ref=...` to minimize the risk of a subtle 301/404 or client redirect-handling differences.
+
+===== END A0131 =====
+
+===== ITEM A0133 =====
+FILE: zeebe/gateway-protocol/src/main/proto/v2/search-models.yaml
+COMMENT IS ON: line 120, RIGHT (new code) side
+PR DIFF (14 lines, all files):
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/search-models.yaml b/zeebe/gateway-protocol/src/main/proto/v2/search-models.yaml
+index 23458ffa27227..2c7fb29daa364 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/search-models.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/search-models.yaml
+@@ -117,8 +117,7 @@ components:
+           format: int64
+         hasMoreTotalItems:
+           description: |
+-            Indicates whether there are more items matching the criteria beyond the returned items.
+-            This is useful for determining if additional requests are needed to retrieve all results.
++            Indicates if more results exist beyond the reported totalItems value. Due to system limitations, the totalItems value can be capped.
+           type: boolean
+         startCursor:
+           description: The cursor value for getting the previous page of results. Use this in the `before` field of an ensuing request.
+
+REVIEW COMMENT:
+The updated description is a bit ambiguous about what the boolean represents. Consider wording it in terms of `totalItems` being capped/truncated (e.g., when true, `totalItems` is a lower bound because the real total exceeds the cap), rather than “more results exist beyond the reported totalItems value”, which can be read as page-level pagination behavior.
+
+===== END A0133 =====
+
+===== ITEM A0146 =====
+FILE: zeebe/gateway-protocol/src/main/proto/v2/groups.yaml
+COMMENT IS ON: lines 62-66, RIGHT (new code) side
+PR DIFF (17 lines, all files):
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/groups.yaml b/zeebe/gateway-protocol/src/main/proto/v2/groups.yaml
+index a9eca6be82d8e..e40fc7dc2a832 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/groups.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/groups.yaml
+@@ -59,7 +59,11 @@ paths:
+         "403":
+           $ref: 'common-responses.yaml#/components/responses/Forbidden'
+         "500":
+-          $ref: "problem-detail.yaml#/components/schemas/ProblemDetail"
++          description: "An internal error occurred while processing the request."
++          content:
++            application/problem+json:
++              schema:
++                $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
+ 
+   /groups/{groupId}:
+     get:
+
+REVIEW COMMENT:
+To keep the spec consistent and avoid duplicating the same 500 response structure, consider referencing the existing `common-responses.yaml#/components/responses/InternalServerError` here (as already done for other endpoints in this file, e.g. `/groups` POST). This still fixes the invalid bare schema `$ref` but centralizes the response definition in one place.
+```suggestion
+          $ref: 'common-responses.yaml#/components/responses/InternalServerError'
+```
+===== END A0146 =====
+
+===== ITEM A0149 =====
+FILE: homeassistant/components/wiim/util.py
+COMMENT IS ON: line 19, RIGHT (new code) side
+PR DIFF (179 lines, all files):
+diff --git a/homeassistant/components/wiim/__init__.py b/homeassistant/components/wiim/__init__.py
+index e6407467db253e..0c18c6fd060317 100644
+--- a/homeassistant/components/wiim/__init__.py
++++ b/homeassistant/components/wiim/__init__.py
+@@ -2,9 +2,6 @@
+ 
+ from __future__ import annotations
+ 
+-from typing import TYPE_CHECKING
+-from urllib.parse import urlparse
+-
+ from wiim.controller import WiimController
+ from wiim.discovery import async_create_wiim_device
+ from wiim.exceptions import WiimDeviceException, WiimRequestException
+@@ -13,10 +10,10 @@
+ from homeassistant.core import Event, HomeAssistant
+ from homeassistant.exceptions import ConfigEntryNotReady
+ from homeassistant.helpers.aiohttp_client import async_get_clientsession
+-from homeassistant.helpers.network import NoURLAvailableError, get_url
+ 
+ from .const import DATA_WIIM, DOMAIN, LOGGER, PLATFORMS, UPNP_PORT, WiimConfigEntry
+ from .models import WiimData
++from .util import InvalidHomeAssistantURLError, get_homeassistant_local_host
+ 
+ DEFAULT_AVAILABILITY_POLLING_INTERVAL = 60
+ 
+@@ -54,14 +51,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: WiimConfigEntry) -> bool
+     upnp_location = f"http://{host}:{UPNP_PORT}/description.xml"
+ 
+     try:
+-        base_url = get_url(hass, prefer_external=False)
+-    except NoURLAvailableError as err:
++        local_host = get_homeassistant_local_host(hass)
++    except InvalidHomeAssistantURLError as err:
+         raise ConfigEntryNotReady("Failed to determine Home Assistant URL") from err
+ 
+-    local_host = urlparse(base_url).hostname
+-    if TYPE_CHECKING:
+-        assert local_host is not None
+-
+     try:
+         wiim_device = await async_create_wiim_device(
+             upnp_location,
+diff --git a/homeassistant/components/wiim/config_flow.py b/homeassistant/components/wiim/config_flow.py
+index 7283657462479b..4002f6113a7767 100644
+--- a/homeassistant/components/wiim/config_flow.py
++++ b/homeassistant/components/wiim/config_flow.py
+@@ -16,6 +16,7 @@
+ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+ 
+ from .const import DOMAIN, LOGGER, UPNP_PORT
++from .util import InvalidHomeAssistantURLError, get_homeassistant_local_host
+ 
+ STEP_USER_DATA_SCHEMA = vol.Schema({vol.Required(CONF_HOST): str})
+ 
+@@ -48,6 +49,11 @@ async def async_step_user(
+         self, user_input: dict[str, Any] | None = None
+     ) -> ConfigFlowResult:
+         """Handle the initial step when user adds integration manually."""
++        try:
++            get_homeassistant_local_host(self.hass)
++        except InvalidHomeAssistantURLError:
++            return self.async_abort(reason="missing_homeassistant_url")
++
+         errors: dict[str, str] = {}
+         if user_input is not None:
+             host = user_input[CONF_HOST]
+diff --git a/homeassistant/components/wiim/strings.json b/homeassistant/components/wiim/strings.json
+index cb8bff55f0ee25..c3a57c5a048a3e 100644
+--- a/homeassistant/components/wiim/strings.json
++++ b/homeassistant/components/wiim/strings.json
+@@ -3,7 +3,8 @@
+     "abort": {
+       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+       "already_in_progress": "[%key:common::config_flow::abort::already_in_progress%]",
+-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
++      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
++      "missing_homeassistant_url": "Failed to determine Home Assistant URL. Please make sure you have an internal URL set."
+     },
+     "error": {
+       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+diff --git a/homeassistant/components/wiim/util.py b/homeassistant/components/wiim/util.py
+new file mode 100644
+index 00000000000000..cd1a5e335ef71d
+--- /dev/null
++++ b/homeassistant/components/wiim/util.py
+@@ -0,0 +1,28 @@
++"""Utility helpers for the WiiM integration."""
++
++from __future__ import annotations
++
++from urllib.parse import urlparse
++
++from homeassistant.core import HomeAssistant
++from homeassistant.exceptions import HomeAssistantError
++from homeassistant.helpers.network import NoURLAvailableError, get_url
++
++
++class InvalidHomeAssistantURLError(HomeAssistantError):
++    """Error to indicate Home Assistant does not expose a usable URL."""
++
++
++def get_homeassistant_local_host(hass: HomeAssistant) -> str:
++    """Return the Home Assistant hostname that WiiM devices should use."""
++    try:
++        base_url = get_url(hass, prefer_external=False)
++    except NoURLAvailableError as err:
++        raise InvalidHomeAssistantURLError(
++            "Failed to determine Home Assistant URL"
++        ) from err
++
++    if local_host := urlparse(base_url).hostname:
++        return local_host
++
++    raise InvalidHomeAssistantURLError("Failed to determine Home Assistant URL")
+diff --git a/tests/components/wiim/test_config_flow.py b/tests/components/wiim/test_config_flow.py
+index 1edaa204096fa4..2490ebd8fc8d6d 100644
+--- a/tests/components/wiim/test_config_flow.py
++++ b/tests/components/wiim/test_config_flow.py
+@@ -1,7 +1,7 @@
+ """Tests for the WiiM config flow."""
+ 
+ from ipaddress import ip_address
+-from unittest.mock import AsyncMock
++from unittest.mock import AsyncMock, patch
+ 
+ import pytest
+ 
+@@ -9,7 +9,9 @@
+ from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
+ from homeassistant.const import CONF_HOST
+ from homeassistant.core import HomeAssistant
++from homeassistant.core_config import async_process_ha_core_config
+ from homeassistant.data_entry_flow import FlowResultType
++from homeassistant.helpers.network import NoURLAvailableError
+ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+ 
+ from tests.common import MockConfigEntry
+@@ -27,6 +29,15 @@
+ )
+ 
+ 
++@pytest.fixture(autouse=True)
++async def setup_internal_url(hass: HomeAssistant) -> None:
++    """Make sure internal url configured."""
++    await async_process_ha_core_config(
++        hass,
++        {"internal_url": "http://192.168.1.10:8123"},
++    )
++
++
+ @pytest.mark.usefixtures("mock_probe_player", "mock_setup_entry")
+ async def test_user_flow_create_entry(hass: HomeAssistant) -> None:
+     """Test the user flow."""
+@@ -48,6 +59,24 @@ async def test_user_flow_create_entry(hass: HomeAssistant) -> None:
+     assert result["result"].unique_id == "uuid:test-udn-1234"
+ 
+ 
++async def test_user_flow_abort_when_homeassistant_url_missing(
++    hass: HomeAssistant,
++    mock_probe_player: AsyncMock,
++) -> None:
++    """Test the user flow aborts before probing when no URL is available."""
++    with patch(
++        "homeassistant.components.wiim.util.get_url",
++        side_effect=NoURLAvailableError,
++    ):
++        result = await hass.config_entries.flow.async_init(
++            DOMAIN, context={"source": SOURCE_USER}
++        )
++
++    assert result["type"] is FlowResultType.ABORT
++    assert result["reason"] == "missing_homeassistant_url"
++    mock_probe_player.assert_not_called()
++
++
+ @pytest.mark.usefixtures("mock_setup_entry")
+ async def test_user_flow_cannot_connect(
+     hass: HomeAssistant, mock_probe_player: AsyncMock
+
+REVIEW COMMENT:
+`get_homeassistant_local_host()` calls `get_url(hass, prefer_external=False)` which can still fall back to the external/cloud URL when no internal URL is configured. Since this hostname is later handed to WiiM devices as the *local* host, it should restrict `get_url` to internal-only (e.g., disallow external/cloud) so we don't accidentally provide a non-LAN reachable hostname.
+```suggestion
+        base_url = get_url(hass, allow_external=False, allow_cloud=False)
+```
+===== END A0149 =====
+
+===== ITEM A0153 =====
+FILE: cosmos/airflow/graph.py
+COMMENT IS ON: line 702, RIGHT (new code) side
+PR DIFF (151 lines, all files):
+diff --git a/cosmos/airflow/graph.py b/cosmos/airflow/graph.py
+index 54721b04d9..50453df248 100644
+--- a/cosmos/airflow/graph.py
++++ b/cosmos/airflow/graph.py
+@@ -28,6 +28,7 @@
+     PRODUCER_WATCHER_TASK_ID,
+     SUPPORTED_BUILD_RESOURCES,
+     TESTABLE_DBT_RESOURCES,
++    WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST,
+     DbtResourceType,
+     ExecutionMode,
+     SourceRenderingBehavior,
+@@ -694,12 +695,20 @@ def _add_watcher_producer_task(
+         producer_task_args["exclude"] = _convert_list_to_str(render_config.exclude)
+ 
+         if render_config.test_behavior in [TestBehavior.NONE, TestBehavior.AFTER_ALL]:
+-            additional_excludes = "resource_type:test resource_type:unit_test"
+-            current_exclude = producer_task_args.get("exclude")
+-            if current_exclude:
+-                producer_task_args["exclude"] = f"{current_exclude} {additional_excludes}"
++            if render_config.selector:
++                # When a dbt selector is used, --exclude is ignored by dbt.
++                # Use --resource-type as a final filter to exclude tests instead.
++                resource_types = WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST
++                dbt_cmd_flags = producer_task_args.get("dbt_cmd_flags") or []
++                dbt_cmd_flags.extend(["--resource-type", resource_types])
++                producer_task_args["dbt_cmd_flags"] = dbt_cmd_flags
+             else:
+-                producer_task_args["exclude"] = additional_excludes
++                additional_excludes = "resource_type:test resource_type:unit_test"
++                current_exclude = producer_task_args.get("exclude")
++                if current_exclude:
++                    producer_task_args["exclude"] = f"{current_exclude} {additional_excludes}"
++                else:
++                    producer_task_args["exclude"] = additional_excludes
+ 
+     class_name = calculate_operator_class(execution_mode, "DbtProducer")
+ 
+diff --git a/cosmos/constants.py b/cosmos/constants.py
+index 1f6b3439dd..b2ba49ea8e 100644
+--- a/cosmos/constants.py
++++ b/cosmos/constants.py
+@@ -178,6 +178,11 @@ def _missing_value_(cls, value):  # type: ignore
+ # https://docs.getdbt.com/reference/commands/test
+ TESTABLE_DBT_RESOURCES = {DbtResourceType.MODEL, DbtResourceType.SOURCE, DbtResourceType.SNAPSHOT, DbtResourceType.SEED}
+ 
++# Resource types that the watcher producer task should build (everything except tests).
++# Used with --resource-type flag when a dbt selector is set, since --exclude is ignored by dbt in that case.
++# Update this list if Cosmos adds watcher operators for new dbt resource types (e.g., saved_query, semantic_model).
++WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST = "model seed snapshot source"
++
+ DBT_SETUP_ASYNC_TASK_ID = "dbt_setup_async"
+ DBT_TEARDOWN_ASYNC_TASK_ID = "dbt_teardown_async"
+ 
+diff --git a/tests/airflow/test_graph.py b/tests/airflow/test_graph.py
+index 9e6863164f..00eb684d7e 100644
+--- a/tests/airflow/test_graph.py
++++ b/tests/airflow/test_graph.py
+@@ -6,7 +6,7 @@
+ import pytest
+ from airflow.models import DAG
+ 
+-from cosmos.operators.watcher import DbtTestWatcherOperator
++from cosmos.operators.watcher import DbtProducerWatcherOperator, DbtTestWatcherOperator
+ 
+ try:
+     # Airflow 3.1 onwards
+@@ -33,6 +33,7 @@
+ )
+ from cosmos.config import ProfileConfig, RenderConfig
+ from cosmos.constants import (
++    WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST,
+     DbtResourceType,
+     ExecutionMode,
+     SourceRenderingBehavior,
+@@ -1187,6 +1188,75 @@ def test_test_behavior_for_watcher_mode(test_behavior):
+         assert len(tasks) == 6
+ 
+ 
++@pytest.mark.parametrize("test_behavior", [TestBehavior.NONE, TestBehavior.AFTER_ALL])
++def test_watcher_producer_uses_resource_type_flag_when_selector_is_set(test_behavior):
++    """When a dbt selector is used, --exclude is ignored by dbt. The producer should use --resource-type instead."""
++    with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
++        task_args = {
++            "project_dir": SAMPLE_PROJ_PATH,
++            "conn_id": "fake_conn",
++            "profile_config": ProfileConfig(
++                profile_name="default",
++                target_name="default",
++                profile_mapping=PostgresUserPasswordProfileMapping(
++                    conn_id="fake_conn",
++                    profile_args={"schema": "public"},
++                ),
++            ),
++        }
++
++    build_airflow_graph(
++        nodes=sample_nodes,
++        dag=dag,
++        execution_mode=ExecutionMode.WATCHER,
++        test_indirect_selection=TestIndirectSelection.EAGER,
++        task_args=task_args,
++        render_config=RenderConfig(
++            test_behavior=test_behavior,
++            selector="my_selector",
++        ),
++        dbt_project_name="astro_shop",
++    )
++    producer_task = next(task for task in dag.tasks if isinstance(task, DbtProducerWatcherOperator))
++    assert "--resource-type" in producer_task.dbt_cmd_flags
++    resource_type_idx = producer_task.dbt_cmd_flags.index("--resource-type")
++    assert producer_task.dbt_cmd_flags[resource_type_idx + 1] == WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST
++    assert producer_task.exclude is None or "resource_type:test" not in (producer_task.exclude or "")
++
++
++@pytest.mark.parametrize("test_behavior", [TestBehavior.NONE, TestBehavior.AFTER_ALL])
++def test_watcher_producer_uses_exclude_when_no_selector(test_behavior):
++    """Without a selector, the producer should use --exclude to filter tests (existing behavior)."""
++    with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
++        task_args = {
++            "project_dir": SAMPLE_PROJ_PATH,
++            "conn_id": "fake_conn",
++            "profile_config": ProfileConfig(
++                profile_name="default",
++                target_name="default",
++                profile_mapping=PostgresUserPasswordProfileMapping(
++                    conn_id="fake_conn",
++                    profile_args={"schema": "public"},
++                ),
++            ),
++        }
++
++    build_airflow_graph(
++        nodes=sample_nodes,
++        dag=dag,
++        execution_mode=ExecutionMode.WATCHER,
++        test_indirect_selection=TestIndirectSelection.EAGER,
++        task_args=task_args,
++        render_config=RenderConfig(
++            test_behavior=test_behavior,
++        ),
++        dbt_project_name="astro_shop",
++    )
++    producer_task = next(task for task in dag.tasks if isinstance(task, DbtProducerWatcherOperator))
++    assert "resource_type:test" in (producer_task.exclude or "")
++    assert not producer_task.dbt_cmd_flags
++
++
+ def test_custom_meta():
+     with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
+         task_args = {
+
+REVIEW COMMENT:
+`producer_task_args` is only a shallow copy of `task_args`. If the caller provided `dbt_cmd_flags` (a list), `dbt_cmd_flags.extend(...)` will mutate the original list object and can unintentionally add `--resource-type` to other watcher tasks created later (consumers / AFTER_ALL test), potentially breaking their dbt invocations. Create a new list before extending (e.g., copy the existing flags) so the mutation is isolated to the producer task.
+```suggestion
+                existing_flags = producer_task_args.get("dbt_cmd_flags") or []
+                dbt_cmd_flags = list(existing_flags)
+```
+===== END A0153 =====
+
+===== ITEM A0154 =====
+FILE: cosmos/airflow/graph.py
+COMMENT IS ON: lines 701-703, RIGHT (new code) side
+PR DIFF (151 lines, all files):
+diff --git a/cosmos/airflow/graph.py b/cosmos/airflow/graph.py
+index 54721b04d9..50453df248 100644
+--- a/cosmos/airflow/graph.py
++++ b/cosmos/airflow/graph.py
+@@ -28,6 +28,7 @@
+     PRODUCER_WATCHER_TASK_ID,
+     SUPPORTED_BUILD_RESOURCES,
+     TESTABLE_DBT_RESOURCES,
++    WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST,
+     DbtResourceType,
+     ExecutionMode,
+     SourceRenderingBehavior,
+@@ -694,12 +695,20 @@ def _add_watcher_producer_task(
+         producer_task_args["exclude"] = _convert_list_to_str(render_config.exclude)
+ 
+         if render_config.test_behavior in [TestBehavior.NONE, TestBehavior.AFTER_ALL]:
+-            additional_excludes = "resource_type:test resource_type:unit_test"
+-            current_exclude = producer_task_args.get("exclude")
+-            if current_exclude:
+-                producer_task_args["exclude"] = f"{current_exclude} {additional_excludes}"
++            if render_config.selector:
++                # When a dbt selector is used, --exclude is ignored by dbt.
++                # Use --resource-type as a final filter to exclude tests instead.
++                resource_types = WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST
++                dbt_cmd_flags = producer_task_args.get("dbt_cmd_flags") or []
++                dbt_cmd_flags.extend(["--resource-type", resource_types])
++                producer_task_args["dbt_cmd_flags"] = dbt_cmd_flags
+             else:
+-                producer_task_args["exclude"] = additional_excludes
++                additional_excludes = "resource_type:test resource_type:unit_test"
++                current_exclude = producer_task_args.get("exclude")
++                if current_exclude:
++                    producer_task_args["exclude"] = f"{current_exclude} {additional_excludes}"
++                else:
++                    producer_task_args["exclude"] = additional_excludes
+ 
+     class_name = calculate_operator_class(execution_mode, "DbtProducer")
+ 
+diff --git a/cosmos/constants.py b/cosmos/constants.py
+index 1f6b3439dd..b2ba49ea8e 100644
+--- a/cosmos/constants.py
++++ b/cosmos/constants.py
+@@ -178,6 +178,11 @@ def _missing_value_(cls, value):  # type: ignore
+ # https://docs.getdbt.com/reference/commands/test
+ TESTABLE_DBT_RESOURCES = {DbtResourceType.MODEL, DbtResourceType.SOURCE, DbtResourceType.SNAPSHOT, DbtResourceType.SEED}
+ 
++# Resource types that the watcher producer task should build (everything except tests).
++# Used with --resource-type flag when a dbt selector is set, since --exclude is ignored by dbt in that case.
++# Update this list if Cosmos adds watcher operators for new dbt resource types (e.g., saved_query, semantic_model).
++WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST = "model seed snapshot source"
++
+ DBT_SETUP_ASYNC_TASK_ID = "dbt_setup_async"
+ DBT_TEARDOWN_ASYNC_TASK_ID = "dbt_teardown_async"
+ 
+diff --git a/tests/airflow/test_graph.py b/tests/airflow/test_graph.py
+index 9e6863164f..00eb684d7e 100644
+--- a/tests/airflow/test_graph.py
++++ b/tests/airflow/test_graph.py
+@@ -6,7 +6,7 @@
+ import pytest
+ from airflow.models import DAG
+ 
+-from cosmos.operators.watcher import DbtTestWatcherOperator
++from cosmos.operators.watcher import DbtProducerWatcherOperator, DbtTestWatcherOperator
+ 
+ try:
+     # Airflow 3.1 onwards
+@@ -33,6 +33,7 @@
+ )
+ from cosmos.config import ProfileConfig, RenderConfig
+ from cosmos.constants import (
++    WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST,
+     DbtResourceType,
+     ExecutionMode,
+     SourceRenderingBehavior,
+@@ -1187,6 +1188,75 @@ def test_test_behavior_for_watcher_mode(test_behavior):
+         assert len(tasks) == 6
+ 
+ 
++@pytest.mark.parametrize("test_behavior", [TestBehavior.NONE, TestBehavior.AFTER_ALL])
++def test_watcher_producer_uses_resource_type_flag_when_selector_is_set(test_behavior):
++    """When a dbt selector is used, --exclude is ignored by dbt. The producer should use --resource-type instead."""
++    with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
++        task_args = {
++            "project_dir": SAMPLE_PROJ_PATH,
++            "conn_id": "fake_conn",
++            "profile_config": ProfileConfig(
++                profile_name="default",
++                target_name="default",
++                profile_mapping=PostgresUserPasswordProfileMapping(
++                    conn_id="fake_conn",
++                    profile_args={"schema": "public"},
++                ),
++            ),
++        }
++
++    build_airflow_graph(
++        nodes=sample_nodes,
++        dag=dag,
++        execution_mode=ExecutionMode.WATCHER,
++        test_indirect_selection=TestIndirectSelection.EAGER,
++        task_args=task_args,
++        render_config=RenderConfig(
++            test_behavior=test_behavior,
++            selector="my_selector",
++        ),
++        dbt_project_name="astro_shop",
++    )
++    producer_task = next(task for task in dag.tasks if isinstance(task, DbtProducerWatcherOperator))
++    assert "--resource-type" in producer_task.dbt_cmd_flags
++    resource_type_idx = producer_task.dbt_cmd_flags.index("--resource-type")
++    assert producer_task.dbt_cmd_flags[resource_type_idx + 1] == WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST
++    assert producer_task.exclude is None or "resource_type:test" not in (producer_task.exclude or "")
++
++
++@pytest.mark.parametrize("test_behavior", [TestBehavior.NONE, TestBehavior.AFTER_ALL])
++def test_watcher_producer_uses_exclude_when_no_selector(test_behavior):
++    """Without a selector, the producer should use --exclude to filter tests (existing behavior)."""
++    with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
++        task_args = {
++            "project_dir": SAMPLE_PROJ_PATH,
++            "conn_id": "fake_conn",
++            "profile_config": ProfileConfig(
++                profile_name="default",
++                target_name="default",
++                profile_mapping=PostgresUserPasswordProfileMapping(
++                    conn_id="fake_conn",
++                    profile_args={"schema": "public"},
++                ),
++            ),
++        }
++
++    build_airflow_graph(
++        nodes=sample_nodes,
++        dag=dag,
++        execution_mode=ExecutionMode.WATCHER,
++        test_indirect_selection=TestIndirectSelection.EAGER,
++        task_args=task_args,
++        render_config=RenderConfig(
++            test_behavior=test_behavior,
++        ),
++        dbt_project_name="astro_shop",
++    )
++    producer_task = next(task for task in dag.tasks if isinstance(task, DbtProducerWatcherOperator))
++    assert "resource_type:test" in (producer_task.exclude or "")
++    assert not producer_task.dbt_cmd_flags
++
++
+ def test_custom_meta():
+     with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
+         task_args = {
+
+REVIEW COMMENT:
+`WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST` is a space-delimited string, and it’s passed as a single argv value to `--resource-type`. Since Cosmos builds the dbt command as an argv list (no shell splitting), this will be received by dbt as one value containing spaces. If the intent is to pass multiple resource types, this should be represented as multiple argv entries (e.g., repeat `--resource-type` per type, or otherwise match the CLI’s expected multi-value format) rather than a single string.
+```suggestion
+                dbt_cmd_flags = producer_task_args.get("dbt_cmd_flags") or []
+                for resource_type in str(WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST).split():
+                    dbt_cmd_flags.extend(["--resource-type", resource_type])
+```
+===== END A0154 =====
+
+===== ITEM A0155 =====
+FILE: cosmos/constants.py
+COMMENT IS ON: line 184, RIGHT (new code) side
+PR DIFF (151 lines, all files):
+diff --git a/cosmos/airflow/graph.py b/cosmos/airflow/graph.py
+index 54721b04d9..50453df248 100644
+--- a/cosmos/airflow/graph.py
++++ b/cosmos/airflow/graph.py
+@@ -28,6 +28,7 @@
+     PRODUCER_WATCHER_TASK_ID,
+     SUPPORTED_BUILD_RESOURCES,
+     TESTABLE_DBT_RESOURCES,
++    WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST,
+     DbtResourceType,
+     ExecutionMode,
+     SourceRenderingBehavior,
+@@ -694,12 +695,20 @@ def _add_watcher_producer_task(
+         producer_task_args["exclude"] = _convert_list_to_str(render_config.exclude)
+ 
+         if render_config.test_behavior in [TestBehavior.NONE, TestBehavior.AFTER_ALL]:
+-            additional_excludes = "resource_type:test resource_type:unit_test"
+-            current_exclude = producer_task_args.get("exclude")
+-            if current_exclude:
+-                producer_task_args["exclude"] = f"{current_exclude} {additional_excludes}"
++            if render_config.selector:
++                # When a dbt selector is used, --exclude is ignored by dbt.
++                # Use --resource-type as a final filter to exclude tests instead.
++                resource_types = WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST
++                dbt_cmd_flags = producer_task_args.get("dbt_cmd_flags") or []
++                dbt_cmd_flags.extend(["--resource-type", resource_types])
++                producer_task_args["dbt_cmd_flags"] = dbt_cmd_flags
+             else:
+-                producer_task_args["exclude"] = additional_excludes
++                additional_excludes = "resource_type:test resource_type:unit_test"
++                current_exclude = producer_task_args.get("exclude")
++                if current_exclude:
++                    producer_task_args["exclude"] = f"{current_exclude} {additional_excludes}"
++                else:
++                    producer_task_args["exclude"] = additional_excludes
+ 
+     class_name = calculate_operator_class(execution_mode, "DbtProducer")
+ 
+diff --git a/cosmos/constants.py b/cosmos/constants.py
+index 1f6b3439dd..b2ba49ea8e 100644
+--- a/cosmos/constants.py
++++ b/cosmos/constants.py
+@@ -178,6 +178,11 @@ def _missing_value_(cls, value):  # type: ignore
+ # https://docs.getdbt.com/reference/commands/test
+ TESTABLE_DBT_RESOURCES = {DbtResourceType.MODEL, DbtResourceType.SOURCE, DbtResourceType.SNAPSHOT, DbtResourceType.SEED}
+ 
++# Resource types that the watcher producer task should build (everything except tests).
++# Used with --resource-type flag when a dbt selector is set, since --exclude is ignored by dbt in that case.
++# Update this list if Cosmos adds watcher operators for new dbt resource types (e.g., saved_query, semantic_model).
++WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST = "model seed snapshot source"
++
+ DBT_SETUP_ASYNC_TASK_ID = "dbt_setup_async"
+ DBT_TEARDOWN_ASYNC_TASK_ID = "dbt_teardown_async"
+ 
+diff --git a/tests/airflow/test_graph.py b/tests/airflow/test_graph.py
+index 9e6863164f..00eb684d7e 100644
+--- a/tests/airflow/test_graph.py
++++ b/tests/airflow/test_graph.py
+@@ -6,7 +6,7 @@
+ import pytest
+ from airflow.models import DAG
+ 
+-from cosmos.operators.watcher import DbtTestWatcherOperator
++from cosmos.operators.watcher import DbtProducerWatcherOperator, DbtTestWatcherOperator
+ 
+ try:
+     # Airflow 3.1 onwards
+@@ -33,6 +33,7 @@
+ )
+ from cosmos.config import ProfileConfig, RenderConfig
+ from cosmos.constants import (
++    WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST,
+     DbtResourceType,
+     ExecutionMode,
+     SourceRenderingBehavior,
+@@ -1187,6 +1188,75 @@ def test_test_behavior_for_watcher_mode(test_behavior):
+         assert len(tasks) == 6
+ 
+ 
++@pytest.mark.parametrize("test_behavior", [TestBehavior.NONE, TestBehavior.AFTER_ALL])
++def test_watcher_producer_uses_resource_type_flag_when_selector_is_set(test_behavior):
++    """When a dbt selector is used, --exclude is ignored by dbt. The producer should use --resource-type instead."""
++    with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
++        task_args = {
++            "project_dir": SAMPLE_PROJ_PATH,
++            "conn_id": "fake_conn",
++            "profile_config": ProfileConfig(
++                profile_name="default",
++                target_name="default",
++                profile_mapping=PostgresUserPasswordProfileMapping(
++                    conn_id="fake_conn",
++                    profile_args={"schema": "public"},
++                ),
++            ),
++        }
++
++    build_airflow_graph(
++        nodes=sample_nodes,
++        dag=dag,
++        execution_mode=ExecutionMode.WATCHER,
++        test_indirect_selection=TestIndirectSelection.EAGER,
++        task_args=task_args,
++        render_config=RenderConfig(
++            test_behavior=test_behavior,
++            selector="my_selector",
++        ),
++        dbt_project_name="astro_shop",
++    )
++    producer_task = next(task for task in dag.tasks if isinstance(task, DbtProducerWatcherOperator))
++    assert "--resource-type" in producer_task.dbt_cmd_flags
++    resource_type_idx = producer_task.dbt_cmd_flags.index("--resource-type")
++    assert producer_task.dbt_cmd_flags[resource_type_idx + 1] == WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST
++    assert producer_task.exclude is None or "resource_type:test" not in (producer_task.exclude or "")
++
++
++@pytest.mark.parametrize("test_behavior", [TestBehavior.NONE, TestBehavior.AFTER_ALL])
++def test_watcher_producer_uses_exclude_when_no_selector(test_behavior):
++    """Without a selector, the producer should use --exclude to filter tests (existing behavior)."""
++    with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
++        task_args = {
++            "project_dir": SAMPLE_PROJ_PATH,
++            "conn_id": "fake_conn",
++            "profile_config": ProfileConfig(
++                profile_name="default",
++                target_name="default",
++                profile_mapping=PostgresUserPasswordProfileMapping(
++                    conn_id="fake_conn",
++                    profile_args={"schema": "public"},
++                ),
++            ),
++        }
++
++    build_airflow_graph(
++        nodes=sample_nodes,
++        dag=dag,
++        execution_mode=ExecutionMode.WATCHER,
++        test_indirect_selection=TestIndirectSelection.EAGER,
++        task_args=task_args,
++        render_config=RenderConfig(
++            test_behavior=test_behavior,
++        ),
++        dbt_project_name="astro_shop",
++    )
++    producer_task = next(task for task in dag.tasks if isinstance(task, DbtProducerWatcherOperator))
++    assert "resource_type:test" in (producer_task.exclude or "")
++    assert not producer_task.dbt_cmd_flags
++
++
+ def test_custom_meta():
+     with DAG("test-id", start_date=datetime(2022, 1, 1)) as dag:
+         task_args = {
+
+REVIEW COMMENT:
+This constant is defined as a single string with spaces, but it represents multiple resource types. Defining it as a structured collection (e.g., list/tuple of types) would make it harder to misuse as a single argv value and would simplify correctly assembling `dbt_cmd_flags` for `--resource-type`.
+```suggestion
+WATCHER_BUILD_RESOURCE_TYPES_EXCEPT_TEST = (
+    DbtResourceType.MODEL,
+    DbtResourceType.SEED,
+    DbtResourceType.SNAPSHOT,
+    DbtResourceType.SOURCE,
+)
+```
+===== END A0155 =====
+
+===== ITEM A0158 =====
+FILE: src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.cs
+COMMENT IS ON: lines 197-211, RIGHT (new code) side
+PR DIFF (129 lines, all files):
+diff --git a/src/coreclr/nativeaot/System.Private.CoreLib/src/Internal/Runtime/TypeLoaderExceptionHelper.cs b/src/coreclr/nativeaot/System.Private.CoreLib/src/Internal/Runtime/TypeLoaderExceptionHelper.cs
+index e837f7c6c96518..61eec06e53d27b 100644
+--- a/src/coreclr/nativeaot/System.Private.CoreLib/src/Internal/Runtime/TypeLoaderExceptionHelper.cs
++++ b/src/coreclr/nativeaot/System.Private.CoreLib/src/Internal/Runtime/TypeLoaderExceptionHelper.cs
+@@ -24,6 +24,11 @@ public static Exception CreateBadImageFormatException(ExceptionStringID id)
+             return new BadImageFormatException(GetFormatString(id));
+         }
+ 
++        public static Exception CreateBadImageFormatException(ExceptionStringID id, string fileName)
++        {
++            return new BadImageFormatException(SR.Format(GetFormatString(id), fileName), fileName);
++        }
++
+         public static Exception CreateTypeLoadException(ExceptionStringID id, string typeName, string moduleName)
+         {
+             return new TypeLoadException(SR.Format(GetFormatString(id), typeName, moduleName), typeName);
+@@ -118,6 +123,8 @@ private static string GetFormatString(ExceptionStringID id)
+                     return SR.IO_FileNotFound_FileName;
+                 case ExceptionStringID.BadImageFormatGeneric:
+                     return SR.Arg_BadImageFormatException;
++                case ExceptionStringID.BadImageFormatFileName:
++                    return SR.BadImageFormat_FileName;
+                 case ExceptionStringID.MarshalDirectiveGeneric:
+                     return SR.Arg_MarshalDirectiveException;
+                 case ExceptionStringID.AmbiguousMatchUnsafeAccessor:
+diff --git a/src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.cs b/src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.cs
+index 77726678807362..ca7c889c93c6f2 100644
+--- a/src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.cs
++++ b/src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.cs
+@@ -194,13 +194,21 @@ private EcmaModule AddModule(string filePath, string expectedSimpleName, bool us
+                     filePath = Path.GetFullPath(filePath);
+                     peReader = OpenPEFile(filePath, out mappedViewAccessor);
+ 
++                    try
++                    {
+ #if !READYTORUN
+-                if (peReader.HasMetadata && (peReader.PEHeaders.CorHeader.Flags & (CorFlags.ILLibrary | CorFlags.ILOnly)) == 0)
+-                    throw new NotSupportedException($"Error: C++/CLI is not supported: '{filePath}'");
++                    if (peReader.HasMetadata && (peReader.PEHeaders.CorHeader.Flags & (CorFlags.ILLibrary | CorFlags.ILOnly)) == 0)
++                        throw new NotSupportedException($"Error: C++/CLI is not supported: '{filePath}'");
+ #endif
+-
+-                    pdbReader = PortablePdbSymbolReader.TryOpenEmbedded(peReader, GetMetadataStringDecoder())
+-                                ?? OpenAssociatedSymbolFile(filePath, peReader);
++                        pdbReader = PortablePdbSymbolReader.TryOpenEmbedded(peReader, GetMetadataStringDecoder())
++                                    ?? OpenAssociatedSymbolFile(filePath, peReader);
++                    }
++                    catch (BadImageFormatException)
++                    {
++                        if (!throwOnFailureToLoad)
++                            return null;
++                        ThrowHelper.ThrowBadImageFormatException(ExceptionStringID.BadImageFormatFileName, filePath);
++                    }
+                 }
+                 else
+                 {
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/ExceptionStringID.cs b/src/coreclr/tools/Common/TypeSystem/Common/ExceptionStringID.cs
+index b2ea129eea4c21..e8fc944b3f97e6 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/ExceptionStringID.cs
++++ b/src/coreclr/tools/Common/TypeSystem/Common/ExceptionStringID.cs
+@@ -43,6 +43,7 @@ public enum ExceptionStringID
+ 
+         // BadImageFormatException
+         BadImageFormatGeneric,
++        BadImageFormatFileName,
+ 
+         // MarshalDirectiveException
+         MarshalDirectiveGeneric,
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/Properties/Resources.resx b/src/coreclr/tools/Common/TypeSystem/Common/Properties/Resources.resx
+index 53f193ad0321f2..ef5d8a3b1f1c43 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/Properties/Resources.resx
++++ b/src/coreclr/tools/Common/TypeSystem/Common/Properties/Resources.resx
+@@ -186,6 +186,9 @@
+   <data name="BadImageFormatGeneric" xml:space="preserve">
+     <value>The format of a DLL or executable being loaded is invalid</value>
+   </data>
++  <data name="BadImageFormatFileName" xml:space="preserve">
++    <value>Bad IL format. The format of the file '{0}' is invalid.</value>
++  </data>
+   <data name="MarshalDirectiveGeneric" xml:space="preserve">
+     <value>Marshaling directives are invalid</value>
+   </data>
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/ThrowHelper.cs b/src/coreclr/tools/Common/TypeSystem/Common/ThrowHelper.cs
+index dedc738c40046f..a973cf1b980b47 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/ThrowHelper.cs
++++ b/src/coreclr/tools/Common/TypeSystem/Common/ThrowHelper.cs
+@@ -65,6 +65,12 @@ public static void ThrowBadImageFormatException()
+             throw new TypeSystemException.BadImageFormatException();
+         }
+ 
++        [System.Diagnostics.DebuggerHidden]
++        public static void ThrowBadImageFormatException(ExceptionStringID id, string fileName)
++        {
++            throw new TypeSystemException.BadImageFormatException(id, fileName);
++        }
++
+         [System.Diagnostics.DebuggerHidden]
+         public static void ThrowMarshalDirectiveException()
+         {
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/TypeSystemException.cs b/src/coreclr/tools/Common/TypeSystem/Common/TypeSystemException.cs
+index e4f101ba1ee6b4..ace4863abe3c4d 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/TypeSystemException.cs
++++ b/src/coreclr/tools/Common/TypeSystem/Common/TypeSystemException.cs
+@@ -155,6 +155,11 @@ internal BadImageFormatException()
+                 : base(ExceptionStringID.BadImageFormatGeneric)
+             {
+             }
++
++            internal BadImageFormatException(ExceptionStringID id, string fileName)
++                : base(id, fileName)
++            {
++            }
+         }
+ 
+         public class MarshalDirectiveException : TypeSystemException
+diff --git a/src/libraries/System.Private.CoreLib/src/Resources/Strings.resx b/src/libraries/System.Private.CoreLib/src/Resources/Strings.resx
+index 5249116e7a8976..65a243a6cd13fb 100644
+--- a/src/libraries/System.Private.CoreLib/src/Resources/Strings.resx
++++ b/src/libraries/System.Private.CoreLib/src/Resources/Strings.resx
+@@ -2021,6 +2021,9 @@
+   <data name="BadImageFormat_BadILFormat" xml:space="preserve">
+     <value>Bad IL format.</value>
+   </data>
++  <data name="BadImageFormat_FileName" xml:space="preserve">
++    <value>Bad IL format. The format of the file '{0}' is invalid.</value>
++  </data>
+   <data name="BadImageFormat_EmptyAssembly" xml:space="preserve">
+     <value>Assembly image is empty. The stream or byte array must contain a valid PE file.</value>
+   </data>
+
+REVIEW COMMENT:
+The new try/catch only wraps the initial PE header / embedded PDB probing, but `AddModule` still has other `peReader.HasMetadata` / metadata-reader accesses later (e.g. the `if (!peReader.HasMetadata && !throwOnFailureToLoad)` check and `EcmaModule.Create(...)`) that can throw `System.BadImageFormatException` for malformed PE headers/metadata. Those paths will still escape without the file path in the message, which undermines the goal of this change. Consider expanding the catch scope (or adding an early `HasMetadata` check inside the try) so *all* `BadImageFormatException`s thrown while loading the module are rethrown via `ThrowHelper.ThrowBadImageFormatException(..., filePath)`.
+===== END A0158 =====
+
+===== ITEM A0165 =====
+FILE: init.tf
+COMMENT IS ON: lines 420-438, RIGHT (new code) side
+PR DIFF (49 lines, all files):
+diff --git a/init.tf b/init.tf
+index 7475947d1..6d69adec9 100644
+--- a/init.tf
++++ b/init.tf
+@@ -84,6 +84,7 @@ resource "null_resource" "first_control_plane" {
+     agent_identity = local.ssh_agent_identity
+     host           = local.first_control_plane_ip
+     port           = var.ssh_port
++    timeout        = "10m"  # Extended timeout to handle network migrations during upgrades
+ 
+     bastion_host        = local.ssh_bastion.bastion_host
+     bastion_port        = local.ssh_bastion.bastion_port
+@@ -223,6 +224,7 @@ resource "null_resource" "kustomization" {
+     agent_identity = local.ssh_agent_identity
+     host           = local.first_control_plane_ip
+     port           = var.ssh_port
++    timeout        = "10m"  # Extended timeout to handle network migrations during upgrades
+ 
+     bastion_host        = local.ssh_bastion.bastion_host
+     bastion_port        = local.ssh_bastion.bastion_port
+@@ -416,9 +418,25 @@ resource "null_resource" "kustomization" {
+   # Deploy secrets, logging is automatically disabled due to sensitive variables
+   provisioner "remote-exec" {
+     inline = [
+-      "set -ex",
+-      "kubectl -n kube-system create secret generic hcloud --from-literal=token=${var.hcloud_token} --from-literal=network=${data.hcloud_network.k3s.name} --dry-run=client -o yaml | kubectl apply -f -",
+-      "kubectl -n kube-system create secret generic hcloud-csi --from-literal=token=${var.hcloud_token} --dry-run=client -o yaml | kubectl apply -f -",
++      "set -e",
++      # Retry logic to handle temporary network connectivity issues during upgrades
++      "for attempt in $(seq 1 30); do",
++      "  echo \"Attempt $attempt: Checking kubectl connectivity...\"",
++      "  if kubectl get nodes &>/dev/null; then",
++      "    echo \"kubectl connectivity established, deploying secrets...\"",
++      "    kubectl -n kube-system create secret generic hcloud --from-literal=token=${var.hcloud_token} --from-literal=network=${data.hcloud_network.k3s.name} --dry-run=client -o yaml | kubectl apply -f -",
++      "    kubectl -n kube-system create secret generic hcloud-csi --from-literal=token=${var.hcloud_token} --dry-run=client -o yaml | kubectl apply -f -",
++      "    echo \"Secrets deployed successfully\"",
++      "    break",
++      "  else",
++      "    echo \"kubectl not ready yet, waiting 10 seconds...\"",
++      "    sleep 10",
++      "  fi",
++      "  if [ $attempt -eq 30 ]; then",
++      "    echo \"Failed to establish kubectl connectivity after 30 attempts\"",
++      "    exit 1",
++      "  fi",
++      "done",
+     ]
+   }
+ 
+
+REVIEW COMMENT:
+**[P0] Loop split across inline commands never executes**
+
+The retry logic is written as multiple entries in `inline`. Each entry is executed in a separate shell, so the command `"for attempt in $(seq 1 30); do"` runs without its corresponding body or `done` and returns a syntax error, causing the provisioner to fail immediately. As a result the secrets are never applied and the resource fails every time. The loop must be executed within a single shell invocation (e.g. a single string or a heredoc) for the retry logic to work.
+
+Useful? React with 👍 / 👎.
+===== END A0165 =====
+
+===== ITEM A0166 =====
+FILE: init.tf
+COMMENT IS ON: lines 426-428, RIGHT (new code) side
+PR DIFF (53 lines, all files):
+diff --git a/init.tf b/init.tf
+index 7475947d1..e7b897411 100644
+--- a/init.tf
++++ b/init.tf
+@@ -84,6 +84,7 @@ resource "null_resource" "first_control_plane" {
+     agent_identity = local.ssh_agent_identity
+     host           = local.first_control_plane_ip
+     port           = var.ssh_port
++    timeout        = "10m" # Extended timeout to handle network migrations during upgrades
+ 
+     bastion_host        = local.ssh_bastion.bastion_host
+     bastion_port        = local.ssh_bastion.bastion_port
+@@ -223,6 +224,7 @@ resource "null_resource" "kustomization" {
+     agent_identity = local.ssh_agent_identity
+     host           = local.first_control_plane_ip
+     port           = var.ssh_port
++    timeout        = "10m" # Extended timeout to handle network migrations during upgrades
+ 
+     bastion_host        = local.ssh_bastion.bastion_host
+     bastion_port        = local.ssh_bastion.bastion_port
+@@ -416,9 +418,29 @@ resource "null_resource" "kustomization" {
+   # Deploy secrets, logging is automatically disabled due to sensitive variables
+   provisioner "remote-exec" {
+     inline = [
+-      "set -ex",
+-      "kubectl -n kube-system create secret generic hcloud --from-literal=token=${var.hcloud_token} --from-literal=network=${data.hcloud_network.k3s.name} --dry-run=client -o yaml | kubectl apply -f -",
+-      "kubectl -n kube-system create secret generic hcloud-csi --from-literal=token=${var.hcloud_token} --dry-run=client -o yaml | kubectl apply -f -",
++      <<-EOT
++      set -ex
++      # Retry logic to handle temporary network connectivity issues during upgrades
++      MAX_ATTEMPTS=30
++      RETRY_INTERVAL=10
++      for attempt in $(seq 1 $MAX_ATTEMPTS); do
++        echo "Attempt $attempt: Checking kubectl connectivity..."
++        if [[ "$(kubectl get --raw='/readyz' 2>/dev/null)" == "ok" ]]; then
++          echo "kubectl connectivity established, deploying secrets..."
++          kubectl -n kube-system create secret generic hcloud --from-literal=token=${var.hcloud_token} --from-literal=network=${data.hcloud_network.k3s.name} --dry-run=client -o yaml | kubectl apply -f -
++          kubectl -n kube-system create secret generic hcloud-csi --from-literal=token=${var.hcloud_token} --dry-run=client -o yaml | kubectl apply -f -
++          echo "Secrets deployed successfully"
++          break
++        else
++          echo "kubectl not ready yet, waiting $RETRY_INTERVAL seconds..."
++          sleep $RETRY_INTERVAL
++        fi
++        if [ $attempt -eq $MAX_ATTEMPTS ]; then
++          echo "Failed to establish kubectl connectivity after $MAX_ATTEMPTS attempts"
++          exit 1
++        fi
++      done
++      EOT
+     ]
+   }
+ 
+
+REVIEW COMMENT:
+**[P0] Use bash-specific test in /bin/sh remote-exec script**
+
+The retry loop relies on `[[ … ]]`, but this provisioner does not specify an interpreter, so Terraform runs it with `/bin/sh`. On common Debian/Ubuntu images `/bin/sh` is `dash`, which lacks `[[` and returns 127. With `set -e` active, the script exits on the first iteration and never creates the hcloud secrets, causing every apply to fail even when connectivity is already available. Replace the condition with a POSIX `[ ]` check or set `interpreter = ["/bin/bash", "-lc"]`.
+
+Useful? React with 👍 / 👎.
+===== END A0166 =====
+
+===== ITEM A0167 =====
+FILE: internal/kuberhealthy/kuberhealthy.go
+COMMENT IS ON: lines 481-487, RIGHT (new code) side
+PR DIFF (68 lines, all files):
+diff --git a/internal/kuberhealthy/kuberhealthy.go b/internal/kuberhealthy/kuberhealthy.go
+index f6f38b820..0f0d7ee3b 100644
+--- a/internal/kuberhealthy/kuberhealthy.go
++++ b/internal/kuberhealthy/kuberhealthy.go
+@@ -481,6 +481,12 @@ func (k *Kuberhealthy) setOK(checkName types.NamespacedName, ok bool) error {
+ 	}
+ 
+ 	khCheck.Status.OK = ok
++	if ok {
++		khCheck.Status.RunCountSuccess++
++	}
++	if !ok {
++		khCheck.Status.RunCountFailure++
++	}
+ 
+ 	err = k.CheckClient.Status().Update(k.Context, khCheck)
+ 	if err != nil {
+diff --git a/internal/metrics/exporter.go b/internal/metrics/exporter.go
+index ec760564a..68ec85456 100644
+--- a/internal/metrics/exporter.go
++++ b/internal/metrics/exporter.go
+@@ -55,6 +55,7 @@ func GenerateMetrics(state health.State, config PromMetricsConfig) string {
+ 
+ 	metricCheckState := make(map[string]string)
+ 	metricCheckDuration := make(map[string]string)
++	metricCheckRuns := make(map[string]string)
+ 
+ 	// Parse through all check details and append to metricState
+ 	for c, d := range state.CheckDetails {
+@@ -71,6 +72,11 @@ func GenerateMetrics(state health.State, config PromMetricsConfig) string {
+ 			d.LastRunDuration = time.Duration(0)
+ 		}
+ 		metricCheckDuration[metricDurationName] = fmt.Sprintf("%f", d.LastRunDuration.Seconds())
++
++		metricRunSuccessName := fmt.Sprintf("kuberhealthy_check_runs_total{check=\"%s\",namespace=\"%s\",status=\"success\"}", c, d.Namespace)
++		metricCheckRuns[metricRunSuccessName] = fmt.Sprintf("%d", d.RunCountSuccess)
++		metricRunFailureName := fmt.Sprintf("kuberhealthy_check_runs_total{check=\"%s\",namespace=\"%s\",status=\"failure\"}", c, d.Namespace)
++		metricCheckRuns[metricRunFailureName] = fmt.Sprintf("%d", d.RunCountFailure)
+ 	}
+ 
+ 	// Add each metric format individually. This addresses issue https://github.com/kuberhealthy/kuberhealthy/issues/813.
+@@ -86,6 +92,11 @@ func GenerateMetrics(state health.State, config PromMetricsConfig) string {
+ 	for m, v := range metricCheckDuration {
+ 		metricsOutput += fmt.Sprintf("%s %s\n", m, v)
+ 	}
++	metricsOutput += "# HELP kuberhealthy_check_runs_total Shows the total run counts of a Kuberhealthy check\n"
++	metricsOutput += "# TYPE kuberhealthy_check_runs_total counter\n"
++	for m, v := range metricCheckRuns {
++		metricsOutput += fmt.Sprintf("%s %s\n", m, v)
++	}
+ 
+ 	return metricsOutput
+ }
+diff --git a/pkg/api/kuberhealthycheck_types.go b/pkg/api/kuberhealthycheck_types.go
+index 0fc140fca..164624a2f 100644
+--- a/pkg/api/kuberhealthycheck_types.go
++++ b/pkg/api/kuberhealthycheck_types.go
+@@ -58,6 +58,10 @@ type KuberhealthyCheckStatus struct {
+ 	LastRunUnix int64 `json:"lastRunUnix,omitempty"`
+ 	// AdditionalMetadata is used to store additional metadata bout this check that appears in the JSON status.
+ 	AdditionalMetadata string `json:"additionalMetadata,omitempty"`
++	// RunCountSuccess is the total number of successful runs for this check.
++	RunCountSuccess int `json:"runCountSuccess,omitempty"`
++	// RunCountFailure is the total number of failed runs for this check.
++	RunCountFailure int `json:"runCountFailure,omitempty"`
+ }
+ 
+ // +kubebuilder:object:root=true
+
+REVIEW COMMENT:
+**[P1] Incrementing run counters in unused path**
+
+The new success/failure counters are incremented here, but `setOK` is only called by the reaper when a check times out. Regular check reports go through `storeCheckState`/`setCheckStatus`, which builds a fresh `KuberhealthyCheckStatus` without these fields and overwrites the CRD status on every run. That flow never increments the counters and repeatedly zeroes them out, so `kuberhealthy_check_runs_total` will stay at 0 for real check executions. Run counts should be maintained when check pods report status instead of only in the reaper.
+
+Useful? React with 👍 / 👎.
+===== END A0167 =====
+
+===== ITEM A0178 =====
+FILE: .github/workflows/coverage.yml
+COMMENT IS ON: lines 88-121, RIGHT (new code) side
+PR DIFF (68 lines, all files):
+diff --git a/.github/workflows/coverage.yml b/.github/workflows/coverage.yml
+index 9f7ae6f448..c0b81b0fb4 100644
+--- a/.github/workflows/coverage.yml
++++ b/.github/workflows/coverage.yml
+@@ -15,6 +15,9 @@ env:
+ 
+ jobs:
+   coverage:
++    permissions:
++      contents: read
++      pull-requests: write
+     runs-on: ubuntu-latest
+     env:
+       BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+@@ -80,6 +83,53 @@ jobs:
+           github-token: ${{ secrets.GITHUB_TOKEN }}
+       - name: Compress coverage report
+         run: xz -T0 -9e -c coverage/lcov.info > coverage/lcov.info.xz
++      - name: Set timestamp
++        run: echo "TIMESTAMP=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> $GITHUB_ENV
++      - name: Publish PR coverage to gluesql.github.io
++        if: github.repository == 'gluesql/gluesql' && github.event_name == 'pull_request'
++        env:
++          PR_NUMBER: ${{ github.event.pull_request.number }}
++        run: |
++          git clone https://github.com/gluesql/gluesql.github.io.git
++          cd gluesql.github.io
++          git checkout gh-pages
++          mkdir -p coverage/pr/${PR_NUMBER}
++          cp ../coverage/lcov.info.xz coverage/pr/${PR_NUMBER}/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git add coverage/pr/${PR_NUMBER}/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git commit -m "Coverage: PR#${PR_NUMBER}@${COMMIT_SHA}"
++          git push https://panarch:${{ secrets.GLUESQL_ORG }}@github.com/gluesql/gluesql.github.io.git
++      - name: Comment coverage link on PR
++        if: github.repository == 'gluesql/gluesql' && github.event_name == 'pull_request'
++        uses: actions/github-script@v7
++        with:
++          script: |
++            const prNumber = context.issue.number;
++            const encodedTimestamp = process.env.TIMESTAMP.replace(/:/g, '%3A');
++            const url = `https://gluesql.org/coverage/?path=pr/${prNumber}/${encodedTimestamp}.${process.env.COMMIT_SHA}.lcov.info.xz`;
++            const body = [
++              '### Coverage Report',
++              '',
++              `- **Commit:** \`${process.env.COMMIT_SHA}\``,
++              `- **Timestamp:** \`${process.env.TIMESTAMP}\``,
++              `- **Report:** [View report](${url})`
++            ].join('\n');
++            await github.rest.issues.createComment({
++              issue_number: prNumber,
++              owner: context.repo.owner,
++              repo: context.repo.repo,
++              body
++            });
++      - name: Publish coverage to gluesql.github.io
++        if: github.repository == 'gluesql/gluesql' && github.event_name == 'push' && github.ref == 'refs/heads/main'
++        run: |
++          git clone https://github.com/gluesql/gluesql.github.io.git
++          cd gluesql.github.io
++          git checkout gh-pages
++          mkdir -p coverage/main
++          cp ../coverage/lcov.info.xz coverage/main/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git add coverage/main/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git commit -m "Coverage: main@${COMMIT_SHA}"
++          git push https://panarch:${{ secrets.GLUESQL_ORG }}@github.com/gluesql/gluesql.github.io.git
+       - name: Sanitize branch name
+         run: echo "SANITIZED_BRANCH_NAME=${BRANCH_NAME//\//-}" >> $GITHUB_ENV
+       - name: Upload coverage artifact
+
+REVIEW COMMENT:
+**[P1] Skip coverage publishing and commenting for fork PRs**
+
+The new steps publish coverage artifacts and post a comment whenever the repository is `gluesql/gluesql` and the event is a pull request (lines 88‑121). For pull requests coming from forks, the workflow still satisfies this condition but the job runs with a read‑only `GITHUB_TOKEN` and without `secrets.GLUESQL_ORG`, so the `git push` to `gluesql.github.io` will authenticate with an empty token and the GitHub Script step will 403 when trying to comment. That causes the entire coverage job to fail for every external contributor. Consider additionally checking `!github.event.pull_request.head.repo.fork` (or the presence of the secret) before attempting to push/comment so forked PRs continue to pass the workflow.
+
+Useful? React with 👍 / 👎.
+===== END A0178 =====
+
+===== ITEM A0179 =====
+FILE: .github/workflows/build-package.yml
+COMMENT IS ON: lines 34-42, RIGHT (new code) side
+PR DIFF (28 lines, all files):
+diff --git a/.github/workflows/build-package.yml b/.github/workflows/build-package.yml
+index b982c0cf..06cdf15b 100644
+--- a/.github/workflows/build-package.yml
++++ b/.github/workflows/build-package.yml
+@@ -15,6 +15,10 @@ jobs:
+   build-package:
+     name: Build package
+     runs-on: ubuntu-latest
++    permissions:
++      contents: read
++      id-token: write
++      attestations: write
+ 
+     steps:
+       - name: Checkout repository
+@@ -28,4 +32,11 @@ jobs:
+           registry-url: https://registry.npmjs.org/
+ 
+       - name: Build package
+-        run: npm ci
++        run: |
++          npm ci
++          npm pack
++
++      - name: Attest build provenance
++        uses: actions/attest-build-provenance@v3
++        with:
++          subject-path: "*.tgz"
+
+REVIEW COMMENT:
+**[P1] Attestation step will fail on forked pull requests**
+
+The new `Attest build provenance` step requires `id-token: write` and `attestations: write` permissions. For `pull_request` events originating from forks, GitHub refuses to grant those permissions even when they are requested, and `actions/attest-build-provenance@v3` errors with “id-token permission is required”/“Resource not accessible by integration.” Because this workflow runs on every PR (see the trigger at the top of the file), all forked contributions will now fail the CI job. Consider gating the attestation step so it only runs on trusted events (e.g., `if: github.event_name == 'push' && github.ref == 'refs/heads/main'`) or moving the attestation to a separate workflow that is not executed for forks.
+
+Useful? React with 👍 / 👎.
+===== END A0179 =====
+
+===== ITEM A0182 =====
+FILE: .github/workflows/publish.yml
+COMMENT IS ON: line 20, RIGHT (new code) side
+PR DIFF (20 lines, all files):
+diff --git a/.github/workflows/publish.yml b/.github/workflows/publish.yml
+index d47ef876..88524fa5 100644
+--- a/.github/workflows/publish.yml
++++ b/.github/workflows/publish.yml
+@@ -17,7 +17,7 @@ jobs:
+   publish:
+     name: Publish to crates.io
+     needs: tests
+-    runs-on: ubuntu-latest
++    runs-on: ubuntu-latest-xlarge
+     environment: publish
+     
+     steps:
+@@ -56,4 +56,4 @@ jobs:
+       - name: Publish to crates.io
+         run: cargo publish --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
+         env:
+-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+\ No newline at end of file
++          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+REVIEW COMMENT:
+**[P1] Avoid unavailable GitHub runner label**
+
+Switching the publish job to `runs-on: ubuntu-latest-xlarge` assumes the repository has access to GitHub’s larger hosted runners. Unless the organization is explicitly configured for large runners, this label does not resolve and the workflow fails to start with “No hosted runner found” errors, blocking every release. Consider retaining `ubuntu-latest` or using a self-hosted label that is guaranteed to exist.
+
+Useful? React with 👍 / 👎.
+===== END A0182 =====
+
+===== ITEM A0185 =====
+FILE: .github/workflows/go-tests.yml
+COMMENT IS ON: lines 3-5, RIGHT (new code) side
+PR DIFF (163 lines, all files):
+diff --git a/.github/workflows/go-tests.yml b/.github/workflows/go-tests.yml
+new file mode 100644
+index 0000000..d26f9eb
+--- /dev/null
++++ b/.github/workflows/go-tests.yml
+@@ -0,0 +1,16 @@
++name: Go Tests
++
++on:
++  push:
++    branches: [ master ]
++
++jobs:
++  test:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-go@v5
++        with:
++          go-version: '1.24'
++      - name: Run tests
++        run: go test ./...
+diff --git a/examples/customTemplate/main.go b/examples/customTemplate/main.go
+index 4659d7f..5ad52a2 100644
+--- a/examples/customTemplate/main.go
++++ b/examples/customTemplate/main.go
+@@ -4,7 +4,7 @@ import "github.com/integrii/flaggy"
+ 
+ // The custom help message template.
+ // For rendering text/template will be used: https://godoc.org/text/template
+-// Object propperties can be looked up here: https://github.com/integrii/flaggy/blob/master/helpValues.go
++// Object properties can be looked up here: https://github.com/integrii/flaggy/blob/master/helpValues.go
+ const helpTemplate = `{{.CommandName}}{{if .Description}} - {{.Description}}{{end}}{{if .PrependMessage}}
+ {{.PrependMessage}}{{end}}
+ {{if .UsageString}}
+diff --git a/examples/trailingArguments/main.go b/examples/trailingArguments/main.go
+index 418e696..d41a83d 100644
+--- a/examples/trailingArguments/main.go
++++ b/examples/trailingArguments/main.go
+@@ -29,7 +29,7 @@ func main() {
+ 	// Parse the subcommand and all flags
+ 	flaggy.Parse()
+ 
+-	// here you will see all arguments passsed after the first positional 'testPositional' string is parsed
++	// here you will see all arguments passed after the first positional 'testPositional' string is parsed
+ 	fmt.Println(flaggy.TrailingArguments)
+ 	// Input:
+ 	// ./trailingArguments one two three
+diff --git a/flaggy_test.go b/flaggy_test.go
+index 5bee0c9..ea4bb3f 100644
+--- a/flaggy_test.go
++++ b/flaggy_test.go
+@@ -57,7 +57,7 @@ func TestTrailingArgumentsNoDashes(t *testing.T) {
+ }
+ 
+ // TestComplexNesting tests various levels of nested subcommands and
+-// positional values intermixed with eachother.
++// positional values intermixed with each other.
+ func TestComplexNesting(t *testing.T) {
+ 
+ 	flaggy.DebugMode = true
+diff --git a/go.mod b/go.mod
+index 23ad7c5..3a61a3e 100644
+--- a/go.mod
++++ b/go.mod
+@@ -1,5 +1,5 @@
+ module github.com/integrii/flaggy
+ 
+-go 1.12
++go 1.24
+ 
+ require github.com/google/go-cmp v0.5.6 // for tests only
+diff --git a/helpValues.go b/helpValues.go
+index 08e885c..3d79277 100644
+--- a/helpValues.go
++++ b/helpValues.go
+@@ -250,7 +250,7 @@ func getLongestNameLength(slice interface{}, min int) int {
+ 
+ 	s := reflect.ValueOf(slice)
+ 	if s.Kind() != reflect.Slice {
+-		log.Panicf("Paremeter given to getLongestNameLength() is of type %s. Expected slice", s.Kind())
++		log.Panicf("Parameter given to getLongestNameLength() is of type %s. Expected slice", s.Kind())
+ 	}
+ 
+ 	for i := 0; i < s.Len(); i++ {
+diff --git a/helpValues_blackbox_test.go b/helpValues_blackbox_test.go
+index 35f8eef..0dfdea4 100644
+--- a/helpValues_blackbox_test.go
++++ b/helpValues_blackbox_test.go
+@@ -64,7 +64,7 @@ func TestHelpWithMissingSCName(t *testing.T) {
+ 	flaggy.ParseArgs([]string{"x"})
+ }
+ 
+-// TestHelpOutput tests the dislay of help with -h
++// TestHelpOutput tests the display of help with -h
+ func TestHelpOutput(t *testing.T) {
+ 	flaggy.ResetParser()
+ 	// flaggy.DebugMode = true
+diff --git a/parsedValue.go b/parsedValue.go
+index 04ada32..e3a8455 100644
+--- a/parsedValue.go
++++ b/parsedValue.go
+@@ -1,6 +1,6 @@
+ package flaggy
+ 
+-// parsedValue represents a flag or subcommand that was parsed.  Primairily used
++// parsedValue represents a flag or subcommand that was parsed.  Primarily used
+ // to account for all parsed values in order to determine if unknown values were
+ // passed to the root parser after all subcommands have been parsed.
+ type parsedValue struct {
+@@ -13,7 +13,7 @@ type parsedValue struct {
+ // supplied values set
+ func newParsedValue(key string, value string, isPositional bool) parsedValue {
+ 	if len(key) == 0 && len(value) == 0 {
+-		panic("cant add parsed value with no key or value")
++		panic("can't add parsed value with no key or value")
+ 	}
+ 	return parsedValue{
+ 		Key:          key,
+diff --git a/subCommand.go b/subCommand.go
+index c82c081..0e80bb4 100644
+--- a/subCommand.go
++++ b/subCommand.go
+@@ -276,7 +276,7 @@ func (sc *Subcommand) parse(p *Parser, args []string, depth int) error {
+ 		for _, cmd := range sc.Subcommands {
+ 			// debugPrint("Subcommand being compared", relativeDepth, "==", cmd.Position, "and", v, "==", cmd.Name, "==", cmd.ShortName)
+ 			if relativeDepth == cmd.Position && (v == cmd.Name || v == cmd.ShortName) {
+-				debugPrint("Decending into positional subcommand", cmd.Name, "at relativeDepth", relativeDepth, "and absolute depth", depth+1)
++				debugPrint("Descending into positional subcommand", cmd.Name, "at relativeDepth", relativeDepth, "and absolute depth", depth+1)
+ 				return cmd.parse(p, args, depth+parsedArgCount) // continue recursive positional parsing
+ 			}
+ 		}
+diff --git a/subcommand_test.go b/subcommand_test.go
+index d47c3ee..209b2ea 100644
+--- a/subcommand_test.go
++++ b/subcommand_test.go
+@@ -52,7 +52,7 @@ func TestExitOnUnknownFlag(t *testing.T) {
+ 	var expectedFlag string
+ 	var expectedPositional string
+ 	flaggy.ResetParser()
+-	flaggy.String(&expectedFlag, "f", "flag", "an expected positonal flag")
++	flaggy.String(&expectedFlag, "f", "flag", "an expected positional flag")
+ 	flaggy.AddPositionalValue(&expectedPositional, "positionalTest", 1, true, "A test positional value")
+ 	flaggy.ParseArgs([]string{"positionalHere", "-f", "flagHere", "unexpectedValue"})
+ }
+@@ -74,7 +74,7 @@ func TestExitOnUnknownFlagWithValue(t *testing.T) {
+ 	var expectedFlag string
+ 	var expectedPositional string
+ 	flaggy.ResetParser()
+-	flaggy.String(&expectedFlag, "f", "flag", "an expected positonal flag")
++	flaggy.String(&expectedFlag, "f", "flag", "an expected positional flag")
+ 	flaggy.AddPositionalValue(&expectedPositional, "positionalTest", 1, true, "A test positional value")
+ 	flaggy.ParseArgs([]string{"positionalHere", "-f", "flagHere", "--unexpectedValue=true"})
+ }
+@@ -100,7 +100,7 @@ func TestNextArgDoesNotExist(t *testing.T) {
+ 	defer func() {
+ 		r := recover()
+ 		if r == nil {
+-			t.Fatal("Expected crash when next arg not specifid")
++			t.Fatal("Expected crash when next arg not specified")
+ 		}
+ 	}()
+ 	flaggy.ResetParser()
+
+REVIEW COMMENT:
+**[P1] Triggering tests on non-existent branch**
+
+The new Go test workflow is configured to run only on pushes to `master` (`branches: [ master ]`), but the repository’s only long-lived branch is `main` (see `git branch`). With this configuration the job will never trigger, so commits will land without any automated test run. Please switch the trigger to the actual default branch or include both names.
+
+Useful? React with 👍 / 👎.
+===== END A0185 =====

@@ -1,0 +1,267 @@
+diff --git a/src/rank_llm/cli/config.py b/src/rank_llm/cli/config.py
+index 6a163260..f25f2ca4 100644
+--- a/src/rank_llm/cli/config.py
++++ b/src/rank_llm/cli/config.py
+@@ -1,11 +1,34 @@
+ from __future__ import annotations
+ 
++import os
++import tomllib
+ from pathlib import Path
+ from typing import Any
+ 
++_APP_NAME = "rank_llm"
+ 
+-def load_config() -> dict[str, Any]:
+-    """Placeholder for repo-local CLI defaults introduced in later PRs."""
+ 
+-    _ = Path.cwd()
+-    return {}
++def _xdg_config_home() -> Path:
++    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
++
++
++def _config_paths() -> list[Path]:
++    return [
++        Path(".rank-llm.toml"),
++        Path(f".{_APP_NAME}.toml"),
++        _xdg_config_home() / _APP_NAME / "config.toml",
++    ]
++
++
++def load_config() -> tuple[dict[str, Any], Path | None]:
++    """Load CLI defaults from the first config file found.
++
++    Returns (defaults_dict, resolved_path). When no file is found the dict is
++    empty and the path is ``None``.
++    """
++
++    for path in _config_paths():
++        if path.is_file():
++            with open(path, "rb") as fh:
++                return tomllib.load(fh), path
++    return {}, None
+diff --git a/src/rank_llm/cli/main.py b/src/rank_llm/cli/main.py
+index b24005aa..d0a77519 100644
+--- a/src/rank_llm/cli/main.py
++++ b/src/rank_llm/cli/main.py
+@@ -848,9 +848,13 @@ def _run_schema_command(args: argparse.Namespace) -> CommandResponse:
+ 
+ 
+ def _run_doctor_command() -> CommandResponse:
++    config, config_path = load_config()
++    report = doctor_report()
++    report["config_file"] = str(config_path) if config_path else None
+     return CommandResponse(
+         command="doctor",
+-        artifacts=[make_data_artifact("doctor-output", doctor_report())],
++        resolved={"config": config},
++        artifacts=[make_data_artifact("doctor-output", report)],
+     )
+ 
+ 
+@@ -1009,7 +1013,7 @@ def _run_command(args: argparse.Namespace) -> CommandResponse:
+     return CommandResponse(
+         command=args.command,
+         status="success",
+-        resolved={"config": load_config()},
++        resolved={"config": load_config()[0]},
+         warnings=[f"{args.command} is not implemented yet."],
+     )
+ 
+@@ -1017,8 +1021,14 @@ def _run_command(args: argparse.Namespace) -> CommandResponse:
+ def main(argv: Sequence[str] | None = None) -> int:
+     argv = list(argv) if argv is not None else sys.argv[1:]
+     parser = build_parser()
++    config, config_path = load_config()
+     try:
+         args = parser.parse_args(argv)
++        args._config_path = config_path
++        for key, value in config.items():
++            flag = f"--{key.replace('_', '-')}"
++            if not any(arg == flag or arg.startswith(f"{flag}=") for arg in argv):
++                setattr(args, key, value)
+         response = _run_command(args)
+     except CLIError as error:
+         response = _build_error_response(error)
+diff --git a/test/test_cli_introspection.py b/test/test_cli_introspection.py
+index 22b2669d..9bfa0e56 100644
+--- a/test/test_cli_introspection.py
++++ b/test/test_cli_introspection.py
+@@ -1,7 +1,10 @@
+ import contextlib
+ import io
+ import json
++import os
++import tempfile
+ import unittest
++from pathlib import Path
+ from unittest.mock import patch
+ 
+ from rank_llm.cli.main import main
+@@ -37,6 +40,7 @@ def test_doctor_returns_readiness(self):
+         doctor = payload["artifacts"][0]["value"]
+         self.assertIn("python_version", doctor)
+         self.assertIn("overall_status", doctor)
++        self.assertIn("config_file", doctor)
+ 
+     def test_doctor_can_be_mocked_for_dependency_states(self):
+         stdout = io.StringIO()
+@@ -56,6 +60,31 @@ def test_doctor_can_be_mocked_for_dependency_states(self):
+         payload = json.loads(stdout.getvalue())
+         self.assertEqual(payload["artifacts"][0]["value"]["overall_status"], "ready")
+ 
++    def test_doctor_reports_loaded_config_file(self):
++        stdout = io.StringIO()
++        with tempfile.TemporaryDirectory() as temp_dir:
++            root = Path(temp_dir)
++            config_path = root / ".rank-llm.toml"
++            config_path.write_text(
++                'base_url = "http://localhost:9000"\n', encoding="utf-8"
++            )
++            old_cwd = Path.cwd()
++            try:
++                os.chdir(root)
++                with contextlib.redirect_stdout(stdout):
++                    exit_code = main(["--output", "json", "doctor"])
++            finally:
++                os.chdir(old_cwd)
++        self.assertEqual(exit_code, 0)
++        payload = json.loads(stdout.getvalue())
++        self.assertEqual(
++            payload["artifacts"][0]["value"]["config_file"],
++            ".rank-llm.toml",
++        )
++        self.assertEqual(
++            payload["resolved"]["config"]["base_url"], "http://localhost:9000"
++        )
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/test/test_cli_rerank_command.py b/test/test_cli_rerank_command.py
+index ee52b110..2797b887 100644
+--- a/test/test_cli_rerank_command.py
++++ b/test/test_cli_rerank_command.py
+@@ -1,6 +1,7 @@
+ import contextlib
+ import io
+ import json
++import os
+ import tempfile
+ import unittest
+ from pathlib import Path
+@@ -200,6 +201,113 @@ def test_rerank_forwards_reasoning_options(self):
+         self.assertEqual(dataset_mock.call_args.kwargs["reasoning_effort"], "medium")
+         self.assertEqual(dataset_mock.call_args.kwargs["max_passage_words"], 222)
+ 
++    def test_rerank_applies_repo_local_config_defaults(self):
++        payload = '{"query":"cats","candidates":["doc one"]}'
++        with tempfile.TemporaryDirectory() as temp_dir:
++            root = Path(temp_dir)
++            (root / ".rank-llm.toml").write_text(
++                'base_url = "http://localhost:9000"\nmax_passage_words = 444\n',
++                encoding="utf-8",
++            )
++            stdout = io.StringIO()
++            old_cwd = Path.cwd()
++            try:
++                os.chdir(root)
++                with (
++                    patch(
++                        "rank_llm.cli.main.run_mcp_rerank",
++                        return_value=[{"direct": True}],
++                    ) as mocked,
++                    contextlib.redirect_stdout(stdout),
++                ):
++                    exit_code = main(
++                        [
++                            "--output",
++                            "json",
++                            "rerank",
++                            "--model-path",
++                            "model",
++                            "--input-json",
++                            payload,
++                        ]
++                    )
++            finally:
++                os.chdir(old_cwd)
++        self.assertEqual(exit_code, 0)
++        self.assertEqual(mocked.call_args.kwargs["base_url"], "http://localhost:9000")
++        self.assertEqual(mocked.call_args.kwargs["max_passage_words"], 444)
++
++    def test_rerank_explicit_cli_flags_override_config_defaults(self):
++        payload = '{"query":"cats","candidates":["doc one"]}'
++        with tempfile.TemporaryDirectory() as temp_dir:
++            root = Path(temp_dir)
++            (root / ".rank-llm.toml").write_text(
++                'base_url = "http://localhost:9000"\nmax_passage_words = 444\n',
++                encoding="utf-8",
++            )
++            old_cwd = Path.cwd()
++            try:
++                os.chdir(root)
++                with patch(
++                    "rank_llm.cli.main.run_mcp_rerank",
++                    return_value=[{"direct": True}],
++                ) as mocked:
++                    exit_code = main(
++                        [
++                            "rerank",
++                            "--model-path",
++                            "model",
++                            "--input-json",
++                            payload,
++                            "--base-url=http://localhost:9001",
++                            "--max-passage-words",
++                            "555",
++                        ]
++                    )
++            finally:
++                os.chdir(old_cwd)
++        self.assertEqual(exit_code, 0)
++        self.assertEqual(mocked.call_args.kwargs["base_url"], "http://localhost:9001")
++        self.assertEqual(mocked.call_args.kwargs["max_passage_words"], 555)
++
++    def test_rerank_uses_xdg_config_when_repo_local_file_absent(self):
++        payload = '{"query":"cats","candidates":["doc one"]}'
++        with tempfile.TemporaryDirectory() as temp_dir:
++            root = Path(temp_dir)
++            xdg_home = root / "xdg"
++            config_dir = xdg_home / "rank_llm"
++            config_dir.mkdir(parents=True)
++            (config_dir / "config.toml").write_text(
++                'base_url = "http://localhost:9010"\n',
++                encoding="utf-8",
++            )
++            old_cwd = Path.cwd()
++            old_xdg = os.environ.get("XDG_CONFIG_HOME")
++            try:
++                os.chdir(root)
++                os.environ["XDG_CONFIG_HOME"] = str(xdg_home)
++                with patch(
++                    "rank_llm.cli.main.run_mcp_rerank",
++                    return_value=[{"direct": True}],
++                ) as mocked:
++                    exit_code = main(
++                        [
++                            "rerank",
++                            "--model-path",
++                            "model",
++                            "--input-json",
++                            payload,
++                        ]
++                    )
++            finally:
++                os.chdir(old_cwd)
++                if old_xdg is None:
++                    os.environ.pop("XDG_CONFIG_HOME", None)
++                else:
++                    os.environ["XDG_CONFIG_HOME"] = old_xdg
++        self.assertEqual(exit_code, 0)
++        self.assertEqual(mocked.call_args.kwargs["base_url"], "http://localhost:9010")
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

@@ -1,0 +1,829 @@
+diff --git a/CodenameOne/src/com/codename1/charts/ChartComponent.java b/CodenameOne/src/com/codename1/charts/ChartComponent.java
+index f9a32f37c6d..bbeee84efa4 100644
+--- a/CodenameOne/src/com/codename1/charts/ChartComponent.java
++++ b/CodenameOne/src/com/codename1/charts/ChartComponent.java
+@@ -869,15 +869,14 @@ private void zoomTransition(double minX, double maxX, double minY, double maxY,
+         } else {
+             Shape currentViewPort = screenToChartShape(new Rectangle(getAbsoluteX(), getAbsoluteY(), getWidth(), getHeight()));
+             float[] currentRect = currentViewPort.getBounds2D();
+-            float[] newRect = new float[]{(float) minX, (float) (maxX - minX), (float) minY, (float) (maxY - minY)};
+ 
+             float currentAspect = currentRect[2] / currentRect[3];
+-            float newAspect = 1.0f;
+-            Rectangle newViewPort = new Rectangle((int) newRect[0], (int) newRect[1], (int) newRect[2], (int) newRect[3]);
+-            if (newAspect != currentAspect) {
+-                newViewPort.setHeight((int) (((double) newViewPort.getWidth()) / currentAspect));
+-                newRect = newViewPort.getBounds2D();
+-                newAspect = newRect[2] / newRect[3];
++            Rectangle newViewPort = new Rectangle((int) minX, (int) (maxX - minX), (int) minY, (int) (maxY - minY));
++            if (newViewPort.getHeight() != 0) {
++                float newAspect = (float) newViewPort.getWidth() / (float) newViewPort.getHeight();
++                if (newAspect != currentAspect) {
++                    newViewPort.setHeight((int) (((double) newViewPort.getWidth()) / currentAspect));
++                }
+             }
+ 
+             ZoomTransition zt = new ZoomTransition(currentViewPort.getBounds(), newViewPort, duration);
+diff --git a/CodenameOne/src/com/codename1/io/gzip/Adler32.java b/CodenameOne/src/com/codename1/io/gzip/Adler32.java
+index 16d0b5f65af..6b5575e34ad 100644
+--- a/CodenameOne/src/com/codename1/io/gzip/Adler32.java
++++ b/CodenameOne/src/com/codename1/io/gzip/Adler32.java
+@@ -92,7 +92,6 @@ public void update(byte[] buf, int index, int len) {
+         int len2 = len % NMAX;
+         while (len1-- > 0) {
+             int k = NMAX;
+-            len -= k;
+             while (k-- > 0) {
+                 s1 += buf[index++] & 0xff;
+                 s2 += s1;
+@@ -102,7 +101,6 @@ public void update(byte[] buf, int index, int len) {
+         }
+ 
+         int k = len2;
+-        len -= k;
+         while (k-- > 0) {
+             s1 += buf[index++] & 0xff;
+             s2 += s1;
+diff --git a/CodenameOne/src/com/codename1/io/gzip/Deflate.java b/CodenameOne/src/com/codename1/io/gzip/Deflate.java
+index 3cfe15e061c..4ce8268ae3a 100644
+--- a/CodenameOne/src/com/codename1/io/gzip/Deflate.java
++++ b/CodenameOne/src/com/codename1/io/gzip/Deflate.java
+@@ -1204,7 +1204,7 @@ int deflate_slow(int flush) {
+         }
+ 
+         if (match_available != 0) {
+-            bflush = _tr_tally(0, window[strstart - 1] & 0xff);
++            _tr_tally(0, window[strstart - 1] & 0xff);
+             match_available = 0;
+         }
+         flush_block_only(flush == Z_FINISH);
+diff --git a/CodenameOne/src/com/codename1/io/gzip/InfCodes.java b/CodenameOne/src/com/codename1/io/gzip/InfCodes.java
+index 83f99c8181a..8856aaf5cbe 100644
+--- a/CodenameOne/src/com/codename1/io/gzip/InfCodes.java
++++ b/CodenameOne/src/com/codename1/io/gzip/InfCodes.java
+@@ -410,8 +410,6 @@ int proc(int r) {
+                     s.write = q;
+                     r = s.inflate_flush(r);
+                     q = s.write;
+-                    m = q < s.read ? s.read - q - 1 : s.end - q;
+-
+                     if (s.read != s.write) {
+                         s.bitb = b;
+                         s.bitk = k;
+diff --git a/CodenameOne/src/com/codename1/io/gzip/Inflate.java b/CodenameOne/src/com/codename1/io/gzip/Inflate.java
+index ed87f141636..46c515b430b 100644
+--- a/CodenameOne/src/com/codename1/io/gzip/Inflate.java
++++ b/CodenameOne/src/com/codename1/io/gzip/Inflate.java
+@@ -276,8 +276,6 @@ int inflate(int f) {
+                 case DICT4:
+ 
+                     if (z.avail_in == 0) return r;
+-                    r = f;
+-
+                     z.avail_in--;
+                     z.total_in++;
+                     this.need = ((long) (z.next_in[z.next_in_index++] & 0xff) << 24) & 0xff000000L;
+@@ -718,7 +716,6 @@ private int readBytes(int r, int f) throws Return {
+         if (tmp_string == null) {
+             tmp_string = new java.io.ByteArrayOutputStream();
+         }
+-        int b = 0;
+         while (this.need > 0) {
+             if (z.avail_in == 0) {
+                 throw new Return(r);
+@@ -726,7 +723,6 @@ private int readBytes(int r, int f) throws Return {
+             r = f;
+             z.avail_in--;
+             z.total_in++;
+-            b = z.next_in[z.next_in_index];
+             tmp_string.write(z.next_in, z.next_in_index, 1);
+             z.adler.update(z.next_in, z.next_in_index, 1);
+             z.next_in_index++;
+diff --git a/CodenameOne/src/com/codename1/io/gzip/InflaterInputStream.java b/CodenameOne/src/com/codename1/io/gzip/InflaterInputStream.java
+index 3fb285c6759..e3ad43f9b56 100644
+--- a/CodenameOne/src/com/codename1/io/gzip/InflaterInputStream.java
++++ b/CodenameOne/src/com/codename1/io/gzip/InflaterInputStream.java
+@@ -222,7 +222,7 @@ public void readHeader() throws IOException {
+         inflater.setInput(empty, 0, 0, false);
+         inflater.setOutput(empty, 0, 0);
+ 
+-        int err = inflater.inflate(JZlib.Z_NO_FLUSH);
++        inflater.inflate(JZlib.Z_NO_FLUSH);
+         if (!inflater.istate.inParsingHeader()) {
+             return;
+         }
+@@ -233,7 +233,7 @@ public void readHeader() throws IOException {
+             if (i <= 0)
+                 throw new IOException("no input");
+             inflater.setInput(b1);
+-            err = inflater.inflate(JZlib.Z_NO_FLUSH);
++            int err = inflater.inflate(JZlib.Z_NO_FLUSH);
+             if (err != 0/*Z_OK*/)
+                 throw new IOException(inflater.msg);
+         }
+diff --git a/CodenameOne/src/com/codename1/io/gzip/Tree.java b/CodenameOne/src/com/codename1/io/gzip/Tree.java
+index 3beccf7d0d5..5797e0f7bdc 100644
+--- a/CodenameOne/src/com/codename1/io/gzip/Tree.java
++++ b/CodenameOne/src/com/codename1/io/gzip/Tree.java
+@@ -181,13 +181,14 @@ private static int bi_reverse(
+             int len   // its bit length
+     ) {
+         int res = 0;
+-        do {
++        for (int i = 0; i < len; i++) {
+             res |= code & 1;
+             code >>>= 1;
+-            res <<= 1;
++            if (i + 1 < len) {
++                res <<= 1;
++            }
+         }
+-        while (--len > 0);
+-        return res >>> 1;
++        return res;
+     }
+ 
+     // Compute the optimal bit lengths for a tree and update the total bit length
+diff --git a/CodenameOne/src/com/codename1/l10n/SimpleDateFormat.java b/CodenameOne/src/com/codename1/l10n/SimpleDateFormat.java
+index c09214678e5..ad3e4a0419c 100644
+--- a/CodenameOne/src/com/codename1/l10n/SimpleDateFormat.java
++++ b/CodenameOne/src/com/codename1/l10n/SimpleDateFormat.java
+@@ -310,7 +310,7 @@ public String format(Date source) {
+     @Override
+     String format(Date source, StringBuffer toAppendTo) {
+         StringBuilder sb = new StringBuilder();
+-        String out = format(source, sb);
++        format(source, sb);
+         toAppendTo.append(sb);
+         return toAppendTo.toString();
+ 
+diff --git a/CodenameOne/src/com/codename1/location/GeofenceManager.java b/CodenameOne/src/com/codename1/location/GeofenceManager.java
+index 84fa6b6109a..19a81b4f0fc 100644
+--- a/CodenameOne/src/com/codename1/location/GeofenceManager.java
++++ b/CodenameOne/src/com/codename1/location/GeofenceManager.java
+@@ -174,7 +174,6 @@ private synchronized void updateExpiryTimes(Geofence... geofences) {
+     private synchronized void purgeExpired() {
+         long now = System.currentTimeMillis();
+         Map<String, Long> times = getExpiryTimes(false);
+-        List<String> expired = new ArrayList<String>();
+         Map<String, Geofence> fences = getFences(false);
+         List<String> activeKeys = getActiveKeys(false);
+         Map<String, Geofence> activeFences = getActiveFences(false);
+@@ -532,7 +531,6 @@ public synchronized void update(int timeout, boolean forceRefresh) {
+         List<String> activeKeys = getActiveKeys(false);
+         for (String id : activeIds) {
+             Geofence g = getFences(false).get(id);
+-            Geofence cg = getActiveFences(false).get(id);
+             if (!forceRefresh && g != null) {
+                 if (!isWithinRadius(g.getLoc(), here, getBubbleRadius() + g.getRadius())) {
+                     LocationManager.getLocationManager().removeGeoFencing(id);
+diff --git a/CodenameOne/src/com/codename1/maps/MapComponent.java b/CodenameOne/src/com/codename1/maps/MapComponent.java
+index 837ff172480..e287a389042 100644
+--- a/CodenameOne/src/com/codename1/maps/MapComponent.java
++++ b/CodenameOne/src/com/codename1/maps/MapComponent.java
+@@ -491,9 +491,9 @@ public void run() {
+         y = y - getAbsoluteY();
+         Tile t = screenTile();
+         Coord southWest = t.position(x - 20, t.dimension().getHeight() - y - 20);
+-        Coord c = Mercator.inverseMercator(southWest.getLatitude(), southWest.getLongitude());
++        Mercator.inverseMercator(southWest.getLatitude(), southWest.getLongitude());
+         Coord northEast = t.position(x + 20, t.dimension().getHeight() - y + 20);
+-        c = Mercator.inverseMercator(northEast.getLatitude(), northEast.getLongitude());
++        Mercator.inverseMercator(northEast.getLatitude(), northEast.getLongitude());
+ 
+         BoundingBox bbox = new BoundingBox(southWest, northEast);
+         Enumeration e = _layers.elements();
+diff --git a/CodenameOne/src/com/codename1/payment/Purchase.java b/CodenameOne/src/com/codename1/payment/Purchase.java
+index cd9747958a7..4ada6161d9f 100644
+--- a/CodenameOne/src/com/codename1/payment/Purchase.java
++++ b/CodenameOne/src/com/codename1/payment/Purchase.java
+@@ -651,7 +651,6 @@ public void onSucess(Receipt[] value) {
+     private Date getExpiryDate(Receipt[] receipts, String... skus) {
+         Date expiryDate = new Date(0L);
+         List<String> lSkus = Arrays.asList(skus);
+-        long now = System.currentTimeMillis();
+ 
+         for (Receipt r : receipts) {
+             if (!lSkus.contains(r.getSku())) {
+diff --git a/CodenameOne/src/com/codename1/share/FacebookShare.java b/CodenameOne/src/com/codename1/share/FacebookShare.java
+index 532f4c3dca3..62782d5a5b4 100644
+--- a/CodenameOne/src/com/codename1/share/FacebookShare.java
++++ b/CodenameOne/src/com/codename1/share/FacebookShare.java
+@@ -99,7 +99,6 @@ public void actionPerformed(ActionEvent evt) {
+ 
+                                     public void actionPerformed(ActionEvent evt) {
+                                         NetworkEvent ne = (NetworkEvent) evt;
+-                                        int code = ne.getResponseCode();
+                                         FaceBookAccess.getInstance().removeResponseCodeListener(this);
+                                         progress.dispose();
+                                         Dialog.show("Failed to Share", "for some reason sharing has failed, try again later.", "Ok", null);
+@@ -133,8 +132,7 @@ public void actionPerformed(ActionEvent evt) {
+ 
+                                 public void actionPerformed(ActionEvent evt) {
+                                     NetworkEvent ne = (NetworkEvent) evt;
+-                                    int code = ne.getResponseCode();
+-                                    FaceBookAccess.getInstance().removeResponseCodeListener(this);
++                                      FaceBookAccess.getInstance().removeResponseCodeListener(this);
+                                     progress.dispose();
+                                     Dialog.show("Failed to Share", "for some reason sharing has failed, try again later.", "Ok", null);
+                                     finish();
+diff --git a/CodenameOne/src/com/codename1/testing/TestUtils.java b/CodenameOne/src/com/codename1/testing/TestUtils.java
+index 0fbdeae1b94..6a505f36898 100644
+--- a/CodenameOne/src/com/codename1/testing/TestUtils.java
++++ b/CodenameOne/src/com/codename1/testing/TestUtils.java
+@@ -591,7 +591,6 @@ public static boolean screenshotTest(String screenshotName) {
+                 int[] rgba = mute.getRGBCached();
+                 Image orig = Image.createImage(Storage.getInstance().createInputStream(screenshotName));
+                 int[] origRgba = orig.getRGBCached();
+-                orig = null;
+                 for (int iter = 0; iter < rgba.length; iter++) {
+                     if (rgba[iter] != origRgba[iter]) {
+                         log("screenshots do not match at offset " + iter + " saving additional image under " + screenshotName + ".fail");
+diff --git a/CodenameOne/src/com/codename1/ui/ComboBox.java b/CodenameOne/src/com/codename1/ui/ComboBox.java
+index 08d184b0139..3e769d6bc47 100644
+--- a/CodenameOne/src/com/codename1/ui/ComboBox.java
++++ b/CodenameOne/src/com/codename1/ui/ComboBox.java
+@@ -238,8 +238,7 @@ public int getBaseline(int width, int height) {
+         Component selected;
+         if (getRenderingPrototype() != null) {
+             selected = getRenderer().getListCellRendererComponent(this, getRenderingPrototype(), 0, true);
+-        }
+-        if (getModel().getSize() > 0) {
++        } else if (getModel().getSize() > 0) {
+             selected = getRenderer().getListCellRendererComponent(this, getModel().getItemAt(0), 0, true);
+         } else {
+             selected = getRenderer().getListCellRendererComponent(this, "XXXXXXXXXXX", 0, true);
+diff --git a/CodenameOne/src/com/codename1/ui/CommonProgressAnimations.java b/CodenameOne/src/com/codename1/ui/CommonProgressAnimations.java
+index ab56a038926..664c0ad63fd 100644
+--- a/CodenameOne/src/com/codename1/ui/CommonProgressAnimations.java
++++ b/CodenameOne/src/com/codename1/ui/CommonProgressAnimations.java
+@@ -323,7 +323,6 @@ protected void paintBackground(Graphics g) {
+             int w = f.charWidth('M');
+             Style s = cmp == null ? getStyle() : cmp.getStyle();
+ 
+-            int paddingTop = s.getPaddingTop();
+             int paddingLeft = s.getPaddingLeftNoRTL();
+             int paddingRight = s.getPaddingRightNoRTL();
+             int paddingBottom = s.getPaddingBottom();
+diff --git a/CodenameOne/src/com/codename1/ui/Component.java b/CodenameOne/src/com/codename1/ui/Component.java
+index 63142c4aa93..d5f6753938f 100644
+--- a/CodenameOne/src/com/codename1/ui/Component.java
++++ b/CodenameOne/src/com/codename1/ui/Component.java
+@@ -2332,8 +2332,6 @@ private void drawShadow(Graphics g, Image img, int relativeX, int relativeY, int
+             int spreadRadiusPixels = dp2px(spreadRadius);
+             int offsetXPixels = dp2px(offsetX);
+             int offsetYPixels = dp2px(offsetY);
+-            int imageWidth = img.getWidth();
+-            int imageHeight = img.getHeight();
+             for (int i = 0; i < len; i++) {
+                 int pixel = mask[i];
+                 int alphaMask = (pixel & 0xff000000);
+@@ -2598,8 +2596,6 @@ public void run() {
+                     int relativeY = 0;
+ 
+ 
+-                    long startTime = System.currentTimeMillis();
+-
+                     switch (elevation) {
+                         case 1:
+                         case 2:
+@@ -6992,7 +6988,6 @@ protected void laidOut() {
+             if (ci.isEditingText()) {
+                 return;
+             }
+-            Form f = getComponentForm();
+             int ivk = getInvisibleAreaUnderVKB();
+ 
+             if (isScrollableY() && getScrollY() > 0 && getScrollY() + getHeight() >
+diff --git a/CodenameOne/src/com/codename1/ui/ComponentImage.java b/CodenameOne/src/com/codename1/ui/ComponentImage.java
+index 45569d90e4c..bfbad47dfaf 100644
+--- a/CodenameOne/src/com/codename1/ui/ComponentImage.java
++++ b/CodenameOne/src/com/codename1/ui/ComponentImage.java
+@@ -216,9 +216,6 @@ public boolean requiresDrawImage() {
+      */
+     @Override
+     protected void drawImage(Graphics g, Object nativeGraphics, int x, int y) {
+-        int tx = g.getTranslateX();
+-        int ty = g.getTranslateY();
+-
+         int oldX = cmp.getX();
+         int oldY = cmp.getY();
+         int oldW = cmp.getWidth();
+diff --git a/CodenameOne/src/com/codename1/ui/Form.java b/CodenameOne/src/com/codename1/ui/Form.java
+index 509e3254911..aee646238df 100644
+--- a/CodenameOne/src/com/codename1/ui/Form.java
++++ b/CodenameOne/src/com/codename1/ui/Form.java
+@@ -3656,7 +3656,6 @@ private boolean fireReleaseListeners(int x, int y) {
+     public void pointerReleased(int x, int y) {
+         try {
+             Component origPressedCmp = pressedCmp;
+-            boolean inOrigPressedCmpBounds = pressedCmpAbsBounds.contains(x, y);
+             rippleMotion = null;
+             setPressedCmp(null);
+             boolean isScrollWheeling = Display.impl.isScrollWheeling();
+diff --git a/CodenameOne/src/com/codename1/ui/Image.java b/CodenameOne/src/com/codename1/ui/Image.java
+index b0cc2f020d6..744205244a1 100644
+--- a/CodenameOne/src/com/codename1/ui/Image.java
++++ b/CodenameOne/src/com/codename1/ui/Image.java
+@@ -997,8 +997,7 @@ public Image modifyAlphaWithTranslucency(byte alpha) {
+         int size = w * h;
+         int[] arr = getRGB();
+         int alphaInt = (((int) alpha) << 24) & 0xff000000;
+-        float alphaRatio = (alpha & 0xff);
+-        alphaRatio = (alpha & 0xff) / 255.0f;
++        float alphaRatio = (alpha & 0xff) / 255.0f;
+         for (int iter = 0; iter < size; iter++) {
+             int currentAlpha = (arr[iter] >> 24) & 0xff;
+             if (currentAlpha != 0) {
+diff --git a/CodenameOne/src/com/codename1/ui/IndexedImage.java b/CodenameOne/src/com/codename1/ui/IndexedImage.java
+index 28b0439fd64..ceb95509f9f 100644
+--- a/CodenameOne/src/com/codename1/ui/IndexedImage.java
++++ b/CodenameOne/src/com/codename1/ui/IndexedImage.java
+@@ -361,6 +361,9 @@ public Image scaled(int width, int height) {
+         }
+         Dimension d = new Dimension(width, height);
+         Image i = getCachedImage(d);
++        if (i != null) {
++            return i;
++        }
+         // currently we only support byte data...
+         i = new IndexedImage(width, height, palette, scaleArray(imageDataByte, width, height));
+         cacheImage(d, i);
+diff --git a/CodenameOne/src/com/codename1/ui/LinearGradientPaint.java b/CodenameOne/src/com/codename1/ui/LinearGradientPaint.java
+index bbd0632b55f..9df1f74c36d 100644
+--- a/CodenameOne/src/com/codename1/ui/LinearGradientPaint.java
++++ b/CodenameOne/src/com/codename1/ui/LinearGradientPaint.java
+@@ -185,7 +185,6 @@ private void paint(Graphics g, double x, double y, double w, double h, boolean p
+         double ph = Math.max(w, h) * 2;
+ 
+ 
+-        double pEndX = (endX - x) * pw / w;
+         //System.out.println("px="+px+", "+py+", "+pw+", "+ph+" theta="+theta);
+ 
+         g.getTransform(t);
+diff --git a/CodenameOne/src/com/codename1/ui/SwipeableContainer.java b/CodenameOne/src/com/codename1/ui/SwipeableContainer.java
+index d76b4a40895..dc22b8eb54f 100644
+--- a/CodenameOne/src/com/codename1/ui/SwipeableContainer.java
++++ b/CodenameOne/src/com/codename1/ui/SwipeableContainer.java
+@@ -377,14 +377,12 @@ public void actionPerformed(ActionEvent evt) {
+                 bottomLeftW = bottomL.getWidth();
+             }
+ 
+-            Component bottomR;
+-            int bottomRightW = 0;
+-            int bottomRightX = topWrapper.getWidth();
+-            if (bottomRightWrapper.getComponentCount() > 0) {
+-                bottomR = bottomRightWrapper.getComponentAt(0);
+-                bottomRightW = bottomR.getWidth();
+-                bottomRightX = bottomR.getX();
+-            }
++            Component bottomR;
++            int bottomRightW = 0;
++            if (bottomRightWrapper.getComponentCount() > 0) {
++                bottomR = bottomRightWrapper.getComponentAt(0);
++                bottomRightW = bottomR.getWidth();
++            }
+ 
+             switch (type) {
+                 case PRESS: {
+diff --git a/CodenameOne/src/com/codename1/ui/Tabs.java b/CodenameOne/src/com/codename1/ui/Tabs.java
+index c08ddb0f5f7..ae9ead5aa28 100644
+--- a/CodenameOne/src/com/codename1/ui/Tabs.java
++++ b/CodenameOne/src/com/codename1/ui/Tabs.java
+@@ -1127,13 +1127,16 @@ private void initTabsFocus() {
+     }
+ 
+     private void initTabFocus(Component tab, Component content) {
+-        Component focus = null;
+         if (content.isFocusable()) {
+-            focus = content;
++            tab.setFocusable(true);
++            return;
+         }
+ 
+         if (content instanceof Container) {
+-            focus = ((Container) content).findFirstFocusable();
++            Component focus = ((Container) content).findFirstFocusable();
++            if (focus != null) {
++                tab.setFocusable(true);
++            }
+         }
+ 
+     }
+diff --git a/CodenameOne/src/com/codename1/ui/TextArea.java b/CodenameOne/src/com/codename1/ui/TextArea.java
+index fba46500419..332e9eaf48f 100644
+--- a/CodenameOne/src/com/codename1/ui/TextArea.java
++++ b/CodenameOne/src/com/codename1/ui/TextArea.java
+@@ -768,7 +768,6 @@ public void keyReleased(int keyCode) {
+                 onClick();
+                 return;
+             }
+-            Display d = Display.getInstance();
+             if (action == 0 && isTypedKey(keyCode)) {
+                 //registerAsInputDevice();
+                 Display.getInstance().editString(this, getMaxSize(), getConstraint(), getText(), keyCode);
+@@ -1929,7 +1928,6 @@ public void setEndsWith3Points(boolean endsWith3Points) {
+      * primarily by implementation APIs.
+      */
+     public void registerAsInputDevice() {
+-        final TextArea cmp = this;
+         Form f = this.getComponentForm();
+ 
+         if (f != null && Display.impl.getEditingText() != this) {
+@@ -1964,7 +1962,6 @@ public void registerAsInputDevice() {
+      */
+     public void startEditing() {
+         if (!Display.getInstance().isTextEditing(this)) {
+-            final TextArea cmp = this;
+             //registerAsInputDevice();
+             Display.getInstance().editString(this, maxSize, constraint, text);
+         }
+diff --git a/CodenameOne/src/com/codename1/ui/TextSelection.java b/CodenameOne/src/com/codename1/ui/TextSelection.java
+index e289de34407..dc607187bf7 100644
+--- a/CodenameOne/src/com/codename1/ui/TextSelection.java
++++ b/CodenameOne/src/com/codename1/ui/TextSelection.java
+@@ -658,8 +658,7 @@ private boolean isVerticallyCoveredByBounds(Component cmp, Rectangle bounds) {
+     private boolean shouldCoverToEndOfLine(Span span, Rectangle bounds) {
+         int spy = span.getBounds().getY();
+         int sph = span.getBounds().getHeight();
+-        boolean shouldCoverToEndOfLine = spy + 2 * sph / 3 > bounds.getY() && spy + sph <= bounds.getY() + bounds.getHeight();
+-        return shouldCoverToEndOfLine;
++        return spy + 2 * sph / 3 > bounds.getY() && spy + sph <= bounds.getY() + bounds.getHeight();
+     }
+ 
+     private void updateSnappedSelectedBounds() {
+diff --git a/CodenameOne/src/com/codename1/ui/UIFragment.java b/CodenameOne/src/com/codename1/ui/UIFragment.java
+index e5265f45d89..f599228caf8 100644
+--- a/CodenameOne/src/com/codename1/ui/UIFragment.java
++++ b/CodenameOne/src/com/codename1/ui/UIFragment.java
+@@ -785,7 +785,6 @@ private static Element buildXMLFromJSONNotation(Object o) throws IOException {
+                     return buildXMLFromJSONNotation(m.get("root"));
+                 } else {
+                     Object children = null;
+-                    String key = null;
+                     if (isBorderLayout(m)) {
+                         setBorderLayoutBehaviour(m);
+                         el = new Element("border");
+diff --git a/CodenameOne/src/com/codename1/ui/animations/CommonTransitions.java b/CodenameOne/src/com/codename1/ui/animations/CommonTransitions.java
+index 405765afc65..d0065452123 100644
+--- a/CodenameOne/src/com/codename1/ui/animations/CommonTransitions.java
++++ b/CodenameOne/src/com/codename1/ui/animations/CommonTransitions.java
+@@ -439,7 +439,6 @@ public void initTransition() {
+                 buffer = Image.createImage(Math.min(d.getDisplayWidth(), getDialogParent(dlg).getWidth()),
+                         Math.min(d.getDisplayHeight(), dlg.getContentPane().getParent().getHeight() +
+                                 getDialogTitleHeight(dlg)), 0);
+-                Graphics g = buffer.getGraphics();
+                 Style stl = dlg.getDialogComponent().getStyle();
+                 byte bgt = stl.getBgTransparency();
+                 stl.setBgTransparency(0xff);
+diff --git a/CodenameOne/src/com/codename1/ui/animations/FlipTransition.java b/CodenameOne/src/com/codename1/ui/animations/FlipTransition.java
+index 142c6eb5106..4535c023d95 100644
+--- a/CodenameOne/src/com/codename1/ui/animations/FlipTransition.java
++++ b/CodenameOne/src/com/codename1/ui/animations/FlipTransition.java
+@@ -184,13 +184,9 @@ public boolean animate() {
+ 
+     }
+ 
+-    private void makePerspectiveTransform(Transform t) {
+-        int x = getSource().getAbsoluteX();
+-        int y = getSource().getAbsoluteY();
+-        int w = getSource().getWidth();
+-        int h = getSource().getHeight();
+-        float displayH = Display.getInstance().getDisplayHeight();
+-        float displayW = Display.getInstance().getDisplayWidth();
++    private void makePerspectiveTransform(Transform t) {
++        float displayH = Display.getInstance().getDisplayHeight();
++        float displayW = Display.getInstance().getDisplayWidth();
+         //double midX = (float)x+(float)w/2.0;
+         //double midY = (float)y+(float)h/2.0;
+         double fovy = 0.25;
+diff --git a/CodenameOne/src/com/codename1/ui/html/HTMLElement.java b/CodenameOne/src/com/codename1/ui/html/HTMLElement.java
+index 784522d712f..3af67aaa675 100644
+--- a/CodenameOne/src/com/codename1/ui/html/HTMLElement.java
++++ b/CodenameOne/src/com/codename1/ui/html/HTMLElement.java
+@@ -1556,7 +1556,6 @@ boolean isFirstChild() {
+         }
+         HTMLElement parent = (HTMLElement) getParent();
+         if (parent != null) {
+-            Vector v = parent.getChildren();
+             for (Element e : parent) {
+                 HTMLElement elem = (HTMLElement) e;
+                 if (elem == this) {
+diff --git a/CodenameOne/src/com/codename1/ui/html/ResourceThreadQueue.java b/CodenameOne/src/com/codename1/ui/html/ResourceThreadQueue.java
+index 7b4c4885622..d8808f0690a 100644
+--- a/CodenameOne/src/com/codename1/ui/html/ResourceThreadQueue.java
++++ b/CodenameOne/src/com/codename1/ui/html/ResourceThreadQueue.java
+@@ -221,8 +221,6 @@ synchronized void startRunningImages() {
+                 urls.addElement(imageUrl);
+             }
+         }
+-        urls = null;
+-
+         images = new Hashtable();
+ 
+         if (!startDequeue()) {
+diff --git a/CodenameOne/src/com/codename1/ui/layouts/GroupLayout.java b/CodenameOne/src/com/codename1/ui/layouts/GroupLayout.java
+index 2b26b7e66a1..36bad8ebc5f 100644
+--- a/CodenameOne/src/com/codename1/ui/layouts/GroupLayout.java
++++ b/CodenameOne/src/com/codename1/ui/layouts/GroupLayout.java
+@@ -917,7 +917,6 @@ public void layoutContainer(Container parent) {
+         Iterator componentInfo = componentInfos.values().iterator();
+         while (componentInfo.hasNext()) {
+             ComponentInfo info = (ComponentInfo) componentInfo.next();
+-            Component c = info.getComponent();
+             info.setBounds(insetLeft, insetTop, width, ltr);
+         }
+     }
+diff --git a/CodenameOne/src/com/codename1/ui/layouts/mig/CodenameOneMiGContainerWrapper.java b/CodenameOne/src/com/codename1/ui/layouts/mig/CodenameOneMiGContainerWrapper.java
+index 8a8e5c5800b..e98233f056b 100644
+--- a/CodenameOne/src/com/codename1/ui/layouts/mig/CodenameOneMiGContainerWrapper.java
++++ b/CodenameOne/src/com/codename1/ui/layouts/mig/CodenameOneMiGContainerWrapper.java
+@@ -89,12 +89,6 @@ public int getComponentType(boolean disregardScrollPane) {
+ 
+     // Removed for 2.3 because the parent.isValid() in MigLayout will catch this instead.
+     public int getLayoutHashCode() {
+-        //long n = System.nanoTime();
+-        int h = super.getLayoutHashCode();
+-
+-        if (isLeftToRight())
+-            h += 416343;
+-
+         return 0;
+     }
+ }
+diff --git a/CodenameOne/src/com/codename1/ui/layouts/mig/MigLayout.java b/CodenameOne/src/com/codename1/ui/layouts/mig/MigLayout.java
+index e1c2c1d6850..bbdd177e61f 100644
+--- a/CodenameOne/src/com/codename1/ui/layouts/mig/MigLayout.java
++++ b/CodenameOne/src/com/codename1/ui/layouts/mig/MigLayout.java
+@@ -360,7 +360,6 @@ public void setComponentConstraints(Component comp, Object constr) {
+      *                                  component.
+      */
+     private void setComponentConstraintsImpl(Component comp, Object constr, boolean noCheck) {
+-        Container parent = comp.getParent();
+         if (!noCheck && !scrConstrMap.containsKey(comp)) {
+             throw new IllegalArgumentException("Component must already be added to parent!");
+         }
+diff --git a/CodenameOne/src/com/codename1/ui/plaf/Border.java b/CodenameOne/src/com/codename1/ui/plaf/Border.java
+index dcea458c708..438fb5a4027 100644
+--- a/CodenameOne/src/com/codename1/ui/plaf/Border.java
++++ b/CodenameOne/src/com/codename1/ui/plaf/Border.java
+@@ -1488,8 +1488,6 @@ private void paintBorderBackground(Graphics g, final int xParameter, final int y
+                 width -= (topLeft.getWidth() + topRight.getWidth());
+                 g.clipRect(x, y, width, height);
+                 if (center != null && width > 0 && height > 0) {
+-                    int centerWidth = center.getWidth();
+-                    int centerHeight = center.getHeight();
+                     g.drawImage(center, x, y, width, height);
+                 }
+                 Image top = images[0];
+@@ -1806,7 +1804,6 @@ void paint(Graphics g, int x, int y, int width, int height, Component c) {
+                 g.drawLine(x + width - 2, y + 2, x + width - 2, y + height - 3);
+                 break;
+             case TYPE_COMPOUND:
+-                Style style = c.getStyle();
+                 boolean drawLeft = true;
+                 boolean drawRight = true;
+ 
+diff --git a/CodenameOne/src/com/codename1/ui/plaf/DefaultLookAndFeel.java b/CodenameOne/src/com/codename1/ui/plaf/DefaultLookAndFeel.java
+index 7b96114f94f..5e8922fa3d7 100644
+--- a/CodenameOne/src/com/codename1/ui/plaf/DefaultLookAndFeel.java
++++ b/CodenameOne/src/com/codename1/ui/plaf/DefaultLookAndFeel.java
+@@ -428,7 +428,6 @@ public Span calculateLabelSpan(TextSelection sel, Label l) {
+ 
+         int gap = l.getGap();
+         int stateIconSize = 0;
+-        int stateIconYPosition = 0;
+         String text = l.getText();
+         Style style = l.getStyle();
+         int cmpX = l.getX();
+@@ -457,9 +456,6 @@ public Span calculateLabelSpan(TextSelection sel, Label l) {
+         if (stateIcon != null) {
+             stateIconSize = stateIcon.getWidth(); //square image width == height
+             preserveSpaceForState = stateIconSize + gap;
+-            stateIconYPosition = cmpY + topPadding
+-                    + (cmpHeight - topPadding
+-                    - bottomPadding) / 2 - stateIconSize / 2;
+             int tX = cmpX;
+             if (((Button) l).isOppositeSide()) {
+                 if (rtl) {
+@@ -479,7 +475,6 @@ public Span calculateLabelSpan(TextSelection sel, Label l) {
+                 }
+             }
+ 
+-            //g.drawImage(stateIcon, tX, stateIconYPosition);
+         }
+ 
+         //default for bottom left alignment
+diff --git a/CodenameOne/src/com/codename1/ui/plaf/StyleParser.java b/CodenameOne/src/com/codename1/ui/plaf/StyleParser.java
+index 403218ae379..94ed5f3a288 100644
+--- a/CodenameOne/src/com/codename1/ui/plaf/StyleParser.java
++++ b/CodenameOne/src/com/codename1/ui/plaf/StyleParser.java
+@@ -2484,7 +2484,6 @@ public void setSpliceInsets(double[] insets) {
+          * @param decimalPlaces Number of decimal places to round to.
+          */
+         public void setSpliceInsets(double[] insets, int decimalPlaces) {
+-            L10NManager l = L10NManager.getInstance();
+             this.spliceInsets =
+                     round(insets[Component.TOP], decimalPlaces) + " " +
+                             round(insets[Component.RIGHT], decimalPlaces) + " " +
+diff --git a/CodenameOne/src/com/codename1/ui/plaf/UIManager.java b/CodenameOne/src/com/codename1/ui/plaf/UIManager.java
+index 9e872de43dc..0933005f444 100644
+--- a/CodenameOne/src/com/codename1/ui/plaf/UIManager.java
++++ b/CodenameOne/src/com/codename1/ui/plaf/UIManager.java
+@@ -575,15 +575,13 @@ private void resetThemeProps(Hashtable installedTheme) {
+         boolean darkMode = darkModeBoolean != null && darkModeBoolean.booleanValue() &&
+                 CN.isDarkMode() != null && CN.isDarkMode().booleanValue();
+ 
+-        Font thinFont = Font.getDefaultFont();
+-        Font lightFont = thinFont;
++        Font lightFont = Font.getDefaultFont();
+         Font italic = Font.createSystemFont(Font.FACE_SYSTEM,
+                 Font.STYLE_ITALIC, Font.SIZE_MEDIUM);
+         Font bold = Font.createSystemFont(Font.FACE_SYSTEM,
+                 Font.STYLE_BOLD, Font.SIZE_MEDIUM);
+         if (Font.isNativeFontSchemeSupported()) {
+             int size = Display.getInstance().convertToPixels(2.5f);
+-            thinFont = Font.createTrueTypeFont("native:MainThin", "native:MainThin").derive(size, Font.STYLE_PLAIN);
+             lightFont = Font.createTrueTypeFont("native:MainLight", "native:MainLight").derive(size, Font.STYLE_PLAIN);
+             italic = Font.createTrueTypeFont("native:ItalicLight", "native:ItalicLight").derive(size, Font.STYLE_ITALIC);
+             bold = Font.createTrueTypeFont(Font.NATIVE_MAIN_BOLD, Font.NATIVE_MAIN_BOLD).derive(size, Font.STYLE_BOLD);
+@@ -1709,7 +1707,6 @@ Style parseStyle(Resources theme, String id, String prefix, String baseStyle, bo
+         } else {
+             themeProps.remove(id + "derive");
+         }
+-        String val = null;
+         Integer bgColor = styleInfo.getBgColor();
+         if (bgColor != null) {
+             themeProps.put(id + Style.BG_COLOR, Integer.toHexString(bgColor));
+@@ -1876,28 +1873,28 @@ Style createStyle(String id, String prefix, boolean selected) {
+                 style.setSurface((Boolean) themeProps.get(id + Style.SURFACE));
+             }
+             if (bgColor != null) {
+-                style.setBgColor(Integer.valueOf(bgColor, 16).intValue());
++                style.setBgColor(Integer.parseInt(bgColor, 16));
+             }
+             if (fgColor != null) {
+-                style.setFgColor(Integer.valueOf(fgColor, 16).intValue());
++                style.setFgColor(Integer.parseInt(fgColor, 16));
+             }
+             if (transperency != null) {
+-                style.setBgTransparency(Integer.valueOf(transperency).intValue());
++                style.setBgTransparency(Integer.parseInt(transperency));
+             } else {
+                 if (selected) {
+                     transperency = (String) themeProps.get(originalId + Style.TRANSPARENCY);
+                     if (transperency != null) {
+-                        style.setBgTransparency(Integer.valueOf(transperency).intValue());
++                        style.setBgTransparency(Integer.parseInt(transperency));
+                     }
+                 }
+             }
+             if (opacity != null) {
+-                style.setOpacity(Integer.valueOf(opacity).intValue());
++                style.setOpacity(Integer.parseInt(opacity));
+             } else {
+                 if (selected) {
+                     opacity = (String) themeProps.get(originalId + Style.OPACITY);
+                     if (opacity != null) {
+-                        style.setBgTransparency(Integer.valueOf(opacity).intValue());
++                        style.setBgTransparency(Integer.parseInt(opacity));
+                     }
+                 }
+             }
+diff --git a/CodenameOne/src/com/codename1/ui/spinner/SpinnerNode.java b/CodenameOne/src/com/codename1/ui/spinner/SpinnerNode.java
+index 2e6ccd0f1be..668370f1df8 100644
+--- a/CodenameOne/src/com/codename1/ui/spinner/SpinnerNode.java
++++ b/CodenameOne/src/com/codename1/ui/spinner/SpinnerNode.java
+@@ -318,7 +318,6 @@ public Style getStyle() {
+     @Override
+     protected void layoutChildren() {
+         double width = boundsInLocal.get().getWidth();
+-        double height = boundsInLocal.get().getHeight();
+         double rendererHeight = renderer.getPreferredH();
+         double circumference = rendererHeight * numSides;
+         double diameter = circumference / Math.PI;
+diff --git a/CodenameOne/src/com/codename1/ui/spinner/TimeSpinner3D.java b/CodenameOne/src/com/codename1/ui/spinner/TimeSpinner3D.java
+index 0fa72411f18..aa8154acd5d 100644
+--- a/CodenameOne/src/com/codename1/ui/spinner/TimeSpinner3D.java
++++ b/CodenameOne/src/com/codename1/ui/spinner/TimeSpinner3D.java
+@@ -528,7 +528,8 @@ public void paint(Graphics g) {
+         g.setColor(hour.getSelectedOverlayStyle().getBgColor());
+         g.setAlpha(255);
+         g.fillRect(getX(), getY(), getWidth(), getHeight());
+-        super.paint(g); //To change body of generated methods, choose Tools | Templates.
++        super.paint(g);
++        g.setAlpha(alpha);
+     }
+ 
+ 
+diff --git a/CodenameOne/src/com/codename1/ui/util/Resources.java b/CodenameOne/src/com/codename1/ui/util/Resources.java
+index cf2cdf93d2b..59c7fd00a23 100644
+--- a/CodenameOne/src/com/codename1/ui/util/Resources.java
++++ b/CodenameOne/src/com/codename1/ui/util/Resources.java
+@@ -541,7 +541,6 @@ private int decode(int val) {
+      * Reads the header of the resource file
+      */
+     private void readHeader() throws IOException {
+-        int size = input.readShort();
+         majorVersion = input.readShort();
+         minorVersion = input.readShort();
+ 
+@@ -1029,7 +1028,7 @@ Image createImage(DataInputStream input) throws IOException {
+                     if (Image.isSVGSupported()) {
+                         byte[] s = new byte[svgSize];
+                         input.readFully(s);
+-                        String baseURL = input.readUTF();
++                        input.readUTF();
+                         boolean animated = input.readBoolean();
+                         loadSVGRatios(input);
+                         byte[] fallback = new byte[input.readInt()];
+@@ -1060,7 +1059,7 @@ Image createImage(DataInputStream input) throws IOException {
+                     if (Image.isSVGSupported()) {
+                         byte[] s = new byte[svgSize];
+                         input.readFully(s);
+-                        String baseURL = input.readUTF();
++                        input.readUTF();
+                         boolean animated = input.readBoolean();
+                         Image img = readMultiImage(input, true);
+                         Image svg = createSVG(animated, s);
+@@ -1322,10 +1321,6 @@ Hashtable loadTheme(String id, boolean newerVersion) throws IOException {
+         String platformPrefix = "platform-" + platformName + "-";
+         String densityPrefix = "density-" + densityStr + "-";
+         String devicePrefix = "device-" + deviceType + "-";
+-        String platformDensityPrefix = platformPrefix + densityPrefix;
+-        String devicePlatformPrefix = devicePrefix + platformPrefix;
+-        String devicePlatformDensityPrefix = devicePlatformPrefix + densityPrefix;
+-
+         theme.put("name", id);
+ 
+         // marks the theme as uninitialized so we can finish "wiring" cached resources
+diff --git a/CodenameOne/src/com/codename1/util/TBigDecimal.java b/CodenameOne/src/com/codename1/util/TBigDecimal.java
+index 4bdd76903ae..b9ac11a2fe3 100644
+--- a/CodenameOne/src/com/codename1/util/TBigDecimal.java
++++ b/CodenameOne/src/com/codename1/util/TBigDecimal.java
+@@ -1480,7 +1480,6 @@ public TBigDecimal divide(TBigDecimal divisor, TMathContext mc) {
+     public TBigDecimal divideToIntegralValue(TBigDecimal divisor) {
+         TBigInteger integralValue; // the integer of result
+         TBigInteger powerOfTen; // some power of ten
+-        TBigInteger[] quotAndRem = {getUnscaledValue()};
+         long newScale = (long) this.scale - divisor.scale;
+         long tempScale = 0;
+         int i = 1;
+diff --git a/CodenameOne/src/com/codename1/util/TBitLevel.java b/CodenameOne/src/com/codename1/util/TBitLevel.java
+index 3436dee493e..fac5fcc0367 100644
+--- a/CodenameOne/src/com/codename1/util/TBitLevel.java
++++ b/CodenameOne/src/com/codename1/util/TBitLevel.java
+@@ -64,31 +64,7 @@ static int bitLength(TBigInteger val) {
+     }
+ 
+     static int numberOfLeadingZeros(int i) {
+-        if (i == 0) {
+-            return 32;
+-        }
+-        int n = 0;
+-        if (i >>> 16 != 0) {
+-            i >>>= 16;
+-            n |= 16;
+-        }
+-        if (i >>> 8 != 0) {
+-            i >>>= 8;
+-            n |= 8;
+-        }
+-        if (i >>> 4 != 0) {
+-            i >>>= 4;
+-            n |= 4;
+-        }
+-        if (i >>> 2 != 0) {
+-            i >>>= 2;
+-            n |= 2;
+-        }
+-        if (i >>> 1 != 0) {
+-            i >>>= 1;
+-            n |= 1;
+-        }
+-        return 32 - n - 1;
++        return Integer.numberOfLeadingZeros(i);
+     }
+ 
+     /**
+@@ -313,16 +289,13 @@ static boolean shiftRight(int[] result, int resultLen, int[] source, int intCoun
+         }
+         if (count == 0) {
+             System.arraycopy(source, intCount, result, 0, resultLen);
+-            i = resultLen;
+         } else {
+             int leftShiftCount = 32 - count;
+-
+-            allZero &= (source[i] << leftShiftCount) == 0;
+-            for (i = 0; i < resultLen - 1; i++) {
+-                result[i] = (source[i + intCount] >>> count) | (source[i + intCount + 1] << leftShiftCount);
++            allZero &= (source[intCount] << leftShiftCount) == 0;
++            for (int j = 0; j < resultLen - 1; j++) {
++                result[j] = (source[j + intCount] >>> count) | (source[j + intCount + 1] << leftShiftCount);
+             }
+-            result[i] = (source[i + intCount] >>> count);
+-            i++;
++            result[resultLen - 1] = (source[resultLen - 1 + intCount] >>> count);
+         }
+ 
+         return allZero;

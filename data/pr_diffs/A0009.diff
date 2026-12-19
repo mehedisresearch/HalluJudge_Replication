@@ -1,0 +1,921 @@
+diff --git a/apps/studio.giselles.ai/app/(auth)/auth/connect/[provider]/route.ts b/apps/studio.giselles.ai/app/(auth)/auth/connect/[provider]/route.ts
+index d98d32817d..3d40ba27b2 100644
+--- a/apps/studio.giselles.ai/app/(auth)/auth/connect/[provider]/route.ts
++++ b/apps/studio.giselles.ai/app/(auth)/auth/connect/[provider]/route.ts
+@@ -1,7 +1,7 @@
+ import { connectIdentity, type OAuthProvider } from "@/services/accounts";
+ 
+ export async function GET(
+-	request: Request,
++	_request: Request,
+ 	{ params }: { params: Promise<{ provider: OAuthProvider }> },
+ ) {
+ 	const provider = (await params).provider;
+diff --git a/apps/studio.giselles.ai/app/(auth)/join/[token]/page.tsx b/apps/studio.giselles.ai/app/(auth)/join/[token]/page.tsx
+index 4367fb3b5d..9aa3c15dfc 100644
+--- a/apps/studio.giselles.ai/app/(auth)/join/[token]/page.tsx
++++ b/apps/studio.giselles.ai/app/(auth)/join/[token]/page.tsx
+@@ -25,7 +25,7 @@ export default async function Page({
+ 	let user: User | null = null;
+ 	try {
+ 		user = await getUser();
+-	} catch (e) {
++	} catch (_e) {
+ 		// redirect to signup page
+ 		redirect(`/join/${encodeURIComponent(tokenParam)}/signup`);
+ 	}
+diff --git a/apps/studio.giselles.ai/app/(auth)/join/[token]/signup/actions.ts b/apps/studio.giselles.ai/app/(auth)/join/[token]/signup/actions.ts
+index 26bacfe9e1..0f966a5678 100644
+--- a/apps/studio.giselles.ai/app/(auth)/join/[token]/signup/actions.ts
++++ b/apps/studio.giselles.ai/app/(auth)/join/[token]/signup/actions.ts
+@@ -8,7 +8,7 @@ export async function signupJoin(formData: FormData) {
+ 	const email = formData.get("email") as string;
+ 	const password = formData.get("password") as string;
+ 	const supabase = await createClient();
+-	const { error, data } = await supabase.auth.signUp({ email, password });
++	const { error } = await supabase.auth.signUp({ email, password });
+ 	if (error) {
+ 		return { error: error.message };
+ 	}
+diff --git a/apps/studio.giselles.ai/app/(auth)/lib/get-team-membership-by-agent-id.ts b/apps/studio.giselles.ai/app/(auth)/lib/get-team-membership-by-agent-id.ts
+index 08cdb3b2e1..5078f37262 100644
+--- a/apps/studio.giselles.ai/app/(auth)/lib/get-team-membership-by-agent-id.ts
++++ b/apps/studio.giselles.ai/app/(auth)/lib/get-team-membership-by-agent-id.ts
+@@ -2,7 +2,6 @@
+ 
+ import { and, eq } from "drizzle-orm";
+ import { agents, db, supabaseUserMappings, teamMemberships } from "@/drizzle";
+-import { getUser } from "@/lib/supabase";
+ import type { AgentId } from "@/services/agents";
+ 
+ export const getTeamMembershipByAgentId = async (
+diff --git a/apps/studio.giselles.ai/app/(auth)/login/login.ts b/apps/studio.giselles.ai/app/(auth)/login/login.ts
+index 269dcf108e..d6ce088ae1 100644
+--- a/apps/studio.giselles.ai/app/(auth)/login/login.ts
++++ b/apps/studio.giselles.ai/app/(auth)/login/login.ts
+@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
+ import { type AuthError, createClient } from "@/lib/supabase";
+ 
+ export async function login(
+-	prevState: AuthError | null,
++	_prevState: AuthError | null,
+ 	formData: FormData,
+ ): Promise<AuthError | null> {
+ 	const supabase = await createClient();
+@@ -15,7 +15,7 @@ export async function login(
+ 		email: formData.get("email") as string,
+ 		password: formData.get("password") as string,
+ 	};
+-	const { data, error } = await supabase.auth.signInWithPassword(credentails);
++	const { error } = await supabase.auth.signInWithPassword(credentails);
+ 
+ 	if (error) {
+ 		return {
+diff --git a/apps/studio.giselles.ai/app/(auth)/password_reset/actions.ts b/apps/studio.giselles.ai/app/(auth)/password_reset/actions.ts
+index b8f3b7f6ea..8ae9690a52 100644
+--- a/apps/studio.giselles.ai/app/(auth)/password_reset/actions.ts
++++ b/apps/studio.giselles.ai/app/(auth)/password_reset/actions.ts
+@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
+ import { createClient } from "@/lib/supabase";
+ 
+ export const sendPasswordResetEmail = async (
+-	prevState: AuthError | null,
++	_prevState: AuthError | null,
+ 	formData: FormData,
+ ): Promise<AuthError | null> => {
+ 	const email = formData.get("email");
+diff --git a/apps/studio.giselles.ai/app/(auth)/signup/verify-email/verify-email.ts b/apps/studio.giselles.ai/app/(auth)/signup/verify-email/verify-email.ts
+index 45f6c96267..d0d7264167 100644
+--- a/apps/studio.giselles.ai/app/(auth)/signup/verify-email/verify-email.ts
++++ b/apps/studio.giselles.ai/app/(auth)/signup/verify-email/verify-email.ts
+@@ -5,7 +5,7 @@ import { type AuthError, createClient } from "@/lib/supabase";
+ import { initializeAccount } from "@/services/accounts";
+ 
+ export const verifyEmail = async (
+-	prevState: null | AuthError,
++	_prevState: null | AuthError,
+ 	formData: FormData,
+ ): Promise<AuthError | null> => {
+ 	const verificationEmail = formData.get("verificationEmail") as string;
+@@ -33,7 +33,7 @@ export const verifyEmail = async (
+ 		};
+ 	}
+ 
+-	const user = await initializeAccount(
++	const _user = await initializeAccount(
+ 		supabaseData.user.id,
+ 		supabaseData.user.email,
+ 	);
+@@ -42,7 +42,7 @@ export const verifyEmail = async (
+ };
+ 
+ export const resendOtp = async (
+-	prevState: null | AuthError,
++	_prevState: null | AuthError,
+ 	formData: FormData,
+ ): Promise<AuthError | null> => {
+ 	const verificationEmail = formData.get("verificationEmail") as string;
+diff --git a/apps/studio.giselles.ai/app/(main)/apps/components/agent-card.tsx b/apps/studio.giselles.ai/app/(main)/apps/components/agent-card.tsx
+index fc8c81721a..c25471fc2c 100644
+--- a/apps/studio.giselles.ai/app/(main)/apps/components/agent-card.tsx
++++ b/apps/studio.giselles.ai/app/(main)/apps/components/agent-card.tsx
+@@ -44,7 +44,7 @@ export function AgentCard({ agent }: AgentCardProps) {
+ 		return null;
+ 	}
+ 
+-	const color = getDeterministicColor(agent.id);
++	const _color = getDeterministicColor(agent.id);
+ 
+ 	const [relativeTime, setRelativeTime] = useState("");
+ 
+diff --git a/apps/studio.giselles.ai/app/(main)/apps/components/light-overlay.tsx b/apps/studio.giselles.ai/app/(main)/apps/components/light-overlay.tsx
+index cf8983a17b..f939e09b6d 100644
+--- a/apps/studio.giselles.ai/app/(main)/apps/components/light-overlay.tsx
++++ b/apps/studio.giselles.ai/app/(main)/apps/components/light-overlay.tsx
+@@ -1,12 +1,7 @@
+ "use client";
+ 
+ import type { CSSProperties } from "react";
+-import {
+-	BACKDROP_STYLES,
+-	CSS_VARS,
+-	MASK_GRADIENTS,
+-	Z_INDEX,
+-} from "./constants";
++import { BACKDROP_STYLES, MASK_GRADIENTS, Z_INDEX } from "./constants";
+ 
+ type LightOverlayProps = {
+ 	fadeRef?: React.RefObject<HTMLDivElement | null>;
+@@ -15,7 +10,7 @@ type LightOverlayProps = {
+ const createOverlayStyle = (
+ 	maskImage: string,
+ 	willChange: string,
+-	zIndex: number,
++	_zIndex: number,
+ 	additionalStyles?: CSSProperties,
+ ): CSSProperties => ({
+ 	backdropFilter: BACKDROP_STYLES.filter,
+diff --git a/apps/studio.giselles.ai/app/(main)/apps/myapps/page.tsx b/apps/studio.giselles.ai/app/(main)/apps/myapps/page.tsx
+index 07bdfa51ab..8fd6967455 100644
+--- a/apps/studio.giselles.ai/app/(main)/apps/myapps/page.tsx
++++ b/apps/studio.giselles.ai/app/(main)/apps/myapps/page.tsx
+@@ -10,7 +10,13 @@ import { fetchCurrentTeam } from "@/services/teams";
+ import { DeleteAgentButton } from "../components/delete-agent-button";
+ import { DuplicateAgentButton } from "../components/duplicate-agent-button";
+ 
+-function DataList({ label, children }: { label: string; children: ReactNode }) {
++function _DataList({
++	label,
++	children,
++}: {
++	label: string;
++	children: ReactNode;
++}) {
+ 	return (
+ 		<div className="text-black-30">
+ 			<p className="text-[12px]">{label}</p>
+@@ -59,59 +65,57 @@ async function MyAgentList() {
+ 	}
+ 
+ 	return (
+-		<>
+-			<div className="flex flex-wrap gap-4">
+-				{dbAgents.map((agent) => (
+-					<div
+-						key={agent.id}
+-						className="relative group flex-grow basis-[280px] min-w-[280px] max-w-[376px] h-[354px]"
+-					>
+-						{/* Menu buttons - positioned absolutely on top of the card */}
+-						<div className="absolute top-0 right-[8px] z-10 opacity-60 group-hover:opacity-100 transition-opacity flex">
+-							<DuplicateAgentButton
+-								agentId={agent.id}
+-								agentName={agent.name || "Untitled"}
+-							/>
+-							<DeleteAgentButton
+-								agentId={agent.id}
+-								agentName={agent.name || "Untitled"}
+-							/>
+-						</div>
++		<div className="flex flex-wrap gap-4">
++			{dbAgents.map((agent) => (
++				<div
++					key={agent.id}
++					className="relative group flex-grow basis-[280px] min-w-[280px] max-w-[376px] h-[354px]"
++				>
++					{/* Menu buttons - positioned absolutely on top of the card */}
++					<div className="absolute top-0 right-[8px] z-10 opacity-60 group-hover:opacity-100 transition-opacity flex">
++						<DuplicateAgentButton
++							agentId={agent.id}
++							agentName={agent.name || "Untitled"}
++						/>
++						<DeleteAgentButton
++							agentId={agent.id}
++							agentName={agent.name || "Untitled"}
++						/>
++					</div>
+ 
+-						<Link href={`/workspaces/${agent.workspaceId}`}>
+-							<div className="bg-white-850/10 p-[16px] relative rounded-[8px] transition-all duration-300 hover:shadow-lg h-full flex flex-col">
+-								{/* Upper padding area (for menu buttons) */}
+-								<div className="h-[20px] mb-1.5" />
++					<Link href={`/workspaces/${agent.workspaceId}`}>
++						<div className="bg-white-850/10 p-[16px] relative rounded-[8px] transition-all duration-300 hover:shadow-lg h-full flex flex-col">
++							{/* Upper padding area (for menu buttons) */}
++							<div className="h-[20px] mb-1.5" />
+ 
+-								{/* Thumbnail */}
+-								<div className="h-[150px] bg-black-80 rounded-[8px] mb-4" />
++							{/* Thumbnail */}
++							<div className="h-[150px] bg-black-80 rounded-[8px] mb-4" />
+ 
+-								<div className="flex-grow">
+-									<h3 className="font-sans text-white-400 text-[16px] font-semibold mb-1 line-clamp-2">
+-										{agent.name || "Untitled"}
+-									</h3>
+-								</div>
++							<div className="flex-grow">
++								<h3 className="font-sans text-white-400 text-[16px] font-semibold mb-1 line-clamp-2">
++									{agent.name || "Untitled"}
++								</h3>
++							</div>
+ 
+-								<div className="mt-auto">
+-									<div className="border-t-[0.5px] border-black-400 my-4" />
+-									<div className="flex justify-between items-center">
+-										<span className="text-white-400 text-xs font-geist truncate max-w-[200px]">
+-											Edited by you -{" "}
+-											{formatTimestamp.toRelativeTime(
+-												new Date(agent.updatedAt).getTime(),
+-											)}
+-										</span>
+-									</div>
++							<div className="mt-auto">
++								<div className="border-t-[0.5px] border-black-400 my-4" />
++								<div className="flex justify-between items-center">
++									<span className="text-white-400 text-xs font-geist truncate max-w-[200px]">
++										Edited by you -{" "}
++										{formatTimestamp.toRelativeTime(
++											new Date(agent.updatedAt).getTime(),
++										)}
++									</span>
+ 								</div>
+-
+-								<div className="absolute z-0 inset-0 border-[0.5px] rounded-[8px] mask-fill bg-gradient-to-br from-[#7182AA80] to-[#02075066] bg-origin-border bg-clip-boarder border-transparent transition-all duration-300" />
+-								<div className="absolute z-1 inset-0 border-[0.5px] border-white-900 rounded-[8px] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+ 							</div>
+-						</Link>
+-					</div>
+-				))}
+-			</div>
+-		</>
++
++							<div className="absolute z-0 inset-0 border-[0.5px] rounded-[8px] mask-fill bg-gradient-to-br from-[#7182AA80] to-[#02075066] bg-origin-border bg-clip-boarder border-transparent transition-all duration-300" />
++							<div className="absolute z-1 inset-0 border-[0.5px] border-white-900 rounded-[8px] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
++						</div>
++					</Link>
++				</div>
++			))}
++		</div>
+ 	);
+ }
+ 
+diff --git a/apps/studio.giselles.ai/app/(main)/apps/page.tsx b/apps/studio.giselles.ai/app/(main)/apps/page.tsx
+index 2d69097530..760bdc947b 100644
+--- a/apps/studio.giselles.ai/app/(main)/apps/page.tsx
++++ b/apps/studio.giselles.ai/app/(main)/apps/page.tsx
+@@ -3,11 +3,16 @@ import { ToastProvider } from "@giselles-ai/contexts/toast";
+ import { and, desc, eq, isNotNull } from "drizzle-orm";
+ import { type ReactNode, Suspense } from "react";
+ import { agents, db } from "@/drizzle";
+-import { fetchCurrentUser } from "@/services/accounts";
+ import { fetchCurrentTeam } from "@/services/teams";
+ import { AgentGrid } from "./components/agent-grid";
+ 
+-function DataList({ label, children }: { label: string; children: ReactNode }) {
++function _DataList({
++	label,
++	children,
++}: {
++	label: string;
++	children: ReactNode;
++}) {
+ 	return (
+ 		<div className="text-black-30">
+ 			<p className="text-[12px]">{label}</p>
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/account/account-display-name-form.tsx b/apps/studio.giselles.ai/app/(main)/settings/account/account-display-name-form.tsx
+index a3c08031ad..6771fecce6 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/account/account-display-name-form.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/account/account-display-name-form.tsx
+@@ -1,6 +1,5 @@
+ "use client";
+ 
+-import { Camera } from "lucide-react";
+ import { useState } from "react";
+ import type { users } from "@/drizzle";
+ import { AvatarImage } from "@/services/accounts/components/user-button/avatar-image";
+@@ -17,10 +16,10 @@ export function AccountDisplayNameForm({
+ 	avatarUrl: typeof users.$inferSelect.avatarUrl;
+ 	alt?: string;
+ }) {
+-	const [displayName, setDisplayName] = useState(
++	const [displayName, _setDisplayName] = useState(
+ 		_displayName ?? "No display name",
+ 	);
+-	const [currentAvatarUrl, setCurrentAvatarUrl] = useState<string | null>(
++	const [currentAvatarUrl, _setCurrentAvatarUrl] = useState<string | null>(
+ 		avatarUrl,
+ 	);
+ 	const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/account/google-authentication.tsx b/apps/studio.giselles.ai/app/(main)/settings/account/google-authentication.tsx
+index 2cabeea362..ef3b884dc8 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/account/google-authentication.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/account/google-authentication.tsx
+@@ -8,7 +8,7 @@ import {
+ 	reconnectGoogleIdentity,
+ } from "./actions";
+ 
+-const provider = "google";
++const _provider = "google";
+ 
+ export async function GoogleAuthentication() {
+ 	const identityState = await getGoogleIdentityState();
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/components/menu-link.tsx b/apps/studio.giselles.ai/app/(main)/settings/components/menu-link.tsx
+index 63d5b6ae9a..af29981207 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/components/menu-link.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/components/menu-link.tsx
+@@ -1,6 +1,6 @@
+ "use client";
+ 
+-import { cva, type VariantProps } from "class-variance-authority";
++import { cva } from "class-variance-authority";
+ import Link from "next/link";
+ import { usePathname } from "next/navigation";
+ import type { FC, PropsWithChildren, ReactNode } from "react";
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/actions.ts b/apps/studio.giselles.ai/app/(main)/settings/team/actions.ts
+index d666e5d956..9e735b4764 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/actions.ts
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/actions.ts
+@@ -510,8 +510,8 @@ export async function getAgentActivities({
+ }
+ 
+ export async function deleteTeam(
+-	prevState: { error: string },
+-	formData: FormData,
++	_prevState: { error: string },
++	_formData: FormData,
+ ) {
+ 	try {
+ 		// Get current user's info and team
+@@ -715,7 +715,7 @@ export type ActionResult =
+ 	| { success: false; error: string };
+ 
+ export async function revokeInvitationAction(
+-	prevState: ActionResult | undefined,
++	_prevState: ActionResult | undefined,
+ 	formData: FormData,
+ ): Promise<ActionResult> {
+ 	const token = formData.get("token") as string;
+@@ -733,7 +733,7 @@ export async function revokeInvitationAction(
+ }
+ 
+ export async function resendInvitationAction(
+-	prevState: ActionResult | undefined,
++	_prevState: ActionResult | undefined,
+ 	formData: FormData,
+ ): Promise<ActionResult> {
+ 	const token = formData.get("token") as string;
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/invitation-list-item.tsx b/apps/studio.giselles.ai/app/(main)/settings/team/invitation-list-item.tsx
+index c639349407..a5e20f81dc 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/invitation-list-item.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/invitation-list-item.tsx
+@@ -2,7 +2,7 @@
+ 
+ import * as Dialog from "@radix-ui/react-dialog";
+ import { Copy, Ellipsis, RefreshCw, Trash2 } from "lucide-react";
+-import { useEffect, useRef, useState, useTransition } from "react";
++import { useState, useTransition } from "react";
+ import {
+ 	DropdownMenu,
+ 	DropdownMenuContent,
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/invite-member-dialog.tsx b/apps/studio.giselles.ai/app/(main)/settings/team/invite-member-dialog.tsx
+index a50cff5eca..4f63c8d709 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/invite-member-dialog.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/invite-member-dialog.tsx
+@@ -1,28 +1,16 @@
+ "use client";
+ 
+ import * as Dialog from "@radix-ui/react-dialog";
+-import {
+-	Check,
+-	ChevronDown,
+-	Copy,
+-	Ellipsis,
+-	Plus,
+-	RefreshCw,
+-	Trash2,
+-	X,
+-} from "lucide-react";
++import { Check, ChevronDown, Plus, X } from "lucide-react";
+ import { useEffect, useState } from "react";
+ import { email as emailValidator, parse, pipe, string } from "valibot";
+ import {
+ 	DropdownMenu,
+ 	DropdownMenuContent,
+-	DropdownMenuItem,
+ 	DropdownMenuTrigger,
+ } from "@/components/ui/dropdown-menu";
+ import { GlassButton } from "@/components/ui/glass-button";
+ import type { TeamRole } from "@/drizzle";
+-import { cn } from "@/lib/utils";
+-import { Button } from "../components/button";
+ import { type SendInvitationsResult, sendInvitationsAction } from "./actions";
+ import {
+ 	GlassDialogBody,
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/members/page.tsx b/apps/studio.giselles.ai/app/(main)/settings/team/members/page.tsx
+index 6efbb4e135..9e1594aa5d 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/members/page.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/members/page.tsx
+@@ -2,7 +2,7 @@ import { fetchCurrentUser } from "@/services/accounts";
+ import { fetchCurrentTeam, isProPlan } from "@/services/teams";
+ import { Card } from "../../components/card";
+ import { getCurrentUserRole, getTeamMembers } from "../actions";
+-import { type Invitation, listInvitations } from "../invitation";
++import { listInvitations } from "../invitation";
+ import { InviteMemberDialog } from "../invite-member-dialog";
+ import { TeamMembersList } from "../team-members-list";
+ 
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/team-members-form.tsx b/apps/studio.giselles.ai/app/(main)/settings/team/team-members-form.tsx
+index cf2e9f6f42..1823a11578 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/team-members-form.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/team-members-form.tsx
+@@ -4,7 +4,6 @@ import { ChevronDown } from "lucide-react";
+ import { useState } from "react";
+ import {
+ 	email,
+-	type InferInput,
+ 	maxLength,
+ 	minLength,
+ 	object,
+@@ -34,8 +33,6 @@ const TeamMemberSchema = object({
+ 	role: picklist(["admin", "member"] as const),
+ });
+ 
+-type TeamMemberSchema = InferInput<typeof TeamMemberSchema>;
+-
+ export function TeamMembersForm() {
+ 	const [email, setEmail] = useState("");
+ 	const [role, setRole] = useState("member");
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/team-members-list-item.tsx b/apps/studio.giselles.ai/app/(main)/settings/team/team-members-list-item.tsx
+index 7124a32e6a..107c037a9c 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/team-members-list-item.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/team-members-list-item.tsx
+@@ -1,7 +1,7 @@
+ "use client";
+ 
+ import Avatar from "boring-avatars";
+-import { Check, ChevronDown, X } from "lucide-react";
++import { Check, ChevronDown } from "lucide-react";
+ import { useState } from "react";
+ import {
+ 	AlertDialog,
+@@ -19,15 +19,7 @@ import {
+ 	DropdownMenuContent,
+ 	DropdownMenuTrigger,
+ } from "@/components/ui/dropdown-menu";
+-import {
+-	Select,
+-	SelectContent,
+-	SelectItem,
+-	SelectTrigger,
+-	SelectValue,
+-} from "@/components/ui/select";
+ import type { TeamRole } from "@/drizzle";
+-import { Button } from "../components/button";
+ import { deleteTeamMember, updateTeamMemberRole } from "./actions";
+ 
+ type TeamMemberListItemProps = {
+@@ -38,7 +30,6 @@ type TeamMemberListItemProps = {
+ 	currentUserRole: TeamRole;
+ 	isProPlan: boolean;
+ 	currentUserId: string;
+-	profileImage?: string | null;
+ };
+ 
+ export function TeamMemberListItem({
+@@ -49,7 +40,6 @@ export function TeamMemberListItem({
+ 	currentUserRole,
+ 	isProPlan,
+ 	currentUserId,
+-	profileImage = null,
+ }: TeamMemberListItemProps) {
+ 	const [isLoading, setIsLoading] = useState(false);
+ 	const [error, setError] = useState("");
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/team-name-form.tsx b/apps/studio.giselles.ai/app/(main)/settings/team/team-name-form.tsx
+index 9ebb7427eb..abff59ee75 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/team-name-form.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/team-name-form.tsx
+@@ -2,14 +2,7 @@
+ 
+ import * as Dialog from "@radix-ui/react-dialog";
+ import { useState } from "react";
+-import {
+-	type InferInput,
+-	maxLength,
+-	minLength,
+-	parse,
+-	pipe,
+-	string,
+-} from "valibot";
++import { maxLength, minLength, parse, pipe, string } from "valibot";
+ import { Input } from "@/components/ui/input";
+ import type { Team } from "@/services/teams/types";
+ import { Button } from "../components/button";
+@@ -28,8 +21,6 @@ const TeamNameSchema = pipe(
+ 	maxLength(256, "Team name must be 256 characters or less"),
+ );
+ 
+-type TeamNameSchema = InferInput<typeof TeamNameSchema>;
+-
+ export function TeamNameForm({ id: teamId, name }: Team) {
+ 	const [isEditingTeam, setIsEditingTeam] = useState(false);
+ 	const [teamName, setTeamName] = useState(name);
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/actions.ts b/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/actions.ts
+index 1e6706a6de..de6fc3d58d 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/actions.ts
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/actions.ts
+@@ -160,7 +160,7 @@ export async function diagnoseRepositoryConnection(
+ 					validInstallationId = installation.id;
+ 					break;
+ 				}
+-			} catch (error) {}
++			} catch (_error) {}
+ 		}
+ 
+ 		if (!validInstallationId) {
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/repository-item.tsx b/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/repository-item.tsx
+index d6225499d4..bbfc499e91 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/repository-item.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/repository-item.tsx
+@@ -1,7 +1,7 @@
+ "use client";
+ 
+ import * as Dialog from "@radix-ui/react-dialog";
+-import { AlertCircle, Trash } from "lucide-react";
++import { Trash } from "lucide-react";
+ import { useState, useTransition } from "react";
+ import type {
+ 	GitHubRepositoryIndexStatus,
+diff --git a/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/repository-registration-dialog.tsx b/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/repository-registration-dialog.tsx
+index ccd5888926..bf55c40716 100644
+--- a/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/repository-registration-dialog.tsx
++++ b/apps/studio.giselles.ai/app/(main)/settings/team/vector-stores/repository-registration-dialog.tsx
+@@ -6,7 +6,6 @@ import { useState, useTransition } from "react";
+ import {
+ 	DropdownMenu,
+ 	DropdownMenuContent,
+-	DropdownMenuItem,
+ 	DropdownMenuTrigger,
+ } from "@/components/ui/dropdown-menu";
+ import { GlassButton } from "@/components/ui/glass-button";
+diff --git a/apps/studio.giselles.ai/app/.well-known/vercel/flags/route.ts b/apps/studio.giselles.ai/app/.well-known/vercel/flags/route.ts
+index c7c8232b9b..ceece216f0 100644
+--- a/apps/studio.giselles.ai/app/.well-known/vercel/flags/route.ts
++++ b/apps/studio.giselles.ai/app/.well-known/vercel/flags/route.ts
+@@ -5,7 +5,7 @@ export const runtime = "edge";
+ export const dynamic = "force-dynamic"; // defaults to auto
+ 
+ // This function handles the authorization check for you
+-export const GET = createFlagsDiscoveryEndpoint(async (request) => {
++export const GET = createFlagsDiscoveryEndpoint(async (_request) => {
+ 	// Get provider data for feature flags
+ 	const apiData = await getProviderData(flags);
+ 
+diff --git a/apps/studio.giselles.ai/app/api/vector-stores/github/ingest/ingest-github-repository.ts b/apps/studio.giselles.ai/app/api/vector-stores/github/ingest/ingest-github-repository.ts
+index f820a8483e..ce83b22ec1 100644
+--- a/apps/studio.giselles.ai/app/api/vector-stores/github/ingest/ingest-github-repository.ts
++++ b/apps/studio.giselles.ai/app/api/vector-stores/github/ingest/ingest-github-repository.ts
+@@ -77,7 +77,7 @@ async function getRepositoryIndexInfo(
+ 		);
+ 	}
+ 
+-	const { dbId, status, lastIngestedCommitSha } = repositoryIndex[0];
++	const { dbId, lastIngestedCommitSha } = repositoryIndex[0];
+ 	const isInitialIngest = lastIngestedCommitSha === null;
+ 
+ 	return { repositoryIndexDbId: dbId, isInitialIngest };
+diff --git a/apps/studio.giselles.ai/app/dev/connect-spreadsheet/_utils/auth.ts b/apps/studio.giselles.ai/app/dev/connect-spreadsheet/_utils/auth.ts
+index 89933fd156..3d2514eee1 100644
+--- a/apps/studio.giselles.ai/app/dev/connect-spreadsheet/_utils/auth.ts
++++ b/apps/studio.giselles.ai/app/dev/connect-spreadsheet/_utils/auth.ts
+@@ -1,7 +1,7 @@
+ import { and, eq, sql } from "drizzle-orm/sql";
+ import NextAuth from "next-auth";
+ import Google from "next-auth/providers/google";
+-import { db, oauthCredentials, supabaseUserMappings, users } from "@/drizzle";
++import { db, oauthCredentials, supabaseUserMappings } from "@/drizzle";
+ import { getUser } from "@/lib/supabase";
+ 
+ export async function getSession() {
+diff --git a/apps/studio.giselles.ai/app/dev/connect-spreadsheet/page.tsx b/apps/studio.giselles.ai/app/dev/connect-spreadsheet/page.tsx
+index 792518e0e1..134363840e 100644
+--- a/apps/studio.giselles.ai/app/dev/connect-spreadsheet/page.tsx
++++ b/apps/studio.giselles.ai/app/dev/connect-spreadsheet/page.tsx
+@@ -1,6 +1,6 @@
+ import { eq } from "drizzle-orm";
+ import { Button } from "@/components/ui/button";
+-import { db, oauthCredentials, supabaseUserMappings } from "@/drizzle";
++import { db, oauthCredentials } from "@/drizzle";
+ import { getSession, signIn, signOut } from "./_utils/auth";
+ import { GoogleSheetsSelection } from "./google-sheets-selection";
+ 
+diff --git a/apps/studio.giselles.ai/app/dev/connect-spreadsheet/types/next-auth.d.ts b/apps/studio.giselles.ai/app/dev/connect-spreadsheet/types/next-auth.d.ts
+index 3c83d18e62..cb72d01ad0 100644
+--- a/apps/studio.giselles.ai/app/dev/connect-spreadsheet/types/next-auth.d.ts
++++ b/apps/studio.giselles.ai/app/dev/connect-spreadsheet/types/next-auth.d.ts
+@@ -1,3 +1,4 @@
++// biome-ignore lint/correctness/noUnusedImports: requires for type assertion
+ import type { DefaultJWT } from "next-auth/jwt";
+ 
+ declare module "next-auth/jwt" {
+diff --git a/apps/studio.giselles.ai/components/giselle-logo.tsx b/apps/studio.giselles.ai/components/giselle-logo.tsx
+index c1f2bf3119..5110682574 100644
+--- a/apps/studio.giselles.ai/components/giselle-logo.tsx
++++ b/apps/studio.giselles.ai/components/giselle-logo.tsx
+@@ -1,4 +1,3 @@
+-import type { SVGAttributes } from "lucide-react";
+ import type { FC, SVGProps } from "react";
+ 
+ export const GiselleLogo: FC<SVGProps<SVGSVGElement>> = (props) => {
+diff --git a/apps/studio.giselles.ai/components/theme-provider.tsx b/apps/studio.giselles.ai/components/theme-provider.tsx
+index 2ab43096cb..fd9f666138 100644
+--- a/apps/studio.giselles.ai/components/theme-provider.tsx
++++ b/apps/studio.giselles.ai/components/theme-provider.tsx
+@@ -2,7 +2,6 @@
+ 
+ import { ThemeProvider as NextThemesProvider } from "next-themes";
+ import type { ThemeProviderProps } from "next-themes/dist/types";
+-import * as React from "react";
+ 
+ export function ThemeProvider({ children, ...props }: ThemeProviderProps) {
+ 	return <NextThemesProvider {...props}>{children}</NextThemesProvider>;
+diff --git a/apps/studio.giselles.ai/components/ui/accordion.tsx b/apps/studio.giselles.ai/components/ui/accordion.tsx
+index d904cf5fa8..84bd39f8d6 100644
+--- a/apps/studio.giselles.ai/components/ui/accordion.tsx
++++ b/apps/studio.giselles.ai/components/ui/accordion.tsx
+@@ -1,7 +1,6 @@
+ "use client";
+ 
+ import * as AccordionPrimitive from "@radix-ui/react-accordion";
+-import { ChevronDownIcon } from "@radix-ui/react-icons";
+ import { ChevronRight } from "lucide-react";
+ import * as React from "react";
+ import { cn } from "@/lib/utils";
+diff --git a/apps/studio.giselles.ai/components/ui/dialog.tsx b/apps/studio.giselles.ai/components/ui/dialog.tsx
+index 9d2b34de01..4ee6fe261f 100644
+--- a/apps/studio.giselles.ai/components/ui/dialog.tsx
++++ b/apps/studio.giselles.ai/components/ui/dialog.tsx
+@@ -1,7 +1,6 @@
+ "use client";
+ 
+ import * as DialogPrimitive from "@radix-ui/react-dialog";
+-import { X } from "lucide-react";
+ import * as React from "react";
+ 
+ import { cn } from "@/lib/utils";
+diff --git a/apps/studio.giselles.ai/drizzle.config.ts b/apps/studio.giselles.ai/drizzle.config.ts
+index 87b4ea98d2..8d8e92a5be 100644
+--- a/apps/studio.giselles.ai/drizzle.config.ts
++++ b/apps/studio.giselles.ai/drizzle.config.ts
+@@ -9,7 +9,7 @@ export default defineConfig({
+ 	out: "./migrations",
+ 	dialect: "postgresql",
+ 	dbCredentials: {
+-		// biome-ignore lint/style/noNonNullAssertion: <explanation>
++		// biome-ignore lint/style/noNonNullAssertion: environment variable is defined
+ 		url: process.env.POSTGRES_URL!,
+ 	},
+ });
+diff --git a/apps/studio.giselles.ai/lib/opentelemetry/wrapper.ts b/apps/studio.giselles.ai/lib/opentelemetry/wrapper.ts
+index caea43a83e..f34b668694 100644
+--- a/apps/studio.giselles.ai/lib/opentelemetry/wrapper.ts
++++ b/apps/studio.giselles.ai/lib/opentelemetry/wrapper.ts
+@@ -110,7 +110,7 @@ export async function withCountMeasurement<T>(
+ 	const isR06User = await isRoute06User();
+ 	const measurementScope = await getCurrentMeasurementScope();
+ 	const measurement: MeasurementSchema<T> = (
+-		result,
++		_result,
+ 		duration,
+ 	): RequestCountSchema => {
+ 		const baseMetrics = {
+@@ -135,7 +135,7 @@ export async function withTokenMeasurement<
+ 	logger: OtelLoggerWrapper,
+ 	operation: () => Promise<T>,
+ 	model: LanguageModelV1,
+-	agentId: AgentId,
++	_agentId: AgentId,
+ 	measurementStartTime?: number,
+ ): Promise<T> {
+ 	const { externalServiceName, modelId } = getModelInfo(
+diff --git a/apps/studio.giselles.ai/lib/signed-cookie.test.ts b/apps/studio.giselles.ai/lib/signed-cookie.test.ts
+index 70ec2b73a9..3f0622ee88 100644
+--- a/apps/studio.giselles.ai/lib/signed-cookie.test.ts
++++ b/apps/studio.giselles.ai/lib/signed-cookie.test.ts
+@@ -8,8 +8,8 @@ const mockCookieStore = {
+ 		const value = this.cookies.get(name);
+ 		return value ? { value } : null;
+ 	},
+-	// biome-ignore lint/suspicious/noExplicitAny: <explanation>
+-	set(name: string, value: string, options: any) {
++	// biome-ignore lint/suspicious/noExplicitAny: mock interface
++	set(name: string, value: string, _options: any) {
+ 		this.cookies.set(name, value);
+ 	},
+ };
+diff --git a/apps/studio.giselles.ai/lib/supabase/middleware.ts b/apps/studio.giselles.ai/lib/supabase/middleware.ts
+index 722e6af7c8..bbf0e30575 100644
+--- a/apps/studio.giselles.ai/lib/supabase/middleware.ts
++++ b/apps/studio.giselles.ai/lib/supabase/middleware.ts
+@@ -38,7 +38,6 @@ export const supabaseMiddleware = (
+ 
+ 		const {
+ 			data: { user },
+-			error,
+ 		} = await supabase.auth.getUser();
+ 		const response = guardCallback?.(user, request);
+ 		if (response != null) {
+diff --git a/apps/studio.giselles.ai/package.json b/apps/studio.giselles.ai/package.json
+index 8af5fe358b..089ea928b2 100644
+--- a/apps/studio.giselles.ai/package.json
++++ b/apps/studio.giselles.ai/package.json
+@@ -14,7 +14,8 @@
+ 		"format": "biome check --write .",
+ 		"lint": "next lint",
+ 		"test": "vitest run",
+-		"test:e2e": "playwright test"
++		"test:e2e": "playwright test",
++		"check-types": "tsc --noEmit"
+ 	},
+ 	"packageManager": "pnpm@10.0.0",
+ 	"dependencies": {
+diff --git a/apps/studio.giselles.ai/packages/components/toast.tsx b/apps/studio.giselles.ai/packages/components/toast.tsx
+index fdd4c52968..e62f527138 100644
+--- a/apps/studio.giselles.ai/packages/components/toast.tsx
++++ b/apps/studio.giselles.ai/packages/components/toast.tsx
+@@ -10,30 +10,28 @@ export interface Toast {
+ 
+ export function Toast({ title, message, type }: Toast) {
+ 	return (
+-		<>
+-			<ToastPrimitive.Root
+-				className={clsx(
+-					"bg-black-100 rounded-[8px] border border-black-40 py-[8px] px-[16px] backdrop-blur-[67px]",
+-					"data-[type=error]:text-red-50",
+-					"grid grid-cols-[auto_max-content] items-center gap-x-[15px] [grid-template-areas:_'title_action'_'description_action'] data-[swipe=cancel]:translate-x-0 data-[swipe=move]:translate-x-[var(--radix-toast-swipe-move-x)] data-[state=closed]:animate-hide data-[state=open]:animate-slideIn data-[swipe=end]:animate-swipeOut data-[swipe=cancel]:transition-[transform_200ms_ease-out]",
+-				)}
+-				data-type={type}
+-				open={true}
+-			>
+-				{title && (
+-					<ToastPrimitive.Title className="text-[18px] font-[800] [grid-area:_title] flex items-center gap-[8px]">
+-						{type === "error" && (
+-							<CircleXIcon className="w-[20px] h-[20px] fill-current" />
+-						)}
+-						{title}
+-					</ToastPrimitive.Title>
+-				)}
+-				{message && (
+-					<ToastPrimitive.Description asChild>
+-						<p className=" [grid-area:_description] text-[12px]">{message}</p>
+-					</ToastPrimitive.Description>
+-				)}
+-			</ToastPrimitive.Root>
+-		</>
++		<ToastPrimitive.Root
++			className={clsx(
++				"bg-black-100 rounded-[8px] border border-black-40 py-[8px] px-[16px] backdrop-blur-[67px]",
++				"data-[type=error]:text-red-50",
++				"grid grid-cols-[auto_max-content] items-center gap-x-[15px] [grid-template-areas:_'title_action'_'description_action'] data-[swipe=cancel]:translate-x-0 data-[swipe=move]:translate-x-[var(--radix-toast-swipe-move-x)] data-[state=closed]:animate-hide data-[state=open]:animate-slideIn data-[swipe=end]:animate-swipeOut data-[swipe=cancel]:transition-[transform_200ms_ease-out]",
++			)}
++			data-type={type}
++			open={true}
++		>
++			{title && (
++				<ToastPrimitive.Title className="text-[18px] font-[800] [grid-area:_title] flex items-center gap-[8px]">
++					{type === "error" && (
++						<CircleXIcon className="w-[20px] h-[20px] fill-current" />
++					)}
++					{title}
++				</ToastPrimitive.Title>
++			)}
++			{message && (
++				<ToastPrimitive.Description asChild>
++					<p className=" [grid-area:_description] text-[12px]">{message}</p>
++				</ToastPrimitive.Description>
++			)}
++		</ToastPrimitive.Root>
+ 	);
+ }
+diff --git a/apps/studio.giselles.ai/services/external/github/user-client.ts b/apps/studio.giselles.ai/services/external/github/user-client.ts
+index a5ebd78424..67a771e2bd 100644
+--- a/apps/studio.giselles.ai/services/external/github/user-client.ts
++++ b/apps/studio.giselles.ai/services/external/github/user-client.ts
+@@ -1,5 +1,4 @@
+ import { Octokit } from "@octokit/core";
+-import { RequestError } from "@octokit/request-error";
+ import * as Sentry from "@sentry/nextjs";
+ import { refreshOauthCredential } from "@/app/(auth)/lib";
+ 
+diff --git a/apps/studio.giselles.ai/services/teams/components/team-creation-form.tsx b/apps/studio.giselles.ai/services/teams/components/team-creation-form.tsx
+index 7c690b1ed2..b2e84a3705 100644
+--- a/apps/studio.giselles.ai/services/teams/components/team-creation-form.tsx
++++ b/apps/studio.giselles.ai/services/teams/components/team-creation-form.tsx
+@@ -11,7 +11,6 @@ import {
+ import { Button } from "@/app/(main)/settings/components/button";
+ import {
+ 	Card,
+-	CardContent,
+ 	CardDescription,
+ 	CardHeader,
+ 	CardTitle,
+diff --git a/apps/studio.giselles.ai/services/teams/components/team-selection-form.tsx b/apps/studio.giselles.ai/services/teams/components/team-selection-form.tsx
+index 26c84cb181..08f228948c 100644
+--- a/apps/studio.giselles.ai/services/teams/components/team-selection-form.tsx
++++ b/apps/studio.giselles.ai/services/teams/components/team-selection-form.tsx
+@@ -5,11 +5,6 @@ import { usePathname } from "next/navigation";
+ import { useMemo, useRef } from "react";
+ import { FreeTag } from "@/components/free-tag";
+ import { ProTag } from "@/components/pro-tag";
+-import { Button } from "@/components/ui/button";
+-import {
+-	DropdownMenu,
+-	DropdownMenuTrigger,
+-} from "@/components/ui/dropdown-menu";
+ import {
+ 	Select,
+ 	SelectContent,
+@@ -17,7 +12,6 @@ import {
+ 	SelectSeparator,
+ 	SelectTrigger,
+ } from "@/components/ui/select";
+-import { AvatarImage } from "@/services/accounts/components/user-button/avatar-image";
+ import { selectTeam } from "../actions/select-team";
+ import type { Team } from "../types";
+ 
+diff --git a/apps/studio.giselles.ai/supabase-storage-driver.ts b/apps/studio.giselles.ai/supabase-storage-driver.ts
+index 738841dae0..0645add75f 100644
+--- a/apps/studio.giselles.ai/supabase-storage-driver.ts
++++ b/apps/studio.giselles.ai/supabase-storage-driver.ts
+@@ -81,7 +81,7 @@ export default defineDriver((options: SupabaseStorageDriverOptions) => {
+ 			const dirPath = path.split("/").slice(0, -1).join("/");
+ 			const fileName = path.split("/").pop() || "";
+ 
+-			const { data, error } = await supabase.storage
++			const { error, data } = await supabase.storage
+ 				.from(bucket)
+ 				.list(dirPath, {
+ 					search: fileName,
+@@ -111,7 +111,7 @@ export default defineDriver((options: SupabaseStorageDriverOptions) => {
+ 				path = `${path}?timestamp=${Date.now()}`;
+ 			}
+ 
+-			const { data, error } = await supabase.storage
++			const { error, data } = await supabase.storage
+ 				.from(bucket)
+ 				.download(path);
+ 
+@@ -127,7 +127,7 @@ export default defineDriver((options: SupabaseStorageDriverOptions) => {
+ 			const cacheControl = opts?.cacheControl;
+ 			const contentType = opts?.contentType;
+ 
+-			const { data, error } = await supabase.storage
++			const { error } = await supabase.storage
+ 				.from(bucket)
+ 				.upload(r(key), value, {
+ 					upsert: true,
+diff --git a/apps/studio.giselles.ai/tests/e2e/app-management.spec.ts b/apps/studio.giselles.ai/tests/e2e/app-management.spec.ts
+index 96c40767cc..2f559c03ec 100644
+--- a/apps/studio.giselles.ai/tests/e2e/app-management.spec.ts
++++ b/apps/studio.giselles.ai/tests/e2e/app-management.spec.ts
+@@ -9,7 +9,7 @@ test.describe("App management", () => {
+ 
+ 	test("Create and delete an app", async ({ page }) => {
+ 		// Generate a random app name
+-		const appName = `test-app-${Math.random().toString(36).substring(7)}`;
++		const _appName = `test-app-${Math.random().toString(36).substring(7)}`;
+ 
+ 		// Go to the Apps page
+ 		await page.goto(`${baseUrl}/apps`);
+diff --git a/internal-packages/workflow-designer-ui/src/editor/v2/components/floating-properties-panel.tsx b/internal-packages/workflow-designer-ui/src/editor/v2/components/floating-properties-panel.tsx
+index b9f941b88e..83f1f6df88 100644
+--- a/internal-packages/workflow-designer-ui/src/editor/v2/components/floating-properties-panel.tsx
++++ b/internal-packages/workflow-designer-ui/src/editor/v2/components/floating-properties-panel.tsx
+@@ -38,7 +38,7 @@ export function FloatingPropertiesPanel({
+ 	// Throttle utility for mousemove events
+ 	const throttle = useCallback(
+ 		(func: (e: MouseEvent) => void, delay: number) => {
+-			let timeoutId: NodeJS.Timeout | null = null;
++			let timeoutId: ReturnType<typeof setTimeout> | null = null;
+ 			let lastExecTime = 0;
+ 			return (e: MouseEvent) => {
+ 				const currentTime = Date.now();

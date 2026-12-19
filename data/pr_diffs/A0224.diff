@@ -1,0 +1,618 @@
+diff --git a/README.md b/README.md
+index 53ccdcfb5..d15604d3d 100644
+--- a/README.md
++++ b/README.md
+@@ -25,7 +25,7 @@ This gem is the core of the [html2rss-web](https://github.com/html2rss/html2rss-
+ ## ✨ Features
+ 
+ - 🎯 **CSS Selector Support** - Extract content using familiar CSS selectors
+-- 🤖 **Auto-Detection** - Automatically detect content using Schema.org and semantic HTML
++- 🤖 **Auto-Detection** - Automatically detect content using Schema.org, JSON state, and semantic HTML
+ - 🔄 **Multiple Request Strategies** - Faraday for static sites, Browserless for JS-heavy sites
+ - 🛠️ **Post-Processing** - Template rendering, HTML sanitization, time parsing, and more
+ - 🧪 **Comprehensive Testing** - 95%+ test coverage with RSpec
+@@ -58,7 +58,7 @@ Please see the [contributing guide](https://html2rss.github.io/get-involved/cont
+ 1. **Config** - Loads and validates configuration (YAML/hash)
+ 2. **RequestService** - Fetches pages using Faraday or Browserless
+ 3. **Selectors** - Extracts content via CSS selectors with extractors/post-processors
+-4. **AutoSource** - Auto-detects content using Schema.org, semantic HTML, and structural patterns
++4. **AutoSource** - Auto-detects content using Schema.org, JSON state blobs, semantic HTML, and structural patterns
+ 5. **RssBuilder** - Assembles Article objects and renders RSS 2.0
+ 
+ ### Data Flow
+@@ -67,6 +67,26 @@ Please see the [contributing guide](https://html2rss.github.io/get-involved/cont
+ Config -> Request -> Extraction -> Processing -> Building -> Output
+ ```
+ 
++### JSON-state scraper (AutoSource)
++
++Single-page applications often stash pre-rendered article data in `<script type="application/json">` tags or global variables
++such as `window.__NEXT_DATA__`, `window.__NUXT__`, or `window.STATE`. The JSON-state scraper walks those blobs, finds arrays with
++`title`/`url` pairs, and converts them into the same hashes produced by `HtmlExtractor`.
++
++```yaml
++auto_source:
++  scraper:
++    json_state:
++      enabled: true
++```
++
++The scraper is enabled by default when `auto_source` is configured. Explicitly enabling it is helpful when you rely only on the
++JSON output from frameworks like Next.js or Nuxt without any semantic HTML to fall back on. Disable it when a site exposes large
++non-article state payloads that could overwhelm the heuristics, or when it accidentally surfaces draft/private entries.
++
++**Limitations:** the scraper requires discoverable arrays of hashes containing clear `title` and `url` fields. Minified or
++obfuscated state objects, heavily encoded values, or blobs that require executing embedded functions are ignored.
++
+ ## 🧪 Testing
+ 
+ - **RSpec** for comprehensive testing
+diff --git a/lib/html2rss/auto_source.rb b/lib/html2rss/auto_source.rb
+index 26154db73..396338035 100644
+--- a/lib/html2rss/auto_source.rb
++++ b/lib/html2rss/auto_source.rb
+@@ -22,6 +22,9 @@ class AutoSource
+         schema: {
+           enabled: true
+         },
++        json_state: {
++          enabled: true
++        },
+         semantic_html: {
+           enabled: true
+         },
+@@ -42,6 +45,9 @@ class AutoSource
+         optional(:schema).hash do
+           optional(:enabled).filled(:bool)
+         end
++        optional(:json_state).hash do
++          optional(:enabled).filled(:bool)
++        end
+         optional(:semantic_html).hash do
+           optional(:enabled).filled(:bool)
+         end
+diff --git a/lib/html2rss/auto_source/scraper.rb b/lib/html2rss/auto_source/scraper.rb
+index fed4e3c5f..2e9a3a5d6 100644
+--- a/lib/html2rss/auto_source/scraper.rb
++++ b/lib/html2rss/auto_source/scraper.rb
+@@ -10,9 +10,10 @@ class AutoSource
+     #
+     module Scraper
+       SCRAPERS = [
+-        Html,
+         Schema,
++        JsonState,
+         SemanticHtml,
++        Html,
+         RssFeedDetector
+       ].freeze
+ 
+diff --git a/lib/html2rss/auto_source/scraper/json_state.rb b/lib/html2rss/auto_source/scraper/json_state.rb
+new file mode 100644
+index 000000000..d67ba3402
+--- /dev/null
++++ b/lib/html2rss/auto_source/scraper/json_state.rb
+@@ -0,0 +1,318 @@
++# frozen_string_literal: true
++
++require 'json'
++
++module Html2rss
++  class AutoSource
++    module Scraper
++      #
++      # Scrapes JSON state blobs embedded in script tags such as Next.js, Nuxt,
++      # or custom window globals. The scraper searches `<script type="application/json">`
++      # tags and well-known JavaScript globals for arrays of article-like hashes
++      # and normalises them to a structure compatible with HtmlExtractor.
++      class JsonState
++        include Enumerable
++
++        JSON_SCRIPT_SELECTOR = 'script[type="application/json"]'
++        GLOBAL_ASSIGNMENT_PATTERNS = [
++          /(?:window|self|globalThis)\.__NEXT_DATA__\s*=\s*/m,
++          /(?:window|self|globalThis)\.__NUXT__\s*=\s*/m,
++          /(?:window|self|globalThis)\.STATE\s*=\s*/m
++        ].freeze
++
++        TITLE_KEYS = %w[title headline name text].freeze
++        URL_KEYS = %w[url link href permalink slug path canonicalUrl shortUrl].freeze
++        DESCRIPTION_KEYS = %w[description summary excerpt dek subheading].freeze
++        IMAGE_KEYS = %w[image imageUrl thumbnailUrl thumbnail src featuredImage coverImage heroImage].freeze
++        PUBLISHED_AT_KEYS = %w[published_at publishedAt datePublished date publicationDate pubDate updatedAt updated_at createdAt created_at].freeze
++        CATEGORY_KEYS = %w[categories tags section sections topic topics channel].freeze
++        ID_KEYS = %w[id guid uuid slug key].freeze
++
++        module DocumentScanner
++          module_function
++
++          def json_documents(parsed_body)
++            script_documents(parsed_body) + assignment_documents(parsed_body)
++          end
++
++          def script_documents(parsed_body)
++            parsed_body.css(JSON_SCRIPT_SELECTOR).filter_map { parse_json(_1.text) }
++          end
++
++          def assignment_documents(parsed_body)
++            parsed_body.css('script').filter_map { parse_assignment(_1.text) }
++          end
++
++          def parse_assignment(text)
++            payload = assignment_payload(text)
++            parse_json(payload) if payload
++          end
++
++          def assignment_payload(text)
++            trimmed = text.to_s.strip
++            return if trimmed.empty?
++
++            GLOBAL_ASSIGNMENT_PATTERNS.each do |pattern|
++              next unless trimmed.match?(pattern)
++
++              payload = trimmed.sub(pattern, '')
++              return extract_assignment_payload(payload)
++            end
++
++            nil
++          end
++
++          def extract_assignment_payload(text)
++            extract_json_block(text) || text
++          end
++
++          def extract_json_block(text)
++            start_index = text.index(/[\[{]/)
++            return unless start_index
++
++            stop_index = scan_for_json_end(text, start_index)
++            text[start_index..stop_index] if stop_index
++          end
++
++          def scan_for_json_end(text, start_index)
++            stack = []
++            in_string = false
++            escape = false
++
++            text.each_char.with_index do |char, index|
++              next if index < start_index
++
++              if in_string
++                if escape
++                  escape = false
++                elsif char == '\\'
++                  escape = true
++                elsif char == '"'
++                  in_string = false
++                end
++                next
++              end
++
++              case char
++              when '"'
++                in_string = true
++              when '{'
++                stack << '}'
++              when '['
++                stack << ']'
++              when '}', ']'
++                expected = stack.pop
++                return index if expected == char && stack.empty?
++              end
++            end
++
++            nil
++          end
++
++          def parse_json(payload)
++            return unless payload
++
++            JSON.parse(payload, symbolize_names: true)
++          rescue JSON::ParserError => error
++            Log.debug('JsonState: Failed to parse JSON payload', error: error.message)
++            nil
++          end
++        end
++        private_constant :DocumentScanner
++
++        module ValueFinder
++          module_function
++
++          def fetch(object, keys)
++            case object
++            when Hash then fetch_from_hash(object, keys)
++            when Array then fetch_from_array(object, keys)
++            end
++          end
++
++          def fetch_from_hash(hash, keys)
++            keys.each do |key|
++              string_key = key.to_s
++              return hash[string_key] if hash.key?(string_key)
++
++              symbol_key = string_key.to_sym
++              return hash[symbol_key] if hash.key?(symbol_key)
++            end
++
++            fetch_nested(hash[:attributes] || hash['attributes'], keys) ||
++              fetch_nested(hash[:data] || hash['data'], keys)
++          end
++
++          def fetch_from_array(array, keys)
++            array.each do |entry|
++              result = fetch(entry, keys)
++              return result if result
++            end
++
++            nil
++          end
++
++          def fetch_nested(value, keys)
++            fetch(value, keys) if value
++          end
++        end
++        private_constant :ValueFinder
++
++        module CandidateDetector
++          module_function
++
++          def candidate_array?(document)
++            case document
++            when Array then array_of_articles?(document)
++            when Hash then document.each_value.any? { candidate_array?(_1) }
++            else false
++            end
++          end
++
++          def array_of_articles?(array)
++            array.any? do |element|
++              next unless element.is_a?(Hash)
++
++              title_from(element) && url_from(element)
++            end
++          end
++
++          def title_from(object)
++            ValueFinder.fetch(object, TITLE_KEYS)
++          end
++
++          def url_from(object)
++            ValueFinder.fetch(object, URL_KEYS)
++          end
++        end
++        private_constant :CandidateDetector
++
++        module ArticleNormalizer
++          module_function
++
++          def normalise(entry, base_url:)
++            return unless entry.is_a?(Hash)
++
++            title = string(ValueFinder.fetch(entry, TITLE_KEYS))
++            description = string(ValueFinder.fetch(entry, DESCRIPTION_KEYS))
++            article_url = resolve_link(entry, keys: URL_KEYS, base_url: base_url, log_key: 'JsonState: invalid URL encountered')
++            return unless article_url
++            return if title.nil? && description.nil?
++
++            {
++              title: title,
++              description: description,
++              url: article_url,
++              image: resolve_link(entry, keys: IMAGE_KEYS, base_url: base_url, log_key: 'JsonState: invalid image URL encountered'),
++              published_at: string(ValueFinder.fetch(entry, PUBLISHED_AT_KEYS)),
++              categories: categories(entry),
++              id: identifier(entry, article_url)
++            }.compact
++          end
++
++          def string(value)
++            trimmed = value.to_s.strip
++            trimmed unless trimmed.empty?
++          end
++
++          def resolve_link(entry, keys:, base_url:, log_key:)
++            value = ValueFinder.fetch(entry, keys)
++            value = ValueFinder.fetch(value, keys) if value.is_a?(Hash)
++            string = string(value)
++            return unless string
++
++            Url.from_relative(string, base_url)
++          rescue ArgumentError
++            Log.debug(log_key, url: string)
++            nil
++          end
++
++          def categories(entry)
++            raw = ValueFinder.fetch(entry, CATEGORY_KEYS)
++            names = case raw
++                    when Array then raw
++                    when Hash then raw.values
++                    when String then [raw]
++                    else []
++                    end
++
++            result = names.flat_map do |value|
++              case value
++              when Hash
++                string(ValueFinder.fetch(value, %w[name title label]))
++              else
++                string(value)
++              end
++            end.compact
++
++            result.uniq!
++            result unless result.empty?
++          end
++
++          def identifier(entry, article_url)
++            value = ValueFinder.fetch(entry, ID_KEYS)
++            value = ValueFinder.fetch(value, ID_KEYS) if value.is_a?(Hash)
++            string(value) || article_url.to_s
++          end
++        end
++        private_constant :ArticleNormalizer
++
++        def self.options_key = :json_state
++
++        class << self
++          def articles?(parsed_body)
++            return false unless parsed_body
++
++            DocumentScanner.json_documents(parsed_body).any? { CandidateDetector.candidate_array?(_1) }
++          end
++
++          def json_documents(parsed_body)
++            DocumentScanner.json_documents(parsed_body)
++          end
++        end
++
++        def initialize(parsed_body, url:, **_opts)
++          @parsed_body = parsed_body
++          @url = url
++        end
++
++        attr_reader :parsed_body
++
++        def each
++          return enum_for(:each) unless block_given?
++
++          DocumentScanner.json_documents(parsed_body).each do |document|
++            discover_articles(document) do |article|
++              yield article if article
++            end
++          end
++        end
++
++        private
++
++        attr_reader :url
++
++        def discover_articles(document, &block)
++          case document
++          when Array then handle_array(document, &block)
++          when Hash then document.each_value { discover_articles(_1, &block) if traversable?(_1) }
++          end
++        end
++
++        def handle_array(array, &block)
++          if CandidateDetector.array_of_articles?(array)
++            array.each do |entry|
++              block.call(ArticleNormalizer.normalise(entry, base_url: url))
++            end
++          else
++            array.each { discover_articles(_1, &block) if traversable?(_1) }
++          end
++        end
++
++        def traversable?(value)
++          value.is_a?(Array) || value.is_a?(Hash)
++        end
++      end
++    end
++  end
++end
+diff --git a/spec/fixtures/auto_source/json_state/next.html b/spec/fixtures/auto_source/json_state/next.html
+new file mode 100644
+index 000000000..7b4576bb1
+--- /dev/null
++++ b/spec/fixtures/auto_source/json_state/next.html
+@@ -0,0 +1,25 @@
++<!doctype html>
++<html>
++  <head>
++    <script id="__NEXT_DATA__" type="application/json">
++      {
++        "props": {
++          "pageProps": {
++            "articles": [
++              {
++                "id": "next-article-1",
++                "title": "Next.js powers the latest headlines",
++                "description": "A summary sourced from Next.js JSON state.",
++                "url": "/next/headline",
++                "image": "https://cdn.example.com/images/next/headline.jpg",
++                "datePublished": "2024-04-01T12:00:00Z",
++                "tags": ["nextjs", "spa"]
++              }
++            ]
++          }
++        }
++      }
++    </script>
++  </head>
++  <body></body>
++</html>
+diff --git a/spec/fixtures/auto_source/json_state/nuxt.html b/spec/fixtures/auto_source/json_state/nuxt.html
+new file mode 100644
+index 000000000..bd0bb47f8
+--- /dev/null
++++ b/spec/fixtures/auto_source/json_state/nuxt.html
+@@ -0,0 +1,26 @@
++<!doctype html>
++<html>
++  <body>
++    <script>
++      window.__NUXT__ = {
++        "state": {
++          "feed": {
++            "items": [
++              {
++                "headline": "Nuxt article arrives",
++                "path": "/nuxt/article",
++                "excerpt": "Nuxt.js embeds article data into a global.",
++                "thumbnailUrl": "/images/nuxt/article.jpg",
++                "publishedAt": "2024-04-02T10:00:00Z",
++                "categories": [
++                  { "name": "nuxt" },
++                  { "name": "spa" }
++                ]
++              }
++            ]
++          }
++        }
++      };
++    </script>
++  </body>
++</html>
+diff --git a/spec/fixtures/auto_source/json_state/state.html b/spec/fixtures/auto_source/json_state/state.html
+new file mode 100644
+index 000000000..ff9642ec0
+--- /dev/null
++++ b/spec/fixtures/auto_source/json_state/state.html
+@@ -0,0 +1,20 @@
++<!doctype html>
++<html>
++  <body>
++    <script>
++      window.STATE = {
++        "posts": [
++          {
++            "name": "Window state update",
++            "permalink": "/state/update",
++            "summary": "Content embedded in a custom window.STATE blob.",
++            "imageUrl": "/images/state/update.png",
++            "id": "state-post-42",
++            "published_at": "2024-04-03T08:30:00Z",
++            "tags": ["updates", "custom"]
++          }
++        ]
++      };
++    </script>
++  </body>
++</html>
+diff --git a/spec/lib/html2rss/auto_source/scraper/json_state_spec.rb b/spec/lib/html2rss/auto_source/scraper/json_state_spec.rb
+new file mode 100644
+index 000000000..4ceaae145
+--- /dev/null
++++ b/spec/lib/html2rss/auto_source/scraper/json_state_spec.rb
+@@ -0,0 +1,91 @@
++# frozen_string_literal: true
++
++RSpec.describe Html2rss::AutoSource::Scraper::JsonState do
++  let(:base_url) { Html2rss::Url.from_relative('https://example.com', 'https://example.com') }
++
++  def load_fixture(name)
++    file = File.join(__dir__, '../../../..', 'fixtures/auto_source/json_state', name)
++    File.read(file)
++  end
++
++  describe '.articles?' do
++    it 'detects Next.js JSON state' do
++      parsed_body = Nokogiri::HTML(load_fixture('next.html'))
++
++      expect(described_class.articles?(parsed_body)).to be(true)
++    end
++
++    it 'detects Nuxt JSON state' do
++      parsed_body = Nokogiri::HTML(load_fixture('nuxt.html'))
++
++      expect(described_class.articles?(parsed_body)).to be(true)
++    end
++
++    it 'detects custom window state blobs' do
++      parsed_body = Nokogiri::HTML(load_fixture('state.html'))
++
++      expect(described_class.articles?(parsed_body)).to be(true)
++    end
++
++    it 'returns false when no JSON state is present' do
++      parsed_body = Nokogiri::HTML('<html><body><script>console.log("hello")</script></body></html>')
++
++      expect(described_class.articles?(parsed_body)).to be(false)
++    end
++  end
++
++  describe '#each' do
++    subject(:articles) { described_class.new(parsed_body, url: base_url).each.to_a }
++
++    context 'with Next.js data' do
++      let(:parsed_body) { Nokogiri::HTML(load_fixture('next.html')) }
++
++      it 'normalises the article data' do
++        expect(articles.size).to eq(1)
++
++        article = articles.first
++        expect(article[:title]).to eq('Next.js powers the latest headlines')
++        expect(article[:description]).to eq('A summary sourced from Next.js JSON state.')
++        expect(article[:url]).to eq(Html2rss::Url.from_relative('/next/headline', base_url))
++        expect(article[:image]).to eq(Html2rss::Url.from_relative('https://cdn.example.com/images/next/headline.jpg', base_url))
++        expect(article[:published_at]).to eq('2024-04-01T12:00:00Z')
++        expect(article[:categories]).to eq(%w[nextjs spa])
++        expect(article[:id]).to eq('next-article-1')
++      end
++    end
++
++    context 'with Nuxt data' do
++      let(:parsed_body) { Nokogiri::HTML(load_fixture('nuxt.html')) }
++
++      it 'extracts relative URLs and nested categories' do
++        expect(articles.size).to eq(1)
++
++        article = articles.first
++        expect(article[:title]).to eq('Nuxt article arrives')
++        expect(article[:description]).to eq('Nuxt.js embeds article data into a global.')
++        expect(article[:url]).to eq(Html2rss::Url.from_relative('/nuxt/article', base_url))
++        expect(article[:image]).to eq(Html2rss::Url.from_relative('/images/nuxt/article.jpg', base_url))
++        expect(article[:published_at]).to eq('2024-04-02T10:00:00Z')
++        expect(article[:categories]).to eq(%w[nuxt spa])
++        expect(article[:id]).to eq('https://example.com/nuxt/article')
++      end
++    end
++
++    context 'with custom window state' do
++      let(:parsed_body) { Nokogiri::HTML(load_fixture('state.html')) }
++
++      it 'handles bespoke globals' do
++        expect(articles.size).to eq(1)
++
++        article = articles.first
++        expect(article[:title]).to eq('Window state update')
++        expect(article[:description]).to eq('Content embedded in a custom window.STATE blob.')
++        expect(article[:url]).to eq(Html2rss::Url.from_relative('/state/update', base_url))
++        expect(article[:image]).to eq(Html2rss::Url.from_relative('/images/state/update.png', base_url))
++        expect(article[:published_at]).to eq('2024-04-03T08:30:00Z')
++        expect(article[:categories]).to eq(%w[updates custom])
++        expect(article[:id]).to eq('state-post-42')
++      end
++    end
++  end
++end
+diff --git a/spec/lib/html2rss/auto_source_spec.rb b/spec/lib/html2rss/auto_source_spec.rb
+index 02eea0505..567d1d4cd 100644
+--- a/spec/lib/html2rss/auto_source_spec.rb
++++ b/spec/lib/html2rss/auto_source_spec.rb
+@@ -55,6 +55,14 @@ def expected_article_data
+       expect(described_class::Config.call(described_class::DEFAULT_CONFIG)).to be_success
+     end
+ 
++    it 'allows toggling the json_state scraper' do
++      config = described_class::DEFAULT_CONFIG.merge(
++        scraper: described_class::DEFAULT_CONFIG[:scraper].merge(json_state: { enabled: false })
++      )
++
++      expect(described_class::Config.call(config)).to be_success
++    end
++
+     describe 'optional(:cleanup)' do
+       let(:config) do
+         config = described_class::DEFAULT_CONFIG.dup

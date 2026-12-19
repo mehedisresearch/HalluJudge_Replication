@@ -1,0 +1,294 @@
+diff --git a/ui/components/multichain/network-list-item-menu/network-list-item-menu.js b/ui/components/multichain/network-list-item-menu/network-list-item-menu.js
+index f4baa17bd7e4..67efc0f255e4 100644
+--- a/ui/components/multichain/network-list-item-menu/network-list-item-menu.js
++++ b/ui/components/multichain/network-list-item-menu/network-list-item-menu.js
+@@ -1,4 +1,4 @@
+-import React from 'react';
++import React, { useCallback, useRef, useEffect } from 'react';
+ import PropTypes from 'prop-types';
+ import { useI18nContext } from '../../../hooks/useI18nContext';
+ import {
+@@ -20,9 +20,87 @@ export const NetworkListItemMenu = ({
+   onDeleteClick,
+   onDiscoverClick,
+   isOpen,
++  finalFocusRef,
++  isClosing: isClosingProp,
+ }) => {
+   const t = useI18nContext();
+ 
++  // Track refs for menu items to handle keyboard navigation
++  const discoverItemRef = useRef(null);
++  const editItemRef = useRef(null);
++  const deleteItemRef = useRef(null);
++  const lastItemRef = useRef(null);
++  const popoverDialogRef = useRef(null);
++
++  // Determine the last menu item that is not disabled
++  useEffect(() => {
++    if (deleteItemRef.current) {
++      lastItemRef.current = deleteItemRef.current;
++    } else if (editItemRef.current) {
++      lastItemRef.current = editItemRef.current;
++    } else if (discoverItemRef.current) {
++      lastItemRef.current = discoverItemRef.current;
++    }
++  });
++
++  // Handle Tab key press for accessibility - close popover on last MenuItem
++  const handleKeyDown = useCallback(
++    (event) => {
++      if (event.key === 'Tab' && event.target === lastItemRef.current) {
++        // If Tab is pressed at the last item, close popover and focus to next element in DOM
++        onClose();
++      }
++    },
++    [onClose],
++  );
++
++  const menuContent = (
++    <div onKeyDown={handleKeyDown} ref={popoverDialogRef}>
++      <Box>
++        {onDiscoverClick ? (
++          <MenuItem
++            ref={discoverItemRef}
++            iconName={IconName.Eye}
++            onClick={(e) => {
++              e.stopPropagation();
++              onDiscoverClick();
++            }}
++            data-testid="network-list-item-options-discover"
++          >
++            <Text>{t('discover')}</Text>
++          </MenuItem>
++        ) : null}
++        {onEditClick ? (
++          <MenuItem
++            ref={editItemRef}
++            iconName={IconName.Edit}
++            onClick={(e) => {
++              e.stopPropagation();
++              onEditClick();
++            }}
++            data-testid="network-list-item-options-edit"
++          >
++            <Text> {t('edit')}</Text>
++          </MenuItem>
++        ) : null}
++        {onDeleteClick ? (
++          <MenuItem
++            ref={deleteItemRef}
++            iconName={IconName.Trash}
++            iconColor={IconColor.errorDefault}
++            onClick={(e) => {
++              e.stopPropagation();
++              onDeleteClick();
++            }}
++            data-testid="network-list-item-options-delete"
++          >
++            <Text color={TextColor.errorDefault}>{t('delete')}</Text>
++          </MenuItem>
++        ) : null}
++      </Box>
++    </div>
++  );
++
+   return (
+     <Popover
+       className="multichain-network-list-item-menu__popover"
+@@ -37,47 +115,18 @@ export const NetworkListItemMenu = ({
+       preventOverflow
+       flip
+     >
+-      <ModalFocus restoreFocus initialFocusRef={anchorElement}>
+-        <Box>
+-          {onDiscoverClick ? (
+-            <MenuItem
+-              iconName={IconName.Eye}
+-              onClick={(e) => {
+-                e.stopPropagation();
+-                onDiscoverClick();
+-              }}
+-              data-testid="network-list-item-options-discover"
+-            >
+-              <Text>{t('discover')}</Text>
+-            </MenuItem>
+-          ) : null}
+-          {onEditClick ? (
+-            <MenuItem
+-              iconName={IconName.Edit}
+-              onClick={(e) => {
+-                e.stopPropagation();
+-                onEditClick();
+-              }}
+-              data-testid="network-list-item-options-edit"
+-            >
+-              <Text> {t('edit')}</Text>
+-            </MenuItem>
+-          ) : null}
+-          {onDeleteClick ? (
+-            <MenuItem
+-              iconName={IconName.Trash}
+-              iconColor={IconColor.errorDefault}
+-              onClick={(e) => {
+-                e.stopPropagation();
+-                onDeleteClick();
+-              }}
+-              data-testid="network-list-item-options-delete"
+-            >
+-              <Text color={TextColor.errorDefault}>{t('delete')}</Text>
+-            </MenuItem>
+-          ) : null}
+-        </Box>
+-      </ModalFocus>
++      {isClosingProp ? (
++        // When closing, render without ModalFocus to prevent focus management
++        menuContent
++      ) : (
++        <ModalFocus
++          restoreFocus={!finalFocusRef}
++          autoFocus={false}
++          finalFocusRef={finalFocusRef}
++        >
++          {menuContent}
++        </ModalFocus>
++      )}
+     </Popover>
+   );
+ };
+@@ -109,4 +158,14 @@ NetworkListItemMenu.propTypes = {
+    * @type {boolean}
+    */
+   isOpen: PropTypes.bool.isRequired,
++  /**
++   * Ref of the element that should receive focus when the menu closes
++   */
++  finalFocusRef: PropTypes.shape({
++    current: PropTypes.instanceOf(window.Element),
++  }),
++  /**
++   * Indicates if the menu is currently closing (used to prevent focus management)
++   */
++  isClosing: PropTypes.bool,
+ };
+diff --git a/ui/components/multichain/network-list-item/network-list-item.test.js b/ui/components/multichain/network-list-item/network-list-item.test.js
+index dd40bbb91905..eb78aaf3ae54 100644
+--- a/ui/components/multichain/network-list-item/network-list-item.test.js
++++ b/ui/components/multichain/network-list-item/network-list-item.test.js
+@@ -87,6 +87,27 @@ describe('NetworkListItem', () => {
+     expect(onDeleteClick).toHaveBeenCalledTimes(1);
+     expect(onClick).toHaveBeenCalledTimes(0);
+   });
++
++  it('toggles menu open and closed when clicking the menu button', () => {
++    const onDeleteClick = jest.fn();
++    const { getByTestId, queryByTestId } = render(
++      <NetworkListItem {...DEFAULT_PROPS} onDeleteClick={onDeleteClick} />,
++    );
++
++    const menuButton = getByTestId('network-list-item-options-button-0x1');
++
++    // First click should open the menu
++    fireEvent.click(menuButton);
++    expect(
++      queryByTestId('network-list-item-options-delete'),
++    ).toBeInTheDocument();
++
++    // Second click should close the menu
++    fireEvent.click(menuButton);
++    expect(
++      queryByTestId('network-list-item-options-delete'),
++    ).not.toBeInTheDocument();
++  });
+ });
+ 
+ describe('NetworkListItem - Gas fees sponsored', () => {
+diff --git a/ui/components/multichain/network-list-item/network-list-item.tsx b/ui/components/multichain/network-list-item/network-list-item.tsx
+index 9afe862ad87d..6131f52d0b8a 100644
+--- a/ui/components/multichain/network-list-item/network-list-item.tsx
++++ b/ui/components/multichain/network-list-item/network-list-item.tsx
+@@ -88,6 +88,7 @@ export const NetworkListItem = ({
+ }) => {
+   const t = useI18nContext();
+   const networkRef = useRef<HTMLInputElement>(null);
++  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+ 
+   const [networkListItemMenuElement, setNetworkListItemMenuElement] =
+     useState();
+@@ -96,10 +97,14 @@ export const NetworkListItem = ({
+ 
+   // TODO: Fix in https://github.com/MetaMask/metamask-extension/issues/31973
+   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+-  const setNetworkListItemMenuRef = (ref: any) => {
++  const setNetworkListItemMenuRef = useCallback((ref: any) => {
+     setNetworkListItemMenuElement(ref);
+-  };
++    // Store ref for finalFocusRef
++    // eslint-disable-next-line @typescript-eslint/no-explicit-any
++    (menuButtonRef as any).current = ref;
++  }, []);
+   const [networkOptionsMenuOpen, setNetworkOptionsMenuOpen] = useState(false);
++  const [isMenuClosing, setIsMenuClosing] = useState(false);
+ 
+   // This selector provides the indication if the "Gas sponsored" label
+   // is enabled based on the remote feature flag.
+@@ -147,9 +152,21 @@ export const NetworkListItem = ({
+         ref={setNetworkListItemMenuRef}
+         data-testid={`network-list-item-options-button-${chainId}`}
+         ariaLabel={t('networkOptions')}
++        onMouseDown={(e: React.MouseEvent) => {
++          // Prevent button from losing focus when clicked to close menu
++          if (networkOptionsMenuOpen) {
++            e.preventDefault();
++            // Focus the button before closing to ensure it has focus
++            if (menuButtonRef.current) {
++              menuButtonRef.current.focus();
++            }
++            // Set closing state before toggling
++            setIsMenuClosing(true);
++          }
++        }}
+         onClick={(e: React.MouseEvent) => {
+           e.stopPropagation();
+-          setNetworkOptionsMenuOpen(true);
++          setNetworkOptionsMenuOpen((prev) => !prev);
+         }}
+         size={ButtonIconSize.Sm}
+       />
+@@ -162,7 +179,16 @@ export const NetworkListItem = ({
+     t,
+     setNetworkListItemMenuRef,
+     setNetworkOptionsMenuOpen,
++    networkOptionsMenuOpen,
++    menuButtonRef,
+   ]);
++
++  // Reset closing state when menu opens
++  useEffect(() => {
++    if (networkOptionsMenuOpen) {
++      setIsMenuClosing(false);
++    }
++  }, [networkOptionsMenuOpen]);
+   useEffect(() => {
+     if (networkRef.current && focus) {
+       networkRef.current.focus();
+@@ -296,7 +322,18 @@ export const NetworkListItem = ({
+               onDeleteClick={onDeleteClick}
+               onEditClick={onEditClick}
+               onDiscoverClick={onDiscoverClick}
+-              onClose={() => setNetworkOptionsMenuOpen(false)}
++              onClose={() => {
++                // Ensure button has focus before closing to prevent focus jump
++                if (menuButtonRef.current) {
++                  menuButtonRef.current.focus();
++                }
++                setIsMenuClosing(true);
++                setNetworkOptionsMenuOpen(false);
++                // Reset closing state after a brief delay
++                setTimeout(() => setIsMenuClosing(false), 0);
++              }}
++              finalFocusRef={menuButtonRef}
++              isClosing={isMenuClosing}
+             />
+           ))
+         : null}

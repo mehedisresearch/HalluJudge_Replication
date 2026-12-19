@@ -1,0 +1,271 @@
+diff --git a/tests/unit/test_executor_service.py b/tests/unit/test_executor_service.py
+index bcce6ff1e9..8af5fd6b05 100644
+--- a/tests/unit/test_executor_service.py
++++ b/tests/unit/test_executor_service.py
+@@ -274,6 +274,20 @@ async def test_run_action_from_input_secrets_handling(mocker, test_role):
+     assert call_kwargs["environment"] == "test_env"
+ 
+ 
++@pytest.mark.anyio
++async def test_extract_templated_secrets_detects_nested_complex_expressions():
++    from tracecat.expressions.eval import extract_templated_secrets
++
++    expr = '${{ FN.to_base64(SECRETS.zendesk.ZENDESK_EMAIL + "/token:" + SECRETS.zendesk.ZENDESK_API_TOKEN) }}'
++    secrets = extract_templated_secrets(expr)
++    assert sorted(secrets) == sorted(
++        [
++            "zendesk.ZENDESK_EMAIL",
++            "zendesk.ZENDESK_API_TOKEN",
++        ]
++    )
++
++
+ @pytest.mark.anyio
+ async def test_git_context_cache_hit(mock_session):
+     """Test that git context is cached and reused on subsequent calls."""
+diff --git a/tests/unit/test_expressions.py b/tests/unit/test_expressions.py
+index 5c18966b76..4357381644 100644
+--- a/tests/unit/test_expressions.py
++++ b/tests/unit/test_expressions.py
+@@ -271,6 +271,48 @@ def test_find_secrets():
+     assert sorted(extract_templated_secrets(mock_templated_kwargs)) == sorted(expected)
+ 
+ 
++def test_find_secrets_in_complex_expression():
++    # Should detect secret usages nested within a function call
++    expr = '${{ FN.to_base64(SECRETS.zendesk.ZENDESK_EMAIL + "/token:" + SECRETS.zendesk.ZENDESK_API_TOKEN) }}'
++    secrets = extract_templated_secrets(expr)
++    assert sorted(secrets) == sorted(
++        [
++            "zendesk.ZENDESK_EMAIL",
++            "zendesk.ZENDESK_API_TOKEN",
++        ]
++    )
++
++
++# ------------------------------ New fixtures ------------------------------ #
++
++
++@pytest.fixture
++def simple_secret_expr():
++    return "${{ SECRETS.alpha.KEY }}"
++
++
++@pytest.fixture
++def complex_secret_expr():
++    return "${{ FN.join(':', [SECRETS.alpha.KEY, SECRETS.beta.SECRET, 'tail']) }}"
++
++
++@pytest.fixture
++def mixed_args_obj(simple_secret_expr, complex_secret_expr):
++    return {
++        "headers": {
++            "Auth": complex_secret_expr,
++            "Init": simple_secret_expr,
++        },
++        "payload": [
++            "no templates here",
++            "${{ 'prefix-' + SECRETS.gamma.TOKEN }}",
++        ],
++    }
++
++
++# ------------------------------ Corner case tests ------------------------------ #
++
++
+ def test_evaluate_templated_secret(test_role):
+     TEST_SECRETS = {
+         "my_secret": [
+@@ -1764,3 +1806,63 @@ def test_build_lambda_input_sanitization() -> None:
+     # Test with string input (should not be wrapped)
+     str_lambda = build_safe_lambda("lambda x: x.upper()")
+     assert str_lambda("hello") == "HELLO"
++
++
++def test_multiple_secrets_in_single_template():
++    expr = "${{ FN.concat(SECRETS.a.K1, '-', SECRETS.a.K2, '-', SECRETS.b.K3) }}"
++    got = sorted(extract_templated_secrets(expr))
++    assert got == sorted(["a.K1", "a.K2", "b.K3"])
++
++
++def test_trims_whitespace_and_newlines_inside_template():
++    expr = "${{  FN.to_base64(  SECRETS.a.K1  +\n  '-'  +  SECRETS.b.K2  )  }}"
++    got = sorted(extract_templated_secrets(expr))
++    assert got == sorted(["a.K1", "b.K2"])
++
++
++def test_multiple_templates_in_one_string():
++    s = "before ${{ SECRETS.a.K1 }} mid ${{ FN.upper(SECRETS.b.K2) }} after"
++    got = sorted(extract_templated_secrets(s))
++    assert got == sorted(["a.K1", "b.K2"])
++
++
++def test_detection_in_dict_keys_and_values():
++    obj = {
++        "${{ FN.lower(SECRETS.a.K1) }}": "${{ SECRETS.b.K2 }}",
++        "k2": "${{ FN.len(SECRETS.c.K3) }}",
++    }
++    got = sorted(extract_templated_secrets(obj))
++    assert got == sorted(["a.K1", "b.K2", "c.K3"])
++
++
++def test_underscore_and_case_in_identifiers():
++    expr = "${{ FN.f(SECRETS.alpha_beta.GAMMA_DELTA + SECRETS.xYz.A_b1) }}"
++    got = sorted(extract_templated_secrets(expr))
++    assert got == sorted(["alpha_beta.GAMMA_DELTA", "xYz.A_b1"])
++
++
++def test_duplicates_are_deduped():
++    expr = "${{ SECRETS.a.K1 + SECRETS.a.K1 + FN.id(SECRETS.a.K1) + SECRETS.b.K2 }}"
++    got = sorted(extract_templated_secrets(expr))
++    assert got == sorted(["a.K1", "b.K2"])  # no duplicates
++
++
++def test_ignores_non_template_mentions():
++    s = "SECRETS.a.K1 not inside template; and ${{ 'SECRETS.a.K1' }} as string"
++    got = extract_templated_secrets(s)
++    assert got == []
++
++
++def test_mixed_nested_object():
++    mixed_args_obj = {
++        "config": {
++            "auth": "${{ SECRETS.alpha.KEY }}",
++            "nested": {"value": "${{ FN.concat(SECRETS.beta.SECRET, '-suffix') }}"},
++        },
++        "items": [
++            "${{ SECRETS.gamma.TOKEN }}",
++            {"inner": "${{ SECRETS.alpha.KEY }}"},  # duplicate should be deduped
++        ],
++    }
++    got = sorted(extract_templated_secrets(mixed_args_obj))
++    assert got == sorted(["alpha.KEY", "beta.SECRET", "gamma.TOKEN"])
+diff --git a/tracecat/expressions/core.py b/tracecat/expressions/core.py
+index a1607de6b0..c54835a862 100644
+--- a/tracecat/expressions/core.py
++++ b/tracecat/expressions/core.py
+@@ -203,3 +203,24 @@ def extract_expressions(args: Mapping[str, Any]) -> Mapping[ExprContext, set[str
+     for expr_str in traverse_expressions(args):
+         Expression(expr_str, visitor=extractor)()
+     return extractor.results()
++
++
++class SecretPathExtractor(ExprExtractor):
++    """Extracts full secret paths including keys."""
++
++    def __init__(self) -> None:
++        self._results = defaultdict[ExprContext, set[str]](set)
++        self.logger = logger.bind(visitor="SecretPathExtractor")
++
++    def results(self) -> Mapping[ExprContext, set[str]]:
++        return self._results
++
++    def secrets(self, node: Tree[Token]) -> None:
++        token = node.children[0]
++        self.logger.trace("Visit secret expression", node=node, child=token)
++        if not isinstance(token, Token):
++            raise ValueError("Expected a string token")
++        # Get the full path after SECRETS.
++        jsonpath = token.lstrip(".")
++        # Store the full path (e.g., "a.K1" not just "a")
++        self._results[ExprContext.SECRETS].add(jsonpath)
+diff --git a/tracecat/expressions/eval.py b/tracecat/expressions/eval.py
+index bb29ca120e..7002714aca 100644
+--- a/tracecat/expressions/eval.py
++++ b/tracecat/expressions/eval.py
+@@ -4,8 +4,13 @@
+ from typing import Any
+ 
+ from tracecat.expressions import patterns
+-from tracecat.expressions.common import ExprOperand, IterableExpr
+-from tracecat.expressions.core import Expression, TemplateExpression
++from tracecat.expressions.common import ExprContext, ExprOperand, IterableExpr
++from tracecat.expressions.core import (
++    Expression,
++    SecretPathExtractor,
++    TemplateExpression,
++)
++from tracecat.parse import traverse_expressions
+ 
+ 
+ def _eval_templated_obj_rec[T: (str, list[Any], dict[str, Any])](
+@@ -75,22 +80,16 @@ def is_template_only(template: str) -> bool:
+     return template.startswith("${{") and template.endswith("}}")
+ 
+ 
+-def extract_templated_secrets(
+-    templated_obj: Any,
+-    *,
+-    pattern: re.Pattern[str] = patterns.SECRET_SCAN_TEMPLATE,
+-) -> list[str]:
+-    """Extract secrets from templated objects."""
+-    secrets: set[str] = set()
+-
+-    def operator(line: str) -> Any:
+-        """Collect secrets from the templated string."""
+-        for match in re.finditer(pattern, line):
+-            secret = match.group("secret")
+-            secrets.add(secret)
+-
+-    _eval_templated_obj_rec(templated_obj, operator)
+-    return list(secrets)
++def extract_templated_secrets(templated_obj: Any) -> list[str]:
++    """Extract secrets from templated objects using AST parsing."""
++    # Extract and parse all template expressions from all strings
++    extractor = SecretPathExtractor()
++    for expr_str in traverse_expressions(templated_obj):
++        Expression(expr_str, visitor=extractor)()
++    # Get the results and return only the secrets
++    results = extractor.results()
++    secrets = set(results.get(ExprContext.SECRETS, []))
++    return sorted(secrets)
+ 
+ 
+ def extract_expressions(templated_obj: Any) -> list[Expression]:
+diff --git a/tracecat/expressions/patterns.py b/tracecat/expressions/patterns.py
+index 3f70860bde..4d73e8e202 100644
+--- a/tracecat/expressions/patterns.py
++++ b/tracecat/expressions/patterns.py
+@@ -1,11 +1,9 @@
+ import re
+ 
+-TEMPLATE_STRING = re.compile(r"(?P<template>\${{\s*(?P<expr>.+?)\s*}})")  # Lazy match
++TEMPLATE_STRING = re.compile(
++    r"(?P<template>\${{\s*(?P<expr>.+?)\s*}})", re.DOTALL
++)  # Lazy match, includes newlines
+ """Pattern that matches a template and its expression."""
+ 
+-
+-SECRET_SCAN_TEMPLATE = re.compile(r"\${{\s*SECRETS\.(?P<secret>.+?)\s*}}")
+-"""Specialized pattern to scan for secrets."""
+-
+ STANDALONE_TEMPLATE = re.compile(r"^\${{\s*(?:(?!\${{).)*?\s*}}$")
+ """Pattern that matches a standalone template expression."""
+diff --git a/tracecat/parse.py b/tracecat/parse.py
+index 703b618b8e..8d37caa417 100644
+--- a/tracecat/parse.py
++++ b/tracecat/parse.py
+@@ -49,9 +49,22 @@ def traverse_leaves(obj: Any, parent_key: str = "") -> Iterator[tuple[str, Any]]
+         yield parent_key, obj
+ 
+ 
++def traverse_nodes(obj: Any) -> Iterator[Any]:
++    """Iterate through the nodes of a nested object, including dict keys."""
++    if isinstance(obj, dict):
++        for key, value in obj.items():
++            yield key
++            yield from traverse_nodes(value)
++    elif isinstance(obj, list):
++        for item in obj:
++            yield from traverse_nodes(item)
++    else:
++        yield obj
++
++
+ def traverse_expressions(obj: Any) -> Iterator[str]:
+     """Return an iterator of all expressions in a nested object."""
+-    for _, value in traverse_leaves(obj):
++    for value in traverse_nodes(obj):
+         if not isinstance(value, str):
+             continue
+         for match in re.finditer(patterns.TEMPLATE_STRING, value):

@@ -1,0 +1,424 @@
+diff --git a/src/agents/openclaw-tools.sessions.test.ts b/src/agents/openclaw-tools.sessions.test.ts
+index 90f991b44840e..deb5771579b6f 100644
+--- a/src/agents/openclaw-tools.sessions.test.ts
++++ b/src/agents/openclaw-tools.sessions.test.ts
+@@ -264,6 +264,54 @@ describe("sessions tools", () => {
+     expect(withToolsDetails.messages).toHaveLength(2);
+   });
+ 
++  it("sessions_history strips reasoning blocks from assistant messages", async () => {
++    callGatewayMock.mockImplementation(async (opts: unknown) => {
++      const request = opts as { method?: string };
++      if (request.method === "chat.history") {
++        return {
++          messages: [
++            {
++              role: "assistant",
++              content: [
++                {
++                  type: "thinking",
++                  thinking: "private chain of thought",
++                  thinkingSignature: "sig",
++                },
++                { type: "redacted_thinking", data: "sealed" },
++                { type: "text", text: "public answer" },
++              ],
++            },
++          ],
++        };
++      }
++      return {};
++    });
++
++    const tool = createOpenClawTools().find((candidate) => candidate.name === "sessions_history");
++    expect(tool).toBeDefined();
++    if (!tool) {
++      throw new Error("missing sessions_history tool");
++    }
++
++    const result = await tool.execute("call-thinking-strip", {
++      sessionKey: "main",
++      includeTools: true,
++    });
++    const details = result.details as {
++      messages?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
++      truncated?: boolean;
++    };
++    expect(details.truncated).toBe(true);
++    expect(details.messages).toHaveLength(1);
++    expect(details.messages?.[0]?.content).toEqual([{ type: "text", text: "public answer" }]);
++
++    const serialized = JSON.stringify(details);
++    expect(serialized).not.toContain("private chain of thought");
++    expect(serialized).not.toContain("redacted_thinking");
++    expect(serialized).not.toContain("thinkingSignature");
++  });
++
+   it("sessions_history caps oversized payloads and strips heavy fields", async () => {
+     const oversized = Array.from({ length: 80 }, (_, idx) => ({
+       role: "assistant",
+@@ -338,7 +386,7 @@ describe("sessions tools", () => {
+     expect(typeof textBlock?.text).toBe("string");
+     expect((textBlock?.text ?? "").length <= 4015).toBe(true);
+     const thinkingBlock = first?.content?.find((block) => block.type === "thinking");
+-    expect(thinkingBlock?.thinkingSignature).toBeUndefined();
++    expect(thinkingBlock).toBeUndefined();
+   });
+ 
+   it("sessions_history enforces a hard byte cap even when a single message is huge", async () => {
+diff --git a/src/agents/pi-embedded-runner/thinking.test.ts b/src/agents/pi-embedded-runner/thinking.test.ts
+index e3d0a8291b671..d1156ff4e7a8e 100644
+--- a/src/agents/pi-embedded-runner/thinking.test.ts
++++ b/src/agents/pi-embedded-runner/thinking.test.ts
+@@ -60,4 +60,12 @@ describe("dropThinkingBlocks", () => {
+     ]);
+     expect(assistant.content).toEqual([{ type: "text", text: "" }]);
+   });
++
++  it("drops redacted_thinking blocks while preserving non-reasoning content", () => {
++    const { assistant } = dropSingleAssistantContent([
++      { type: "redacted_thinking", data: "sealed" },
++      { type: "text", text: "final" },
++    ]);
++    expect(assistant.content).toEqual([{ type: "text", text: "final" }]);
++  });
+ });
+diff --git a/src/agents/pi-embedded-runner/thinking.ts b/src/agents/pi-embedded-runner/thinking.ts
+index f503fd3f16476..df2cbaf86f6be 100644
+--- a/src/agents/pi-embedded-runner/thinking.ts
++++ b/src/agents/pi-embedded-runner/thinking.ts
+@@ -12,8 +12,16 @@ export function isAssistantMessageWithContent(message: AgentMessage): message is
+   );
+ }
+ 
++function isReasoningContentBlock(block: unknown): boolean {
++  if (!block || typeof block !== "object") {
++    return false;
++  }
++  const type = (block as { type?: unknown }).type;
++  return type === "thinking" || type === "redacted_thinking";
++}
++
+ /**
+- * Strip all `type: "thinking"` content blocks from assistant messages.
++ * Strip all reasoning content blocks from assistant messages.
+  *
+  * If an assistant message becomes empty after stripping, it is replaced with
+  * a synthetic `{ type: "text", text: "" }` block to preserve turn structure
+@@ -33,7 +41,7 @@ export function dropThinkingBlocks(messages: AgentMessage[]): AgentMessage[] {
+     const nextContent: AssistantContentBlock[] = [];
+     let changed = false;
+     for (const block of msg.content) {
+-      if (block && typeof block === "object" && (block as { type?: unknown }).type === "thinking") {
++      if (isReasoningContentBlock(block)) {
+         touched = true;
+         changed = true;
+         continue;
+diff --git a/src/agents/tools/sessions-history-sanitize.test.ts b/src/agents/tools/sessions-history-sanitize.test.ts
+new file mode 100644
+index 0000000000000..acc5c520281d7
+--- /dev/null
++++ b/src/agents/tools/sessions-history-sanitize.test.ts
+@@ -0,0 +1,42 @@
++import { describe, expect, it } from "vitest";
++import { sanitizeHistoryMessage } from "./sessions-history-sanitize.js";
++
++describe("sanitizeHistoryMessage", () => {
++  it("strips reasoning blocks from returned assistant messages", () => {
++    const result = sanitizeHistoryMessage({
++      role: "assistant",
++      content: [
++        { type: "thinking", thinking: "private chain of thought", thinkingSignature: "sig" },
++        { type: "redacted_thinking", data: "sealed" },
++        { type: "text", text: "public answer" },
++      ],
++    });
++
++    expect(result.truncated).toBe(true);
++    expect(result.message).toEqual({
++      role: "assistant",
++      content: [{ type: "text", text: "public answer" }],
++    });
++
++    const serialized = JSON.stringify(result.message);
++    expect(serialized).not.toContain("private chain of thought");
++    expect(serialized).not.toContain("redacted_thinking");
++    expect(serialized).not.toContain("thinkingSignature");
++  });
++
++  it("preserves assistant turn structure when all content blocks are reasoning-only", () => {
++    const result = sanitizeHistoryMessage({
++      role: "assistant",
++      content: [
++        { type: "thinking", thinking: "private chain of thought" },
++        { type: "redacted_thinking", data: "sealed" },
++      ],
++    });
++
++    expect(result.truncated).toBe(true);
++    expect(result.message).toEqual({
++      role: "assistant",
++      content: [{ type: "text", text: "" }],
++    });
++  });
++});
+diff --git a/src/agents/tools/sessions-history-sanitize.ts b/src/agents/tools/sessions-history-sanitize.ts
+new file mode 100644
+index 0000000000000..33ebf6e4dde25
+--- /dev/null
++++ b/src/agents/tools/sessions-history-sanitize.ts
+@@ -0,0 +1,109 @@
++import { redactSensitiveText } from "../../logging/redact.js";
++import { truncateUtf16Safe } from "../../utils.js";
++
++const SESSIONS_HISTORY_TEXT_MAX_CHARS = 4000;
++
++export function truncateHistoryText(text: string): {
++  text: string;
++  truncated: boolean;
++  redacted: boolean;
++} {
++  // Redact credentials, API keys, tokens before returning session history.
++  // Prevents sensitive data leakage via sessions_history tool (OC-07).
++  const sanitized = redactSensitiveText(text);
++  const redacted = sanitized !== text;
++  if (sanitized.length <= SESSIONS_HISTORY_TEXT_MAX_CHARS) {
++    return { text: sanitized, truncated: false, redacted };
++  }
++  const cut = truncateUtf16Safe(sanitized, SESSIONS_HISTORY_TEXT_MAX_CHARS);
++  return { text: `${cut}\n…(truncated)…`, truncated: true, redacted };
++}
++
++export function sanitizeHistoryContentBlock(block: unknown): {
++  block: unknown;
++  truncated: boolean;
++  redacted: boolean;
++  omitted: boolean;
++} {
++  if (!block || typeof block !== "object") {
++    return { block, truncated: false, redacted: false, omitted: false };
++  }
++  const entry = { ...(block as Record<string, unknown>) };
++  let truncated = false;
++  let redacted = false;
++  const type = typeof entry.type === "string" ? entry.type : "";
++  if (type === "thinking" || type === "redacted_thinking") {
++    return { block: null, truncated: true, redacted: false, omitted: true };
++  }
++  if (typeof entry.text === "string") {
++    const res = truncateHistoryText(entry.text);
++    entry.text = res.text;
++    truncated ||= res.truncated;
++    redacted ||= res.redacted;
++  }
++  if (typeof entry.partialJson === "string") {
++    const res = truncateHistoryText(entry.partialJson);
++    entry.partialJson = res.text;
++    truncated ||= res.truncated;
++    redacted ||= res.redacted;
++  }
++  if (type === "image") {
++    const data = typeof entry.data === "string" ? entry.data : undefined;
++    const bytes = data ? data.length : undefined;
++    if ("data" in entry) {
++      delete entry.data;
++      truncated = true;
++    }
++    entry.omitted = true;
++    if (bytes !== undefined) {
++      entry.bytes = bytes;
++    }
++  }
++  return { block: entry, truncated, redacted, omitted: false };
++}
++
++export function sanitizeHistoryMessage(message: unknown): {
++  message: unknown;
++  truncated: boolean;
++  redacted: boolean;
++} {
++  if (!message || typeof message !== "object") {
++    return { message, truncated: false, redacted: false };
++  }
++  const entry = { ...(message as Record<string, unknown>) };
++  let truncated = false;
++  let redacted = false;
++  // Tool result details often contain very large nested payloads.
++  if ("details" in entry) {
++    delete entry.details;
++    truncated = true;
++  }
++  if ("usage" in entry) {
++    delete entry.usage;
++    truncated = true;
++  }
++  if ("cost" in entry) {
++    delete entry.cost;
++    truncated = true;
++  }
++
++  if (typeof entry.content === "string") {
++    const res = truncateHistoryText(entry.content);
++    entry.content = res.text;
++    truncated ||= res.truncated;
++    redacted ||= res.redacted;
++  } else if (Array.isArray(entry.content)) {
++    const updated = entry.content.map((block) => sanitizeHistoryContentBlock(block));
++    const kept = updated.filter((item) => !item.omitted).map((item) => item.block);
++    entry.content = kept.length > 0 ? kept : [{ type: "text", text: "" }];
++    truncated ||= updated.some((item) => item.truncated);
++    redacted ||= updated.some((item) => item.redacted);
++  }
++  if (typeof entry.text === "string") {
++    const res = truncateHistoryText(entry.text);
++    entry.text = res.text;
++    truncated ||= res.truncated;
++    redacted ||= res.redacted;
++  }
++  return { message: entry, truncated, redacted };
++}
+diff --git a/src/agents/tools/sessions-history-tool.ts b/src/agents/tools/sessions-history-tool.ts
+index a3e8d4d946133..546871804ef40 100644
+--- a/src/agents/tools/sessions-history-tool.ts
++++ b/src/agents/tools/sessions-history-tool.ts
+@@ -3,8 +3,6 @@ import { type OpenClawConfig, loadConfig } from "../../config/config.js";
+ import { callGateway } from "../../gateway/call.js";
+ import { capArrayByJsonBytes } from "../../gateway/session-utils.fs.js";
+ import { jsonUtf8Bytes } from "../../infra/json-utf8-bytes.js";
+-import { redactSensitiveText } from "../../logging/redact.js";
+-import { truncateUtf16Safe } from "../../utils.js";
+ import type { AnyAgentTool } from "./common.js";
+ import { jsonResult, readStringParam } from "./common.js";
+ import {
+@@ -16,6 +14,7 @@ import {
+   resolveVisibleSessionReference,
+   stripToolMessages,
+ } from "./sessions-helpers.js";
++import { sanitizeHistoryMessage } from "./sessions-history-sanitize.js";
+ 
+ const SessionsHistoryToolSchema = Type.Object({
+   sessionKey: Type.String(),
+@@ -24,123 +23,8 @@ const SessionsHistoryToolSchema = Type.Object({
+ });
+ 
+ const SESSIONS_HISTORY_MAX_BYTES = 80 * 1024;
+-const SESSIONS_HISTORY_TEXT_MAX_CHARS = 4000;
+-
+ // sandbox policy handling is shared with sessions-list-tool via sessions-helpers.ts
+ 
+-function truncateHistoryText(text: string): {
+-  text: string;
+-  truncated: boolean;
+-  redacted: boolean;
+-} {
+-  // Redact credentials, API keys, tokens before returning session history.
+-  // Prevents sensitive data leakage via sessions_history tool (OC-07).
+-  const sanitized = redactSensitiveText(text);
+-  const redacted = sanitized !== text;
+-  if (sanitized.length <= SESSIONS_HISTORY_TEXT_MAX_CHARS) {
+-    return { text: sanitized, truncated: false, redacted };
+-  }
+-  const cut = truncateUtf16Safe(sanitized, SESSIONS_HISTORY_TEXT_MAX_CHARS);
+-  return { text: `${cut}\n…(truncated)…`, truncated: true, redacted };
+-}
+-
+-function sanitizeHistoryContentBlock(block: unknown): {
+-  block: unknown;
+-  truncated: boolean;
+-  redacted: boolean;
+-} {
+-  if (!block || typeof block !== "object") {
+-    return { block, truncated: false, redacted: false };
+-  }
+-  const entry = { ...(block as Record<string, unknown>) };
+-  let truncated = false;
+-  let redacted = false;
+-  const type = typeof entry.type === "string" ? entry.type : "";
+-  if (typeof entry.text === "string") {
+-    const res = truncateHistoryText(entry.text);
+-    entry.text = res.text;
+-    truncated ||= res.truncated;
+-    redacted ||= res.redacted;
+-  }
+-  if (type === "thinking") {
+-    if (typeof entry.thinking === "string") {
+-      const res = truncateHistoryText(entry.thinking);
+-      entry.thinking = res.text;
+-      truncated ||= res.truncated;
+-      redacted ||= res.redacted;
+-    }
+-    // The encrypted signature can be extremely large and is not useful for history recall.
+-    if ("thinkingSignature" in entry) {
+-      delete entry.thinkingSignature;
+-      truncated = true;
+-    }
+-  }
+-  if (typeof entry.partialJson === "string") {
+-    const res = truncateHistoryText(entry.partialJson);
+-    entry.partialJson = res.text;
+-    truncated ||= res.truncated;
+-    redacted ||= res.redacted;
+-  }
+-  if (type === "image") {
+-    const data = typeof entry.data === "string" ? entry.data : undefined;
+-    const bytes = data ? data.length : undefined;
+-    if ("data" in entry) {
+-      delete entry.data;
+-      truncated = true;
+-    }
+-    entry.omitted = true;
+-    if (bytes !== undefined) {
+-      entry.bytes = bytes;
+-    }
+-  }
+-  return { block: entry, truncated, redacted };
+-}
+-
+-function sanitizeHistoryMessage(message: unknown): {
+-  message: unknown;
+-  truncated: boolean;
+-  redacted: boolean;
+-} {
+-  if (!message || typeof message !== "object") {
+-    return { message, truncated: false, redacted: false };
+-  }
+-  const entry = { ...(message as Record<string, unknown>) };
+-  let truncated = false;
+-  let redacted = false;
+-  // Tool result details often contain very large nested payloads.
+-  if ("details" in entry) {
+-    delete entry.details;
+-    truncated = true;
+-  }
+-  if ("usage" in entry) {
+-    delete entry.usage;
+-    truncated = true;
+-  }
+-  if ("cost" in entry) {
+-    delete entry.cost;
+-    truncated = true;
+-  }
+-
+-  if (typeof entry.content === "string") {
+-    const res = truncateHistoryText(entry.content);
+-    entry.content = res.text;
+-    truncated ||= res.truncated;
+-    redacted ||= res.redacted;
+-  } else if (Array.isArray(entry.content)) {
+-    const updated = entry.content.map((block) => sanitizeHistoryContentBlock(block));
+-    entry.content = updated.map((item) => item.block);
+-    truncated ||= updated.some((item) => item.truncated);
+-    redacted ||= updated.some((item) => item.redacted);
+-  }
+-  if (typeof entry.text === "string") {
+-    const res = truncateHistoryText(entry.text);
+-    entry.text = res.text;
+-    truncated ||= res.truncated;
+-    redacted ||= res.redacted;
+-  }
+-  return { message: entry, truncated, redacted };
+-}
+-
+ function enforceSessionsHistoryHardCap(params: {
+   items: unknown[];
+   bytes: number;

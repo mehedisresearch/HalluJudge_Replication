@@ -1,0 +1,402 @@
+diff --git a/GUI/NewProjectSettings.py b/GUI/NewProjectSettings.py
+index 9272254d..76b550ce 100644
+--- a/GUI/NewProjectSettings.py
++++ b/GUI/NewProjectSettings.py
+@@ -17,6 +17,7 @@
+ from PySubtitle.SubtitleProject import SubtitleProject
+ from PySubtitle.SubtitleScene import SubtitleScene
+ from PySubtitle.Helpers.Localization import _
++from PySubtitle.SubtitleFormatRegistry import SubtitleFormatRegistry
+ 
+ if os.environ.get("DEBUG_MODE") == "1":
+     try:
+@@ -34,7 +35,8 @@ class NewProjectSettings(QDialog):
+         'max_batch_size': (int, _("Most lines to send in each batch")),
+         'preprocess_subtitles': (bool, _("Preprocess subtitles before batching")),
+         'instruction_file': (str, _("Detailed instructions for the translator")),
+-        'prompt': (str, _("High-level instructions for the translator"))
++        'prompt': (str, _("High-level instructions for the translator")),
++        'format': (str, _("Output subtitle format"))
+     }
+ 
+     def __init__(self, datamodel : ProjectDataModel, parent=None):
+@@ -56,6 +58,10 @@ def __init__(self, datamodel : ProjectDataModel, parent=None):
+         self.OPTIONS['model'] = (available_models, self.OPTIONS['model'][1])
+         self.settings['model'] = datamodel.selected_model
+ 
++        formats = SubtitleFormatRegistry.enumerate_formats()
++        self.OPTIONS['format'] = (formats, _("Output subtitle format"))
++        self.settings['format'] = self.settings.get('format', formats[0] if formats else None)
++
+         instruction_files = GetInstructionsFiles()
+         if instruction_files:
+             self.OPTIONS['instruction_file'] = (instruction_files, self.OPTIONS['instruction_file'][1])
+diff --git a/GUI/Widgets/ProjectSettings.py b/GUI/Widgets/ProjectSettings.py
+index 7fda5992..452d4257 100644
+--- a/GUI/Widgets/ProjectSettings.py
++++ b/GUI/Widgets/ProjectSettings.py
+@@ -19,6 +19,7 @@
+ 
+ from GUI.Widgets.Widgets import OptionsGrid, TextBoxEditor
+ from PySubtitle.Helpers import GetValueName
++from PySubtitle.SubtitleFormatRegistry import SubtitleFormatRegistry
+ from PySubtitle.Options import Options
+ from PySubtitle.Helpers.Parse import ParseNames
+ from PySubtitle.SettingsType import SettingType, SettingsType
+@@ -42,6 +43,7 @@ def __init__(self, action_handler : ProjectActions|None = None, parent=None):
+         self.action_handler : ProjectActions|None = action_handler
+         self.provider_list = sorted(TranslationProvider.get_providers())
+         self.model_list : list[str] = []
++        self.format_list : list[str] = SubtitleFormatRegistry.enumerate_formats()
+         self.widgets : dict[str, QLineEdit|QCheckBox|QComboBox] = {}
+         self.settings : SettingsType = SettingsType()
+         self.current_provider : str|None = None
+@@ -68,6 +70,7 @@ def GetSettings(self) -> SettingsType:
+             'substitution_mode': self._gettextvalue('substitution_mode'),
+             'model': self._gettextvalue('model') if 'model' in self.widgets else self.settings.get('model'),
+             'provider': self._gettextvalue('provider') if 'provider' in self.widgets else self.settings.get('provider'),
++            'format': self._gettextvalue('format')
+         })
+ 
+         return settings
+@@ -133,6 +136,7 @@ def BuildForm(self, settings : dict):
+             self.AddMultiLineOption(_("Names"), settings, 'names')
+             self.AddMultiLineOption(_("Substitutions"), settings, 'substitutions')
+             self.AddDropdownOption(_("Substitution Mode"), settings, 'substitution_mode', Substitutions.Mode)
++            self.AddDropdownOption(_("Format"), settings, 'format', self.format_list)
+             self.AddButton("", _("Edit Instructions"), self._edit_instructions)
+             self.AddButton("", _("Copy From Another Project"), self._copy_from_another_project)
+             if len(self.provider_list) > 1:
+diff --git a/PySubtitle/Formats/AssFileHandler.py b/PySubtitle/Formats/AssFileHandler.py
+index 35ee9068..c84796a0 100644
+--- a/PySubtitle/Formats/AssFileHandler.py
++++ b/PySubtitle/Formats/AssFileHandler.py
+@@ -214,4 +214,16 @@ def _build_metadata(self, subs : pysubs2.SSAFile, metadata : dict) -> None:
+         # Restore aegisub project data if present
+         if 'aegisub_project' in metadata and hasattr(subs, 'aegisub_project'):
+             subs.aegisub_project.update(metadata['aegisub_project'])
++
++    def convert_from(self, data: SubtitleData) -> SubtitleData:
++        """Convert subtitle data from another format to ASS."""
++        new_data = super().convert_from(data)
++        metadata = new_data.metadata or {}
++        metadata['format'] = 'ass'
++        styles = metadata.get('styles', {})
++        if 'Default' not in styles:
++            styles['Default'] = {}
++        metadata['styles'] = styles
++        new_data.metadata = metadata
++        return new_data
+     
+diff --git a/PySubtitle/Formats/SrtFileHandler.py b/PySubtitle/Formats/SrtFileHandler.py
+index 7f120d68..670d87b4 100644
+--- a/PySubtitle/Formats/SrtFileHandler.py
++++ b/PySubtitle/Formats/SrtFileHandler.py
+@@ -77,6 +77,18 @@ def compose(self, data: SubtitleData) -> str:
+             srt_items.append(srt_item)
+         
+         return srt.compose(srt_items, reindex=False)  # We handle reindexing above
++
++    def convert_from(self, data: SubtitleData) -> SubtitleData:
++        """Convert subtitle data from another format to SRT."""
++        new_data = super().convert_from(data)
++        metadata = {'format': 'srt'}
++        # Preserve basic metadata like Title/Language if present
++        if 'Title' in new_data.metadata:
++            metadata['Title'] = new_data.metadata['Title']
++        if 'Language' in new_data.metadata:
++            metadata['Language'] = new_data.metadata['Language']
++        new_data.metadata = metadata
++        return new_data
+     
+ 
+     def _parse_srt_items(self, source) -> Iterator[SubtitleLine]:
+diff --git a/PySubtitle/SubtitleFileHandler.py b/PySubtitle/SubtitleFileHandler.py
+index 66972970..1b1b50ef 100644
+--- a/PySubtitle/SubtitleFileHandler.py
++++ b/PySubtitle/SubtitleFileHandler.py
+@@ -58,6 +58,21 @@ def compose(self, data: SubtitleData) -> str:
+             str: Formatted subtitle content
+         """
+         pass
++
++    def convert_from(self, data: SubtitleData) -> SubtitleData:
++        """Create a new :class:`SubtitleData` instance using this handler.
++
++        The default implementation performs a deep copy of subtitle lines and
++        metadata. Handlers may override to perform format-specific
++        adjustments.
++        """
++        from copy import deepcopy
++
++        return SubtitleData(
++            lines=deepcopy(data.lines),
++            metadata=deepcopy(data.metadata),
++            start_line_number=data.start_line_number,
++        )
+     
+     def get_file_extensions(self) -> list[str]:
+         """
+diff --git a/PySubtitle/SubtitleProject.py b/PySubtitle/SubtitleProject.py
+index da70f0f1..5f292744 100644
+--- a/PySubtitle/SubtitleProject.py
++++ b/PySubtitle/SubtitleProject.py
+@@ -33,6 +33,7 @@ def __init__(self, options : Options):
+         :param options: Only used to set the project mode
+         """
+         self.subtitles: Subtitles = Subtitles(VoidFileHandler())
++        self.previous_subtitles: Subtitles | None = None
+         self.events = TranslationEvents()
+         self.projectfile : str|None = None
+         self.read_project : bool = False
+@@ -135,7 +136,10 @@ def SaveOriginal(self, outputpath : str|None = None):
+         """
+         try:
+             with self.lock:
+-                #TODO: detect the format from the output path and instantiate an appopriate file handler
++                if outputpath:
++                    ext = os.path.splitext(outputpath)[1]
++                    if ext not in self.subtitles.file_handler.get_file_extensions():
++                        self.ConvertFormat(ext)
+                 self.subtitles.SaveOriginal(outputpath)
+ 
+         except Exception as e:
+@@ -147,7 +151,10 @@ def SaveTranslation(self, outputpath : str|None = None):
+         """
+         try:
+             with self.lock:
+-                #TODO: detect the format from the output path and instantiate an appopriate file handler
++                if outputpath:
++                    ext = os.path.splitext(outputpath)[1]
++                    if ext not in self.subtitles.file_handler.get_file_extensions():
++                        self.ConvertFormat(ext)
+                 self.subtitles.SaveTranslation(outputpath)
+ 
+         except Exception as e:
+@@ -171,9 +178,54 @@ def LoadSubtitleFile(self, filepath: str) -> Subtitles:
+         with self.lock:
+             self.subtitles = Subtitles(handler, filepath)
+             self.subtitles.LoadSubtitles()
++            self.subtitles.UpdateProjectSettings(SettingsType({'format': extension}))
+ 
+         return self.subtitles
+ 
++    def ConvertFormat(self, target_extension: str) -> None:
++        """Convert the project's subtitles to a different format."""
++        target_extension = target_extension if target_extension.startswith('.') else f'.{target_extension}'
++        with self.lock:
++            current_exts = self.subtitles.file_handler.get_file_extensions()
++            if target_extension in current_exts:
++                return
++
++            handler = SubtitleFormatRegistry.create_handler(target_extension)
++            from copy import deepcopy
++            from PySubtitle.SubtitleData import SubtitleData
++
++            self.previous_subtitles = self.subtitles
++            try:
++                # Create a new Subtitles instance with the target handler
++                new_subtitles = Subtitles(handler)
++                new_subtitles.originals = deepcopy(self.subtitles.originals) if self.subtitles.originals else None
++                new_subtitles.scenes = deepcopy(self.subtitles.scenes) if self.subtitles.scenes else []
++                new_subtitles.start_line_number = self.subtitles.start_line_number
++                new_subtitles.sourcepath = self.subtitles.sourcepath
++                new_subtitles.outputpath = self.subtitles.outputpath
++                new_subtitles.settings = deepcopy(self.subtitles.settings)
++
++                # Prepare subtitle data for translation conversion
++                data = SubtitleData(
++                    lines=deepcopy(self.subtitles.translated) if self.subtitles.translated else [],
++                    metadata=deepcopy(self.subtitles.metadata),
++                    start_line_number=self.subtitles.start_line_number,
++                )
++                converted = handler.convert_from(data)
++                # Validate by attempting to compose the converted data
++                handler.compose(converted)
++                new_subtitles.translated = converted.lines if converted.lines else None
++                new_subtitles.metadata = converted.metadata
++
++                new_subtitles.UpdateOutputPath(extension=target_extension)
++                new_subtitles.UpdateProjectSettings(SettingsType({'format': target_extension}))
++                self.subtitles = new_subtitles
++            except Exception:
++                self.subtitles = self.previous_subtitles or self.subtitles
++                self.previous_subtitles = None
++                raise
++            self.previous_subtitles = None
++
+     def SaveProjectFile(self, projectfile : str|None = None) -> None:
+         """
+         Write a set of subtitles to a project file
+@@ -238,6 +290,9 @@ def ReadProjectFile(self, filepath : str|None = None) -> Subtitles|None:
+                         logging.warning(_("Unknown file type {extension}").format(extension = ext))
+ 
+                 subtitles.Sanitise()
++                if not subtitles.settings.get('format'):
++                    ext = os.path.splitext(subtitles.outputpath)[1] if subtitles.outputpath else subtitles.file_handler.get_file_extensions()[0]
++                    subtitles.UpdateProjectSettings(SettingsType({'format': ext}))
+                 self.subtitles = subtitles
+                 return subtitles
+ 
+@@ -277,6 +332,12 @@ def UpdateProjectSettings(self, settings: SettingsType) -> None:
+             if not self.subtitles:
+                 return
+ 
++            if 'format' in settings:
++                desired_format = settings.get('format')
++                current_exts = self.subtitles.file_handler.get_file_extensions()
++                if desired_format and desired_format not in current_exts:
++                    self.ConvertFormat(str(desired_format))
++
+             common_keys = settings.keys() & self.subtitles.settings.keys()
+             if all(settings.get(key) == self.subtitles.settings.get(key) for key in common_keys):
+                 return
+@@ -284,7 +345,7 @@ def UpdateProjectSettings(self, settings: SettingsType) -> None:
+             self.subtitles.UpdateProjectSettings(settings)
+ 
+         if self.subtitles.scenes:
+-            self.subtitles.UpdateOutputPath()
++            self.subtitles.UpdateOutputPath(extension=self.subtitles.settings.get('format'))
+             self.needs_writing = True
+ 
+     def WriteProjectToFile(self, projectfile: str, encoder_class: type|None = None) -> None:
+diff --git a/PySubtitle/Subtitles.py b/PySubtitle/Subtitles.py
+index 45407500..e2600031 100644
+--- a/PySubtitle/Subtitles.py
++++ b/PySubtitle/Subtitles.py
+@@ -46,7 +46,8 @@ class Subtitles:
+         'substitution_mode': None,
+         'include_original': None,
+         'add_right_to_left_markers': None,
+-        'instruction_file': None
++        'instruction_file': None,
++        'format': None
+     })
+ 
+     def __init__(self, file_handler: SubtitleFileHandler, filepath: str | None = None, outputpath: str | None = None,
+@@ -388,12 +389,12 @@ def UpdateProjectSettings(self, settings: SettingsType) -> None:
+ 
+             self._update_compatibility(self.settings)
+ 
+-    def UpdateOutputPath(self, outputpath: str|None = None) -> None:
++    def UpdateOutputPath(self, outputpath: str|None = None, extension: str|None = None) -> None:
+         """
+         Set or generate the output path for the translated subtitles
+         """
+         if not outputpath:
+-            outputpath = GetOutputPath(self.sourcepath, self.target_language)
++            outputpath = GetOutputPath(self.sourcepath, self.target_language, extension)
+         self.outputpath = outputpath
+ 
+     def PreProcess(self, preprocessor: SubtitleProcessor) -> None:
+diff --git a/PySubtitle/UnitTests/test_SubtitleFormatConversion.py b/PySubtitle/UnitTests/test_SubtitleFormatConversion.py
+new file mode 100644
+index 00000000..ad7e7416
+--- /dev/null
++++ b/PySubtitle/UnitTests/test_SubtitleFormatConversion.py
+@@ -0,0 +1,84 @@
++import os
++import tempfile
++import unittest
++from copy import deepcopy
++
++from PySubtitle.Options import Options
++from PySubtitle.SubtitleProject import SubtitleProject
++from PySubtitle.Formats.SrtFileHandler import SrtFileHandler
++from PySubtitle.Formats.AssFileHandler import AssFileHandler
++from PySubtitle.SubtitleSerialisation import SubtitleEncoder
++
++ASS_SAMPLE = """[Script Info]
++Title: Sample ASS
++ScriptType: v4.00+
++
++[V4+ Styles]
++Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
++Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,0,0,0,1
++
++[Events]
++Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
++Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello ASS!
++"""
++
++SRT_SAMPLE = """1\n00:00:01,000 --> 00:00:02,000\nHello SRT!\n"""
++
++class TestSubtitleFormatConversion(unittest.TestCase):
++    def _write_temp(self, suffix: str, content: str) -> str:
++        f = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
++        f.write(content.encode("utf-8"))
++        f.flush()
++        f.close()
++        return f.name
++
++    def test_ass_to_srt_conversion(self):
++        ass_path = self._write_temp(".ass", ASS_SAMPLE)
++        project = SubtitleProject(Options())
++        project.InitialiseProject(ass_path)
++        self.assertIsInstance(project.subtitles.file_handler, AssFileHandler)
++        out_path = ass_path + ".srt"
++        project.ConvertFormat('.srt')
++        self.assertIsInstance(project.subtitles.file_handler, SrtFileHandler)
++        project.SaveOriginal(out_path)
++        self.assertTrue(os.path.exists(out_path))
++
++    def test_srt_to_ass_conversion(self):
++        srt_path = self._write_temp(".srt", SRT_SAMPLE)
++        project = SubtitleProject(Options())
++        project.InitialiseProject(srt_path)
++        self.assertIsInstance(project.subtitles.file_handler, SrtFileHandler)
++        out_path = srt_path + ".ass"
++        project.ConvertFormat('.ass')
++        self.assertIsInstance(project.subtitles.file_handler, AssFileHandler)
++        project.SaveOriginal(out_path)
++        self.assertTrue(os.path.exists(out_path))
++
++    def test_project_roundtrip_after_conversion(self):
++        srt_path = self._write_temp(".srt", SRT_SAMPLE)
++        project = SubtitleProject(Options())
++        project.InitialiseProject(srt_path)
++        project.ConvertFormat('.ass')
++        tmp_project = tempfile.NamedTemporaryFile(delete=False, suffix=".subtrans")
++        tmp_project.close()
++        project.WriteProjectToFile(tmp_project.name, encoder_class=SubtitleEncoder)
++
++        project2 = SubtitleProject(Options())
++        project2.ReadProjectFile(tmp_project.name)
++        self.assertIsInstance(project2.subtitles.file_handler, AssFileHandler)
++        self.assertEqual(project2.subtitles.settings.get('format'), '.ass')
++
++    def test_translation_data_converted(self):
++        srt_path = self._write_temp(".srt", SRT_SAMPLE)
++        project = SubtitleProject(Options())
++        project.InitialiseProject(srt_path)
++        # Set translated lines based on originals
++        translated = deepcopy(project.subtitles.originals)
++        translated[0].text = "Bonjour SRT!"
++        project.subtitles.translated = translated
++        project.ConvertFormat('.ass')
++        self.assertEqual(project.subtitles.translated[0].text, "Bonjour SRT!")
++        self.assertEqual(project.subtitles.metadata.get('format'), 'ass')
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/docs/multi-format-support-proposal.md b/docs/multi-format-support-proposal.md
+index f4837feb..20fdd2af 100644
+--- a/docs/multi-format-support-proposal.md
++++ b/docs/multi-format-support-proposal.md
+@@ -38,8 +38,14 @@ This document captures the architecture and decisions behind LLM-Subtrans's mult
+ ```python
+ try:
+   new_handler = SubtitleFormatRegistry.create_handler(target_extension)
+-  converted_subtitles = new_handler.convert_from(self.subtitles)
+-  self.subtitles = converted_subtitles
++  data = SubtitleData(
++      lines=self.subtitles.translated,
++      metadata=self.subtitles.metadata,
++      start_line_number=self.subtitles.start_line_number,
++  )
++  converted_data = new_handler.convert_from(data)
++  self.subtitles.translated = converted_data.lines
++  self.subtitles.metadata = converted_data.metadata
+ except Exception as e:
+   logging.error(...)
+ ```

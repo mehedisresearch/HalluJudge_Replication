@@ -1,0 +1,188 @@
+diff --git a/config/auth/registry.go b/config/auth/registry.go
+index 37796650..f7e25176 100644
+--- a/config/auth/registry.go
++++ b/config/auth/registry.go
+@@ -2,6 +2,7 @@ package auth
+ 
+ import (
+ 	"fmt"
++	"strings"
+ 
+ 	"github.com/distribution/reference"
+ )
+@@ -57,8 +58,15 @@ func ParseImageRef(imageRef string) (ImageReference, error) {
+ // This is useful for using with containerd authorizers.
+ // Naturally this only transforms docker hub URLs.
+ func resolveRegistryHost(host string) string {
++	// Strip http:// and https:// prefixes if present
++	if strings.HasPrefix(host, "https://") {
++		host = strings.TrimPrefix(host, "https://")
++	} else if strings.HasPrefix(host, "http://") {
++		host = strings.TrimPrefix(host, "http://")
++	}
++
+ 	switch host {
+-	case "index.docker.io", "docker.io", IndexDockerIO, "registry-1.docker.io":
++	case "index.docker.io", "docker.io", "index.docker.io/v1/", "registry-1.docker.io":
+ 		return IndexDockerIO
+ 	}
+ 	return host
+diff --git a/config/auth/registry_unit_test.go b/config/auth/registry_unit_test.go
+index f649f60e..c89df39f 100644
+--- a/config/auth/registry_unit_test.go
++++ b/config/auth/registry_unit_test.go
+@@ -11,8 +11,10 @@ func TestResolveRegistryHost(t *testing.T) {
+ 	require.Equal(t, IndexDockerIO, resolveRegistryHost("docker.io"))
+ 	require.Equal(t, IndexDockerIO, resolveRegistryHost("registry-1.docker.io"))
+ 	require.Equal(t, "foobar.com", resolveRegistryHost("foobar.com"))
+-	require.Equal(t, "http://foobar.com", resolveRegistryHost("http://foobar.com"))
+-	require.Equal(t, "https://foobar.com", resolveRegistryHost("https://foobar.com"))
+-	require.Equal(t, "http://foobar.com:8080", resolveRegistryHost("http://foobar.com:8080"))
+-	require.Equal(t, "https://foobar.com:8080", resolveRegistryHost("https://foobar.com:8080"))
++	require.Equal(t, "foobar.com", resolveRegistryHost("http://foobar.com"))
++	require.Equal(t, "foobar.com", resolveRegistryHost("https://foobar.com"))
++	require.Equal(t, "foobar.com:8080", resolveRegistryHost("http://foobar.com:8080"))
++	require.Equal(t, "foobar.com:8080", resolveRegistryHost("https://foobar.com:8080"))
++	// Test the specific case mentioned in the problem statement
++	require.Equal(t, IndexDockerIO, resolveRegistryHost("https://index.docker.io/v1/"))
+ }
+diff --git a/config/config.go b/config/config.go
+index 58e6e0db..45d18fa4 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -207,23 +207,54 @@ func (c *Config) Save() error {
+ 
+ // resolveAuthConfigForHostname performs the actual auth config resolution
+ func (c *Config) resolveAuthConfigForHostname(hostname string) (AuthConfig, error) {
+-	// Check credential helpers first
+-	if helper, exists := c.CredentialHelpers[hostname]; exists {
+-		return c.resolveFromCredentialHelper(helper, hostname)
++	// Generate possible hostname variants for lookup
++	hostVariants := []string{hostname}
++
++	// Strip http:// and https:// prefixes for hostname normalization
++	normalizedHostname := hostname
++	switch {
++	case strings.HasPrefix(hostname, "https://"):
++		normalizedHostname = strings.TrimPrefix(hostname, "https://")
++	case strings.HasPrefix(hostname, "http://"):
++		normalizedHostname = strings.TrimPrefix(hostname, "http://")
++	}
++
++	// Always append both stripped hostname and both scheme variants for cross-scheme lookups
++	if normalizedHostname != hostname {
++		hostVariants = append(hostVariants, normalizedHostname)
++	}
++	hostVariants = append(hostVariants, "https://"+normalizedHostname, "http://"+normalizedHostname)
++
++	// Normalize Docker Hub registry hosts
++	switch normalizedHostname {
++	case "index.docker.io", "docker.io", "index.docker.io/v1/", "registry-1.docker.io":
++		normalizedHostname = auth.IndexDockerIO
++		hostVariants = append(hostVariants, normalizedHostname)
++	}
++
++	// Check credential helpers first (try all variants)
++	for _, variant := range hostVariants {
++		if helper, exists := c.CredentialHelpers[variant]; exists {
++			return c.resolveFromCredentialHelper(helper, variant)
++		}
+ 	}
+ 
+ 	// Check global credential store
+ 	if c.CredentialsStore != "" {
+-		if authConfig, err := c.resolveFromCredentialHelper(c.CredentialsStore, hostname); err == nil {
+-			if authConfig.Username != "" || authConfig.Password != "" {
+-				return authConfig, nil
++		for _, variant := range hostVariants {
++			if authConfig, err := c.resolveFromCredentialHelper(c.CredentialsStore, variant); err == nil {
++				if authConfig.Username != "" || authConfig.Password != "" {
++					return authConfig, nil
++				}
+ 			}
+ 		}
+ 	}
+ 
+-	// Check stored auth configs
+-	if authConfig, exists := c.AuthConfigs[hostname]; exists {
+-		return c.processStoredAuthConfig(authConfig, hostname)
++	// Check stored auth configs (try all variants)
++	for _, variant := range hostVariants {
++		if authConfig, exists := c.AuthConfigs[variant]; exists {
++			return c.processStoredAuthConfig(authConfig, variant)
++		}
+ 	}
+ 
+ 	// Fallback to default credential helper
+diff --git a/config/config_test.go b/config/config_test.go
+index 5a2e1f91..aa6a1210 100644
+--- a/config/config_test.go
++++ b/config/config_test.go
+@@ -129,3 +129,67 @@ func TestConfigSave(t *testing.T) {
+ 	require.Equal(t, c.CurrentContext, cfg.CurrentContext)
+ 	require.Equal(t, c.AuthConfigs, cfg.AuthConfigs)
+ }
++
++func TestConfig_AuthConfigForHostname_URLPrefixes(t *testing.T) {
++	config := Config{
++		AuthConfigs: map[string]AuthConfig{
++			"https://index.docker.io/v1/":  {Username: "dockeruser", Password: "dockerpass"},
++			"https://registry.example.com": {Username: "exampleuser", Password: "examplepass"},
++			"http://unsecure.registry.com": {Username: "unsecureuser", Password: "unsecurepass"},
++		},
++	}
++
++	t.Run("https prefix should resolve to docker hub", func(t *testing.T) {
++		authConfig, err := config.AuthConfigForHostname("https://index.docker.io/v1/")
++		require.NoError(t, err)
++		require.Equal(t, "dockeruser", authConfig.Username)
++		require.Equal(t, "dockerpass", authConfig.Password)
++	})
++
++	t.Run("https prefix should be stripped and found", func(t *testing.T) {
++		authConfig, err := config.AuthConfigForHostname("https://registry.example.com")
++		require.NoError(t, err)
++		require.Equal(t, "exampleuser", authConfig.Username)
++		require.Equal(t, "examplepass", authConfig.Password)
++	})
++
++	t.Run("http prefix should be stripped and found", func(t *testing.T) {
++		authConfig, err := config.AuthConfigForHostname("http://unsecure.registry.com")
++		require.NoError(t, err)
++		require.Equal(t, "unsecureuser", authConfig.Username)
++		require.Equal(t, "unsecurepass", authConfig.Password)
++	})
++
++	t.Run("hostname without prefix should resolve to stored config with prefix", func(t *testing.T) {
++		authConfig, err := config.AuthConfigForHostname("registry.example.com")
++		require.NoError(t, err)
++		require.Equal(t, "exampleuser", authConfig.Username)
++		require.Equal(t, "examplepass", authConfig.Password)
++	})
++
++	t.Run("docker.io variants should resolve to docker hub config", func(t *testing.T) {
++		authConfig, err := config.AuthConfigForHostname("docker.io")
++		require.NoError(t, err)
++		require.Equal(t, "dockeruser", authConfig.Username)
++		require.Equal(t, "dockerpass", authConfig.Password)
++
++		authConfig2, err := config.AuthConfigForHostname("index.docker.io")
++		require.NoError(t, err)
++		require.Equal(t, "dockeruser", authConfig2.Username)
++		require.Equal(t, "dockerpass", authConfig2.Password)
++	})
++
++	t.Run("cross-scheme lookups should work", func(t *testing.T) {
++		// Config stored with https://, but lookup with http:// should still work
++		authConfig, err := config.AuthConfigForHostname("http://registry.example.com")
++		require.NoError(t, err)
++		require.Equal(t, "exampleuser", authConfig.Username)
++		require.Equal(t, "examplepass", authConfig.Password)
++
++		// Config stored with http://, but lookup with https:// should still work
++		authConfig2, err := config.AuthConfigForHostname("https://unsecure.registry.com")
++		require.NoError(t, err)
++		require.Equal(t, "unsecureuser", authConfig2.Username)
++		require.Equal(t, "unsecurepass", authConfig2.Password)
++	})
++}

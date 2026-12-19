@@ -1,0 +1,208 @@
+diff --git a/src/Aspire.Cli/Commands/AddCommand.cs b/src/Aspire.Cli/Commands/AddCommand.cs
+index ea2a2991574..78af8dcf142 100644
+--- a/src/Aspire.Cli/Commands/AddCommand.cs
++++ b/src/Aspire.Cli/Commands/AddCommand.cs
+@@ -6,7 +6,7 @@
+ using Aspire.Cli.Configuration;
+ using Aspire.Cli.DotNet;
+ using Aspire.Cli.Interaction;
+-using Aspire.Cli.NuGet;
++using Aspire.Cli.Packaging;
+ using Aspire.Cli.Projects;
+ using Aspire.Cli.Resources;
+ using Aspire.Cli.Telemetry;
+@@ -19,18 +19,18 @@ namespace Aspire.Cli.Commands;
+ internal sealed class AddCommand : BaseCommand
+ {
+     private readonly IDotNetCliRunner _runner;
+-    private readonly INuGetPackageCache _nuGetPackageCache;
++    private readonly IPackagingService _packagingService;
+     private readonly IInteractionService _interactionService;
+     private readonly IProjectLocator _projectLocator;
+     private readonly IAddCommandPrompter _prompter;
+     private readonly AspireCliTelemetry _telemetry;
+     private readonly IDotNetSdkInstaller _sdkInstaller;
+ 
+-    public AddCommand(IDotNetCliRunner runner, INuGetPackageCache nuGetPackageCache, IInteractionService interactionService, IProjectLocator projectLocator, IAddCommandPrompter prompter, AspireCliTelemetry telemetry, IDotNetSdkInstaller sdkInstaller, IFeatures features, ICliUpdateNotifier updateNotifier)
++    public AddCommand(IDotNetCliRunner runner, IPackagingService packagingService, IInteractionService interactionService, IProjectLocator projectLocator, IAddCommandPrompter prompter, AspireCliTelemetry telemetry, IDotNetSdkInstaller sdkInstaller, IFeatures features, ICliUpdateNotifier updateNotifier)
+         : base("add", AddCommandStrings.Description, features, updateNotifier)
+     {
+         ArgumentNullException.ThrowIfNull(runner);
+-        ArgumentNullException.ThrowIfNull(nuGetPackageCache);
++        ArgumentNullException.ThrowIfNull(packagingService);
+         ArgumentNullException.ThrowIfNull(interactionService);
+         ArgumentNullException.ThrowIfNull(projectLocator);
+         ArgumentNullException.ThrowIfNull(prompter);
+@@ -38,7 +38,7 @@ public AddCommand(IDotNetCliRunner runner, INuGetPackageCache nuGetPackageCache,
+         ArgumentNullException.ThrowIfNull(sdkInstaller);
+ 
+         _runner = runner;
+-        _nuGetPackageCache = nuGetPackageCache;
++        _packagingService = packagingService;
+         _interactionService = interactionService;
+         _projectLocator = projectLocator;
+         _prompter = prompter;
+@@ -91,11 +91,17 @@ protected override async Task<int> ExecuteAsync(ParseResult parseResult, Cancell
+ 
+             var packages = await _interactionService.ShowStatusAsync(
+                 AddCommandStrings.SearchingForAspirePackages,
+-                () => _nuGetPackageCache.GetIntegrationPackagesAsync(
+-                    workingDirectory: effectiveAppHostProjectFile.Directory!,
+-                    prerelease: true,
+-                    nugetConfigFile: null,
+-                    cancellationToken: cancellationToken)
++                async () =>
++                {
++                    // Get channels and find the implicit channel, similar to how templates are handled
++                    var channels = await _packagingService.GetChannelsAsync(cancellationToken);
++                    var implicitChannel = channels.Single(c => c.Type == PackageChannelType.Implicit);
++                    
++                    // Use the implicit channel to get integration packages
++                    return await implicitChannel.GetIntegrationPackagesAsync(
++                        workingDirectory: effectiveAppHostProjectFile.Directory!,
++                        cancellationToken: cancellationToken);
++                }
+                 );
+ 
+             if (!packages.Any())
+diff --git a/src/Aspire.Cli/Packaging/PackageChannel.cs b/src/Aspire.Cli/Packaging/PackageChannel.cs
+index 3376c6386e0..3be0e5af1a4 100644
+--- a/src/Aspire.Cli/Packaging/PackageChannel.cs
++++ b/src/Aspire.Cli/Packaging/PackageChannel.cs
+@@ -49,6 +49,41 @@ public async Task<IEnumerable<NuGetPackage>> GetTemplatePackagesAsync(DirectoryI
+         return filteredPackages;
+     }
+ 
++    public async Task<IEnumerable<NuGetPackage>> GetIntegrationPackagesAsync(DirectoryInfo workingDirectory, CancellationToken cancellationToken)
++    {
++        var tasks = new List<Task<IEnumerable<NuGetPackage>>>();
++
++        using var tempNuGetConfig = Type is PackageChannelType.Explicit ? await TemporaryNuGetConfig.CreateAsync(Mappings!) : null;
++
++        if (Quality is PackageChannelQuality.Stable || Quality is PackageChannelQuality.Both)
++        {
++            tasks.Add(nuGetPackageCache.GetIntegrationPackagesAsync(workingDirectory, false, tempNuGetConfig?.ConfigFile, cancellationToken));
++        }
++
++        if (Quality is PackageChannelQuality.Prerelease || Quality is PackageChannelQuality.Both)
++        {
++            tasks.Add(nuGetPackageCache.GetIntegrationPackagesAsync(workingDirectory, true, tempNuGetConfig?.ConfigFile, cancellationToken));
++        }
++
++        var packageResults = await Task.WhenAll(tasks);
++
++        var packages = packageResults
++            .SelectMany(p => p)
++            .DistinctBy(p => $"{p.Id}-{p.Version}");
++
++        // When doing a `dotnet package search` the the results may include stable packages even when searching for
++        // prerelease packages. This filters out this noise.
++        var filteredPackages = packages.Where(p => new { SemVer = SemVersion.Parse(p.Version), Quality = Quality } switch
++        {
++            { Quality: PackageChannelQuality.Both } => true,
++            { Quality: PackageChannelQuality.Stable, SemVer: { IsPrerelease: false } } => true,
++            { Quality: PackageChannelQuality.Prerelease, SemVer: { IsPrerelease: true } } => true,
++            _ => false
++        });
++
++        return filteredPackages;
++    }
++
+     public static PackageChannel CreateExplicitChannel(string name, PackageChannelQuality quality, PackageMapping[]? mappings, INuGetPackageCache nuGetPackageCache)
+     {
+         return new PackageChannel(name, quality, mappings, nuGetPackageCache);
+diff --git a/tests/Aspire.Cli.Tests/Commands/AddCommandTests.cs b/tests/Aspire.Cli.Tests/Commands/AddCommandTests.cs
+index ff6c2a07b53..d1cb2cdbeff 100644
+--- a/tests/Aspire.Cli.Tests/Commands/AddCommandTests.cs
++++ b/tests/Aspire.Cli.Tests/Commands/AddCommandTests.cs
+@@ -167,11 +167,16 @@ public async Task AddCommandSortsPackageVersions()
+     [Fact]
+     public async Task AddCommandSortsPackageVersionsWithPrerelease()
+     {
++        var searchedCallCount = 0;
+         IEnumerable<(string FriendlyName, NuGetPackage Package)>? promptedPackages = null;
+ 
+         using var workspace = TemporaryWorkspace.Create(outputHelper);
+         var services = CliTestHelper.CreateServiceCollection(workspace, outputHelper, options =>
+         {
++            // Disabled because we are call counting package searches and the CLI
++            // package search that happens in the background interferes with the count
++            // non-deterministically.
++            options.DisabledFeatures = [KnownFeatures.UpdateNotificationsEnabled];
+ 
+             options.AddCommandPrompterFactory = (sp) =>
+             {
+@@ -194,31 +199,43 @@ public async Task AddCommandSortsPackageVersionsWithPrerelease()
+                 var runner = new TestDotNetCliRunner();
+                 runner.SearchPackagesAsyncCallback = (dir, query, prerelease, take, skip, nugetSource, options, cancellationToken) =>
+                 {
+-                    var redis92Package = new NuGetPackage()
+-                    {
+-                        Id = "Aspire.Hosting.Redis",
+-                        Source = "nuget",
+-                        Version = "9.2.0"
+-                    };
++                    searchedCallCount++;
+ 
+-                    var redis94PrereleasePackage = new NuGetPackage()
++                    if (prerelease)
+                     {
+-                        Id = "Aspire.Hosting.Redis",
+-                        Source = "nuget",
+-                        Version = "9.4.0-preview1.1234"
+-                    };
+-
+-                    var redis93Package = new NuGetPackage()
++                        var redis94PrereleasePackage = new NuGetPackage()
++                        {
++                            Id = "Aspire.Hosting.Redis",
++                            Source = "nuget",
++                            Version = "9.4.0-preview1.1234"
++                        };
++                        
++                        return (
++                            0, // Exit code.
++                            new NuGetPackage[] { redis94PrereleasePackage } // 
++                            );
++                    }
++                    else
+                     {
+-                        Id = "Aspire.Hosting.Redis",
+-                        Source = "nuget",
+-                        Version = "9.3.0"
+-                    };
+-
+-                    return (
+-                        0, // Exit code.
+-                        new NuGetPackage[] { redis92Package, redis94PrereleasePackage, redis93Package } // 
+-                        );
++                        var redis92Package = new NuGetPackage()
++                        {
++                            Id = "Aspire.Hosting.Redis",
++                            Source = "nuget",
++                            Version = "9.2.0"
++                        };
++
++                        var redis93Package = new NuGetPackage()
++                        {
++                            Id = "Aspire.Hosting.Redis",
++                            Source = "nuget",
++                            Version = "9.3.0"
++                        };
++
++                        return (
++                            0, // Exit code.
++                            new NuGetPackage[] { redis92Package, redis93Package } // 
++                            );
++                    }
+                 };
+ 
+                 runner.AddPackageAsyncCallback = (projectFilePath, packageName, packageVersion, nugetSource, options, cancellationToken) =>
+@@ -237,6 +254,7 @@ public async Task AddCommandSortsPackageVersionsWithPrerelease()
+ 
+         var exitCode = await result.InvokeAsync().WaitAsync(CliTestConstants.DefaultTimeout);
+         Assert.Equal(0, exitCode);
++        Assert.Equal(2, searchedCallCount);
+         Assert.Collection(
+             promptedPackages!,
+             p => Assert.Equal("9.4.0-preview1.1234", p.Package.Version),

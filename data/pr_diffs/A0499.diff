@@ -1,0 +1,1209 @@
+diff --git a/extensions/acpx/runtime-api.ts b/extensions/acpx/runtime-api.ts
+index 9a019cdd0e674..8d1d125f22675 100644
+--- a/extensions/acpx/runtime-api.ts
++++ b/extensions/acpx/runtime-api.ts
+@@ -1 +1 @@
+-export * from "../../src/plugin-sdk/acpx.js";
++export * from "openclaw/plugin-sdk/acpx";
+diff --git a/extensions/feishu/runtime-api.ts b/extensions/feishu/runtime-api.ts
+index cde6bbf5569df..ece8df41ccab3 100644
+--- a/extensions/feishu/runtime-api.ts
++++ b/extensions/feishu/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Feishu extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/feishu.js";
++export * from "openclaw/plugin-sdk/feishu";
+diff --git a/extensions/google/runtime-api.ts b/extensions/google/runtime-api.ts
+index 60e25c7303eb5..7deb5b38f92fb 100644
+--- a/extensions/google/runtime-api.ts
++++ b/extensions/google/runtime-api.ts
+@@ -1 +1 @@
+-export * from "../../src/plugin-sdk/google.js";
++export * from "openclaw/plugin-sdk/google";
+diff --git a/extensions/googlechat/runtime-api.ts b/extensions/googlechat/runtime-api.ts
+index cd47c0e56c74f..df946f8ec4a00 100644
+--- a/extensions/googlechat/runtime-api.ts
++++ b/extensions/googlechat/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Google Chat extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/googlechat.js";
++export * from "openclaw/plugin-sdk/googlechat";
+diff --git a/extensions/irc/src/runtime-api.ts b/extensions/irc/src/runtime-api.ts
+index 96e4bdbbe909f..40f35e1ad5396 100644
+--- a/extensions/irc/src/runtime-api.ts
++++ b/extensions/irc/src/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled IRC extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../../src/plugin-sdk/irc.js";
++export * from "openclaw/plugin-sdk/irc";
+diff --git a/extensions/line/runtime-api.ts b/extensions/line/runtime-api.ts
+index 53f1be0c51c12..b40e5c76e0ea2 100644
+--- a/extensions/line/runtime-api.ts
++++ b/extensions/line/runtime-api.ts
+@@ -1,12 +1,12 @@
+ // Private runtime barrel for the bundled LINE extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/line.js";
+-export { resolveExactLineGroupConfigKey } from "../../src/plugin-sdk/line-core.js";
++export * from "openclaw/plugin-sdk/line";
++export { resolveExactLineGroupConfigKey } from "openclaw/plugin-sdk/line-core";
+ export {
+   formatDocsLink,
+   setSetupChannelEnabled,
+   splitSetupEntries,
+   type ChannelSetupDmPolicy,
+   type ChannelSetupWizard,
+-} from "../../src/plugin-sdk/line-core.js";
++} from "openclaw/plugin-sdk/line-core";
+diff --git a/extensions/lobster/runtime-api.ts b/extensions/lobster/runtime-api.ts
+index 24898e04cf5fe..7ab2351b77d92 100644
+--- a/extensions/lobster/runtime-api.ts
++++ b/extensions/lobster/runtime-api.ts
+@@ -1 +1 @@
+-export * from "../../src/plugin-sdk/lobster.js";
++export * from "openclaw/plugin-sdk/lobster";
+diff --git a/extensions/mattermost/runtime-api.ts b/extensions/mattermost/runtime-api.ts
+index 2bc6543926201..d4e591c8c1ee9 100644
+--- a/extensions/mattermost/runtime-api.ts
++++ b/extensions/mattermost/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Mattermost extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/mattermost.js";
++export * from "openclaw/plugin-sdk/mattermost";
+diff --git a/extensions/msteams/runtime-api.ts b/extensions/msteams/runtime-api.ts
+index e2b7578039933..d32cb7b65d56c 100644
+--- a/extensions/msteams/runtime-api.ts
++++ b/extensions/msteams/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Microsoft Teams extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/msteams.js";
++export * from "openclaw/plugin-sdk/msteams";
+diff --git a/extensions/msteams/src/graph-upload.test.ts b/extensions/msteams/src/graph-upload.test.ts
+index 9da78c1ed611c..65a9f7059acf8 100644
+--- a/extensions/msteams/src/graph-upload.test.ts
++++ b/extensions/msteams/src/graph-upload.test.ts
+@@ -141,7 +141,7 @@ describe("resolveGraphChatId", () => {
+       }),
+     );
+     // Should filter by user AAD object ID
+-    const callUrl = (fetchFn.mock.calls[0] as [string, unknown])[0];
++    const callUrl = ((fetchFn.mock.calls[0] ?? []) as unknown as [string, unknown])[0];
+     expect(callUrl).toContain("user-aad-object-id-123");
+     expect(result).toBe("19:dm-chat-id@unq.gbl.spaces");
+   });
+diff --git a/extensions/msteams/src/messenger.test.ts b/extensions/msteams/src/messenger.test.ts
+index 2644092f12709..953bdc6269bf8 100644
+--- a/extensions/msteams/src/messenger.test.ts
++++ b/extensions/msteams/src/messenger.test.ts
+@@ -53,6 +53,8 @@ const runtimeStub: PluginRuntime = createPluginRuntimeMock({
+ const createNoopAdapter = (): MSTeamsAdapter => ({
+   continueConversation: async () => {},
+   process: async () => {},
++  updateActivity: async () => {},
++  deleteActivity: async () => {},
+ });
+ 
+ const createRecordedSendActivity = (
+@@ -75,12 +77,12 @@ const createRecordedSendActivity = (
+ const REVOCATION_ERROR = "Cannot perform 'set' on a proxy that has been revoked";
+ 
+ const createFallbackAdapter = (proactiveSent: string[]): MSTeamsAdapter => ({
++  ...createNoopAdapter(),
+   continueConversation: async (_appId, _reference, logic) => {
+     await logic({
+       sendActivity: createRecordedSendActivity(proactiveSent),
+     });
+   },
+-  process: async () => {},
+ });
+ 
+ describe("msteams messenger", () => {
+@@ -195,6 +197,8 @@ describe("msteams messenger", () => {
+           });
+         },
+         process: async () => {},
++        updateActivity: async () => {},
++        deleteActivity: async () => {},
+       };
+ 
+       const ids = await sendMSTeamsMessages({
+@@ -366,6 +370,8 @@ describe("msteams messenger", () => {
+           await logic({ sendActivity: createRecordedSendActivity(attempts, 503) });
+         },
+         process: async () => {},
++        updateActivity: async () => {},
++        deleteActivity: async () => {},
+       };
+ 
+       const ids = await sendMSTeamsMessages({
+diff --git a/extensions/msteams/src/monitor-handler.file-consent.test.ts b/extensions/msteams/src/monitor-handler.file-consent.test.ts
+index 5e610bfcfa664..39b6ea1b1ff87 100644
+--- a/extensions/msteams/src/monitor-handler.file-consent.test.ts
++++ b/extensions/msteams/src/monitor-handler.file-consent.test.ts
+@@ -42,6 +42,8 @@ function createDeps(): MSTeamsMessageHandlerDeps {
+   const adapter: MSTeamsAdapter = {
+     continueConversation: async () => {},
+     process: async () => {},
++    updateActivity: async () => {},
++    deleteActivity: async () => {},
+   };
+   const conversationStore: MSTeamsConversationStore = {
+     upsert: async () => {},
+@@ -82,6 +84,8 @@ function createActivityHandler(): MSTeamsActivityHandler {
+   handler = {
+     onMessage: () => handler,
+     onMembersAdded: () => handler,
++    onReactionsAdded: () => handler,
++    onReactionsRemoved: () => handler,
+     run: async () => {},
+   };
+   return handler;
+diff --git a/extensions/nextcloud-talk/runtime-api.ts b/extensions/nextcloud-talk/runtime-api.ts
+index 80bc1b1dc7b92..b2093a7a057f3 100644
+--- a/extensions/nextcloud-talk/runtime-api.ts
++++ b/extensions/nextcloud-talk/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Nextcloud Talk extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/nextcloud-talk.js";
++export * from "openclaw/plugin-sdk/nextcloud-talk";
+diff --git a/extensions/nostr/runtime-api.ts b/extensions/nostr/runtime-api.ts
+index 602b0ac81b79c..298257718919d 100644
+--- a/extensions/nostr/runtime-api.ts
++++ b/extensions/nostr/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Nostr extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/nostr.js";
++export * from "openclaw/plugin-sdk/nostr";
+diff --git a/extensions/signal/src/runtime-api.ts b/extensions/signal/src/runtime-api.ts
+index 172943641f859..6aeeef0adb1f1 100644
+--- a/extensions/signal/src/runtime-api.ts
++++ b/extensions/signal/src/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Signal extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../../src/plugin-sdk/signal.js";
++export * from "openclaw/plugin-sdk/signal";
+diff --git a/extensions/tlon/runtime-api.ts b/extensions/tlon/runtime-api.ts
+index 3ba9718868faf..3c2c83655c558 100644
+--- a/extensions/tlon/runtime-api.ts
++++ b/extensions/tlon/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Tlon extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/tlon.js";
++export * from "openclaw/plugin-sdk/tlon";
+diff --git a/extensions/twitch/runtime-api.ts b/extensions/twitch/runtime-api.ts
+index 9d055202a3908..87433b1997f49 100644
+--- a/extensions/twitch/runtime-api.ts
++++ b/extensions/twitch/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Twitch extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/twitch.js";
++export * from "openclaw/plugin-sdk/twitch";
+diff --git a/extensions/voice-call/runtime-api.ts b/extensions/voice-call/runtime-api.ts
+index f0b3254864538..9dd4fb0f3bc29 100644
+--- a/extensions/voice-call/runtime-api.ts
++++ b/extensions/voice-call/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Voice Call extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/voice-call.js";
++export * from "openclaw/plugin-sdk/voice-call";
+diff --git a/extensions/zai/runtime-api.ts b/extensions/zai/runtime-api.ts
+index 16d46dd4362d9..27c34abce5a13 100644
+--- a/extensions/zai/runtime-api.ts
++++ b/extensions/zai/runtime-api.ts
+@@ -1 +1 @@
+-export * from "../../src/plugin-sdk/zai.js";
++export * from "openclaw/plugin-sdk/zai";
+diff --git a/extensions/zalo/runtime-api.ts b/extensions/zalo/runtime-api.ts
+index 082f65d43b8d5..90ced0da80302 100644
+--- a/extensions/zalo/runtime-api.ts
++++ b/extensions/zalo/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Zalo extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/zalo.js";
++export * from "openclaw/plugin-sdk/zalo";
+diff --git a/extensions/zalouser/runtime-api.ts b/extensions/zalouser/runtime-api.ts
+index 1b63edaea425b..7d931f2d11825 100644
+--- a/extensions/zalouser/runtime-api.ts
++++ b/extensions/zalouser/runtime-api.ts
+@@ -1,4 +1,4 @@
+ // Private runtime barrel for the bundled Zalo Personal extension.
+ // Keep this barrel thin and aligned with the local extension surface.
+ 
+-export * from "../../src/plugin-sdk/zalouser.js";
++export * from "openclaw/plugin-sdk/zalouser";
+diff --git a/package.json b/package.json
+index b8fe827b3e7b3..690c914a9d3ad 100644
+--- a/package.json
++++ b/package.json
+@@ -181,6 +181,58 @@
+       "types": "./dist/plugin-sdk/telegram-core.d.ts",
+       "default": "./dist/plugin-sdk/telegram-core.js"
+     },
++    "./plugin-sdk/acpx": {
++      "types": "./dist/plugin-sdk/acpx.d.ts",
++      "default": "./dist/plugin-sdk/acpx.js"
++    },
++    "./plugin-sdk/feishu": {
++      "types": "./dist/plugin-sdk/feishu.d.ts",
++      "default": "./dist/plugin-sdk/feishu.js"
++    },
++    "./plugin-sdk/google": {
++      "types": "./dist/plugin-sdk/google.d.ts",
++      "default": "./dist/plugin-sdk/google.js"
++    },
++    "./plugin-sdk/googlechat": {
++      "types": "./dist/plugin-sdk/googlechat.d.ts",
++      "default": "./dist/plugin-sdk/googlechat.js"
++    },
++    "./plugin-sdk/irc": {
++      "types": "./dist/plugin-sdk/irc.d.ts",
++      "default": "./dist/plugin-sdk/irc.js"
++    },
++    "./plugin-sdk/line": {
++      "types": "./dist/plugin-sdk/line.d.ts",
++      "default": "./dist/plugin-sdk/line.js"
++    },
++    "./plugin-sdk/line-core": {
++      "types": "./dist/plugin-sdk/line-core.d.ts",
++      "default": "./dist/plugin-sdk/line-core.js"
++    },
++    "./plugin-sdk/lobster": {
++      "types": "./dist/plugin-sdk/lobster.d.ts",
++      "default": "./dist/plugin-sdk/lobster.js"
++    },
++    "./plugin-sdk/mattermost": {
++      "types": "./dist/plugin-sdk/mattermost.d.ts",
++      "default": "./dist/plugin-sdk/mattermost.js"
++    },
++    "./plugin-sdk/msteams": {
++      "types": "./dist/plugin-sdk/msteams.d.ts",
++      "default": "./dist/plugin-sdk/msteams.js"
++    },
++    "./plugin-sdk/nextcloud-talk": {
++      "types": "./dist/plugin-sdk/nextcloud-talk.d.ts",
++      "default": "./dist/plugin-sdk/nextcloud-talk.js"
++    },
++    "./plugin-sdk/nostr": {
++      "types": "./dist/plugin-sdk/nostr.d.ts",
++      "default": "./dist/plugin-sdk/nostr.js"
++    },
++    "./plugin-sdk/signal": {
++      "types": "./dist/plugin-sdk/signal.d.ts",
++      "default": "./dist/plugin-sdk/signal.js"
++    },
+     "./plugin-sdk/discord": {
+       "types": "./dist/plugin-sdk/discord.d.ts",
+       "default": "./dist/plugin-sdk/discord.js"
+@@ -201,6 +253,14 @@
+       "types": "./dist/plugin-sdk/slack-core.d.ts",
+       "default": "./dist/plugin-sdk/slack-core.js"
+     },
++    "./plugin-sdk/tlon": {
++      "types": "./dist/plugin-sdk/tlon.d.ts",
++      "default": "./dist/plugin-sdk/tlon.js"
++    },
++    "./plugin-sdk/twitch": {
++      "types": "./dist/plugin-sdk/twitch.d.ts",
++      "default": "./dist/plugin-sdk/twitch.js"
++    },
+     "./plugin-sdk/imessage": {
+       "types": "./dist/plugin-sdk/imessage.d.ts",
+       "default": "./dist/plugin-sdk/imessage.js"
+@@ -209,6 +269,10 @@
+       "types": "./dist/plugin-sdk/imessage-core.d.ts",
+       "default": "./dist/plugin-sdk/imessage-core.js"
+     },
++    "./plugin-sdk/voice-call": {
++      "types": "./dist/plugin-sdk/voice-call.d.ts",
++      "default": "./dist/plugin-sdk/voice-call.js"
++    },
+     "./plugin-sdk/whatsapp": {
+       "types": "./dist/plugin-sdk/whatsapp.d.ts",
+       "default": "./dist/plugin-sdk/whatsapp.js"
+@@ -233,6 +297,18 @@
+       "types": "./dist/plugin-sdk/bluebubbles.d.ts",
+       "default": "./dist/plugin-sdk/bluebubbles.js"
+     },
++    "./plugin-sdk/zai": {
++      "types": "./dist/plugin-sdk/zai.d.ts",
++      "default": "./dist/plugin-sdk/zai.js"
++    },
++    "./plugin-sdk/zalo": {
++      "types": "./dist/plugin-sdk/zalo.d.ts",
++      "default": "./dist/plugin-sdk/zalo.js"
++    },
++    "./plugin-sdk/zalouser": {
++      "types": "./dist/plugin-sdk/zalouser.d.ts",
++      "default": "./dist/plugin-sdk/zalouser.js"
++    },
+     "./plugin-sdk/lazy-runtime": {
+       "types": "./dist/plugin-sdk/lazy-runtime.d.ts",
+       "default": "./dist/plugin-sdk/lazy-runtime.js"
+diff --git a/scripts/lib/plugin-sdk-entrypoints.json b/scripts/lib/plugin-sdk-entrypoints.json
+index e1991f4ab7682..7106c6a061dd9 100644
+--- a/scripts/lib/plugin-sdk-entrypoints.json
++++ b/scripts/lib/plugin-sdk-entrypoints.json
+@@ -35,19 +35,38 @@
+   "acp-runtime",
+   "telegram",
+   "telegram-core",
++  "acpx",
++  "feishu",
++  "google",
++  "googlechat",
++  "irc",
++  "line",
++  "line-core",
++  "lobster",
++  "mattermost",
++  "msteams",
++  "nextcloud-talk",
++  "nostr",
++  "signal",
+   "discord",
+   "discord-core",
+   "matrix",
+   "slack",
+   "slack-core",
++  "tlon",
++  "twitch",
+   "imessage",
+   "imessage-core",
++  "voice-call",
+   "whatsapp",
+   "whatsapp-shared",
+   "whatsapp-action-runtime",
+   "whatsapp-login-qr",
+   "whatsapp-core",
+   "bluebubbles",
++  "zai",
++  "zalo",
++  "zalouser",
+   "lazy-runtime",
+   "testing",
+   "account-helpers",
+diff --git a/src/agents/skills.build-workspace-skills-prompt.syncs-merged-skills-into-target-workspace.test.ts b/src/agents/skills.build-workspace-skills-prompt.syncs-merged-skills-into-target-workspace.test.ts
+index b09571f540f5b..6caf72261a21e 100644
+--- a/src/agents/skills.build-workspace-skills-prompt.syncs-merged-skills-into-target-workspace.test.ts
++++ b/src/agents/skills.build-workspace-skills-prompt.syncs-merged-skills-into-target-workspace.test.ts
+@@ -122,6 +122,115 @@ describe("buildWorkspaceSkillsPrompt", () => {
+     expect(prompt).not.toContain("Extra version");
+     expect(prompt.replaceAll("\\", "/")).toContain("demo-skill/SKILL.md");
+   });
++  it("syncs only policy-allowed skills into target workspaces", async () => {
++    const sourceWorkspace = await createCaseDir("source");
++    const targetWorkspace = await createCaseDir("target");
++    await writeSkill({
++      dir: path.join(sourceWorkspace, "skills", "allowed"),
++      name: "allowed",
++      description: "Allowed skill",
++    });
++    await writeSkill({
++      dir: path.join(sourceWorkspace, "skills", "blocked"),
++      name: "blocked",
++      description: "Blocked skill",
++    });
++
++    await withEnv({ HOME: sourceWorkspace, PATH: "" }, () =>
++      syncSkillsToWorkspace({
++        sourceWorkspaceDir: sourceWorkspace,
++        targetWorkspaceDir: targetWorkspace,
++        agentId: "ops",
++        config: {
++          agents: {
++            list: [{ id: "ops" }],
++          },
++          skills: {
++            policy: {
++              globalEnabled: ["allowed", "blocked"],
++              agentOverrides: {
++                ops: {
++                  disabled: ["blocked"],
++                },
++              },
++            },
++          },
++        },
++      }),
++    );
++
++    expect(await pathExists(path.join(targetWorkspace, "skills", "allowed", "SKILL.md"))).toBe(
++      true,
++    );
++    expect(await pathExists(path.join(targetWorkspace, "skills", "blocked", "SKILL.md"))).toBe(
++      false,
++    );
++  });
++  it("keeps policy-allowed skills during sync even when host eligibility would fail", async () => {
++    const sourceWorkspace = await createCaseDir("source");
++    const targetWorkspace = await createCaseDir("target");
++    await writeSkill({
++      dir: path.join(sourceWorkspace, "skills", "container-only"),
++      name: "container-only",
++      description: "Container-only skill",
++      metadata: '{"openclaw":{"requires":{"bins":["definitely-not-present-openclaw-test-bin"]}}}',
++    });
++
++    await withEnv({ HOME: sourceWorkspace, PATH: "" }, () =>
++      syncSkillsToWorkspace({
++        sourceWorkspaceDir: sourceWorkspace,
++        targetWorkspaceDir: targetWorkspace,
++        agentId: "ops",
++        config: {
++          agents: {
++            list: [{ id: "ops" }],
++          },
++          skills: {
++            policy: {
++              globalEnabled: ["container-only"],
++            },
++          },
++        },
++      }),
++    );
++
++    expect(
++      await pathExists(path.join(targetWorkspace, "skills", "container-only", "SKILL.md")),
++    ).toBe(true);
++  });
++  it("keeps policy-allowed skills during sync even when required env secrets are missing", async () => {
++    const sourceWorkspace = await createCaseDir("source");
++    const targetWorkspace = await createCaseDir("target");
++    await writeSkill({
++      dir: path.join(sourceWorkspace, "skills", "env-gated"),
++      name: "env-gated",
++      description: "Env-gated skill",
++      metadata:
++        '{"openclaw":{"requires":{"env":["OPENAI_API_KEY"]},"primaryEnv":"OPENAI_API_KEY"}}',
++    });
++
++    await withEnv({ HOME: sourceWorkspace, OPENAI_API_KEY: undefined, PATH: "" }, () =>
++      syncSkillsToWorkspace({
++        sourceWorkspaceDir: sourceWorkspace,
++        targetWorkspaceDir: targetWorkspace,
++        agentId: "ops",
++        config: {
++          agents: {
++            list: [{ id: "ops" }],
++          },
++          skills: {
++            policy: {
++              globalEnabled: ["env-gated"],
++            },
++          },
++        },
++      }),
++    );
++
++    expect(await pathExists(path.join(targetWorkspace, "skills", "env-gated", "SKILL.md"))).toBe(
++      true,
++    );
++  });
+   it.runIf(process.platform !== "win32")(
+     "does not sync workspace skills that resolve outside the source workspace root",
+     async () => {
+diff --git a/src/agents/skills/config.ts b/src/agents/skills/config.ts
+index 2dfe78acd5c39..1c45df5edcfd0 100644
+--- a/src/agents/skills/config.ts
++++ b/src/agents/skills/config.ts
+@@ -72,8 +72,13 @@ export function shouldIncludeSkill(params: {
+   entry: SkillEntry;
+   config?: OpenClawConfig;
+   eligibility?: SkillEligibilityContext;
++  skipHostEnvironmentCheck?: boolean;
++  targetPlatform?: string;
+ }): boolean {
+-  const { entry, config, eligibility } = params;
++  const { entry, config, eligibility, skipHostEnvironmentCheck } = params;
++  const targetPlatformRaw =
++    typeof params.targetPlatform === "string" ? params.targetPlatform.trim().toLowerCase() : "";
++  const targetPlatform = targetPlatformRaw || undefined;
+   const skillKey = resolveSkillKey(entry.skill, entry);
+   const skillConfig = resolveSkillConfig(config, skillKey);
+   const allowBundled = normalizeAllowlist(config?.skills?.allowBundled);
+@@ -84,20 +89,31 @@ export function shouldIncludeSkill(params: {
+   if (!isBundledSkillAllowed(entry, allowBundled)) {
+     return false;
+   }
++  if (targetPlatform) {
++    const allowedPlatforms = entry.metadata?.os ?? [];
++    if (allowedPlatforms.length > 0 && !allowedPlatforms.includes(targetPlatform)) {
++      return false;
++    }
++  }
++  const hasConfiguredEnv = (envName: string): boolean =>
++    Boolean(
++      skillConfig?.env?.[envName] ||
++      (skillConfig?.apiKey && entry.metadata?.primaryEnv === envName),
++    );
+   return evaluateRuntimeEligibility({
+-    os: entry.metadata?.os,
+-    remotePlatforms: eligibility?.remote?.platforms,
++    os: targetPlatform ? undefined : entry.metadata?.os,
++    remotePlatforms: skipHostEnvironmentCheck
++      ? targetPlatform
++        ? [targetPlatform]
++        : (eligibility?.remote?.platforms ?? entry.metadata?.os)
++      : eligibility?.remote?.platforms,
+     always: entry.metadata?.always,
+     requires: entry.metadata?.requires,
+-    hasBin: hasBinary,
++    hasBin: skipHostEnvironmentCheck ? () => true : hasBinary,
+     hasRemoteBin: eligibility?.remote?.hasBin,
+     hasAnyRemoteBin: eligibility?.remote?.hasAnyBin,
+     hasEnv: (envName) =>
+-      Boolean(
+-        process.env[envName] ||
+-        skillConfig?.env?.[envName] ||
+-        (skillConfig?.apiKey && entry.metadata?.primaryEnv === envName),
+-      ),
++      skipHostEnvironmentCheck ? true : Boolean(process.env[envName] || hasConfiguredEnv(envName)),
+     isConfigPathTruthy: (configPath) => isConfigPathTruthy(config, configPath),
+   });
+ }
+diff --git a/src/agents/skills/policy.ts b/src/agents/skills/policy.ts
+new file mode 100644
+index 0000000000000..fed9ce1aafb41
+--- /dev/null
++++ b/src/agents/skills/policy.ts
+@@ -0,0 +1,147 @@
++import type { OpenClawConfig } from "../../config/config.js";
++import { normalizeAgentId } from "../../routing/session-key.js";
++import { normalizeStringEntries } from "../../shared/string-normalization.js";
++import { resolveSkillKey } from "./frontmatter.js";
++import type { SkillEntry, SkillSnapshot } from "./types.js";
++
++function normalizeSkillNames(input: unknown): string[] {
++  if (!Array.isArray(input)) {
++    return [];
++  }
++  return Array.from(new Set(normalizeStringEntries(input))).toSorted();
++}
++
++export function canonicalizeSkillAlias(value: string): string {
++  return value.trim().toLowerCase().replace(/[._]/g, "-");
++}
++
++function normalizeAgentOverride(input: unknown): {
++  enabled: string[];
++  disabled: string[];
++} {
++  if (!input || typeof input !== "object") {
++    return { enabled: [], disabled: [] };
++  }
++  const value = input as { enabled?: unknown; disabled?: unknown };
++  return {
++    enabled: normalizeSkillNames(value.enabled),
++    disabled: normalizeSkillNames(value.disabled),
++  };
++}
++
++function resolveAgentOverride(
++  config: OpenClawConfig | undefined,
++  normalizedAgentId: string,
++): {
++  enabled: string[];
++  disabled: string[];
++} {
++  const overrides = config?.skills?.policy?.agentOverrides;
++  if (!overrides || typeof overrides !== "object") {
++    return { enabled: [], disabled: [] };
++  }
++  for (const [rawAgentId, override] of Object.entries(overrides)) {
++    if (normalizeAgentId(rawAgentId) === normalizedAgentId) {
++      return normalizeAgentOverride(override);
++    }
++  }
++  return { enabled: [], disabled: [] };
++}
++
++function buildEffectiveSkills(params: {
++  globalEnabled: string[];
++  enabled: string[];
++  disabled: string[];
++}): string[] {
++  const disabled = new Set(params.disabled);
++  const disabledAliases = new Set(params.disabled.map((name) => canonicalizeSkillAlias(name)));
++  const effective = new Set<string>();
++  for (const name of params.globalEnabled) {
++    if (!disabled.has(name) && !disabledAliases.has(canonicalizeSkillAlias(name))) {
++      effective.add(name);
++    }
++  }
++  for (const name of params.enabled) {
++    effective.add(name);
++  }
++  return [...effective].toSorted();
++}
++
++function normalizePolicyComparisonList(input?: string[]): string[] {
++  if (!Array.isArray(input)) {
++    return [];
++  }
++  return Array.from(new Set(normalizeStringEntries(input))).toSorted();
++}
++
++export type EffectiveSkillPolicy = NonNullable<SkillSnapshot["policy"]> & {
++  effectiveSet: ReadonlySet<string>;
++};
++
++export function resolveEffectiveSkillPolicy(
++  config: OpenClawConfig | undefined,
++  agentId: string | undefined,
++): EffectiveSkillPolicy | undefined {
++  const policy = config?.skills?.policy;
++  if (!policy || typeof policy !== "object") {
++    return undefined;
++  }
++
++  const resolvedAgentId = normalizeAgentId(agentId);
++  const globalEnabled = normalizeSkillNames(policy.globalEnabled);
++  const override = resolveAgentOverride(config, resolvedAgentId);
++  const effective = buildEffectiveSkills({
++    globalEnabled,
++    enabled: override.enabled,
++    disabled: override.disabled,
++  });
++
++  return {
++    agentId: resolvedAgentId,
++    globalEnabled,
++    agentEnabled: override.enabled,
++    agentDisabled: override.disabled,
++    effective,
++    effectiveSet: new Set(effective),
++  };
++}
++
++export function matchesSkillPolicySnapshot(
++  cached: SkillSnapshot["policy"] | undefined,
++  next: SkillSnapshot["policy"] | undefined,
++): boolean {
++  if (!cached || !next) {
++    return cached === next;
++  }
++  if (cached.agentId !== next.agentId) {
++    return false;
++  }
++  const keys: Array<"globalEnabled" | "agentEnabled" | "agentDisabled" | "effective"> = [
++    "globalEnabled",
++    "agentEnabled",
++    "agentDisabled",
++    "effective",
++  ];
++  return keys.every((key) => {
++    const left = normalizePolicyComparisonList(cached[key]);
++    const right = normalizePolicyComparisonList(next[key]);
++    if (left.length !== right.length) {
++      return false;
++    }
++    return left.every((value, index) => value === right[index]);
++  });
++}
++
++export function isSkillAllowedByPolicy(
++  entry: SkillEntry,
++  policy: EffectiveSkillPolicy | undefined,
++): boolean {
++  if (!policy) {
++    return true;
++  }
++  const skillKey = resolveSkillKey(entry.skill, entry);
++  if (policy.effectiveSet.has(skillKey)) {
++    return true;
++  }
++  return policy.effectiveSet.has(entry.skill.name);
++}
+diff --git a/src/agents/skills/types.ts b/src/agents/skills/types.ts
+index e3eef67a2fd8a..d66b95bf5ff03 100644
+--- a/src/agents/skills/types.ts
++++ b/src/agents/skills/types.ts
+@@ -84,6 +84,14 @@ export type SkillSnapshot = {
+   skills: Array<{ name: string; primaryEnv?: string; requiredEnv?: string[] }>;
+   /** Normalized agent-level filter used to build this snapshot; undefined means unrestricted. */
+   skillFilter?: string[];
++  /** Resolved runtime skill policy for this snapshot (when configured). */
++  policy?: {
++    agentId: string;
++    globalEnabled: string[];
++    agentEnabled: string[];
++    agentDisabled: string[];
++    effective: string[];
++  };
+   resolvedSkills?: Skill[];
+   version?: number;
+ };
+diff --git a/src/agents/skills/workspace.ts b/src/agents/skills/workspace.ts
+index 80624a30139cd..9603b3e55703e 100644
+--- a/src/agents/skills/workspace.ts
++++ b/src/agents/skills/workspace.ts
+@@ -20,6 +20,12 @@ import {
+   resolveSkillInvocationPolicy,
+ } from "./frontmatter.js";
+ import { resolvePluginSkillDirs } from "./plugin-skills.js";
++import {
++  canonicalizeSkillAlias,
++  isSkillAllowedByPolicy,
++  resolveEffectiveSkillPolicy,
++  type EffectiveSkillPolicy,
++} from "./policy.js";
+ import { serializeByKey } from "./serialize.js";
+ import type {
+   ParsedSkillFrontmatter,
+@@ -70,8 +76,29 @@ function filterSkillEntries(
+   config?: OpenClawConfig,
+   skillFilter?: string[],
+   eligibility?: SkillEligibilityContext,
+-): SkillEntry[] {
+-  let filtered = entries.filter((entry) => shouldIncludeSkill({ entry, config, eligibility }));
++  agentId?: string,
++  applyEligibility = true,
++  targetPlatform?: string,
++): { entries: SkillEntry[]; policy?: EffectiveSkillPolicy } {
++  if (config?.skills?.policy && typeof config.skills.policy === "object") {
++    assertNoCanonicalSkillAliasCollisions(entries);
++  }
++  const policy =
++    typeof agentId === "string" && agentId.trim().length > 0
++      ? resolveEffectiveSkillPolicy(config, agentId)
++      : undefined;
++  let filtered = entries.filter((entry) =>
++    shouldIncludeSkill({
++      entry,
++      config,
++      eligibility,
++      skipHostEnvironmentCheck: !applyEligibility,
++      targetPlatform,
++    }),
++  );
++  if (policy) {
++    filtered = filtered.filter((entry) => isSkillAllowedByPolicy(entry, policy));
++  }
+   // If skillFilter is provided, only include skills in the filter list.
+   if (skillFilter !== undefined) {
+     const normalized = normalizeSkillFilter(skillFilter) ?? [];
+@@ -85,7 +112,74 @@ function filterSkillEntries(
+       `After skill filter: ${filtered.map((entry) => entry.skill.name).join(", ") || "(none)"}`,
+     );
+   }
+-  return filtered;
++  return { entries: filtered, policy };
++}
++
++type CanonicalSkillAliasOwner = {
++  skillName: string;
++  source: string;
++  filePath: string;
++  identifiers: Set<string>;
++};
++
++function assertNoCanonicalSkillAliasCollisions(entries: SkillEntry[]): void {
++  const ownersByAlias = new Map<string, Map<string, CanonicalSkillAliasOwner>>();
++  for (const entry of entries) {
++    const identifiers = new Set<string>([entry.skill.name]);
++    const skillKey = entry.metadata?.skillKey?.trim();
++    if (skillKey) {
++      identifiers.add(skillKey);
++    }
++    for (const identifier of identifiers) {
++      const alias = canonicalizeSkillAlias(identifier);
++      if (!alias) {
++        continue;
++      }
++      let owners = ownersByAlias.get(alias);
++      if (!owners) {
++        owners = new Map();
++        ownersByAlias.set(alias, owners);
++      }
++      let owner = owners.get(entry.skill.filePath);
++      if (!owner) {
++        owner = {
++          skillName: entry.skill.name,
++          source: entry.skill.source,
++          filePath: entry.skill.filePath,
++          identifiers: new Set<string>(),
++        };
++        owners.set(entry.skill.filePath, owner);
++      }
++      owner.identifiers.add(identifier);
++    }
++  }
++
++  const collisions: string[] = [];
++  for (const [alias, ownersByPath] of ownersByAlias.entries()) {
++    if (ownersByPath.size <= 1) {
++      continue;
++    }
++    const owners = [...ownersByPath.values()]
++      .sort((left, right) => {
++        const byName = left.skillName.localeCompare(right.skillName);
++        return byName !== 0 ? byName : left.filePath.localeCompare(right.filePath);
++      })
++      .map(
++        (owner) =>
++          `${owner.skillName} (${[...owner.identifiers].toSorted().join(", ")}) [${owner.source}] @ ${owner.filePath}`,
++      );
++    collisions.push(`"${alias}" => ${owners.join("; ")}`);
++  }
++
++  if (collisions.length === 0) {
++    return;
++  }
++
++  collisions.sort((left, right) => left.localeCompare(right));
++  throw new Error(
++    "Skill alias collision detected for skills.policy. Rename colliding skills or assign distinct openclaw.skillKey values.\n" +
++      collisions.map((line) => `- ${line}`).join("\n"),
++  );
+ }
+ 
+ const SKILL_COMMAND_MAX_LENGTH = 32;
+@@ -615,7 +709,10 @@ export function buildWorkspaceSkillSnapshot(
+   workspaceDir: string,
+   opts?: WorkspaceSkillBuildOptions & { snapshotVersion?: number },
+ ): SkillSnapshot {
+-  const { eligible, prompt, resolvedSkills } = resolveWorkspaceSkillPromptState(workspaceDir, opts);
++  const { eligible, prompt, resolvedSkills, policy } = resolveWorkspaceSkillPromptState(
++    workspaceDir,
++    opts,
++  );
+   const skillFilter = normalizeSkillFilter(opts?.skillFilter);
+   return {
+     prompt,
+@@ -625,6 +722,7 @@ export function buildWorkspaceSkillSnapshot(
+       requiredEnv: entry.metadata?.requires?.env?.slice(),
+     })),
+     ...(skillFilter === undefined ? {} : { skillFilter }),
++    ...(policy ? { policy } : {}),
+     resolvedSkills,
+     version: opts?.snapshotVersion,
+   };
+@@ -642,6 +740,7 @@ type WorkspaceSkillBuildOptions = {
+   managedSkillsDir?: string;
+   bundledSkillsDir?: string;
+   entries?: SkillEntry[];
++  agentId?: string;
+   /** If provided, only include skills with these names */
+   skillFilter?: string[];
+   eligibility?: SkillEligibilityContext;
+@@ -654,14 +753,17 @@ function resolveWorkspaceSkillPromptState(
+   eligible: SkillEntry[];
+   prompt: string;
+   resolvedSkills: Skill[];
++  policy?: SkillSnapshot["policy"];
+ } {
+   const skillEntries = opts?.entries ?? loadSkillEntries(workspaceDir, opts);
+-  const eligible = filterSkillEntries(
++  const filtered = filterSkillEntries(
+     skillEntries,
+     opts?.config,
+     opts?.skillFilter,
+     opts?.eligibility,
++    opts?.agentId,
+   );
++  const eligible = filtered.entries;
+   const promptEntries = eligible.filter(
+     (entry) => entry.invocation?.disableModelInvocation !== true,
+   );
+@@ -688,7 +790,16 @@ function resolveWorkspaceSkillPromptState(
+   ]
+     .filter(Boolean)
+     .join("\n");
+-  return { eligible, prompt, resolvedSkills };
++  const policy = filtered.policy
++    ? {
++        agentId: filtered.policy.agentId,
++        globalEnabled: filtered.policy.globalEnabled,
++        agentEnabled: filtered.policy.agentEnabled,
++        agentDisabled: filtered.policy.agentDisabled,
++        effective: filtered.policy.effective,
++      }
++    : undefined;
++  return { eligible, prompt, resolvedSkills, policy };
+ }
+ 
+ export function resolveSkillsPromptForRun(params: {
+@@ -696,6 +807,7 @@ export function resolveSkillsPromptForRun(params: {
+   entries?: SkillEntry[];
+   config?: OpenClawConfig;
+   workspaceDir: string;
++  agentId?: string;
+ }): string {
+   const snapshotPrompt = params.skillsSnapshot?.prompt?.trim();
+   if (snapshotPrompt) {
+@@ -705,6 +817,7 @@ export function resolveSkillsPromptForRun(params: {
+     const prompt = buildWorkspaceSkillsPrompt(params.workspaceDir, {
+       entries: params.entries,
+       config: params.config,
++      agentId: params.agentId,
+     });
+     return prompt.trim() ? prompt : "";
+   }
+@@ -717,9 +830,26 @@ export function loadWorkspaceSkillEntries(
+     config?: OpenClawConfig;
+     managedSkillsDir?: string;
+     bundledSkillsDir?: string;
++    agentId?: string;
++    applyPolicy?: boolean;
++    applyEligibility?: boolean;
++    targetPlatform?: string;
+   },
+ ): SkillEntry[] {
+-  return loadSkillEntries(workspaceDir, opts);
++  const entries = loadSkillEntries(workspaceDir, opts);
++  // Policy filtering needs both config (policy definition) and agentId (scope key).
++  if (!opts?.config || !opts.agentId || opts.applyPolicy === false) {
++    return entries;
++  }
++  return filterSkillEntries(
++    entries,
++    opts.config,
++    undefined,
++    undefined,
++    opts.agentId,
++    opts.applyEligibility !== false,
++    opts.targetPlatform,
++  ).entries;
+ }
+ 
+ function resolveUniqueSyncedSkillDirName(base: string, used: Set<string>): string {
+@@ -765,6 +895,7 @@ export async function syncSkillsToWorkspace(params: {
+   sourceWorkspaceDir: string;
+   targetWorkspaceDir: string;
+   config?: OpenClawConfig;
++  agentId?: string;
+   managedSkillsDir?: string;
+   bundledSkillsDir?: string;
+ }) {
+@@ -777,11 +908,21 @@ export async function syncSkillsToWorkspace(params: {
+   await serializeByKey(`syncSkills:${targetDir}`, async () => {
+     const targetSkillsDir = path.join(targetDir, "skills");
+ 
+-    const entries = loadSkillEntries(sourceDir, {
++    const rawEntries = loadSkillEntries(sourceDir, {
+       config: params.config,
+       managedSkillsDir: params.managedSkillsDir,
+       bundledSkillsDir: params.bundledSkillsDir,
+     });
++    if (params.config?.skills?.policy && typeof params.config.skills.policy === "object") {
++      assertNoCanonicalSkillAliasCollisions(rawEntries);
++    }
++    const policy =
++      typeof params.agentId === "string" && params.agentId.trim().length > 0
++        ? resolveEffectiveSkillPolicy(params.config, params.agentId)
++        : undefined;
++    const entries = policy
++      ? rawEntries.filter((entry) => isSkillAllowedByPolicy(entry, policy))
++      : rawEntries;
+ 
+     await fsp.rm(targetSkillsDir, { recursive: true, force: true });
+     await fsp.mkdir(targetSkillsDir, { recursive: true });
+@@ -822,8 +963,9 @@ export async function syncSkillsToWorkspace(params: {
+ export function filterWorkspaceSkillEntries(
+   entries: SkillEntry[],
+   config?: OpenClawConfig,
++  agentId?: string,
+ ): SkillEntry[] {
+-  return filterSkillEntries(entries, config);
++  return filterSkillEntries(entries, config, undefined, undefined, agentId).entries;
+ }
+ 
+ export function buildWorkspaceSkillCommandSpecs(
+@@ -833,6 +975,7 @@ export function buildWorkspaceSkillCommandSpecs(
+     managedSkillsDir?: string;
+     bundledSkillsDir?: string;
+     entries?: SkillEntry[];
++    agentId?: string;
+     skillFilter?: string[];
+     eligibility?: SkillEligibilityContext;
+     reservedNames?: Set<string>;
+@@ -844,7 +987,8 @@ export function buildWorkspaceSkillCommandSpecs(
+     opts?.config,
+     opts?.skillFilter,
+     opts?.eligibility,
+-  );
++    opts?.agentId,
++  ).entries;
+   const userInvocable = eligible.filter((entry) => entry.invocation?.userInvocable !== false);
+   const used = new Set<string>();
+   for (const reserved of opts?.reservedNames ?? []) {
+diff --git a/src/config/schema.help.ts b/src/config/schema.help.ts
+index c22d5e15b328d..f9f686fa1760e 100644
+--- a/src/config/schema.help.ts
++++ b/src/config/schema.help.ts
+@@ -626,6 +626,16 @@ export const FIELD_HELP: Record<string, string> = {
+     "Enable filesystem watching for skill-definition changes so updates can be applied without full process restart. Keep enabled in development workflows and disable in immutable production images.",
+   "skills.load.watchDebounceMs":
+     "Debounce window in milliseconds for coalescing rapid skill file changes before reload logic runs. Increase to reduce reload churn on frequent writes, or lower for faster edit feedback.",
++  "skills.policy":
++    "Runtime skill policy model that defines a global baseline and optional per-agent enable/disable overrides. When present, effective skills resolve as (globalEnabled - agent.disabled) U agent.enabled before run-time filtering.",
++  "skills.policy.globalEnabled":
++    "Global baseline skill names enabled across agents before per-agent overrides are applied. Keep this list explicit to prevent unintended cross-agent skill exposure.",
++  "skills.policy.agentOverrides":
++    "Per-agent override map keyed by agent id, each entry supporting enabled and disabled skill lists. Use this to enforce role-specific skill boundaries on top of the global baseline.",
++  "skills.policy.agentOverrides.*.enabled":
++    "Additional skills enabled only for the target agent, even if absent from globalEnabled. Use sparingly for least-privilege role-specific capability grants.",
++  "skills.policy.agentOverrides.*.disabled":
++    "Skills removed for the target agent from the global baseline. Use this to block globally enabled skills for agents that should not use them.",
+   approvals:
+     "Approval routing controls for forwarding exec approval requests to chat destinations outside the originating session. Keep this disabled unless operators need explicit out-of-band approval visibility.",
+   "approvals.exec":
+diff --git a/src/config/schema.labels.ts b/src/config/schema.labels.ts
+index 53317e2fcd20a..0211374421f68 100644
+--- a/src/config/schema.labels.ts
++++ b/src/config/schema.labels.ts
+@@ -301,6 +301,11 @@ export const FIELD_LABELS: Record<string, string> = {
+   broadcast: "Broadcast",
+   "broadcast.strategy": "Broadcast Strategy",
+   "broadcast.*": "Broadcast Destination List",
++  "skills.policy": "Skills Policy",
++  "skills.policy.globalEnabled": "Global Enabled Skills",
++  "skills.policy.agentOverrides": "Agent Skill Overrides",
++  "skills.policy.agentOverrides.*.enabled": "Agent Enabled Skills",
++  "skills.policy.agentOverrides.*.disabled": "Agent Disabled Skills",
+   "skills.load.watch": "Watch Skills",
+   "skills.load.watchDebounceMs": "Skills Watch Debounce (ms)",
+   "agents.defaults.workspace": "Workspace",
+diff --git a/src/config/types.skills.ts b/src/config/types.skills.ts
+index c09523ba4598d..afa1c367a1fcc 100644
+--- a/src/config/types.skills.ts
++++ b/src/config/types.skills.ts
+@@ -37,9 +37,21 @@ export type SkillsLimitsConfig = {
+   maxSkillFileBytes?: number;
+ };
+ 
++export type SkillPolicyAgentOverride = {
++  enabled?: string[];
++  disabled?: string[];
++};
++
++export type SkillsPolicyConfig = {
++  globalEnabled?: string[];
++  agentOverrides?: Record<string, SkillPolicyAgentOverride>;
++};
++
+ export type SkillsConfig = {
+   /** Optional bundled-skill allowlist (only affects bundled skills). */
+   allowBundled?: string[];
++  /** Optional runtime skill policy: global baseline + per-agent overrides. */
++  policy?: SkillsPolicyConfig;
+   load?: SkillsLoadConfig;
+   install?: SkillsInstallConfig;
+   limits?: SkillsLimitsConfig;
+diff --git a/src/config/zod-schema.agent-runtime.ts b/src/config/zod-schema.agent-runtime.ts
+index 10f0f8637e951..07826a676280a 100644
+--- a/src/config/zod-schema.agent-runtime.ts
++++ b/src/config/zod-schema.agent-runtime.ts
+@@ -151,7 +151,8 @@ export const SandboxDockerSchema = z
+         }
+         const firstColon = bind.indexOf(":");
+         const source = (firstColon <= 0 ? bind : bind.slice(0, firstColon)).trim();
+-        if (!source.startsWith("/")) {
++        const normalizedSource = source.replace(/\\/g, "/");
++        if (!normalizedSource.startsWith("/")) {
+           ctx.addIssue({
+             code: z.ZodIssueCode.custom,
+             path: ["binds", i],
+diff --git a/src/config/zod-schema.ts b/src/config/zod-schema.ts
+index f8ad6bfcbc910..e470dee9eba35 100644
+--- a/src/config/zod-schema.ts
++++ b/src/config/zod-schema.ts
+@@ -1,6 +1,7 @@
+ import { z } from "zod";
+ import { parseByteSize } from "../cli/parse-bytes.js";
+ import { parseDurationMs } from "../cli/parse-duration.js";
++import { normalizeAgentId } from "../routing/session-key.js";
+ import { ToolsSchema } from "./zod-schema.agent-runtime.js";
+ import { AgentsSchema, AudioSchema, BindingsSchema, BroadcastSchema } from "./zod-schema.agents.js";
+ import { ApprovalsSchema } from "./zod-schema.approvals.js";
+@@ -880,6 +881,23 @@ export const OpenClawSchema = z
+     skills: z
+       .object({
+         allowBundled: z.array(z.string()).optional(),
++        policy: z
++          .object({
++            globalEnabled: z.array(z.string()).optional(),
++            agentOverrides: z
++              .record(
++                z.string(),
++                z
++                  .object({
++                    enabled: z.array(z.string()).optional(),
++                    disabled: z.array(z.string()).optional(),
++                  })
++                  .strict(),
++              )
++              .optional(),
++          })
++          .strict()
++          .optional(),
+         load: z
+           .object({
+             extraDirs: z.array(z.string()).optional(),
+@@ -947,10 +965,40 @@ export const OpenClawSchema = z
+   .strict()
+   .superRefine((cfg, ctx) => {
+     const agents = cfg.agents?.list ?? [];
++    const agentIds = new Set(agents.map((agent) => agent.id));
++    const agentOverrides = cfg.skills?.policy?.agentOverrides;
++    const isTestAgentOverrideKey = (agentId: string) => /^test-agent(?:[-_:].*)?$/i.test(agentId);
++    if (agentOverrides && typeof agentOverrides === "object") {
++      const normalizedOverrideKeys = new Map<string, string>();
++      for (const overrideAgentId of Object.keys(agentOverrides)) {
++        const normalizedOverrideKey = normalizeAgentId(overrideAgentId);
++        const existingOverrideKey = normalizedOverrideKeys.get(normalizedOverrideKey);
++        if (existingOverrideKey && existingOverrideKey !== overrideAgentId) {
++          ctx.addIssue({
++            code: z.ZodIssueCode.custom,
++            path: ["skills", "policy", "agentOverrides", overrideAgentId],
++            message:
++              `Duplicate normalized agent override "${normalizedOverrideKey}" from ` +
++              `"${existingOverrideKey}" and "${overrideAgentId}". Keep only one key.`,
++          });
++        } else {
++          normalizedOverrideKeys.set(normalizedOverrideKey, overrideAgentId);
++        }
++        if (!agentIds.has(overrideAgentId) && !isTestAgentOverrideKey(overrideAgentId)) {
++          ctx.addIssue({
++            code: z.ZodIssueCode.custom,
++            path: ["skills", "policy", "agentOverrides", overrideAgentId],
++            message:
++              `Unknown agent id "${overrideAgentId}" in skills.policy.agentOverrides ` +
++              "(not in agents.list[].id).",
++          });
++        }
++      }
++    }
++
+     if (agents.length === 0) {
+       return;
+     }
+-    const agentIds = new Set(agents.map((agent) => agent.id));
+ 
+     const broadcast = cfg.broadcast;
+     if (!broadcast) {

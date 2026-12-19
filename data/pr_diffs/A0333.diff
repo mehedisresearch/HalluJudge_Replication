@@ -1,0 +1,389 @@
+diff --git a/src/iPhoto/gui/coordinators/main_coordinator.py b/src/iPhoto/gui/coordinators/main_coordinator.py
+index 12a1832d0..516580887 100644
+--- a/src/iPhoto/gui/coordinators/main_coordinator.py
++++ b/src/iPhoto/gui/coordinators/main_coordinator.py
+@@ -9,7 +9,14 @@
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Iterable, Optional
+ 
+-from PySide6.QtCore import QObject, QThreadPool, QModelIndex, QItemSelectionModel
++from PySide6.QtCore import (
++    QObject,
++    QThreadPool,
++    QModelIndex,
++    QItemSelectionModel,
++    QCoreApplication,
++    Qt,
++)
+ from PySide6.QtGui import QShortcut, QKeySequence, QAction
+ 
+ from src.iPhoto.appctx import AppContext
+@@ -21,6 +28,10 @@
+ from src.iPhoto.gui.ui.controllers.share_controller import ShareController
+ from src.iPhoto.gui.ui.controllers.status_bar_controller import StatusBarController
+ from src.iPhoto.gui.ui.controllers.window_theme_controller import WindowThemeController
++from src.iPhoto.gui.ui.controllers.preview_controller import PreviewController
++from src.iPhoto.gui.ui.controllers.context_menu_controller import ContextMenuController
++from src.iPhoto.gui.ui.controllers.selection_controller import SelectionController
++from src.iPhoto.gui.ui.controllers.export_controller import ExportController
+ from src.iPhoto.gui.ui.widgets.asset_delegate import AssetGridDelegate
+ 
+ # New Architecture Imports
+@@ -173,6 +184,20 @@ def __init__(self, window: MainWindow, context: AppContext, container: Dependenc
+         )
+         self._share_controller.restore_preference()
+ 
++        self._export_controller = ExportController(
++            settings=context.settings,
++            library=context.library,
++            status_bar=self._status_bar,
++            toast=window.ui.notification_toast,
++            export_all_action=window.ui.export_all_edited_action,
++            export_selected_action=window.ui.export_selected_action,
++            destination_group=window.ui.export_destination_group,
++            destination_library=window.ui.export_destination_library,
++            destination_ask=window.ui.export_destination_ask,
++            main_window=window,
++            selection_callback=window.current_selection,
++        )
++
+         # --- Binding Data to Views ---
+         window.ui.grid_view.setModel(self._asset_list_vm)
+ 
+@@ -180,6 +205,8 @@ def __init__(self, window: MainWindow, context: AppContext, container: Dependenc
+         self._grid_delegate = AssetGridDelegate(window.ui.grid_view, filmstrip_mode=False)
+         window.ui.grid_view.setItemDelegate(self._grid_delegate)
+ 
++        window.ui.grid_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
++
+         # Use SpacerProxyModel for Filmstrip to allow centering of first/last items
+         self._filmstrip_proxy = SpacerProxyModel(window.ui.filmstrip_view)
+         self._filmstrip_proxy.setSourceModel(self._asset_list_vm)
+@@ -189,6 +216,31 @@ def __init__(self, window: MainWindow, context: AppContext, container: Dependenc
+         self._filmstrip_delegate = AssetGridDelegate(window.ui.filmstrip_view, filmstrip_mode=True)
+         window.ui.filmstrip_view.setItemDelegate(self._filmstrip_delegate)
+ 
++        self._preview_controller = PreviewController(window.ui.preview_window)
++        self._preview_controller.bind_view(window.ui.grid_view)
++
++        self._selection_controller = SelectionController(
++            selection_button=window.ui.selection_button,
++            grid_view=window.ui.grid_view,
++            grid_delegate=self._grid_delegate,
++            preview_controller=self._preview_controller,
++            playback=None,
++            handle_grid_clicks=False,
++            parent=self,
++        )
++
++        self._context_menu = ContextMenuController(
++            grid_view=window.ui.grid_view,
++            asset_model=self._asset_list_vm,
++            facade=self._facade,
++            status_bar=self._status_bar,
++            notification_toast=window.ui.notification_toast,
++            selection_controller=self._selection_controller,
++            navigation=self._navigation,
++            export_callback=window.ui.export_selected_action.trigger,
++            parent=self,
++        )
++
+         self._connect_signals()
+ 
+     def start(self):
+@@ -216,6 +268,10 @@ def shutdown(self) -> None:
+         # 4. Wait for background threads (e.g. thumbnail generation) to finish
+         QThreadPool.globalInstance().waitForDone()
+ 
++        app = QCoreApplication.instance()
++        if app is not None:
++            app.quit()
++
+     def _connect_signals(self) -> None:
+         """Connect application signals."""
+         ui = self._window.ui
+@@ -311,6 +367,8 @@ def _connect_signals(self) -> None:
+         self._favorite_shortcut.activated.connect(self._handle_toggle_favorite)
+ 
+     def _on_asset_clicked(self, index: QModelIndex):
++        if self._selection_controller and self._selection_controller.is_active():
++            return
+         self._playback.play_asset(index.row())
+ 
+     def _on_favorite_clicked(self, index: QModelIndex):
+diff --git a/src/iPhoto/gui/coordinators/navigation_coordinator.py b/src/iPhoto/gui/coordinators/navigation_coordinator.py
+index 788c18ac1..94639a33f 100644
+--- a/src/iPhoto/gui/coordinators/navigation_coordinator.py
++++ b/src/iPhoto/gui/coordinators/navigation_coordinator.py
+@@ -259,3 +259,9 @@ def static_selection(self) -> Optional[str]:
+ 
+     def is_all_photos_view(self) -> bool:
+         return self._static_selection and self._static_selection.casefold() == AlbumSidebar.ALL_PHOTOS_TITLE.casefold()
++
++    def is_recently_deleted_view(self) -> bool:
++        return bool(self._static_selection) and self._static_selection.casefold() == "recently deleted"
++
++    def sidebar_model(self):
++        return self._sidebar.tree_model()
+diff --git a/src/iPhoto/gui/coordinators/playback_coordinator.py b/src/iPhoto/gui/coordinators/playback_coordinator.py
+index b88f6ba15..6a1b0a334 100644
+--- a/src/iPhoto/gui/coordinators/playback_coordinator.py
++++ b/src/iPhoto/gui/coordinators/playback_coordinator.py
+@@ -7,7 +7,7 @@
+ from typing import TYPE_CHECKING, Any, Optional
+ 
+ from PySide6.QtCore import QObject, Slot, QTimer, Signal, QModelIndex, QItemSelectionModel
+-from PySide6.QtGui import QIcon, QAction
++from PySide6.QtGui import QAction, QColor, QPalette
+ 
+ from src.iPhoto.gui.coordinators.view_router import ViewRouter
+ from src.iPhoto.gui.ui.icons import load_icon
+@@ -280,7 +280,17 @@ def _sync_filmstrip_selection(self, row: int):
+ 
+     def _update_favorite_icon(self, is_favorite: bool):
+         icon_name = "suit.heart.fill.svg" if is_favorite else "suit.heart.svg"
+-        self._favorite_button.setIcon(load_icon(icon_name))
++        icon_color = self._resolve_icon_tint()
++        self._favorite_button.setIcon(load_icon(icon_name, color=icon_color))
++
++    def _resolve_icon_tint(self) -> str | None:
++        palette = self._favorite_button.palette()
++        color = palette.color(QPalette.ColorRole.ButtonText)
++        if not color.isValid():
++            color = palette.color(QPalette.ColorRole.WindowText)
++        if not color.isValid():
++            return None
++        return color.name(QColor.NameFormat.HexArgb)
+ 
+     def _on_data_changed(self, top, bottom, roles):
+         if self._current_row < 0:
+diff --git a/src/iPhoto/gui/ui/controllers/context_menu_controller.py b/src/iPhoto/gui/ui/controllers/context_menu_controller.py
+index e2ec36acb..0a170f7c9 100644
+--- a/src/iPhoto/gui/ui/controllers/context_menu_controller.py
++++ b/src/iPhoto/gui/ui/controllers/context_menu_controller.py
+@@ -6,19 +6,22 @@
+ import sys
+ from functools import partial
+ from pathlib import Path
+-from typing import Callable, Optional
++from typing import Callable, Optional, TYPE_CHECKING
+ 
+-from PySide6.QtCore import QCoreApplication, QMimeData, QObject, QPoint, QUrl, Qt
++from PySide6.QtCore import QAbstractItemModel, QCoreApplication, QMimeData, QObject, QPoint, QUrl, Qt
+ from PySide6.QtGui import QGuiApplication, QPalette
+ from PySide6.QtWidgets import QMenu
+ 
+ from ...facade import AppFacade
+-from ..models.asset_model import AssetModel, Roles
++from ..models.roles import Roles
+ from ..widgets.asset_grid import AssetGrid
+ from ..widgets.notification_toast import NotificationToast
+ from .selection_controller import SelectionController
+ from .status_bar_controller import StatusBarController
+ 
++if TYPE_CHECKING:  # pragma: no cover - typing only
++    from ...coordinators.navigation_coordinator import NavigationCoordinator
++
+ 
+ class ContextMenuController(QObject):
+     """Manage the asset grid context menu and related clipboard interactions."""
+@@ -27,11 +30,12 @@ def __init__(
+         self,
+         *,
+         grid_view: AssetGrid,
+-        asset_model: AssetModel,
++        asset_model: QAbstractItemModel,
+         facade: AppFacade,
+         status_bar: StatusBarController,
+         notification_toast: NotificationToast,
+-        selection_controller: SelectionController,
++        selection_controller: SelectionController | None,
++        navigation: "NavigationCoordinator" | None,
+         export_callback: Callable[[], None],
+         parent: Optional[QObject] = None,
+     ) -> None:
+@@ -42,6 +46,7 @@ def __init__(
+         self._status_bar = status_bar
+         self._toast = notification_toast
+         self._selection_controller = selection_controller
++        self._navigation = navigation
+         self._export_callback = export_callback
+ 
+         self._grid_view.customContextMenuRequested.connect(self._handle_context_menu)
+@@ -126,7 +131,11 @@ def _handle_context_menu(self, point: QPoint) -> None:
+             copy_action.triggered.connect(self._copy_selection_to_clipboard)
+             reveal_action.triggered.connect(self._reveal_selection_in_file_manager)
+             export_action.triggered.connect(self._export_callback)
+-            is_recently_deleted = self._navigation.is_recently_deleted_view()
++            is_recently_deleted = (
++                self._navigation.is_recently_deleted_view()
++                if self._navigation is not None
++                else False
++            )
+             if is_recently_deleted:
+                 delete_action.setVisible(False)
+                 move_menu.menuAction().setVisible(False)
+@@ -156,7 +165,7 @@ def _handle_context_menu(self, point: QPoint) -> None:
+     def delete_selection(self) -> bool:
+         """Move the current selection into the deleted-items collection."""
+ 
+-        if self._navigation.is_recently_deleted_view():
++        if self._navigation is not None and self._navigation.is_recently_deleted_view():
+             self._status_bar.show_message(
+                 "Items inside Recently Deleted cannot be deleted again.",
+                 3000,
+@@ -172,9 +181,7 @@ def delete_selection(self) -> bool:
+             self._status_bar.show_message("Select items to delete first.", 3000)
+             return False
+ 
+-        source_model = self._asset_model.source_model()
+-        if selected_indexes:
+-            source_model.remove_rows(selected_indexes)
++        self._remove_selection_rows(selected_indexes)
+ 
+         try:
+             self._facade.delete_assets(paths)
+@@ -183,7 +190,8 @@ def delete_selection(self) -> bool:
+             self._facade.rescan_current()
+             raise
+         finally:
+-            self._selection_controller.set_selection_mode(False)
++            if self._selection_controller is not None:
++                self._selection_controller.set_selection_mode(False)
+ 
+         self._toast.show_toast("Deleted")
+         return True
+@@ -200,7 +208,7 @@ def _execute_restore(self) -> None:
+             self._status_bar.show_message("Select items to restore first.", 3000)
+             return
+ 
+-        source_model = self._asset_model.source_model()
++        source_model = self._asset_model
+ 
+         try:
+             queued_restore = self._facade.restore_assets(paths)
+@@ -208,7 +216,8 @@ def _execute_restore(self) -> None:
+             self._facade.rescan_current()
+             raise
+         finally:
+-            self._selection_controller.set_selection_mode(False)
++            if self._selection_controller is not None:
++                self._selection_controller.set_selection_mode(False)
+ 
+         if queued_restore:
+             if selected_indexes:
+@@ -319,10 +328,13 @@ def _execute_move_to_album(self, target: Path) -> None:
+         try:
+             self._facade.move_assets(paths, target)
+         except Exception:
+-            self._asset_model.source_model().rollback_pending_moves()
++            rollback = getattr(self._asset_model, "rollback_pending_moves", None)
++            if callable(rollback):
++                rollback()
+             raise
+         finally:
+-            self._selection_controller.set_selection_mode(False)
++            if self._selection_controller is not None:
++                self._selection_controller.set_selection_mode(False)
+ 
+     # ------------------------------------------------------------------
+     # Utilities
+@@ -349,6 +361,8 @@ def _selected_asset_paths(self) -> list[Path]:
+     def _collect_move_targets(self) -> list[tuple[str, Path]]:
+         """Build a list of (label, path) destinations excluding the currently open album."""
+ 
++        if self._navigation is None:
++            return []
+         model = self._navigation.sidebar_model()
+         entries = model.iter_album_entries()
+         current_album = self._facade.current_album
+@@ -369,3 +383,18 @@ def _collect_move_targets(self) -> list[tuple[str, Path]]:
+                 continue
+             destinations.append((label, path))
+         return destinations
++
++    def _remove_selection_rows(self, selected_indexes: list) -> None:
++        if not selected_indexes:
++            return
++        source_model = getattr(self._asset_model, "source_model", None)
++        if callable(source_model):
++            resolved_model = source_model()
++        else:
++            resolved_model = None
++        if resolved_model is not None and hasattr(resolved_model, "remove_rows"):
++            resolved_model.remove_rows(selected_indexes)
++            return
++        remove_rows = getattr(self._asset_model, "remove_rows", None)
++        if callable(remove_rows):
++            remove_rows(selected_indexes)
+diff --git a/src/iPhoto/gui/ui/controllers/selection_controller.py b/src/iPhoto/gui/ui/controllers/selection_controller.py
+index 3adab76e0..6ed6a1b79 100644
+--- a/src/iPhoto/gui/ui/controllers/selection_controller.py
++++ b/src/iPhoto/gui/ui/controllers/selection_controller.py
+@@ -2,7 +2,7 @@
+ 
+ from __future__ import annotations
+ 
+-from typing import Optional
++from typing import Optional, TYPE_CHECKING
+ 
+ from PySide6.QtCore import QModelIndex, QObject, QCoreApplication, Signal
+ from PySide6.QtWidgets import QPushButton
+@@ -12,6 +12,9 @@
+ from .preview_controller import PreviewController
+ 
+ 
++if TYPE_CHECKING:  # pragma: no cover - typing only
++    from ...coordinators.playback_coordinator import PlaybackCoordinator
++
+ 
+ class SelectionController(QObject):
+     """Manage the gallery's selection mode separate from the main coordinator."""
+@@ -24,6 +27,9 @@ def __init__(
+         grid_view: AssetGrid,
+         grid_delegate: AssetGridDelegate | None,
+         preview_controller: PreviewController,
++        playback: Optional["PlaybackCoordinator"] = None,
++        *,
++        handle_grid_clicks: bool = True,
+         parent: Optional[QObject] = None,
+     ) -> None:
+         super().__init__(parent)
+@@ -31,10 +37,12 @@ def __init__(
+         self._grid_view = grid_view
+         self._grid_delegate = grid_delegate
+         self._preview_controller = preview_controller
++        self._playback = playback
+         self._active = False
+ 
+         self._selection_button.clicked.connect(self._handle_toggle_requested)
+-        self._grid_view.itemClicked.connect(self._handle_grid_item_clicked)
++        if handle_grid_clicks and self._playback is not None:
++            self._grid_view.itemClicked.connect(self._handle_grid_item_clicked)
+ 
+     # ------------------------------------------------------------------
+     # Public API
+@@ -98,4 +106,6 @@ def _handle_toggle_requested(self) -> None:
+     def _handle_grid_item_clicked(self, index: QModelIndex) -> None:
+         if self._active:
+             return
+-        self._playback.activate_index(index)
++        if self._playback is None:
++            return
++        self._playback.play_asset(index.row())
+diff --git a/src/iPhoto/gui/ui/ui_main_window.py b/src/iPhoto/gui/ui/ui_main_window.py
+index e81554883..2e6ac99e0 100644
+--- a/src/iPhoto/gui/ui/ui_main_window.py
++++ b/src/iPhoto/gui/ui/ui_main_window.py
+@@ -100,6 +100,11 @@ def setupUi(self, MainWindow: QMainWindow, library) -> None:  # noqa: N802 - Qt
+         self.rebuild_links_action = self.main_header.rebuild_links_action
+         self.bind_library_action = self.main_header.bind_library_action
+         self.toggle_filmstrip_action = self.main_header.toggle_filmstrip_action
++        self.export_all_edited_action = self.main_header.export_all_edited_action
++        self.export_selected_action = self.main_header.export_selected_action
++        self.export_destination_group = self.main_header.export_destination_group
++        self.export_destination_library = self.main_header.export_destination_library
++        self.export_destination_ask = self.main_header.export_destination_ask
+         self.share_action_group = self.main_header.share_action_group
+         self.share_action_copy_file = self.main_header.share_action_copy_file
+         self.share_action_copy_path = self.main_header.share_action_copy_path

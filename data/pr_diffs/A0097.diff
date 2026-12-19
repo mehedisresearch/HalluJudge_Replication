@@ -1,0 +1,733 @@
+diff --git a/onnx/backend/test/case/node/bitcast.py b/onnx/backend/test/case/node/bitcast.py
+new file mode 100644
+index 00000000000..15f2a3b5bc8
+--- /dev/null
++++ b/onnx/backend/test/case/node/bitcast.py
+@@ -0,0 +1,147 @@
++# Copyright (c) ONNX Project Contributors
++#
++# SPDX-License-Identifier: Apache-2.0
++from __future__ import annotations
++
++import numpy as np
++
++import onnx
++from onnx.backend.test.case.base import Base
++from onnx.backend.test.case.node import expect
++
++
++class BitCast(Base):
++    @staticmethod
++    def export_bitcast_float32_to_int32() -> None:
++        """Test bitcasting from float32 to int32 (same size)."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.INT32,
++        )
++        x = np.array([1.0, -2.5, 3.75], dtype=np.float32)
++        y = x.view(np.int32)
++        expect(node, inputs=[x], outputs=[y], name="test_bitcast_float32_to_int32")
++
++    @staticmethod
++    def export_bitcast_int32_to_float32() -> None:
++        """Test bitcasting from int32 to float32 (same size)."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.FLOAT,
++        )
++        x = np.array([1065353216, -1071644672, 1081081856], dtype=np.int32)
++        y = x.view(np.float32)
++        expect(node, inputs=[x], outputs=[y], name="test_bitcast_int32_to_float32")
++
++    @staticmethod
++    def export_bitcast_float64_to_int64() -> None:
++        """Test bitcasting from float64 to int64 (same size)."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.INT64,
++        )
++        x = np.array([1.0, -2.5, 3.75], dtype=np.float64)
++        y = x.view(np.int64)
++        expect(node, inputs=[x], outputs=[y], name="test_bitcast_float64_to_int64")
++
++    @staticmethod
++    def export_bitcast_int64_to_float64() -> None:
++        """Test bitcasting from int64 to float64 (same size)."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.DOUBLE,
++        )
++        x = np.array(
++            [4607182418800017408, -4611686018427387904, 4614256656552045184],
++            dtype=np.int64,
++        )
++        y = x.view(np.float64)
++        expect(node, inputs=[x], outputs=[y], name="test_bitcast_int64_to_float64")
++
++    @staticmethod
++    def export_bitcast_uint32_to_int32() -> None:
++        """Test bitcasting from uint32 to int32 (same size, different signedness)."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.INT32,
++        )
++        x = np.array([4294967295, 2147483648, 2147483647], dtype=np.uint32)
++        y = x.view(np.int32)
++        expect(node, inputs=[x], outputs=[y], name="test_bitcast_uint32_to_int32")
++
++    @staticmethod
++    def export_bitcast_2d_float32_to_int32() -> None:
++        """Test bitcasting 2D array from float32 to int32."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.INT32,
++        )
++        x = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
++        y = x.view(np.int32)
++        expect(node, inputs=[x], outputs=[y], name="test_bitcast_2d_float32_to_int32")
++
++    @staticmethod
++    def export_bitcast_int8_to_uint8() -> None:
++        """Test bitcasting from int8 to uint8 (same size, different signedness)."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.UINT8,
++        )
++        x = np.array([-1, -128, 127, 0], dtype=np.int8)
++        y = x.view(np.uint8)
++        expect(node, inputs=[x], outputs=[y], name="test_bitcast_int8_to_uint8")
++
++    @staticmethod
++    def export_bitcast_scalar_float32_to_int32() -> None:
++        """Test bitcasting scalar from float32 to int32."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.INT32,
++        )
++        x = np.array(1.0, dtype=np.float32)
++        y = x.view(np.int32)
++        expect(
++            node, inputs=[x], outputs=[y], name="test_bitcast_scalar_float32_to_int32"
++        )
++
++    @staticmethod
++    def export_bitcast_uint16_to_int16() -> None:
++        """Test bitcasting from uint16 to int16 (same size, different signedness)."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.INT16,
++        )
++        x = np.array([1, 32768, 65535], dtype=np.uint16)
++        y = x.view(np.int16)
++        expect(node, inputs=[x], outputs=[y], name="test_bitcast_uint16_to_int16")
++
++    @staticmethod
++    def export_bitcast_bool_to_uint8() -> None:
++        """Test bitcasting from bool to uint8 (same size)."""
++        node = onnx.helper.make_node(
++            "BitCast",
++            inputs=["x"],
++            outputs=["y"],
++            to=onnx.TensorProto.UINT8,
++        )
++        x = np.array([True, False, True, False], dtype=np.bool_)
++        y = x.view(np.uint8)
++        expect(node, inputs=[x], outputs=[y], name="test_bitcast_bool_to_uint8")
+diff --git a/onnx/defs/doc_strings.cc b/onnx/defs/doc_strings.cc
+index 4978ed06d1b..99df253aede 100644
+--- a/onnx/defs/doc_strings.cc
++++ b/onnx/defs/doc_strings.cc
+@@ -1243,81 +1243,93 @@ Neg takes one input data (Tensor<T>) and produces one output data
+ the tensor elementwise.
+ )DOC";
+ 
++const char kDoc_BitCast_ver26[] = R"DOC(
++Reinterprets the binary representation of a tensor as a different data type,
++specified by the 'to' attribute. Unlike Cast, BitCast preserves the exact bit
++pattern without any value conversion.
++
++The target data type must have the same bit-width as the input data type.
++The output tensor has the same shape as the input tensor.
++All types except string are supported. Implementations must treat the
++underlying bytes as little endian.
++)DOC";
++
+ #else
+-const char kDoc_GRU_ver14[] = "";
+-const char kDoc_Squeeze_ver24[] = "";
+-const char kDoc_MaxUnpool_ver11[] = "";
+-const char kDoc_Size_ver24[] = "";
+-const char kDoc_RandomUniform_ver1[] = "";
+-const char kDoc_DequantizeLinear_ver24[] = "";
+-const char kDoc_RandomNormal_ver1[] = "";
+-const char kDoc_Round_ver11[] = "";
+-const char kDoc_SpaceToDepth_ver1[] = "";
+-const char kDoc_InstanceNormalization_ver6[] = "";
+-const char kDoc_ThresholdedRelu_ver10[] = "";
+-const char kDoc_Acosh_ver9[] = "";
+-const char kDoc_Dropout_ver13[] = "";
+-const char kDoc_DeformConv_ver19[] = "";
+-const char kDoc_Softplus_ver1[] = "";
+-const char kDoc_Tile_ver6[] = "";
+-const char kDoc_Unsqueeze_ver24[] = "";
+-const char kDoc_ConstantOfShape_ver24[] = "";
+-const char kDoc_Elu_ver6[] = "";
+-const char kDoc_CumSum_ver11[] = "";
+ const char kDoc_Acos_ver7[] = "";
+-const char kDoc_LSTM_ver14[] = "";
++const char kDoc_Acosh_ver9[] = "";
++const char kDoc_Asin_ver7[] = "";
++const char kDoc_Asinh_ver9[] = "";
++const char kDoc_Atan_ver7[] = "";
++const char kDoc_Atanh_ver9[] = "";
+ const char kDoc_Bernoulli_ver15[] = "";
+-const char kDoc_Softsign_ver1[] = "";
+-const char kDoc_Selu_ver6[] = "";
+-const char kDoc_Shape_ver24[] = "";
+-const char kDoc_Upsample_ver7[] = "";
+-const char kDoc_Tanh_ver6[] = "";
++const char kDoc_BitCast_ver26[] = "";
+ const char kDoc_Cast_ver24[] = "";
+-const char kDoc_Multinomial_ver7[] = "";
+-const char kDoc_Constant_ver24[] = "";
+-const char kDoc_Where_ver9[] = "";
+ const char kDoc_CastLike_ver24[] = "";
+-const char kDoc_GridSample_ver20[] = "";
+-const char kDoc_Atanh_ver9[] = "";
+-const char kDoc_Flatten_ver24[] = "";
+-const char kDoc_Reciprocal_ver6[] = "";
+-const char kDoc_Pow_ver13[] = "";
+-const char kDoc_Tan_ver7[] = "";
+-const char kDoc_mish_ver18[] = "";
+-const char kDoc_RoiAlign_ver16[] = "";
+-const char kDoc_LeakyRelu_ver1[] = "";
+-const char kDoc_Det_ver11[] = "";
+-const char kDoc_RandomUniformLike_ver1[] = "";
+-const char kDoc_Relu_ver6[] = "";
+-const char kDoc_RandomNormalLike_ver1[] = "";
+-const char kDoc_Exp_ver6[] = "";
+-const char kDoc_Sign_ver9[] = "";
++const char kDoc_Compress_ver9[] = "";
++const char kDoc_Constant_ver24[] = "";
++const char kDoc_ConstantOfShape_ver24[] = "";
++const char kDoc_Cos_ver7[] = "";
+ const char kDoc_Cosh_ver9[] = "";
+-const char kDoc_Sigmoid_ver6[] = "";
+-const char kDoc_HardSigmoid_ver6[] = "";
+-const char kDoc_LpNormalization_ver1[] = "";
++const char kDoc_CumSum_ver11[] = "";
++const char kDoc_DeformConv_ver19[] = "";
++const char kDoc_DequantizeLinear_ver24[] = "";
++const char kDoc_Det_ver11[] = "";
++const char kDoc_Dropout_ver13[] = "";
++const char kDoc_Elu_ver6[] = "";
+ const char kDoc_Erf_ver9[] = "";
+-const char kDoc_Asinh_ver9[] = "";
+-const char kDoc_Sinh_ver9[] = "";
+-const char kDoc_Atan_ver7[] = "";
+-const char kDoc_Sqrt_ver6[] = "";
+-const char kDoc_Asin_ver7[] = "";
++const char kDoc_Exp_ver6[] = "";
+ const char kDoc_Expand_ver8[] = "";
+-const char kDoc_scan_24[] = "";
+-const char kDoc_Pad_ver24[] = "";
+-const char kDoc_Cos_ver7[] = "";
++const char kDoc_EyeLike_ver9[] = "";
++const char kDoc_Flatten_ver24[] = "";
++const char kDoc_GridSample_ver20[] = "";
++const char kDoc_GRU_ver14[] = "";
++const char kDoc_HardSigmoid_ver6[] = "";
+ const char kDoc_HardSwish_ver14[] = "";
++const char kDoc_InstanceNormalization_ver6[] = "";
++const char kDoc_LeakyRelu_ver1[] = "";
++const char kDoc_Log_ver6[] = "";
++const char kDoc_Loop_ver23[] = "";
++const char kDoc_LpNormalization_ver1[] = "";
++const char kDoc_LSTM_ver14[] = "";
+ const char kDoc_MatMul_ver9[] = "";
++const char kDoc_MaxUnpool_ver11[] = "";
++const char kDoc_mish_ver18[] = "";
++const char kDoc_Multinomial_ver7[] = "";
++const char kDoc_Neg_ver6[] = "";
+ const char kDoc_NegativeLogLikelihoodLoss_ver13[] = "";
+-const char kDoc_Sin_ver7[] = "";
+-const char kDoc_Loop_ver23[] = "";
+-const char kDoc_RNN_ver14[] = "";
+ const char kDoc_NonMaxSuppression_ver10[] = "";
+-const char kDoc_Log_ver6[] = "";
+-const char kDoc_EyeLike_ver9[] = "";
+-const char kDoc_Reshape_ver24[] = "";
+-const char kDoc_Compress_ver9[] = "";
++const char kDoc_Pad_ver24[] = "";
++const char kDoc_Pow_ver13[] = "";
+ const char kDoc_PRelu_ver7[] = "";
+-const char kDoc_Neg_ver6[] = "";
++const char kDoc_RandomNormal_ver1[] = "";
++const char kDoc_RandomNormalLike_ver1[] = "";
++const char kDoc_RandomUniform_ver1[] = "";
++const char kDoc_RandomUniformLike_ver1[] = "";
++const char kDoc_Reciprocal_ver6[] = "";
++const char kDoc_Relu_ver6[] = "";
++const char kDoc_Reshape_ver24[] = "";
++const char kDoc_RNN_ver14[] = "";
++const char kDoc_RoiAlign_ver16[] = "";
++const char kDoc_Round_ver11[] = "";
++const char kDoc_scan_24[] = "";
++const char kDoc_Selu_ver6[] = "";
++const char kDoc_Shape_ver24[] = "";
++const char kDoc_Sigmoid_ver6[] = "";
++const char kDoc_Sign_ver9[] = "";
++const char kDoc_Sin_ver7[] = "";
++const char kDoc_Sinh_ver9[] = "";
++const char kDoc_Size_ver24[] = "";
++const char kDoc_Softplus_ver1[] = "";
++const char kDoc_Softsign_ver1[] = "";
++const char kDoc_SpaceToDepth_ver1[] = "";
++const char kDoc_Sqrt_ver6[] = "";
++const char kDoc_Squeeze_ver24[] = "";
++const char kDoc_Tan_ver7[] = "";
++const char kDoc_Tanh_ver6[] = "";
++const char kDoc_ThresholdedRelu_ver10[] = "";
++const char kDoc_Tile_ver6[] = "";
++const char kDoc_Unsqueeze_ver24[] = "";
++const char kDoc_Upsample_ver7[] = "";
++const char kDoc_Where_ver9[] = "";
+ #endif
+ } // namespace ONNX_NAMESPACE
+diff --git a/onnx/defs/doc_strings.h b/onnx/defs/doc_strings.h
+index 832e0732008..7f72cd9013b 100644
+--- a/onnx/defs/doc_strings.h
++++ b/onnx/defs/doc_strings.h
+@@ -5,79 +5,80 @@
+ #pragma once
+ 
+ namespace ONNX_NAMESPACE {
+-extern const char kDoc_GRU_ver14[];
+-extern const char kDoc_Squeeze_ver24[];
+-extern const char kDoc_MaxUnpool_ver11[];
+-extern const char kDoc_Size_ver24[];
+-extern const char kDoc_RandomUniform_ver1[];
+-extern const char kDoc_DequantizeLinear_ver24[];
+-extern const char kDoc_RandomNormal_ver1[];
+-extern const char kDoc_Round_ver11[];
+-extern const char kDoc_SpaceToDepth_ver1[];
+-extern const char kDoc_InstanceNormalization_ver6[];
+-extern const char kDoc_ThresholdedRelu_ver10[];
+-extern const char kDoc_Acosh_ver9[];
+-extern const char kDoc_Dropout_ver13[];
+-extern const char kDoc_DeformConv_ver19[];
+-extern const char kDoc_Softplus_ver1[];
+-extern const char kDoc_Tile_ver6[];
+-extern const char kDoc_Unsqueeze_ver24[];
+-extern const char kDoc_ConstantOfShape_ver24[];
+-extern const char kDoc_Elu_ver6[];
+-extern const char kDoc_CumSum_ver11[];
+ extern const char kDoc_Acos_ver7[];
+-extern const char kDoc_LSTM_ver14[];
++extern const char kDoc_Acosh_ver9[];
++extern const char kDoc_Asin_ver7[];
++extern const char kDoc_Asinh_ver9[];
++extern const char kDoc_Atan_ver7[];
++extern const char kDoc_Atanh_ver9[];
+ extern const char kDoc_Bernoulli_ver15[];
+-extern const char kDoc_Softsign_ver1[];
+-extern const char kDoc_Selu_ver6[];
+-extern const char kDoc_Shape_ver24[];
+-extern const char kDoc_Upsample_ver7[];
+-extern const char kDoc_Tanh_ver6[];
++extern const char kDoc_BitCast_ver26[];
+ extern const char kDoc_Cast_ver24[];
+-extern const char kDoc_Multinomial_ver7[];
+-extern const char kDoc_Constant_ver24[];
+-extern const char kDoc_Where_ver9[];
+ extern const char kDoc_CastLike_ver24[];
+-extern const char kDoc_GridSample_ver20[];
+-extern const char kDoc_Atanh_ver9[];
+-extern const char kDoc_Flatten_ver24[];
+-extern const char kDoc_Reciprocal_ver6[];
+-extern const char kDoc_Pow_ver13[];
+-extern const char kDoc_Tan_ver7[];
+-extern const char kDoc_mish_ver18[];
+-extern const char kDoc_RoiAlign_ver16[];
+-extern const char kDoc_LeakyRelu_ver1[];
+-extern const char kDoc_Det_ver11[];
+-extern const char kDoc_RandomUniformLike_ver1[];
+-extern const char kDoc_Relu_ver6[];
+-extern const char kDoc_RandomNormalLike_ver1[];
+-extern const char kDoc_Exp_ver6[];
+-extern const char kDoc_Sign_ver9[];
++extern const char kDoc_Compress_ver9[];
++extern const char kDoc_Constant_ver24[];
++extern const char kDoc_ConstantOfShape_ver24[];
++extern const char kDoc_Cos_ver7[];
+ extern const char kDoc_Cosh_ver9[];
+-extern const char kDoc_Sigmoid_ver6[];
+-extern const char kDoc_HardSigmoid_ver6[];
+-extern const char kDoc_LpNormalization_ver1[];
++extern const char kDoc_CumSum_ver11[];
++extern const char kDoc_DeformConv_ver19[];
++extern const char kDoc_DequantizeLinear_ver24[];
++extern const char kDoc_Det_ver11[];
++extern const char kDoc_Dropout_ver13[];
++extern const char kDoc_Elu_ver6[];
+ extern const char kDoc_Erf_ver9[];
+-extern const char kDoc_Asinh_ver9[];
+-extern const char kDoc_Sinh_ver9[];
+-extern const char kDoc_Atan_ver7[];
+-extern const char kDoc_Sqrt_ver6[];
+-extern const char kDoc_Asin_ver7[];
++extern const char kDoc_Exp_ver6[];
+ extern const char kDoc_Expand_ver8[];
+-extern const char kDoc_scan_24[];
+-extern const char kDoc_Pad_ver24[];
+-extern const char kDoc_Cos_ver7[];
++extern const char kDoc_EyeLike_ver9[];
++extern const char kDoc_Flatten_ver24[];
++extern const char kDoc_GridSample_ver20[];
++extern const char kDoc_GRU_ver14[];
++extern const char kDoc_HardSigmoid_ver6[];
+ extern const char kDoc_HardSwish_ver14[];
++extern const char kDoc_InstanceNormalization_ver6[];
++extern const char kDoc_LeakyRelu_ver1[];
++extern const char kDoc_Log_ver6[];
++extern const char kDoc_Loop_ver23[];
++extern const char kDoc_LpNormalization_ver1[];
++extern const char kDoc_LSTM_ver14[];
+ extern const char kDoc_MatMul_ver9[];
++extern const char kDoc_MaxUnpool_ver11[];
++extern const char kDoc_mish_ver18[];
++extern const char kDoc_Multinomial_ver7[];
++extern const char kDoc_Neg_ver6[];
+ extern const char kDoc_NegativeLogLikelihoodLoss_ver13[];
+-extern const char kDoc_Sin_ver7[];
+-extern const char kDoc_Loop_ver23[];
+-extern const char kDoc_RNN_ver14[];
+ extern const char kDoc_NonMaxSuppression_ver10[];
+-extern const char kDoc_Log_ver6[];
+-extern const char kDoc_EyeLike_ver9[];
+-extern const char kDoc_Reshape_ver24[];
+-extern const char kDoc_Compress_ver9[];
++extern const char kDoc_Pad_ver24[];
++extern const char kDoc_Pow_ver13[];
+ extern const char kDoc_PRelu_ver7[];
+-extern const char kDoc_Neg_ver6[];
++extern const char kDoc_RandomNormal_ver1[];
++extern const char kDoc_RandomNormalLike_ver1[];
++extern const char kDoc_RandomUniform_ver1[];
++extern const char kDoc_RandomUniformLike_ver1[];
++extern const char kDoc_Reciprocal_ver6[];
++extern const char kDoc_Relu_ver6[];
++extern const char kDoc_Reshape_ver24[];
++extern const char kDoc_RNN_ver14[];
++extern const char kDoc_RoiAlign_ver16[];
++extern const char kDoc_Round_ver11[];
++extern const char kDoc_scan_24[];
++extern const char kDoc_Selu_ver6[];
++extern const char kDoc_Shape_ver24[];
++extern const char kDoc_Sigmoid_ver6[];
++extern const char kDoc_Sign_ver9[];
++extern const char kDoc_Sin_ver7[];
++extern const char kDoc_Sinh_ver9[];
++extern const char kDoc_Size_ver24[];
++extern const char kDoc_Softplus_ver1[];
++extern const char kDoc_Softsign_ver1[];
++extern const char kDoc_SpaceToDepth_ver1[];
++extern const char kDoc_Sqrt_ver6[];
++extern const char kDoc_Squeeze_ver24[];
++extern const char kDoc_Tan_ver7[];
++extern const char kDoc_Tanh_ver6[];
++extern const char kDoc_ThresholdedRelu_ver10[];
++extern const char kDoc_Tile_ver6[];
++extern const char kDoc_Unsqueeze_ver24[];
++extern const char kDoc_Upsample_ver7[];
++extern const char kDoc_Where_ver9[];
+ } // namespace ONNX_NAMESPACE
+diff --git a/onnx/defs/operator_sets.h b/onnx/defs/operator_sets.h
+index e07fa50c171..2feb250b8c2 100644
+--- a/onnx/defs/operator_sets.h
++++ b/onnx/defs/operator_sets.h
+@@ -1442,12 +1442,14 @@ class OpSet_Onnx_ver25 {
+ };
+ 
+ // Forward declarations for ai.onnx version 26
++class ONNX_OPERATOR_SET_SCHEMA_CLASS_NAME(Onnx, 26, BitCast);
+ class ONNX_OPERATOR_SET_SCHEMA_CLASS_NAME(Onnx, 26, CumProd);
+ 
+ // Iterate over schema from ai.onnx version 26
+ class OpSet_Onnx_ver26 {
+  public:
+   static void ForEachSchema(std::function<void(OpSchema&&)> fn) {
++    fn(GetOpSchema<ONNX_OPERATOR_SET_SCHEMA_CLASS_NAME(Onnx, 26, BitCast)>());
+     fn(GetOpSchema<ONNX_OPERATOR_SET_SCHEMA_CLASS_NAME(Onnx, 26, CumProd)>());
+   }
+ };
+diff --git a/onnx/defs/schema.cc b/onnx/defs/schema.cc
+index 3cd164c23fc..1eec34eb24e 100644
+--- a/onnx/defs/schema.cc
++++ b/onnx/defs/schema.cc
+@@ -1326,6 +1326,35 @@ const std::vector<std::string>& OpSchema::all_non_complex_tensor_types_ir13() {
+   return all_non_complex_tensor_types_ir13;
+ }
+ 
++const std::vector<std::string>& OpSchema::all_non_string_tensor_types_ir13() {
++  static const std::vector<std::string> all_non_string_tensor_types_ir13 = {"tensor(uint8)",
++                                                                            "tensor(uint16)",
++                                                                            "tensor(uint32)",
++                                                                            "tensor(uint64)",
++                                                                            "tensor(int8)",
++                                                                            "tensor(int16)",
++                                                                            "tensor(int32)",
++                                                                            "tensor(int64)",
++                                                                            "tensor(bfloat16)",
++                                                                            "tensor(float16)",
++                                                                            "tensor(float)",
++                                                                            "tensor(double)",
++                                                                            "tensor(bool)",
++                                                                            "tensor(complex64)",
++                                                                            "tensor(complex128)",
++                                                                            "tensor(float8e4m3fn)",
++                                                                            "tensor(float8e4m3fnuz)",
++                                                                            "tensor(float8e5m2)",
++                                                                            "tensor(float8e5m2fnuz)",
++                                                                            "tensor(uint4)",
++                                                                            "tensor(int4)",
++                                                                            "tensor(float4e2m1)",
++                                                                            "tensor(float8e8m0)",
++                                                                            "tensor(uint2)",
++                                                                            "tensor(int2)"};
++  return all_non_string_tensor_types_ir13;
++}
++
+ const std::vector<std::string>& OpSchema::all_tensor_sequence_types() {
+   static const std::vector<std::string> all_tensor_sequence_types = {
+       "seq(tensor(uint8))",
+diff --git a/onnx/defs/schema.h b/onnx/defs/schema.h
+index e511391fcef..95dfb05a393 100644
+--- a/onnx/defs/schema.h
++++ b/onnx/defs/schema.h
+@@ -638,6 +638,8 @@ class OpSchema final {
+ 
+   ONNX_API static const std::vector<std::string>& all_non_complex_tensor_types_ir13();
+ 
++  ONNX_API static const std::vector<std::string>& all_non_string_tensor_types_ir13();
++
+   ONNX_API static const std::vector<std::string>& all_tensor_sequence_types();
+ 
+   ONNX_API static const std::vector<std::string>& all_tensor_sequence_types_ir4();
+diff --git a/onnx/defs/tensor/defs.cc b/onnx/defs/tensor/defs.cc
+index b75a0f59ffb..5e5fcaf4fce 100644
+--- a/onnx/defs/tensor/defs.cc
++++ b/onnx/defs/tensor/defs.cc
+@@ -151,6 +151,44 @@ ONNX_OPERATOR_SET_SCHEMA(
+               return true;
+             }));
+ 
++ONNX_OPERATOR_SET_SCHEMA(
++    BitCast,
++    26,
++    OpSchema()
++        .SetDoc(kDoc_BitCast_ver26)
++        .Attr(
++            "to",
++            "The data type to which the input tensor is bitwise reinterpreted. "
++            "Must be one of the non-string types from DataType enum in TensorProto. "
++            "The target type must have the same bit-width as the input type.",
++            AttributeProto::INT)
++        .Input(0, "input", "Input tensor to be bitcast.", "T1", OpSchema::Single, true, 1, OpSchema::NonDifferentiable)
++        .Output(
++            0,
++            "output",
++            "Output tensor with the same shape as the input.",
++            "T2",
++            OpSchema::Single,
++            true,
++            1,
++            OpSchema::NonDifferentiable)
++        .TypeConstraint(
++            "T1",
++            OpSchema::all_non_string_tensor_types_ir13(),
++            "Constrain input types. Bitcasting from string is not supported.")
++        .TypeConstraint(
++            "T2",
++            OpSchema::all_non_string_tensor_types_ir13(),
++            "Constrain output types. Bitcasting to string is not supported.")
++        .TypeAndShapeInferenceFunction([](InferenceContext& ctx) {
++          propagateElemTypeFromAttributeToOutput(ctx, "to", 0);
++
++          // Same bit-width: output shape equals input shape
++          if (hasNInputShapes(ctx, 1)) {
++            propagateShapeFromInputToOutput(ctx, 0, 0);
++          }
++        }));
++
+ static const char* const Reshape_ver25_doc = kDoc_Reshape_ver24;
+ 
+ ONNX_OPERATOR_SET_SCHEMA(
+diff --git a/onnx/reference/ops/_op_list.py b/onnx/reference/ops/_op_list.py
+index f10b88315d2..8cd1f47f3d6 100644
+--- a/onnx/reference/ops/_op_list.py
++++ b/onnx/reference/ops/_op_list.py
+@@ -38,6 +38,7 @@
+     "BatchNormalization_9",
+     "BatchNormalization_14",
+     "Bernoulli",
++    "BitCast",
+     "BitShift",
+     "BitwiseAnd",
+     "BitwiseNot",
+@@ -292,6 +293,7 @@
+     BatchNormalization_14,
+ )
+ from onnx.reference.ops.op_bernoulli import Bernoulli
++from onnx.reference.ops.op_bitcast import BitCast
+ from onnx.reference.ops.op_bitshift import BitShift
+ from onnx.reference.ops.op_bitwise_and import BitwiseAnd
+ from onnx.reference.ops.op_bitwise_not import BitwiseNot
+diff --git a/onnx/reference/ops/op_bitcast.py b/onnx/reference/ops/op_bitcast.py
+new file mode 100644
+index 00000000000..cd6854db990
+--- /dev/null
++++ b/onnx/reference/ops/op_bitcast.py
+@@ -0,0 +1,29 @@
++# Copyright (c) ONNX Project Contributors
++
++# SPDX-License-Identifier: Apache-2.0
++from __future__ import annotations
++
++import numpy as np
++
++import onnx
++from onnx.reference.op_run import OpRun
++
++
++class BitCast(OpRun):
++    def _run(self, x, to: int):  # type: ignore
++        if to == onnx.TensorProto.STRING:
++            raise ValueError("BitCast to STRING is not supported")
++        if x.dtype == np.str_:
++            raise ValueError("BitCast from STRING is not supported")
++
++        target_dtype = onnx.helper.tensor_dtype_to_np_dtype(to)
++
++        if x.dtype.itemsize != np.dtype(target_dtype).itemsize:
++            raise ValueError(
++                f"BitCast requires input and output types to have the same "
++                f"bit-width, but got {x.dtype} ({x.dtype.itemsize * 8} bits) "
++                f"and {target_dtype} ({np.dtype(target_dtype).itemsize * 8} bits)"
++            )
++
++        result = x.view(target_dtype)
++        return (result,)
+diff --git a/onnx/test/shape_inference_test.py b/onnx/test/shape_inference_test.py
+index d57119bc186..2736872b269 100644
+--- a/onnx/test/shape_inference_test.py
++++ b/onnx/test/shape_inference_test.py
+@@ -427,6 +427,90 @@ def test_cast_like(self, _, version) -> None:
+             opset_imports=[helper.make_opsetid(ONNX_DOMAIN, version)],
+         )
+ 
++    @parameterized.expand(all_versions_for("BitCast"))
++    def test_bitcast_same_size(self, _, version) -> None:
++        # Test bitcast between types of same size (float32 -> int32)
++        graph = self._make_graph(
++            [("x", TensorProto.FLOAT, (2, 4, 3))],
++            [make_node("BitCast", ["x"], ["y"], to=TensorProto.INT32)],
++            [],
++        )
++        self._assert_inferred(
++            graph,
++            [make_tensor_value_info("y", TensorProto.INT32, (2, 4, 3))],
++            opset_imports=[helper.make_opsetid(ONNX_DOMAIN, version)],
++        )
++
++    @parameterized.expand(all_versions_for("BitCast"))
++    def test_bitcast_scalar(self, _, version) -> None:
++        # Test bitcast with scalar input (same size)
++        graph = self._make_graph(
++            [("x", TensorProto.FLOAT, ())],
++            [make_node("BitCast", ["x"], ["y"], to=TensorProto.INT32)],
++            [],
++        )
++        self._assert_inferred(
++            graph,
++            [make_tensor_value_info("y", TensorProto.INT32, ())],
++            opset_imports=[helper.make_opsetid(ONNX_DOMAIN, version)],
++        )
++
++    @parameterized.expand(all_versions_for("BitCast"))
++    def test_bitcast_1d(self, _, version) -> None:
++        # Test bitcast with 1D tensor (float32 -> uint32, same size)
++        graph = self._make_graph(
++            [("x", TensorProto.FLOAT, (8,))],
++            [make_node("BitCast", ["x"], ["y"], to=TensorProto.UINT32)],
++            [],
++        )
++        self._assert_inferred(
++            graph,
++            [make_tensor_value_info("y", TensorProto.UINT32, (8,))],
++            opset_imports=[helper.make_opsetid(ONNX_DOMAIN, version)],
++        )
++
++    @parameterized.expand(all_versions_for("BitCast"))
++    def test_bitcast_double_to_int64(self, _, version) -> None:
++        # Test bitcast between 64-bit types (double -> int64)
++        graph = self._make_graph(
++            [("x", TensorProto.DOUBLE, (3, 5))],
++            [make_node("BitCast", ["x"], ["y"], to=TensorProto.INT64)],
++            [],
++        )
++        self._assert_inferred(
++            graph,
++            [make_tensor_value_info("y", TensorProto.INT64, (3, 5))],
++            opset_imports=[helper.make_opsetid(ONNX_DOMAIN, version)],
++        )
++
++    @parameterized.expand(all_versions_for("BitCast"))
++    def test_bitcast_int8_to_uint8(self, _, version) -> None:
++        # Test bitcast between 8-bit types (int8 -> uint8)
++        graph = self._make_graph(
++            [("x", TensorProto.INT8, (4, 6))],
++            [make_node("BitCast", ["x"], ["y"], to=TensorProto.UINT8)],
++            [],
++        )
++        self._assert_inferred(
++            graph,
++            [make_tensor_value_info("y", TensorProto.UINT8, (4, 6))],
++            opset_imports=[helper.make_opsetid(ONNX_DOMAIN, version)],
++        )
++
++    @parameterized.expand(all_versions_for("BitCast"))
++    def test_bitcast_float16_to_int16(self, _, version) -> None:
++        # Test bitcast between 16-bit types (float16 -> int16)
++        graph = self._make_graph(
++            [("x", TensorProto.FLOAT16, (2, 3))],
++            [make_node("BitCast", ["x"], ["y"], to=TensorProto.INT16)],
++            [],
++        )
++        self._assert_inferred(
++            graph,
++            [make_tensor_value_info("y", TensorProto.INT16, (2, 3))],
++            opset_imports=[helper.make_opsetid(ONNX_DOMAIN, version)],
++        )
++
+     @parameterized.expand(all_versions_for("Col2Im"))
+     def test_col2im(self, _, version) -> None:
+         graph = self._make_graph(

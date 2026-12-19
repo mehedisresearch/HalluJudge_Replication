@@ -1,0 +1,69 @@
+diff --git a/pkg/provider/github/status.go b/pkg/provider/github/status.go
+index 43c242657b..a99463346e 100644
+--- a/pkg/provider/github/status.go
++++ b/pkg/provider/github/status.go
+@@ -114,7 +114,13 @@ func (v *Provider) createCheckRunStatus(ctx context.Context, runevent *info.Even
+ 	checkrunoption := github.CreateCheckRunOptions{
+ 		Name:       provider.GetCheckName(status, v.pacInfo),
+ 		HeadSHA:    runevent.SHA,
+-		Status:     github.Ptr("in_progress"),
++		Status:     github.Ptr(status.Status),     // take status from statusOpts because it can be in_progress, queued, or failure
++		Conclusion: github.Ptr(status.Conclusion), // same for conclusion as well
++		Output: &github.CheckRunOutput{
++			Title:   github.Ptr(status.Title),
++			Summary: github.Ptr(status.Summary),
++			Text:    github.Ptr(status.Text),
++		},
+ 		DetailsURL: github.Ptr(status.DetailsURL),
+ 		ExternalID: github.Ptr(status.PipelineRunName),
+ 		StartedAt:  &now,
+@@ -232,7 +238,11 @@ func (v *Provider) getOrUpdateCheckRunStatus(ctx context.Context, runevent *info
+ 				return err
+ 			}
+ 		}
+-		if statusOpts.PipelineRun != nil {
++
++		// Patch the pipelineRun with the checkRunID and logURL only when the pipelineRun is not nil and has a name
++		// because on validation failed PipelineRun will provide PipelineRun struct but it is not a valid resource
++		// created in cluster so if its only validation error report then ignore patching the pipelineRun.
++		if statusOpts.PipelineRun != nil && (statusOpts.PipelineRun.GetName() != "" || statusOpts.PipelineRun.GetGenerateName() != "") {
+ 			if _, err := action.PatchPipelineRun(ctx, v.Logger, "checkRunID and logURL", v.Run.Clients.Tekton, statusOpts.PipelineRun, metadataPatch(checkRunID, statusOpts.DetailsURL)); err != nil {
+ 				return err
+ 			}
+diff --git a/pkg/provider/github/status_test.go b/pkg/provider/github/status_test.go
+index b8367509b8..79c6eddff9 100644
+--- a/pkg/provider/github/status_test.go
++++ b/pkg/provider/github/status_test.go
+@@ -336,6 +336,20 @@ func TestGithubProviderCreateStatus(t *testing.T) {
+ 			want:    &github.CheckRun{ID: &resultid},
+ 			wantErr: false,
+ 		},
++		{
++			name: "validation failure",
++			args: args{
++				runevent:    runEvent,
++				status:      "completed",
++				conclusion:  "failure",
++				text:        "There was an error creating the PipelineRun: ```admission webhook \"validation.webhook.pipeline.tekton.dev\" denied the request: validation failed: invalid value: 0s```",
++				detailsURL:  "https://cireport.com",
++				titleSubstr: "Failed",
++				githubApps:  true,
++			},
++			want:    &github.CheckRun{ID: &resultid},
++			wantErr: false,
++		},
+ 		{
+ 			name: "failure from bot",
+ 			args: args{
+diff --git a/test/github_pullrequest_test.go b/test/github_pullrequest_test.go
+index 09d4355517..923a2786dc 100644
+--- a/test/github_pullrequest_test.go
++++ b/test/github_pullrequest_test.go
+@@ -264,6 +264,7 @@ func TestGithubPullRequestInvalidSpecValues(t *testing.T) {
+ 			break
+ 		}
+ 		time.Sleep(5 * time.Second)
++		counter++
+ 	}
+ 
+ 	assert.Equal(t, len(res.CheckRuns), 1)

@@ -1,0 +1,268 @@
+diff --git a/app/atoms/qr-scanner.ts b/app/atoms/qr-scanner.ts
+index b8904c9da2..cf3cbd18cc 100644
+--- a/app/atoms/qr-scanner.ts
++++ b/app/atoms/qr-scanner.ts
+@@ -13,7 +13,7 @@ export type ScanListItem =
+       data?: KitFromQr | AssetFromQr;
+       error?: string;
+       type?: "asset" | "kit";
+-      codeType?: "qr" | "barcode"; // Track whether this came from QR or barcode
++      codeType?: "qr" | "barcode" | "samId"; // Track whether this came from QR, barcode, or SAM ID
+     }
+   | undefined;
+ 
+@@ -53,7 +53,13 @@ export const scannedItemIdsAtom = atom((get) => {
+ // Add item to object with value `undefined` (just receives the key)
+ export const addScannedItemAtom = atom(
+   null,
+-  (get, set, qrId: string, error?: string, codeType?: "qr" | "barcode") => {
++  (
++    get,
++    set,
++    qrId: string,
++    error?: string,
++    codeType?: "qr" | "barcode" | "samId"
++  ) => {
+     const currentItems = get(scannedItemsAtom);
+     if (!currentItems[qrId]) {
+       /** Set can optionally receive error. If it does, add it to the item.
+diff --git a/app/components/scanner/code-scanner.tsx b/app/components/scanner/code-scanner.tsx
+index d5c8c26fad..e7dcf0a695 100644
+--- a/app/components/scanner/code-scanner.tsx
++++ b/app/components/scanner/code-scanner.tsx
+@@ -14,6 +14,7 @@ import Webcam from "react-webcam";
+ import { ClientOnly } from "remix-utils/client-only";
+ import { Tabs, TabsList, TabsTrigger } from "~/components/shared/tabs";
+ import { useViewportHeight } from "~/hooks/use-viewport-height";
++import { parseSequentialId } from "~/utils/sequential-id";
+ import { tw } from "~/utils/tw";
+ import SuccessAnimation from "./success-animation";
+ import { handleDetection, processFrame, updateCanvasSize } from "./utils";
+@@ -27,7 +28,7 @@ import type { ActionType } from "./drawer/action-switcher";
+ 
+ export type OnCodeDetectionSuccessProps = {
+   value: string; // The actual scanned value (QR ID or barcode value) - normalized for database operations
+-  type?: "qr" | "barcode"; // Code type - optional for backward compatibility
++  type?: "qr" | "barcode" | "samId"; // Code type - optional for backward compatibility
+   error?: string;
+   barcodeType?: BarcodeType; // Specific barcode type when type is "barcode"
+ };
+@@ -301,15 +302,25 @@ function ScannerMode({
+ 
+   const handleInputSubmit = useCallback(
+     async (input: HTMLInputElement) => {
+-      if (!input.value.trim()) return;
+-
+-      const result = extractQrIdFromValue(input.value);
+-      await handleDetection({
+-        result,
+-        onCodeDetectionSuccess,
+-        allowNonShelfCodes,
+-        paused,
+-      });
++      const rawValue = input.value.trim();
++      if (!rawValue) return;
++
++      const sequentialId = parseSequentialId(rawValue);
++
++      if (sequentialId) {
++        await onCodeDetectionSuccess?.({
++          value: sequentialId,
++          type: "samId",
++        });
++      } else {
++        const result = extractQrIdFromValue(rawValue);
++        await handleDetection({
++          result,
++          onCodeDetectionSuccess,
++          allowNonShelfCodes,
++          paused,
++        });
++      }
+ 
+       // Run the callback if passed
+       if (callback) {
+diff --git a/app/routes/_layout+/scanner.tsx b/app/routes/_layout+/scanner.tsx
+index 3fd24850d7..0395af2aa0 100644
+--- a/app/routes/_layout+/scanner.tsx
++++ b/app/routes/_layout+/scanner.tsx
+@@ -165,7 +165,7 @@ const QRScanner = () => {
+ 
+   // Define the handler using useCallback to prevent recreating it on every render
+   const handleCodeDetectionSuccess = useCallback(
+-    ({ value, error, type }: OnCodeDetectionSuccessProps) => {
++    async ({ value, error, type }: OnCodeDetectionSuccessProps) => {
+       // IMPORTANT: Always use the current value from the ref
+       const currentAction = actionRef.current;
+ 
+@@ -190,9 +190,46 @@ const QRScanner = () => {
+         // Navigate to appropriate route based on code type
+         if (type === "barcode") {
+           navigate(`/barcode/${encodeURIComponent(value)}`);
+-        } else {
+-          navigate(`/qr/${value}`);
++          return;
+         }
++
++        if (type === "samId") {
++          try {
++            setScanMessage("Looking up asset...");
++            const response = await fetch(
++              `/api/get-scanned-item/${encodeURIComponent(value)}`
++            );
++            const payload = await response.json();
++
++            if (!response.ok || payload?.error) {
++              throw new Error(
++                payload?.error?.message ||
++                  "Unable to find an asset for that SAM ID."
++              );
++            }
++
++            const assetId: string | undefined = payload?.qr?.asset?.id;
++
++            if (!assetId) {
++              throw new Error("Asset not found for that SAM ID.");
++            }
++
++            setScanMessage("Redirecting to mapped asset...");
++            navigate(`/assets/${assetId}`);
++          } catch (samError) {
++            const message =
++              samError instanceof Error
++                ? samError.message
++                : "Unable to find an asset for that SAM ID.";
++            setErrorMessage(message);
++            setScanMessage("");
++            isNavigating.current = false;
++          }
++
++          return;
++        }
++
++        navigate(`/qr/${value}`);
+       } else if (
+         ["Assign custody", "Release custody", "Update location"].includes(
+           currentAction
+diff --git a/app/routes/api+/get-scanned-item.$qrId.ts b/app/routes/api+/get-scanned-item.$qrId.ts
+index c2016e6be5..f80449a11b 100644
+--- a/app/routes/api+/get-scanned-item.$qrId.ts
++++ b/app/routes/api+/get-scanned-item.$qrId.ts
+@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
+ import { json } from "@remix-run/node";
+ import type { LoaderFunctionArgs } from "@remix-run/node";
+ import { z } from "zod";
++import { db } from "~/database/db.server";
+ import { getQr } from "~/modules/qr/service.server";
+ import { makeShelfError, ShelfError } from "~/utils/error";
+ import {
+@@ -25,6 +26,7 @@ import {
+   KIT_INCLUDE,
+   QR_INCLUDE,
+ } from "~/utils/scanner-includes.server";
++import { parseSequentialId } from "~/utils/sequential-id";
+ 
+ // Re-export types for backward compatibility
+ export type AssetFromQr = AssetFromScanner;
+@@ -80,17 +82,52 @@ export async function loader({ request, params, context }: LoaderFunctionArgs) {
+       kitExtraInclude: Prisma.KitInclude | undefined;
+     };
+ 
+-    const include = {
+-      ...QR_INCLUDE,
++    const assetInclude: Prisma.AssetInclude = {
++      ...ASSET_INCLUDE,
++      ...(assetExtraInclude ?? {}),
++    };
+ 
+-      // Include additional data based on search params. This will override the default includes
+-      ...(assetExtraInclude
+-        ? { asset: { include: { ...ASSET_INCLUDE, ...assetExtraInclude } } }
+-        : undefined),
++    const kitInclude: Prisma.KitInclude = {
++      ...KIT_INCLUDE,
++      ...(kitExtraInclude ?? {}),
++    };
+ 
+-      ...(kitExtraInclude
+-        ? { kit: { include: { ...KIT_INCLUDE, ...kitExtraInclude } } }
+-        : undefined),
++    const sequentialId = parseSequentialId(qrId);
++
++    if (sequentialId) {
++      const asset = await db.asset.findFirst({
++        where: {
++          organizationId,
++          sequentialId,
++        },
++        include: assetInclude,
++      });
++
++      if (!asset) {
++        throw new ShelfError({
++          cause: null,
++          message:
++            "This SAM ID doesn't exist or it doesn't belong to your current organization.",
++          additionalData: { sequentialId, shouldSendNotification: false },
++          label: "Scan",
++          shouldBeCaptured: false,
++        });
++      }
++
++      return json(
++        data({
++          qr: {
++            type: "asset" as const,
++            asset,
++          },
++        })
++      );
++    }
++
++    const include = {
++      ...QR_INCLUDE,
++      asset: { include: assetInclude },
++      kit: { include: kitInclude },
+     };
+ 
+     const qr = await getQr({
+diff --git a/app/utils/sequential-id.ts b/app/utils/sequential-id.ts
+new file mode 100644
+index 0000000000..e95370b5d3
+--- /dev/null
++++ b/app/utils/sequential-id.ts
+@@ -0,0 +1,34 @@
++const SEQUENTIAL_ID_REGEX = /^[A-Z]+-\d{4,}$/;
++
++/**
++ * Normalizes a sequential/SAM ID value by trimming and uppercasing it.
++ */
++export function normalizeSequentialId(value: string): string {
++  return value.trim().toUpperCase();
++}
++
++/**
++ * Checks if a value matches the sequential/SAM ID format (e.g., SAM-0001).
++ */
++export function isSequentialId(value: string): boolean {
++  if (typeof value !== "string") {
++    return false;
++  }
++
++  const normalizedValue = normalizeSequentialId(value);
++  return SEQUENTIAL_ID_REGEX.test(normalizedValue);
++}
++
++/**
++ * Parses a value and returns the normalized sequential/SAM ID when valid.
++ */
++export function parseSequentialId(
++  value: string | null | undefined
++): string | null {
++  if (!value) {
++    return null;
++  }
++
++  const normalizedValue = normalizeSequentialId(value);
++  return SEQUENTIAL_ID_REGEX.test(normalizedValue) ? normalizedValue : null;
++}

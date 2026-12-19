@@ -1,0 +1,137 @@
+diff --git a/internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx b/internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx
+index 9391986bce..e4be9b4865 100644
+--- a/internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx
++++ b/internal-packages/workflow-designer-ui/src/editor/properties-panel/text-generation-node-properties-panel/generation-panel.tsx
+@@ -5,6 +5,7 @@ import type {
+ } from "@giselle-sdk/data-type";
+ import clsx from "clsx/lite";
+ import { useNodeGenerations, useWorkflowDesigner } from "giselle-sdk/react";
++import { ArrowDownIcon, ArrowUpIcon, TimerIcon } from "lucide-react";
+ import { useCallback, useEffect, useState } from "react";
+ import { StackBlicksIcon } from "../../../icons";
+ import ClipboardButton from "../../../ui/clipboard-button";
+@@ -48,6 +49,17 @@ function Empty({ onGenerate }: { onGenerate?: () => void }) {
+ 	);
+ }
+ 
++// Helper function to format execution time
++function formatExecutionTime(startedAt: number, completedAt: number): string {
++	const durationMs = completedAt - startedAt;
++	if (durationMs < 60000) {
++		return `${durationMs.toLocaleString()}ms`;
++	}
++	const minutes = Math.floor(durationMs / 60000);
++	const seconds = Math.floor((durationMs % 60000) / 1000);
++	return `${minutes}m ${seconds}s`;
++}
++
+ // Helper function to extract text content from a generation
+ function getGenerationTextContent(generation: Generation): string {
+ 	// For completed generations, use the outputs field
+@@ -132,6 +144,40 @@ export function GenerationPanel({
+ 					{currentGeneration.status === "cancelled" && (
+ 						<p data-header-text>Result</p>
+ 					)}
++					{currentGeneration.status === "completed" &&
++						currentGeneration.usage && (
++							<div className="flex items-center gap-[10px] text-[11px] text-black-400 font-hubot ml-[6px]">
++								{currentGeneration.startedAt &&
++									currentGeneration.completedAt && (
++										<span className="flex items-center gap-[2px]">
++											<TimerIcon className="text-black-400 size-[12px]" />
++											{formatExecutionTime(
++												currentGeneration.startedAt,
++												currentGeneration.completedAt,
++											)}
++										</span>
++									)}
++
++								<span className="flex items-center gap-[2px]">
++									<ArrowUpIcon className="text-black-400 size-[12px]" />
++									{(
++										currentGeneration as unknown as {
++											usage: { promptTokens: number };
++										}
++									).usage.promptTokens.toLocaleString()}
++									t
++								</span>
++								<span className="flex items-center gap-[2px]">
++									<ArrowDownIcon className="text-black-400 size-[12px]" />
++									{(
++										currentGeneration as unknown as {
++											usage: { completionTokens: number };
++										}
++									).usage.completionTokens.toLocaleString()}
++									t
++								</span>
++							</div>
++						)}
+ 				</div>
+ 				{(currentGeneration.status === "completed" ||
+ 					currentGeneration.status === "cancelled") && (
+diff --git a/internal-packages/workflow-designer-ui/src/ui/generation-view.tsx b/internal-packages/workflow-designer-ui/src/ui/generation-view.tsx
+index 731a49d50e..f2764b3a9c 100644
+--- a/internal-packages/workflow-designer-ui/src/ui/generation-view.tsx
++++ b/internal-packages/workflow-designer-ui/src/ui/generation-view.tsx
+@@ -33,6 +33,7 @@ export function GenerationView({
+ 		() => generation.messages?.filter((m) => m.role === "assistant") ?? [],
+ 		[generation],
+ 	);
++
+ 	if (isFailedGeneration(generation)) {
+ 		return generation.error.message;
+ 	}
+@@ -156,6 +157,7 @@ export function GenerationView({
+ 					})}
+ 				</div>
+ 			))}
++
+ 			{generation.status !== "completed" &&
+ 				generation.status !== "cancelled" &&
+ 				// Show the spinner only when there is no reasoning part
+diff --git a/packages/data-type/src/generation/index.ts b/packages/data-type/src/generation/index.ts
+index 240d787d9e..fce9c4ff05 100644
+--- a/packages/data-type/src/generation/index.ts
++++ b/packages/data-type/src/generation/index.ts
+@@ -58,6 +58,13 @@ export const GenerationError = z.object({
+ 	dump: z.any().optional(),
+ });
+ 
++export const GenerationUsage = z.object({
++	promptTokens: z.number(),
++	completionTokens: z.number(),
++	totalTokens: z.number(),
++});
++export type GenerationUsage = z.infer<typeof GenerationUsage>;
++
+ /**
+  * Unified Generation schema with conditional validation based on status
+  */
+@@ -79,6 +86,7 @@ export const Generation = z
+ 		// Optional content fields
+ 		messages: z.array(Message).optional(),
+ 		outputs: z.array(GenerationOutput).optional(),
++		usage: GenerationUsage.optional(),
+ 		error: GenerationError.optional(),
+ 	})
+ 	.refine(
+@@ -191,6 +199,7 @@ export const CompletedGeneration = z.object({
+ 	completedAt: z.number(),
+ 	messages: z.array(Message),
+ 	outputs: z.array(GenerationOutput),
++	usage: GenerationUsage.optional(),
+ });
+ export type CompletedGeneration = z.infer<typeof CompletedGeneration>;
+ 
+diff --git a/packages/giselle-engine/src/core/generations/generate-text.ts b/packages/giselle-engine/src/core/generations/generate-text.ts
+index fa1466390f..433f04373e 100644
+--- a/packages/giselle-engine/src/core/generations/generate-text.ts
++++ b/packages/giselle-engine/src/core/generations/generate-text.ts
+@@ -460,6 +460,7 @@ export async function generateText(args: {
+ 				status: "completed",
+ 				completedAt: Date.now(),
+ 				outputs: generationOutputs,
++				usage: tokenUsage,
+ 				messages: appendResponseMessages({
+ 					messages: [
+ 						{

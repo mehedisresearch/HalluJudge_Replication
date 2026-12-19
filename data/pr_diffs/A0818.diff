@@ -1,0 +1,196 @@
+diff --git a/OPENAI.md b/OPENAI.md
+new file mode 100644
+index 00000000..1c6e47ad
+--- /dev/null
++++ b/OPENAI.md
+@@ -0,0 +1,31 @@
++# LLM-Subtrans Development Guide
++
++Uses Python 3.10+ and PySide6.
++Never import or use outdated typing members like List and Union.
++
++Secrets are stored in a .env file - you must never read the contents of the file.
++
++## Commands
++- Run all tests: `python scripts/run_tests.py`
++- Run single test: `python -m unittest PySubtitle.UnitTests.test_MODULE` or `python -m unittest GUI.UnitTests.test_MODULE`
++- Build distribution: `./scripts/makedistro.sh` (Linux/Mac) or `scripts\\makedistro.bat` (Windows)
++- Install dependencies: `./install.sh` (Linux/Mac) or `install.bat` (Windows)
++
++## Code Style
++- **Naming**: PascalCase for classes and methods, snake_case for variables
++- **Imports**: Standard lib → third-party → local, alphabetical within groups
++- **Types**: Use type hints for parameters, return values, and class variables
++- **Type Hints**:
++  - **CRITICAL**: Do NOT put spaces around the `|` in type unions. Use `str|None`, never `str | None`
++  - DO put spaces around the colon introducing a type hint: `def func(param : str) -> bool:`
++  - Examples: `def get_value(self) -> str|None:` ✅ `def get_value(self) -> str | None:` ❌
++- **Docstrings**: Triple-quoted concise descriptions for classes and methods
++- **Error handling**: Custom exceptions, specific except blocks, input validation
++- **Class structure**: Docstring → constants → init → properties → public methods → private methods
++- **Threading safety**: Use locks (RLock/QRecursiveMutex) for thread-safe operations
++- **Validation**: Validate inputs with helpful error messages
++- **Console Output**: Avoid Unicode characters (✓ ✗) in print/log messages - Windows console encoding issues
++- **Unit Tests**: Tests should follow a specific structure using methods like log_input_expected_result defined in `Helpers\\Test.py`. See `GUI\\UnitTests\\test_BatchCommands.py` for an example.
++
++## Information
++Consult `docs/architecture.md` for detailed information on the project structure and architecture.
+diff --git a/PySubtitle/SubtitleFormatRegistry.py b/PySubtitle/SubtitleFormatRegistry.py
+new file mode 100644
+index 00000000..ea650fe7
+--- /dev/null
++++ b/PySubtitle/SubtitleFormatRegistry.py
+@@ -0,0 +1,57 @@
++import importlib
++import inspect
++import pkgutil
++from pathlib import Path
++
++from PySubtitle.SubtitleFileHandler import SubtitleFileHandler
++
++
++class SubtitleFormatRegistry:
++    """Manages discovery and lookup of subtitle file handlers."""
++
++    _handlers : dict[str, type[SubtitleFileHandler]] = {}
++    _priorities : dict[str, int] = {}
++    _discovered : bool = False
++
++    @classmethod
++    def register_handler(cls, handler_class : type[SubtitleFileHandler], priority : int = 0) -> None:
++        instance = handler_class()
++        for ext in instance.get_file_extensions():
++            ext = ext.lower()
++            if ext not in cls._handlers or priority >= cls._priorities[ext]:
++                cls._handlers[ext] = handler_class
++                cls._priorities[ext] = priority
++
++    @classmethod
++    def get_handler_by_extension(cls, extension : str) -> type[SubtitleFileHandler]:
++        cls._ensure_discovered()
++        ext = extension.lower()
++        if ext not in cls._handlers:
++            raise ValueError(f"Unknown subtitle format: {extension}")
++        return cls._handlers[ext]
++
++    @classmethod
++    def enumerate_formats(cls) -> list[str]:
++        cls._ensure_discovered()
++        return sorted(cls._handlers.keys())
++
++    @classmethod
++    def clear(cls) -> None:
++        cls._handlers.clear()
++        cls._priorities.clear()
++        cls._discovered = False
++
++    @classmethod
++    def discover(cls) -> None:
++        package_path = Path(__file__).parent / "Formats"
++        for _, module_name, _ in pkgutil.iter_modules([str(package_path)]):
++            module = importlib.import_module(f"PySubtitle.Formats.{module_name}")
++            for _, obj in inspect.getmembers(module, inspect.isclass):
++                if issubclass(obj, SubtitleFileHandler) and obj is not SubtitleFileHandler:
++                    cls.register_handler(obj)
++        cls._discovered = True
++
++    @classmethod
++    def _ensure_discovered(cls) -> None:
++        if not cls._discovered:
++            cls.discover()
+diff --git a/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+new file mode 100644
+index 00000000..d364f6bf
+--- /dev/null
++++ b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+@@ -0,0 +1,69 @@
++import unittest
++from typing import Iterator, TextIO
++
++from PySubtitle.SubtitleFileHandler import SubtitleFileHandler
++from PySubtitle.SubtitleFormatRegistry import SubtitleFormatRegistry
++from PySubtitle.Formats.SrtFileHandler import SrtFileHandler
++from PySubtitle.SubtitleLine import SubtitleLine
++from PySubtitle.Helpers.Tests import (
++    log_input_expected_error,
++    log_input_expected_result,
++    log_test_name,
++)
++
++
++class DummySrtHandler(SubtitleFileHandler):
++    def parse_file(self, file_obj : TextIO) -> Iterator[SubtitleLine]:
++        return iter([])
++
++    def parse_string(self, content : str) -> Iterator[SubtitleLine]:
++        return iter([])
++
++    def compose_lines(self, lines : list[SubtitleLine], reindex : bool = True) -> str:
++        return ""
++
++    def get_file_extensions(self) -> list[str]:
++        return ['.srt']
++
++
++class TestSubtitleFormatRegistry(unittest.TestCase):
++    def setUp(self):
++        SubtitleFormatRegistry.clear()
++        SubtitleFormatRegistry.discover()
++
++    def test_AutoDiscovery(self):
++        log_test_name("AutoDiscovery")
++        handler = SubtitleFormatRegistry.get_handler_by_extension('.srt')
++        log_input_expected_result('.srt', SrtFileHandler, handler)
++        self.assertIs(handler, SrtFileHandler)
++
++    def test_UnknownExtension(self):
++        log_test_name("UnknownExtension")
++        try:
++            SubtitleFormatRegistry.get_handler_by_extension('.unknown')
++        except Exception as e:
++            log_input_expected_error('.unknown', ValueError, e)
++            self.assertIsInstance(e, ValueError)
++        else:
++            self.fail('Expected ValueError')
++
++    def test_EnumerateFormats(self):
++        log_test_name("EnumerateFormats")
++        formats = SubtitleFormatRegistry.enumerate_formats()
++        log_input_expected_result('contains .srt', True, '.srt' in formats)
++        self.assertIn('.srt', formats)
++
++    def test_DuplicateRegistrationPriority(self):
++        log_test_name("DuplicateRegistrationPriority")
++        SubtitleFormatRegistry.register_handler(DummySrtHandler, priority=1)
++        handler = SubtitleFormatRegistry.get_handler_by_extension('.srt')
++        log_input_expected_result('priority', DummySrtHandler, handler)
++        self.assertIs(handler, DummySrtHandler)
++        SubtitleFormatRegistry.register_handler(SrtFileHandler, priority=0)
++        handler_after = SubtitleFormatRegistry.get_handler_by_extension('.srt')
++        log_input_expected_result('priority', DummySrtHandler, handler_after)
++        self.assertIs(handler_after, DummySrtHandler)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/docs/multi-format-support-proposal.md b/docs/multi-format-support-proposal.md
+index 90152645..cc42eddf 100644
+--- a/docs/multi-format-support-proposal.md
++++ b/docs/multi-format-support-proposal.md
+@@ -71,11 +71,11 @@ The implementation prioritizes **subtitle translation** over format conversion:
+ - Create unit tests for registry functionality
+ 
+ **Acceptance Tests**:
+-- [ ] Registry discovers existing `SrtFileHandler` automatically
+-- [ ] Registry maps `.srt` extension to `SrtFileHandler`
+-- [ ] Registry raises appropriate errors for unknown extensions
+-- [ ] Registry can enumerate all available formats
+-- [ ] Registry handles duplicate extension registration with priority
++- [x] Registry discovers existing `SrtFileHandler` automatically
++- [x] Registry maps `.srt` extension to `SrtFileHandler`
++- [x] Registry raises appropriate errors for unknown extensions
++- [x] Registry can enumerate all available formats
++- [x] Registry handles duplicate extension registration with priority
+ 
+ **Files to Modify**:
+ - Create: `PySubtitle/SubtitleFormatRegistry.py`

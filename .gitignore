@@ -1,0 +1,23 @@
+# Large data files live on Zenodo (see README). Do not commit them here.
+data/llm_review_comments_110k.parquet
+*.parquet
+*.zip
+*.tgz
+
+# Outputs written when you rerun scripts
+*_check.csv
+*.out.jsonl
+*batch_state*.json
+skipped_*.csv
+scripts/1_dataset/chunks/
+scripts/1_dataset/diffs_all/
+scripts/1_dataset/ok_rows.csv
+
+# Secrets and local files
+.env
+*_key
+*.key
+.DS_Store
+__pycache__/
+*.pyc
+.venv/

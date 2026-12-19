@@ -1,0 +1,353 @@
+diff --git a/platform/Tiltfile b/platform/Tiltfile
+index 93a6dc5df5d..a84091f8335 100644
+--- a/platform/Tiltfile
++++ b/platform/Tiltfile
+@@ -6,7 +6,7 @@ is_prod = os.getenv('PROD') == 'true'
+ 
+ # Check if .env exists, if not copy from .env.example
+ if not os.path.exists('.env'):
+-  local('cp .env.example .env')
++  local('cp .env.example .env', command_bat='copy .env.example .env')
+   print("📝 Created .env from .env.example, be sure to fill in any necessary unique values (ex. API keys)")
+ else:
+   print("📝 .env already exists, skipping copy from .env.example")
+diff --git a/platform/dev/Tiltfile.database b/platform/dev/Tiltfile.database
+index fc373790234..0491ab1eb6d 100644
+--- a/platform/dev/Tiltfile.database
++++ b/platform/dev/Tiltfile.database
+@@ -64,6 +64,26 @@ local_resource(
+     echo "❌ Migration failed after 30 attempts"
+     exit 1
+   ''',
++  # Windows batch equivalent with retry logic
++  cmd_bat='''
++@echo off
++setlocal enabledelayedexpansion
++set count=0
++:retry
++set /a count+=1
++pnpm db:migrate 2>nul && (
++  echo Migration completed successfully
++  tilt trigger pnpm-dev
++  exit /b 0
++)
++if !count! lss 30 (
++  echo Waiting for PostgreSQL... ^(attempt !count!/30^)
++  timeout /t 2 /nobreak >nul
++  goto retry
++)
++echo Migration failed after 30 attempts
++exit /b 1
++  ''',
+   dir='../backend',
+   deps=['../backend/src/database/migrations'],
+   resource_deps=['pnpm-install', 'postgresql'],
+diff --git a/platform/dev/Tiltfile.dev b/platform/dev/Tiltfile.dev
+index 551550a63a5..17f4eadcb58 100644
+--- a/platform/dev/Tiltfile.dev
++++ b/platform/dev/Tiltfile.dev
+@@ -36,6 +36,7 @@ frontend_env_vars = get_frontend_env()
+ local_resource(
+   'pnpm-install',
+   cmd='CI=true pnpm install',
++  cmd_bat='set CI=true && pnpm install',
+   deps=[
+     '../frontend/package.json',
+     '../backend/package.json',
+@@ -48,6 +49,7 @@ if is_prod:
+   local_resource(
+     dev_resource_name,
+     cmd='rm -rf frontend/.next && pnpm build',
++    cmd_bat='if exist frontend\\.next rd /s /q frontend\\.next && pnpm build',
+     serve_cmd='pnpm start',
+     labels=['dev'],
+     resource_deps=['db-migrate'],
+diff --git a/platform/dev/Tiltfile.integrations b/platform/dev/Tiltfile.integrations
+index 191aca2c49f..30481a6a10f 100644
+--- a/platform/dev/Tiltfile.integrations
++++ b/platform/dev/Tiltfile.integrations
+@@ -69,6 +69,7 @@ k8s_resource(
+ 
+ # Configure Vault K8s auth with KV v1 (run after vault is started)
+ # Use this for: ARCHESTRA_HASHICORP_VAULT_KV_VERSION=1, ARCHESTRA_HASHICORP_VAULT_SECRET_PATH=kv/archestra
++# NOTE: On Windows, run this resource from Git Bash, WSL, or use the PowerShell script in dev/scripts/
+ local_resource(
+   'vault-k8s-auth-v1',
+   cmd='''
+@@ -123,6 +124,8 @@ EOF'
+     echo "  - Vault role: archestra (bound to archestra-platform SA)"
+     echo "  - Vault policy: archestra-secrets-v1 (path: kv/archestra/*)"
+   ''',
++  # Windows: This resource requires bash scripting. Use Git Bash or WSL.
++  cmd_bat='echo ERROR: vault-k8s-auth-v1 requires bash. Please run from Git Bash or WSL. && exit /b 1',
+   labels=['integrations'],
+   trigger_mode=TRIGGER_MODE_MANUAL,
+   auto_init=False
+@@ -130,6 +133,7 @@ EOF'
+ 
+ # Configure Vault K8s auth with KV v2 (run after vault is started)
+ # Use this for: ARCHESTRA_HASHICORP_VAULT_KV_VERSION=2, ARCHESTRA_HASHICORP_VAULT_SECRET_PATH=secret/data/archestra
++# NOTE: On Windows, run this resource from Git Bash, WSL, or use the PowerShell script in dev/scripts/
+ local_resource(
+   'vault-k8s-auth-v2',
+   cmd='''
+@@ -183,6 +187,8 @@ EOF'
+     echo "  - Vault role: archestra (bound to archestra-platform SA)"
+     echo "  - Vault policy: archestra-secrets-v2 (paths: secret/data/archestra/*, secret/metadata/archestra/*)"
+   ''',
++  # Windows: This resource requires bash scripting. Use Git Bash or WSL.
++  cmd_bat='echo ERROR: vault-k8s-auth-v2 requires bash. Please run from Git Bash or WSL. && exit /b 1',
+   labels=['integrations'],
+   trigger_mode=TRIGGER_MODE_MANUAL,
+   auto_init=False
+@@ -213,126 +219,7 @@ docker_build(
+   ]
+ )
+ 
+-k8s_yaml(local('''cat <<EOF
+-apiVersion: v1
+-kind: ServiceAccount
+-metadata:
+-  name: archestra-platform
+-  namespace: archestra-dev
+----
+-apiVersion: rbac.authorization.k8s.io/v1
+-kind: Role
+-metadata:
+-  name: archestra-platform-mcp-manager
+-  namespace: archestra-dev
+-rules:
+-- apiGroups: [""]
+-  resources: ["pods"]
+-  verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
+-- apiGroups: [""]
+-  resources: ["pods/exec"]
+-  verbs: ["create"]
+-- apiGroups: [""]
+-  resources: ["pods/log"]
+-  verbs: ["get", "list"]
+-- apiGroups: [""]
+-  resources: ["pods/attach"]
+-  verbs: ["get", "create"]
+-- apiGroups: [""]
+-  resources: ["services"]
+-  verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
+-- apiGroups: [""]
+-  resources: ["secrets"]
+-  verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
+----
+-apiVersion: rbac.authorization.k8s.io/v1
+-kind: RoleBinding
+-metadata:
+-  name: archestra-platform-mcp-manager
+-  namespace: archestra-dev
+-subjects:
+-- kind: ServiceAccount
+-  name: archestra-platform
+-  namespace: archestra-dev
+-roleRef:
+-  kind: Role
+-  name: archestra-platform-mcp-manager
+-  apiGroup: rbac.authorization.k8s.io
+----
+-apiVersion: v1
+-kind: Service
+-metadata:
+-  name: archestra-platform
+-  namespace: archestra-dev
+-spec:
+-  type: NodePort
+-  ports:
+-    - port: 9000
+-      targetPort: 9000
+-      nodePort: 30900
+-      name: backend
+-    - port: 9050
+-      targetPort: 9050
+-      nodePort: 30905
+-      name: metrics
+-    - port: 3000
+-      targetPort: 3000
+-      nodePort: 30300
+-      name: frontend
+-  selector:
+-    app: archestra-platform
+----
+-apiVersion: apps/v1
+-kind: Deployment
+-metadata:
+-  name: archestra-platform
+-  namespace: archestra-dev
+-spec:
+-  replicas: 1
+-  selector:
+-    matchLabels:
+-      app: archestra-platform
+-  template:
+-    metadata:
+-      labels:
+-        app: archestra-platform
+-    spec:
+-      serviceAccountName: archestra-platform
+-      containers:
+-        - name: archestra
+-          image: archestra/platform-dev
+-          imagePullPolicy: Never
+-          ports:
+-            - containerPort: 9000
+-            - containerPort: 9050
+-            - containerPort: 3000
+-          env:
+-            - name: HOSTNAME
+-              value: "0.0.0.0"
+-            - name: ARCHESTRA_DATABASE_URL
+-              value: "postgresql://archestra:archestra_dev_password@postgresql.archestra-dev.svc:5432/archestra_dev?schema=public"
+-            - name: ARCHESTRA_SECRETS_MANAGER
+-              value: "Vault"
+-            - name: ARCHESTRA_HASHICORP_VAULT_ADDR
+-              value: "http://vault.archestra-dev.svc:8200"
+-            - name: ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD
+-              value: "K8S"
+-            - name: ARCHESTRA_HASHICORP_VAULT_K8S_ROLE
+-              value: "archestra"
+-            - name: ARCHESTRA_HASHICORP_VAULT_KV_VERSION
+-              value: "1"
+-            - name: ARCHESTRA_HASHICORP_VAULT_SECRET_PATH
+-              value: "kv/archestra"
+-            - name: ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER
+-              value: "true"
+-            - name: ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE
+-              value: "archestra-dev"
+-            - name: ARCHESTRA_ANALYTICS
+-              value: "disabled"
+-            - name: ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED
+-              value: "true"
+-EOF
+-'''))
++k8s_yaml(read_file('./archestra-k8s.yaml'))
+ 
+ k8s_resource(
+   'archestra-platform',
+diff --git a/platform/dev/archestra-k8s.yaml b/platform/dev/archestra-k8s.yaml
+new file mode 100644
+index 00000000000..3db09ba99e5
+--- /dev/null
++++ b/platform/dev/archestra-k8s.yaml
+@@ -0,0 +1,117 @@
++apiVersion: v1
++kind: ServiceAccount
++metadata:
++  name: archestra-platform
++  namespace: archestra-dev
++---
++apiVersion: rbac.authorization.k8s.io/v1
++kind: Role
++metadata:
++  name: archestra-platform-mcp-manager
++  namespace: archestra-dev
++rules:
++- apiGroups: [""]
++  resources: ["pods"]
++  verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
++- apiGroups: [""]
++  resources: ["pods/exec"]
++  verbs: ["create"]
++- apiGroups: [""]
++  resources: ["pods/log"]
++  verbs: ["get", "list"]
++- apiGroups: [""]
++  resources: ["pods/attach"]
++  verbs: ["get", "create"]
++- apiGroups: [""]
++  resources: ["services"]
++  verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
++- apiGroups: [""]
++  resources: ["secrets"]
++  verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
++---
++apiVersion: rbac.authorization.k8s.io/v1
++kind: RoleBinding
++metadata:
++  name: archestra-platform-mcp-manager
++  namespace: archestra-dev
++subjects:
++- kind: ServiceAccount
++  name: archestra-platform
++  namespace: archestra-dev
++roleRef:
++  kind: Role
++  name: archestra-platform-mcp-manager
++  apiGroup: rbac.authorization.k8s.io
++---
++apiVersion: v1
++kind: Service
++metadata:
++  name: archestra-platform
++  namespace: archestra-dev
++spec:
++  type: NodePort
++  ports:
++    - port: 9000
++      targetPort: 9000
++      nodePort: 30900
++      name: backend
++    - port: 9050
++      targetPort: 9050
++      nodePort: 30905
++      name: metrics
++    - port: 3000
++      targetPort: 3000
++      nodePort: 30300
++      name: frontend
++  selector:
++    app: archestra-platform
++---
++apiVersion: apps/v1
++kind: Deployment
++metadata:
++  name: archestra-platform
++  namespace: archestra-dev
++spec:
++  replicas: 1
++  selector:
++    matchLabels:
++      app: archestra-platform
++  template:
++    metadata:
++      labels:
++        app: archestra-platform
++    spec:
++      serviceAccountName: archestra-platform
++      containers:
++        - name: archestra
++          image: archestra/platform-dev
++          imagePullPolicy: Never
++          ports:
++            - containerPort: 9000
++            - containerPort: 9050
++            - containerPort: 3000
++          env:
++            - name: HOSTNAME
++              value: "0.0.0.0"
++            - name: ARCHESTRA_DATABASE_URL
++              value: "postgresql://archestra:archestra_dev_password@postgresql.archestra-dev.svc:5432/archestra_dev?schema=public"
++            - name: ARCHESTRA_SECRETS_MANAGER
++              value: "Vault"
++            - name: ARCHESTRA_HASHICORP_VAULT_ADDR
++              value: "http://vault.archestra-dev.svc:8200"
++            - name: ARCHESTRA_HASHICORP_VAULT_AUTH_METHOD
++              value: "K8S"
++            - name: ARCHESTRA_HASHICORP_VAULT_K8S_ROLE
++              value: "archestra"
++            - name: ARCHESTRA_HASHICORP_VAULT_KV_VERSION
++              value: "1"
++            - name: ARCHESTRA_HASHICORP_VAULT_SECRET_PATH
++              value: "kv/archestra"
++            - name: ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER
++              value: "true"
++            - name: ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE
++              value: "archestra-dev"
++            - name: ARCHESTRA_ANALYTICS
++              value: "disabled"
++            - name: ARCHESTRA_ENTERPRISE_LICENSE_ACTIVATED
++              value: "true"

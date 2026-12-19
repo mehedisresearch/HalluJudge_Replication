@@ -1,0 +1,21 @@
+diff --git a/.github/pull_request_template.md b/.github/pull_request_template.md
+index a68d93898e..52712a4412 100644
+--- a/.github/pull_request_template.md
++++ b/.github/pull_request_template.md
+@@ -17,9 +17,14 @@ Fixes #
+ - [ ] ✨ New feature (`feat:`)
+ - [ ] 💥 Breaking change (`feat!:`, `fix!:`)
+ - [ ] 📚 Documentation update (`docs:`)
+-- [ ] ⚙️ Chore (`chore:`)
++- [ ] 🎨 Style (`style:`)
+ - [ ] 💅 Refactor (`refactor:`)
+-- [ ] 🔧 Enhancement (`enhance:`)
++- [ ] ⚡ Performance (`perf:`)
++- [ ] ✅ Test (`test:`)
++- [ ] 🏗️ Build (`build:`)
++- [ ] 👷 CI (`ci:`)
++- [ ] ⚙️ Chore (`chore:`)
++- [ ] ⏪ Revert (`revert:`)
+ - [ ] 📦 Dependency update (`deps:`)
+ 
+ ## 🧪 Testing Strategy

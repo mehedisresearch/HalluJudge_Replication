@@ -1,0 +1,593 @@
+diff --git a/privacy-snapshot.json b/privacy-snapshot.json
+index 84110fc95506..b1bf26e1f448 100644
+--- a/privacy-snapshot.json
++++ b/privacy-snapshot.json
+@@ -14,6 +14,7 @@
+   "api.web3modal.com",
+   "api.web3modal.org",
+   "app.ens.domains",
++  "app.hyperliquid.xyz",
+   "app.metamask.io",
+   "arb1.arbitrum.io",
+   "arbitrum-mainnet.infura.io",
+diff --git a/test/e2e/helpers.js b/test/e2e/helpers.js
+index f1cf1aeec76b..71b5af529c57 100644
+--- a/test/e2e/helpers.js
++++ b/test/e2e/helpers.js
+@@ -21,6 +21,7 @@ const {
+ } = require('./background-socket/server-mocha-to-background');
+ const LocalWebSocketServer = require('./websocket-server').default;
+ const { setupSolanaWebsocketMocks } = require('./websocket-solana-mocks');
++const { setupPerpsWebsocketMocks } = require('./websocket-perps-mocks');
+ 
+ const tinyDelayMs = 200;
+ const regularDelayMs = tinyDelayMs * 2;
+@@ -150,6 +151,7 @@ async function withFixtures(options, testSuite) {
+     monConversionInUsd,
+     manifestFlags,
+     solanaWebSocketSpecificMocks = [],
++    perpsWebSocketSpecificMocks = [],
+     extendedTimeoutMultiplier = 1,
+   } = options;
+ 
+@@ -313,10 +315,11 @@ async function withFixtures(options, testSuite) {
+       }
+     }
+ 
+-    // Start WebSocket server and apply Solana mocks (defaults + overrides)
++    // Start WebSocket server and apply Solana + Perps mocks (defaults + overrides)
+     webSocketServer = LocalWebSocketServer.getServerInstance();
+     webSocketServer.start();
+     await setupSolanaWebsocketMocks(solanaWebSocketSpecificMocks);
++    await setupPerpsWebsocketMocks(perpsWebSocketSpecificMocks);
+ 
+     // Decide between the regular setupMocking and the passThrough version
+     const mockingSetupFunction = useMockingPassThrough
+diff --git a/test/e2e/mock-e2e.js b/test/e2e/mock-e2e.js
+index 1167f7eb3a0e..fbbd52dcce8b 100644
+--- a/test/e2e/mock-e2e.js
++++ b/test/e2e/mock-e2e.js
+@@ -1215,6 +1215,60 @@ async function setupMocking(
+     )
+     .thenForwardTo('ws://localhost:8088');
+ 
++  /**
++   * Hyperliquid Perps Websocket
++   * Redirect Hyperliquid API WebSocket calls to local mock server for E2E tests.
++   * Used when PerpsController makes real Hyperliquid calls (e.g. from background).
++   */
++  await server
++    .forAnyWebSocket()
++    .matching((req) =>
++      /^wss:\/\/api\.hyperliquid\.xyz\/ws/u.test(req.url),
++    )
++    .thenForwardTo('ws://localhost:8088');
++
++  /**
++   * Hyperliquid REST API mocks for Perps E2E tests.
++   * When PerpsController makes REST calls to api.hyperliquid.xyz, return mock data.
++   */
++  await server
++    .forPost(/^https:\/\/api\.hyperliquid\.xyz\/info$/u)
++    .thenCallback((req) => {
++      let type;
++      if (req.body?.text) {
++        const body = JSON.parse(req.body.text);
++        type = body?.type ?? body?.method;
++      }
++      if (type === 'meta') {
++        return {
++          statusCode: 200,
++          json: {
++            universe: [
++              {
++                name: 'BTC',
++                szDecimals: 5,
++                maxLeverage: 50,
++              },
++            ],
++          },
++        };
++      }
++      if (type === 'allMids') {
++        return {
++          statusCode: 200,
++          json: { mids: { BTC: '50000', ETH: '3000' } },
++        };
++      }
++      return { statusCode: 200, json: {} };
++    });
++
++  await server
++    .forPost(/^https:\/\/api\.hyperliquid\.xyz\/exchange$/u)
++    .thenCallback(() => ({
++      statusCode: 200,
++      json: { status: 'ok', response: { type: 'order', data: {} } },
++    }));
++
+   // Test Dapp Styles
+   const TEST_DAPP_STYLES_1 = fs.readFileSync(TEST_DAPP_STYLES_1_PATH);
+   const TEST_DAPP_STYLES_2 = fs.readFileSync(TEST_DAPP_STYLES_2_PATH);
+diff --git a/test/e2e/page-objects/pages/perps/perps-home-page.ts b/test/e2e/page-objects/pages/perps/perps-home-page.ts
+new file mode 100644
+index 000000000000..2a4df7b458cd
+--- /dev/null
++++ b/test/e2e/page-objects/pages/perps/perps-home-page.ts
+@@ -0,0 +1,84 @@
++import { Driver } from '../../../webdriver/driver';
++import { PERPS_HOME_ROUTE } from '../../../tests/perps/helpers';
++
++/**
++ * Page object for the Perps Home page.
++ *
++ * @see ui/pages/perps/perps-home-page.tsx
++ */
++export class PerpsHomePage {
++  private readonly driver: Driver;
++
++  private readonly perpsHomeBackButton = {
++    testId: 'perps-home-back-button',
++  };
++
++  private readonly perpsHomePage = {
++    testId: 'perps-home-page',
++  };
++
++  private readonly perpsHomeSearchButton = {
++    testId: 'perps-home-search-button',
++  };
++
++  constructor(driver: Driver) {
++    this.driver = driver;
++  }
++
++  /**
++   * Waits for the Perps Home page to be loaded and visible.
++   */
++  async checkPageIsLoaded(): Promise<void> {
++    await this.driver.waitForSelector(this.perpsHomePage);
++  }
++
++  /**
++   * Navigates to the Perps Home route via hash and waits for the page to load.
++   */
++  async navigateToPerpsHome(): Promise<void> {
++    await this.driver.executeScript(
++      `window.location.hash = '${PERPS_HOME_ROUTE}';`,
++    );
++    await this.checkPageIsLoaded();
++  }
++
++  /**
++   * Checks that the Perps Home page back button is visible.
++   */
++  async checkBackButtonIsVisible(): Promise<void> {
++    await this.driver.waitForSelector(this.perpsHomeBackButton);
++  }
++
++  /**
++   * Checks that the Perps Home page search button is visible.
++   */
++  async checkSearchButtonIsVisible(): Promise<void> {
++    await this.driver.waitForSelector(this.perpsHomeSearchButton);
++  }
++
++  /**
++   * Waits for the positions section to be visible (mock positions loaded).
++   */
++  async waitForPositionsSection(): Promise<void> {
++    await this.driver.waitForSelector({ testId: 'perps-positions-section' });
++  }
++
++  /**
++   * Returns the number of position cards currently displayed.
++   */
++  async getPositionCardsCount(): Promise<number> {
++    const elements = await this.driver.findElements(
++      '[data-testid^="position-card-"]',
++    );
++    return elements.length;
++  }
++
++  /**
++   * Waits for a position card for the given symbol to be visible.
++   */
++  async waitForPositionCard(symbol: string): Promise<void> {
++    await this.driver.waitForSelector({
++      testId: `position-card-${symbol}`,
++    });
++  }
++}
+diff --git a/test/e2e/page-objects/pages/perps/perps-tab-page.ts b/test/e2e/page-objects/pages/perps/perps-tab-page.ts
+new file mode 100644
+index 000000000000..993c39d27f97
+--- /dev/null
++++ b/test/e2e/page-objects/pages/perps/perps-tab-page.ts
+@@ -0,0 +1,68 @@
++import { Driver } from '../../../webdriver/driver';
++import { PERPS_TAB_HASH } from '../../../tests/perps/helpers';
++
++/**
++ * Page object for the Perps tab on the account overview (home).
++ * Covers the tab that shows positions and orders from the mock PerpsStreamManager.
++ *
++ * @see ui/components/app/perps/perps-tab-view.tsx
++ */
++export class PerpsTabPage {
++  private readonly driver: Driver;
++
++  private readonly accountOverviewAssetTab = {
++    testId: 'account-overview__asset-tab',
++  };
++
++  private readonly perpsPositionsSection = {
++    testId: 'perps-positions-section',
++  };
++
++  private readonly positionCardsSelector = '[data-testid^="position-card-"]';
++
++  constructor(driver: Driver) {
++    this.driver = driver;
++  }
++
++  /**
++   * Waits for the account overview to be loaded (tabs visible).
++   */
++  async waitForAccountOverviewLoaded(): Promise<void> {
++    await this.driver.waitForSelector(this.accountOverviewAssetTab);
++  }
++
++  /**
++   * Opens the Perps tab by setting the window hash to the perps tab query.
++   */
++  async openPerpsTab(): Promise<void> {
++    await this.driver.executeScript(
++      `window.location.hash = '${PERPS_TAB_HASH}';`,
++    );
++  }
++
++  /**
++   * Waits for the positions section to be visible (mock positions loaded).
++   */
++  async waitForPositionsSection(): Promise<void> {
++    await this.driver.waitForSelector(this.perpsPositionsSection);
++  }
++
++  /**
++   * Returns the number of position cards currently displayed.
++   */
++  async getPositionCardsCount(): Promise<number> {
++    const elements = await this.driver.findElements(
++      this.positionCardsSelector,
++    );
++    return elements.length;
++  }
++
++  /**
++   * Waits for a position card for the given symbol to be visible.
++   */
++  async waitForPositionCard(symbol: string): Promise<void> {
++    await this.driver.waitForSelector({
++      testId: `position-card-${symbol}`,
++    });
++  }
++}
+diff --git a/test/e2e/tests/perps/helpers.ts b/test/e2e/tests/perps/helpers.ts
+index 6df0313d3899..5971ce3e2bc4 100644
+--- a/test/e2e/tests/perps/helpers.ts
++++ b/test/e2e/tests/perps/helpers.ts
+@@ -1,9 +1,43 @@
++import FixtureBuilderV2 from '../../fixtures/fixture-builder-v2';
++
+ /**
+  * Perps E2E test helpers
+  *
+  * This directory contains E2E test utilities and helpers for the Perps trading feature.
+  *
++ * WebSocket and HTTP mocks for Hyperliquid are configured in:
++ * - mock-e2e.js: WebSocket forward (wss://api.hyperliquid.xyz/ws -> ws://localhost:8088)
++ * - websocket-perps-mocks.ts: Message handlers for Hyperliquid subscription types
++ * - mock-e2e.js: HTTP mocks for api.hyperliquid.xyz/info and /exchange
++ *
++ * When PerpsController makes real Hyperliquid calls from the background, these
++ * mocks will intercept them. Currently the extension uses MockPerpsController.
++ *
+  * @see {@link https://github.com/MetaMask/metamask-extension} for more info
+  */
+ 
+-export {};
++/** Hash to show the Perps tab on the account overview (home). Tab is controlled by search param. */
++export const PERPS_TAB_HASH = '#/?tab=perps';
++export const PERPS_HOME_ROUTE = '#/perps/home';
++
++/**
++ * Default withFixtures config for Perps tests (feature flag enabled).
++ * Use as base and add title, testSpecificMock, etc. as needed.
++ *
++ * @param title - The test title (e.g. this.test?.fullTitle()) for debugging.
++ * @returns Partial withFixtures config to spread into withFixtures().
++ */
++export function getConfig(title?: string) {
++  return {
++    fixtures: new FixtureBuilderV2().build(),
++    title,
++    manifestFlags: {
++      remoteFeatureFlags: {
++        perpsEnabledVersion: {
++          enabled: true,
++          minimumVersion: '0.0.0',
++        },
++      },
++    },
++  };
++}
+diff --git a/test/e2e/tests/perps/mocks/websocketDefaultMocks.ts b/test/e2e/tests/perps/mocks/websocketDefaultMocks.ts
+new file mode 100644
+index 000000000000..a27748c189b2
+--- /dev/null
++++ b/test/e2e/tests/perps/mocks/websocketDefaultMocks.ts
+@@ -0,0 +1,118 @@
++/**
++ * Default WebSocket mocks for Hyperliquid Perps E2E tests.
++ *
++ * Hyperliquid WebSocket API uses JSON messages. Common subscription types:
++ * - l2Book: Order book updates
++ * - trades: Trade updates
++ * - user: User account/positions
++ * - userFills: User order fills
++ * - userEvents: User events (orders, etc.)
++ * - allMids: Mid prices for all assets
++ *
++ * @see Hyperliquid API docs for message formats
++ */
++
++export type WebSocketMessageMock = {
++  /** String(s) that the message should include to trigger this mock */
++  messageIncludes: string | string[];
++  /** The JSON response to send back, or a getter called at send time (e.g. for fresh timestamps) */
++  response: object | (() => object);
++  /** Delay before sending the response (in milliseconds) */
++  delay?: number;
++  /** Custom log message for this mock */
++  logMessage?: string;
++};
++
++/** Returns the response payload, evaluating getters at send time so timestamps are fresh. */
++export function getResponsePayload(mock: WebSocketMessageMock): object {
++  return typeof mock.response === 'function' ? mock.response() : mock.response;
++}
++
++export const DEFAULT_HYPERLIQUID_WS_MOCKS: WebSocketMessageMock[] = [
++  {
++    messageIncludes: ['"method":"subscribe"', '"type":"l2Book"'],
++    response: () => {
++      const now = Date.now();
++      return {
++        channel: 'l2Book',
++        data: {
++          coin: 'BTC',
++          levels: [[['50000', '1.5'], ['49999', '2.0']], [['50001', '1.2']]],
++          time: now,
++        },
++      };
++    },
++    delay: 100,
++    logMessage: 'Hyperliquid l2Book subscribe message received',
++  },
++  {
++    messageIncludes: ['"method":"subscribe"', '"type":"trades"'],
++    response: () => ({
++      channel: 'trades',
++      data: [],
++      time: Date.now(),
++    }),
++    delay: 100,
++    logMessage: 'Hyperliquid trades subscribe message received',
++  },
++  {
++    messageIncludes: ['"method":"subscribe"', '"type":"user"'],
++    response: () => ({
++      channel: 'user',
++      data: {
++        balances: [],
++        positions: [],
++        accountValue: '0',
++        totalMarginUsed: '0',
++        totalNtlPos: '0',
++        totalRawUsd: '0',
++      },
++      time: Date.now(),
++    }),
++    delay: 100,
++    logMessage: 'Hyperliquid user subscribe message received',
++  },
++  {
++    messageIncludes: ['"method":"subscribe"', '"type":"userFills"'],
++    response: () => ({
++      channel: 'userFills',
++      data: [],
++      time: Date.now(),
++    }),
++    delay: 100,
++    logMessage: 'Hyperliquid userFills subscribe message received',
++  },
++  {
++    messageIncludes: ['"method":"subscribe"', '"type":"userEvents"'],
++    response: () => ({
++      channel: 'userEvents',
++      data: [],
++      time: Date.now(),
++    }),
++    delay: 100,
++    logMessage: 'Hyperliquid userEvents subscribe message received',
++  },
++  {
++    messageIncludes: ['"method":"subscribe"', '"type":"allMids"'],
++    response: () => {
++      const now = Date.now();
++      return {
++        channel: 'allMids',
++        data: { mids: {}, time: now },
++        time: now,
++      };
++    },
++    delay: 100,
++    logMessage: 'Hyperliquid allMids subscribe message received',
++  },
++  {
++    messageIncludes: 'subscribe',
++    response: () => ({
++      channel: 'subscribed',
++      data: { success: true },
++      time: Date.now(),
++    }),
++    delay: 100,
++    logMessage: 'Hyperliquid generic subscribe message received',
++  },
++];
+diff --git a/test/e2e/tests/perps/perps-home.spec.ts b/test/e2e/tests/perps/perps-home.spec.ts
+new file mode 100644
+index 000000000000..20625ea8ff4b
+--- /dev/null
++++ b/test/e2e/tests/perps/perps-home.spec.ts
+@@ -0,0 +1,39 @@
++import assert from 'node:assert/strict';
++import { Suite } from 'mocha';
++import { withFixtures } from '../../helpers';
++import { Driver } from '../../webdriver/driver';
++import { loginWithoutBalanceValidation } from '../../page-objects/flows/login.flow';
++import { PerpsHomePage } from '../../page-objects/pages/perps/perps-home-page';
++import { getConfig } from './helpers';
++
++/**
++ * Perps E2E tests.
++ *
++ * Positions and orders come from mock PerpsStreamManager (ui/providers/perps/PerpsStreamManager/index.mock.ts).
++ * When real PerpsController is integrated, WebSocket/HTTP mocks can be used (websocket-perps-mocks, mock-e2e).
++ */
++describe('Perps', function (this: Suite) {
++
++  it('shows list of open positions', async function () {
++    await withFixtures(
++      {
++        ...getConfig(this.test?.fullTitle()),
++      },
++      async ({ driver }: { driver: Driver }) => {
++        await loginWithoutBalanceValidation(driver);
++
++        const perpsHomePage = new PerpsHomePage(driver);
++        await perpsHomePage.navigateToPerpsHome();
++        await perpsHomePage.waitForPositionsSection();
++
++        const positionCount = await perpsHomePage.getPositionCardsCount();
++        assert.ok(
++          positionCount >= 1,
++          `Expected at least 1 open position, got ${positionCount}`,
++        );
++
++        await perpsHomePage.waitForPositionCard('ETH');
++      },
++    );
++  });
++});
+diff --git a/test/e2e/websocket-perps-mocks.ts b/test/e2e/websocket-perps-mocks.ts
+new file mode 100644
+index 000000000000..b2876347aa1b
+--- /dev/null
++++ b/test/e2e/websocket-perps-mocks.ts
+@@ -0,0 +1,69 @@
++// eslint-disable-next-line @typescript-eslint/no-shadow
++import { WebSocket } from 'ws';
++import LocalWebSocketServer from './websocket-server';
++import {
++  WebSocketMessageMock,
++  DEFAULT_HYPERLIQUID_WS_MOCKS,
++  getResponsePayload,
++} from './tests/perps/mocks/websocketDefaultMocks';
++
++/**
++ * Sets up Hyperliquid Perps WebSocket mocks with configurable message handlers.
++ *
++ * Messages from the PerpsController (or UI) to api.hyperliquid.xyz/ws are
++ * forwarded to the local WebSocket server (localhost:8088) via mock-e2e.js.
++ * This function adds handlers that respond with mock data for Hyperliquid
++ * subscription types (l2Book, user, trades, etc.).
++ *
++ * @param mocks - Array of additional message mock configurations
++ */
++export async function setupPerpsWebsocketMocks(
++  mocks: WebSocketMessageMock[] = [],
++): Promise<void> {
++  const localWebSocketServer = LocalWebSocketServer.getServerInstance();
++  const wsServer = localWebSocketServer.getServer();
++
++  const mergedMocks: WebSocketMessageMock[] = [
++    ...mocks,
++    ...DEFAULT_HYPERLIQUID_WS_MOCKS,
++  ];
++
++  // Add Perps/Hyperliquid-specific message handlers to the existing server
++  wsServer.on('connection', (socket: WebSocket) => {
++    socket.on('message', (data) => {
++      const message = data.toString();
++
++      // Only handle Hyperliquid-style messages (e.g. "method":"subscribe").
++      // Avoid processing Solana messages (which contain "jsonrpc" and "signatureSubscribe" etc.).
++      if (
++        message.includes('jsonrpc') ||
++        !message.includes('subscribe')
++      ) {
++        return;
++      }
++
++      for (const mock of mergedMocks) {
++        const includes = Array.isArray(mock.messageIncludes)
++          ? mock.messageIncludes
++          : [mock.messageIncludes];
++
++        const matches = includes.every((includeStr) =>
++          message.includes(includeStr),
++        );
++
++        if (matches) {
++          if (mock.logMessage) {
++            console.log(mock.logMessage, false);
++          }
++
++          const delay = mock.delay || 100;
++          setTimeout(() => {
++            const payload = getResponsePayload(mock);
++            socket.send(JSON.stringify(payload));
++          }, delay);
++          break;
++        }
++      }
++    });
++  });
++}
+diff --git a/ui/pages/perps/perps-home-page.tsx b/ui/pages/perps/perps-home-page.tsx
+index 3d798a94cc49..1f52fbe40be6 100644
+--- a/ui/pages/perps/perps-home-page.tsx
++++ b/ui/pages/perps/perps-home-page.tsx
+@@ -245,7 +245,12 @@ const PerpsHomePage: React.FC = () => {
+ 
+       {/* Section 1: Your positions */}
+       {!isLoading && positions.length > 0 && (
+-        <Box paddingLeft={4} paddingRight={4} paddingBottom={4}>
++        <Box
++          paddingLeft={4}
++          paddingRight={4}
++          paddingBottom={4}
++          data-testid="perps-positions-section"
++        >
+           <Box
+             flexDirection={BoxFlexDirection.Row}
+             alignItems={BoxAlignItems.Center}
+@@ -283,6 +288,7 @@ const PerpsHomePage: React.FC = () => {
+                   className={`${LIST_ITEM_BASE} ${LIST_ITEM_RADIUS}`}
+                   role="button"
+                   tabIndex={0}
++                  data-testid={`position-card-${position.symbol}`}
+                   onClick={() => handlePositionClick(position.symbol)}
+                   onKeyDown={(e) => {
+                     if (e.key === 'Enter' || e.key === ' ') {

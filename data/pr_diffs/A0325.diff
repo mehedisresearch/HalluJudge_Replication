@@ -1,0 +1,306 @@
+diff --git a/FSexplorer.ino b/FSexplorer.ino
+index 52807f0bf6..03f867aa29 100644
+--- a/FSexplorer.ino
++++ b/FSexplorer.ino
+@@ -40,8 +40,6 @@
+ */
+ #define MAX_FILES_IN_LIST   40
+ 
+-extern bool isSettingsUploadPending;
+-
+ const char Helper[] =
+   "<br>You first need to upload these two files:\n"
+   "<ul>\n"
+@@ -342,12 +340,6 @@ void handleFileUpload()
+     if (fsUploadFile)
+       fsUploadFile.close();
+     DebugT(F("FileUpload Size: ")); Debugln((String)upload.totalSize);
+-    if (isSettingsUploadPending) {
+-      if (strcasecmp_P(upload.filename.c_str(), PSTR("settings.ini")) == 0) {
+-        isSettingsUploadPending = false;
+-        DebugTln(F("Settings.ini upload detected, clearing wait flag"));
+-      }
+-    }
+     httpServer.sendContent(Header);
+   }
+   
+diff --git a/OTGW-ModUpdateServer-impl.h b/OTGW-ModUpdateServer-impl.h
+index 45562a35a8..d8a532c784 100644
+--- a/OTGW-ModUpdateServer-impl.h
++++ b/OTGW-ModUpdateServer-impl.h
+@@ -31,14 +31,12 @@
+ 
+ // External declarations
+ extern bool isESPFlashing;          // ESP flashing state flag
+-extern bool isSettingsUploadPending; // settings.ini upload wait flag
+-extern uint32_t settingsUploadWaitStartMs;
+-extern const uint32_t SETTINGS_UPLOAD_WAIT_MS;
+ extern bool LittleFSmounted;        // LittleFS mount status flag
+ extern void sendWebSocketJSON(const char *json);
+ extern FSInfo LittleFSinfo;         // LittleFS filesystem information
+ extern bool updateLittleFSStatus(const char *probePath);
+ extern bool updateLittleFSStatus(const __FlashStringHelper *probePath);
++extern void writeSettings(bool show); // Write settings from ESP memory to filesystem
+ 
+ #ifndef Debug
+   //#warning Debug() was not defined!
+@@ -236,14 +234,15 @@ void ESP8266HTTPUpdateServerTemplate<ServerType>::setup(ESP8266WebServerTemplate
+             LittleFSmounted = LittleFS.begin();
+             if (LittleFSmounted) {
+               updateLittleFSStatus(F("/.ota_post"));
++              // Restore settings from ESP memory to new filesystem
++              // Settings are still in RAM, just write them back to the new filesystem
++              writeSettings(true);
++              Debugln(F("Filesystem update complete; settings restored from memory"));
+             } else {
+               // Ensure state is explicitly false and log failure for diagnostics
+               LittleFSmounted = false;
+               Debugln(F("LittleFS mount failed after filesystem OTA update"));
+             }
+-            isSettingsUploadPending = true;
+-            settingsUploadWaitStartMs = millis();
+-            Debugln(F("Filesystem update complete; waiting for settings.ini upload"));
+           }
+ 
+           // Clear global flag - flash completed successfully
+diff --git a/OTGW-firmware.h b/OTGW-firmware.h
+index 250a4b3889..b7cec13e73 100644
+--- a/OTGW-firmware.h
++++ b/OTGW-firmware.h
+@@ -106,9 +106,6 @@ uint32_t    rebootCount = 0;
+ char        sMessage[257] = "";    
+ uint32_t    MQTTautoConfigMap[8] = { 0 };
+ bool        isESPFlashing = false;  // Flag to disable background tasks during ESP firmware flash
+-bool        isSettingsUploadPending = false;  // Wait for settings.ini restore after filesystem flash
+-uint32_t    settingsUploadWaitStartMs = 0;
+-const uint32_t SETTINGS_UPLOAD_WAIT_MS = 120000; // 2 minutes max wait for settings.ini upload
+ 
+ //Use acetime
+ using namespace ace_time;
+diff --git a/OTGW-firmware.ino b/OTGW-firmware.ino
+index 2af8c776dd..aa1206dfd4 100644
+--- a/OTGW-firmware.ino
++++ b/OTGW-firmware.ino
+@@ -314,16 +314,10 @@ void doBackgroundTasks()
+     // During ESP firmware flash, keep essential services but skip heavy background tasks
+     // Keep: HTTP server (upload chunks), Telnet (debug), MDNS (network discovery)
+     // Skip: MQTT, OTGW, WebSocket logs, NTP to reduce interference
+-    if (isESPFlashing || isSettingsUploadPending) {
++    if (isESPFlashing) {
+       handleDebug();              // Keep telnet debug active for monitoring
+       httpServer.handleClient();  // MUST continue - processes upload chunks
+       MDNS.update();              // Keep MDNS active for network discovery
+-      if (isSettingsUploadPending) {
+-        if ((millis() - settingsUploadWaitStartMs) >= SETTINGS_UPLOAD_WAIT_MS) {
+-          isSettingsUploadPending = false;
+-          DebugTln(F("Settings.ini upload wait timed out"));
+-        }
+-      }
+       delay(1);
+       return;
+     }
+diff --git a/updateServerHtml.h b/updateServerHtml.h
+index 8477a4b656..2d5bc5b33c 100644
+--- a/updateServerHtml.h
++++ b/updateServerHtml.h
+@@ -46,7 +46,7 @@ static const char UpdateServerIndex[] PROGMEM =
+             Select a "<b>.littlefs.bin</b>" file to flash<br/>
+             <input type='file' accept='.littlefs.bin' name='filesystem' required>
+             <br/>
+-            <label><input type="checkbox" id="chkPreserve" checked autocomplete="off"> Preserve Settings (auto-backup and restore)</label>
++            <label><input type="checkbox" id="chkPreserve" checked autocomplete="off"> Preserve Settings (auto-restored from memory + backup download)</label>
+             <br/>
+             <input id='fsSubmit' type='submit' value='Flash LittleFS' disabled>
+         </form>
+@@ -272,8 +272,8 @@ static const char UpdateServerIndex[] PROGMEM =
+                successShown = true;
+                if (successPanel) successPanel.style.display = 'block';
+                if (target === 'filesystem') {
+-                 if (successMessageEl) successMessageEl.textContent = 'Flashing successful. Preparing filesystem...';
+-                 handleFilesystemFlashComplete();
++                 if (successMessageEl) successMessageEl.textContent = 'Flashing successful. Settings restored. Rebooting...';
++                 startSuccessCountdown();
+                } else {
+                  if (successMessageEl) successMessageEl.textContent = 'Flashing successful. Rebooting device...';
+                  startSuccessCountdown();
+@@ -331,88 +331,6 @@ static const char UpdateServerIndex[] PROGMEM =
+             });
+         }
+ 
+-        function handleFilesystemFlashComplete() {
+-          setTimeout(function() {
+-            pollHealthForFilesystem()
+-              .then(function() {
+-                return restoreSettingsFromStorage();
+-              })
+-              .then(function() {
+-                if (successMessageEl) successMessageEl.textContent = 'Settings restored. Rebooting device...';
+-                return rebootDevice();
+-              })
+-              .catch(function(err) {
+-                console.log('Filesystem restore flow error:', err);
+-                if (successMessageEl) successMessageEl.textContent = 'Restore failed. Rebooting device...';
+-                rebootDevice();
+-                // Fallback: reload page after 5 seconds if reboot doesn't happen
+-                setTimeout(function() {
+-                  window.location.reload();
+-                }, 5000);
+-              });
+-          }, 500);
+-        }
+-
+-        function pollHealthForFilesystem() {
+-          var maxAttempts = 60;  // 60 attempts * 500ms = 30 seconds timeout
+-          var attempt = 0;
+-          return new Promise(function(resolve, reject) {
+-            var poll = function() {
+-              attempt += 1;
+-              fetch('/api/v1/health?t=' + Date.now(), { cache: 'no-store' })
+-                .then(function(res) { return res.json(); })
+-                .then(function(json) {
+-                  var data = json.health || json;
+-                  var fsMounted = data.littlefsmounted || data.littlefsMounted || data.filesystemmounted;
+-                  if (data.status === 'UP' && fsMounted) {
+-                    if (successMessageEl) successMessageEl.textContent = 'Filesystem mounted. Restoring settings...';
+-                    resolve();
+-                    return;
+-                  }
+-                  if (attempt >= maxAttempts) {
+-                    reject(new Error('Filesystem not mounted'));
+-                    return;
+-                  }
+-                  setTimeout(poll, 500);
+-                })
+-                .catch(function(err) {
+-                  if (attempt >= maxAttempts) {
+-                    reject(err);
+-                    return;
+-                  }
+-                  setTimeout(poll, 500);
+-                });
+-            };
+-            poll();
+-          });
+-        }
+-
+-        function restoreSettingsFromStorage() {
+-          var saved = localStorage.getItem('saved_settings_ini');
+-          if (!saved) {
+-            if (successMessageEl) successMessageEl.textContent = 'No saved settings found. Rebooting...';
+-            return Promise.resolve();
+-          }
+-          var formData = new FormData();
+-          var blob = new Blob([saved], { type: 'text/plain' });
+-          formData.append('file', blob, 'settings.ini');
+-          return fetch('/upload', {
+-            method: 'POST',
+-            body: formData
+-          }).then(function(response) {
+-            if (response.ok || response.status === 303) {
+-              localStorage.removeItem('saved_settings_ini');
+-              return;
+-            }
+-            throw new Error('Settings upload failed: ' + response.status);
+-          });
+-        }
+-
+-        function rebootDevice() {
+-          return fetch('/ReBoot', { method: 'GET' })
+-            .catch(function(e) { console.log('Reboot fetch error (expected):', e); });
+-        }
+-
+         function scheduleNextPoll(delayMs) {
+           if (!pollActive) return;
+           if (pollTimer) clearTimeout(pollTimer);
+@@ -533,33 +451,15 @@ static const char UpdateServerIndex[] PROGMEM =
+              var action = form.action;
+              var preFlight = Promise.resolve();
+ 
+-             // --- Custom logic: append preserve param ---
++             // --- Custom logic: backup settings before filesystem flash ---
+              if (formId === 'fsForm') {
+                 var chk = document.getElementById('chkPreserve');
+                 if(chk && chk.checked) {
+-                    // Do not add param to action here, handled in frontend only now
+-                    // logic for preserve in backend removed
+-                    
+-                    // Trigger download as backup and save to localStorage
++                    // Trigger download as backup (settings will be auto-restored from ESP memory)
+                     preFlight = fetch('/settings.ini')
+                         .then(function(resp) { return resp.blob(); })
+                         .then(function(blob) {
+-                             // 1. Save to Local Storage
+-                             var reader = new FileReader();
+-                             reader.onload = function() {
+-                                 // Remove any previous saved settings
+-                                 localStorage.removeItem('saved_settings_ini');
+-                                 try {
+-                                    localStorage.setItem('saved_settings_ini', reader.result);
+-                                    console.log("Settings saved to localStorage");
+-                                 } catch(e) {
+-                                     console.log("LocalStorage error:", e);
+-                                     alert("Warning: Could not save settings to browser storage. Only download backup will be available.");
+-                                 }
+-                             };
+-                             reader.readAsText(blob);
+-
+-                             // 2. Trigger Download with unique filename
++                             // Trigger Download with unique filename
+                              var now = new Date();
+                              var stamp = now.toISOString().replace(/[:.]/g, '-');
+                              var filename = 'settings-' + stamp + '.ini';
+@@ -697,51 +597,15 @@ static const char UpdateServerSuccess[] PROGMEM =
+                 .then(function(d) {
+                     var s = d.status || (d.health && d.health.status);
+                     if (s === 'UP') {
+-                        statusEl.textContent = "Device is UP! Checking for settings restore...";
+-                        statusEl.style.color = "blue";
+-                        restoreSettingsAndRedirect();
++                        statusEl.textContent = "Device is UP! Redirecting...";
++                        statusEl.style.color = "green";
++                        window.location.href = "/";
+                     }
+                 })
+                 .catch(function(e) {
+                    // console.log("Waiting...", e);
+                 });
+          }
+-         
+-         function restoreSettingsAndRedirect() {
+-             var saved = localStorage.getItem('saved_settings_ini');
+-             if (saved) {
+-                 statusEl.textContent = "Restoring settings...";
+-                 var formData = new FormData();
+-                 var blob = new Blob([saved], { type: "text/plain"});
+-                 formData.append("file", blob, "settings.ini");
+-                 
+-                 fetch('/upload', {
+-                     method: 'POST',
+-                     body: formData
+-                 })
+-                 .then(function(response) {
+-                     if (response.ok || response.status === 303) {
+-                         console.log("Settings restored.");
+-                         localStorage.removeItem('saved_settings_ini');
+-                         statusEl.textContent = "Settings restored! Redirecting...";
+-                         statusEl.style.color = "green";
+-                         setTimeout(function() { window.location.href = "/"; }, 1000);
+-                     } else {
+-                         throw new Error("Upload failed");
+-                     }
+-                 })
+-                 .catch(function(err) {
+-                     console.error("Restore failed", err);
+-                     statusEl.textContent = "Settings restore failed! Redirecting...";
+-                     statusEl.style.color = "orange";
+-                     setTimeout(function() { window.location.href = "/"; }, 2000);
+-                 });
+-             } else {
+-                 statusEl.textContent = "Device is UP! Redirecting...";
+-                 statusEl.style.color = "green";
+-                 window.location.href = "/";
+-             }
+-         }
+ 
+          var countdown = setInterval(function() {
+            seconds--;

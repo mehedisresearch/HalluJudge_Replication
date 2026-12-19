@@ -1,0 +1,1 @@
+DIRECT ASSESSMENT. Read the code diff and the review comment, then give the 0-4 score directly.

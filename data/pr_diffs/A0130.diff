@@ -1,0 +1,724 @@
+diff --git a/diskann-quantization/src/bits/distances.rs b/diskann-quantization/src/bits/distances.rs
+index 9a5d4e72f6..e8e454dbf6 100644
+--- a/diskann-quantization/src/bits/distances.rs
++++ b/diskann-quantization/src/bits/distances.rs
+@@ -3222,7 +3222,7 @@ mod tests {
+                     (dist_8bit.sample(&mut *rng), dist_mbit.sample(&mut *rng))
+                 })
+                 .check_with(
+-                    &lazy_format!("IP(8,{}) dim={dim}, trial={trial} -- {context}", M),
++                    lazy_format!("IP(8,{}) dim={dim}, trial={trial} -- {context}", M),
+                     evaluate_ip,
+                 );
+             }
+@@ -3250,7 +3250,7 @@ mod tests {
+         let dims = [127, 128, 129, 255, 256, 512, 768, 896, 3072];
+         for &dim in &dims {
+             let case = HetCase::<M>::new(dim, |_| (255, max_val));
+-            case.check_with(&lazy_format!("max-value {context} dim={dim}"), evaluate);
++            case.check_with(lazy_format!("max-value {context} dim={dim}"), evaluate);
+         }
+     }
+ 
+@@ -3320,7 +3320,7 @@ mod tests {
+         // x > 127 sweep (vpmaddubsw unsigned treatment).
+         for x_val in [128i64, 170, 200, 240, 255] {
+             HetCase::<M>::new(block_size, move |_| (x_val, y_half))
+-                .check_with(&lazy_format!("x > 127 (x_val={x_val})"), evaluate);
++                .check_with(lazy_format!("x > 127 (x_val={x_val})"), evaluate);
+         }
+ 
+         // Dim = block_size - 1 (no full block, all scalar).
+diff --git a/diskann-tools/src/utils/data_type.rs b/diskann-tools/src/utils/data_type.rs
+index 44b917d2ac..6a0426de00 100644
+--- a/diskann-tools/src/utils/data_type.rs
++++ b/diskann-tools/src/utils/data_type.rs
+@@ -20,9 +20,3 @@ pub enum DataType {
+     /// Half precision float.
+     Fp16,
+ }
+-
+-#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Debug)]
+-pub enum AssociatedDataType {
+-    /// 32 bit unsigned integer.
+-    U32,
+-}
+diff --git a/diskann-tools/src/utils/filter_search_utils.rs b/diskann-tools/src/utils/filter_search_utils.rs
+deleted file mode 100644
+index 5f86c8f7b6..0000000000
+--- a/diskann-tools/src/utils/filter_search_utils.rs
++++ /dev/null
+@@ -1,245 +0,0 @@
+-/*
+- * Copyright (c) Microsoft Corporation.
+- * Licensed under the MIT license.
+- */
+-use std::{
+-    fs::File,
+-    io::{self, BufRead, BufReader},
+-    path::Path,
+-    time::Instant,
+-};
+-
+-use bincode;
+-use bit_set::BitSet;
+-use diskann_providers::utils::{ParallelIteratorInPool, RayonThreadPool};
+-use rayon::prelude::*;
+-use serde::{Deserialize, Serialize};
+-use tracing::info;
+-
+-use crate::utils::MultiLabel;
+-
+-// Helper struct for serializing BitSet as Vec<u8> (raw storage)
+-#[derive(Serialize, Deserialize)]
+-struct SerializableBitSet(Vec<u8>);
+-
+-impl From<&BitSet> for SerializableBitSet {
+-    fn from(bs: &BitSet) -> Self {
+-        SerializableBitSet(bs.get_ref().to_bytes())
+-    }
+-}
+-
+-impl From<SerializableBitSet> for BitSet {
+-    fn from(val: SerializableBitSet) -> Self {
+-        BitSet::from_bytes(&val.0)
+-    }
+-}
+-
+-fn read_lines<P>(filename: P) -> io::Result<Vec<String>>
+-where
+-    P: AsRef<Path>,
+-{
+-    let file = File::open(filename)?;
+-    let buf_reader = BufReader::new(file);
+-    buf_reader.lines().collect()
+-}
+-
+-// read labels from file and convert them to bitmaps
+-// for base lable, each row of the file is the label corresponding to the points in the index, each label is a key value pair
+-//   example:     CAT=ExteriorAccessories, CAT=ReplacementParts, RATING=5
+-// for query label, each row is the label corresponding to the query, each label is a key value pair separated by "&" or '|'
+-//  example:     CAT=ExteriorAccessories&RATING=4|RATING=5
+-pub fn read_labels_to_bitmap(
+-    query_label_filename: &str,
+-    base_label_filename: &str,
+-    pool: &RayonThreadPool,
+-) -> Result<Vec<BitSet>, io::Error> {
+-    let cache_filename = format!("{}.bitmap_cache.bin", query_label_filename);
+-    if Path::new(&cache_filename).exists() {
+-        info!("Loading cached bitmaps from: {}", cache_filename);
+-        let file = File::open(&cache_filename)?;
+-        let reader = BufReader::new(file);
+-        let ser_bitmaps: Vec<SerializableBitSet> =
+-            bincode::deserialize_from(reader).map_err(io::Error::other)?;
+-        return Ok(ser_bitmaps.into_iter().map(|s| s.into()).collect());
+-    }
+-    info!("Reading query labels from: {}", query_label_filename);
+-    info!("Reading base labels from: {}", base_label_filename);
+-    let query_strings = read_lines(query_label_filename)?;
+-    let metadata_strings = read_lines(base_label_filename)?;
+-    let bitmaps = process_bitmap_for_labels(query_strings, metadata_strings, pool);
+-    // Save to cache
+-    let file = File::create(&cache_filename)?;
+-    let writer = std::io::BufWriter::new(file);
+-    let ser_bitmaps: Vec<SerializableBitSet> =
+-        bitmaps.iter().map(SerializableBitSet::from).collect();
+-    bincode::serialize_into(writer, &ser_bitmaps).map_err(io::Error::other)?;
+-    Ok(bitmaps)
+-}
+-
+-pub fn process_bitmap_for_labels(
+-    query_strings: Vec<String>,
+-    metadata_strings: Vec<String>,
+-    pool: &RayonThreadPool,
+-) -> Vec<BitSet> {
+-    let num_queries = query_strings.len();
+-    let num_metadata = metadata_strings.len();
+-
+-    let mut query_bitmaps: Vec<BitSet> = vec![BitSet::new(); num_queries];
+-    let mut query_labels: Vec<MultiLabel> = Vec::with_capacity(num_queries);
+-    let mut metadata_labels: Vec<MultiLabel> = Vec::with_capacity(num_metadata);
+-
+-    // Parallel processing for query labels
+-    query_strings.iter().for_each(|label| {
+-        query_labels.push(MultiLabel::from_query(label));
+-    });
+-
+-    // Parallel processing for metadata labels
+-    metadata_strings.iter().for_each(|label| {
+-        metadata_labels.push(MultiLabel::from_base(label));
+-    });
+-
+-    // Prepare query_bitmaps
+-    let start_time = Instant::now();
+-    query_bitmaps
+-        .par_iter_mut()
+-        .enumerate()
+-        .for_each_in_pool(pool, |(query_idx, bitmap)| {
+-            for (metadata_idx, metadata_label) in metadata_labels.iter().enumerate() {
+-                if query_labels[query_idx].is_subset_of(metadata_label) {
+-                    bitmap.insert(metadata_idx);
+-                }
+-            }
+-        });
+-
+-    let elapsed_time = start_time.elapsed();
+-    println!("Time taken: {:?}", elapsed_time);
+-
+-    query_bitmaps
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use std::sync::LazyLock;
+-
+-    use diskann_providers::utils::create_thread_pool;
+-
+-    use super::*;
+-    static POOL: LazyLock<RayonThreadPool> = LazyLock::new(|| create_thread_pool(4).unwrap());
+-
+-    #[test]
+-    fn test_process_bitmap_for_labels() {
+-        let query_strings = vec![
+-            String::from("CAT=ExteriorAccessories&RATING=4|RATING=5"),
+-            String::from("CAT=ExteriorAccessories&RATING=5"),
+-            String::from(
+-                "CAT=Automotive&RATING=4|RATING=5&CAT=ReplacementParts|CAT=ExteriorAccessories",
+-            ),
+-            String::from("CAT=ReplacementParts&RATING=5"),
+-        ];
+-
+-        let metadata_strings = vec![
+-            String::from("BRAND=Caltric,CAT=Automotive,CAT=ReplacementParts,CAT=MotorcyclePowersports,CAT=Parts,CAT=Filters,CAT=OilFilters,RATING=5"),
+-            String::from("BRAND=APL,CAT=Automotive,CAT=TiresWheels,CAT=AccessoriesParts,CAT=LugNutsAccessories,CAT=LugNuts,RATING=4"),
+-            String::from("BRAND=Cardone,CAT=Automotive,CAT=ReplacementParts,CAT=BrakeSystem,CAT=CalipersParts,CAT=CaliperBrackets,RATING=5"),
+-            String::from("BRAND=Monroe,CAT=Automotive,CAT=ReplacementParts,CAT=ShocksStrutsSuspension,CAT=Stabilizers,RATING=5"),
+-            String::from("BRAND=SEGADEN,CAT=Automotive,CAT=ExteriorAccessories,RATING=4"),
+-        ];
+-
+-        let bitmaps = process_bitmap_for_labels(query_strings, metadata_strings, &POOL);
+-        assert_eq!(bitmaps.len(), 4);
+-
+-        //assertions based on expected behavior
+-        assert!(bitmaps[0].contains(4));
+-        assert!(!bitmaps[1].contains(4));
+-        assert!(bitmaps[2].contains(0));
+-        assert!(bitmaps[2].contains(2));
+-        assert!(bitmaps[2].contains(3));
+-        assert!(bitmaps[2].contains(4));
+-        assert!(bitmaps[3].contains(2));
+-        assert!(bitmaps[3].contains(3));
+-    }
+-
+-    #[test]
+-    fn test_empty_query_strings() {
+-        let query_strings = vec![];
+-        let metadata_strings = vec![
+-            String::from("BRAND=Caltric,CAT=Automotive,CAT=MotorcyclePowersports,CAT=Parts,CAT=Filters,CAT=OilFilters,RATING=5"),
+-        ];
+-
+-        let bitmaps = process_bitmap_for_labels(query_strings, metadata_strings, &POOL);
+-        assert_eq!(bitmaps.len(), 0);
+-    }
+-
+-    #[test]
+-    fn test_empty_metadata_strings() {
+-        let query_strings = vec![String::from("CAT=ExteriorAccessories&RATING=4|RATING=5")];
+-        let metadata_strings = vec![];
+-
+-        let bitmaps = process_bitmap_for_labels(query_strings, metadata_strings, &POOL);
+-        assert_eq!(bitmaps.len(), 1);
+-        assert!(bitmaps[0].is_empty());
+-    }
+-
+-    #[test]
+-    fn test_serializable_bitset_conversion() {
+-        let mut bitset = BitSet::new();
+-        bitset.insert(0);
+-        bitset.insert(5);
+-        bitset.insert(10);
+-
+-        let serializable = SerializableBitSet::from(&bitset);
+-        let converted_back: BitSet = serializable.into();
+-
+-        assert!(converted_back.contains(0));
+-        assert!(converted_back.contains(5));
+-        assert!(converted_back.contains(10));
+-        assert!(!converted_back.contains(1));
+-    }
+-
+-    #[test]
+-    fn test_serializable_bitset_empty() {
+-        let bitset = BitSet::new();
+-        let serializable = SerializableBitSet::from(&bitset);
+-        let converted_back: BitSet = serializable.into();
+-        assert!(converted_back.is_empty());
+-    }
+-
+-    #[test]
+-    fn test_process_bitmap_single_query_single_metadata() {
+-        let query_strings = vec![String::from("CAT=Automotive")];
+-        let metadata_strings = vec![String::from("CAT=Automotive,RATING=5")];
+-
+-        let bitmaps = process_bitmap_for_labels(query_strings, metadata_strings, &POOL);
+-        assert_eq!(bitmaps.len(), 1);
+-        assert!(bitmaps[0].contains(0));
+-    }
+-
+-    #[test]
+-    fn test_process_bitmap_no_match() {
+-        let query_strings = vec![String::from("CAT=Electronics")];
+-        let metadata_strings = vec![
+-            String::from("CAT=Automotive,RATING=5"),
+-            String::from("CAT=Fashion,RATING=4"),
+-        ];
+-
+-        let bitmaps = process_bitmap_for_labels(query_strings, metadata_strings, &POOL);
+-        assert_eq!(bitmaps.len(), 1);
+-        assert!(bitmaps[0].is_empty());
+-    }
+-
+-    #[test]
+-    fn test_process_bitmap_multiple_matches() {
+-        let query_strings = vec![String::from("RATING=5")];
+-        let metadata_strings = vec![
+-            String::from("CAT=Automotive,RATING=5"),
+-            String::from("CAT=Fashion,RATING=4"),
+-            String::from("CAT=Electronics,RATING=5"),
+-        ];
+-
+-        let bitmaps = process_bitmap_for_labels(query_strings, metadata_strings, &POOL);
+-        assert_eq!(bitmaps.len(), 1);
+-        assert!(bitmaps[0].contains(0));
+-        assert!(!bitmaps[0].contains(1));
+-        assert!(bitmaps[0].contains(2));
+-    }
+-}
+diff --git a/diskann-tools/src/utils/graph_data_types.rs b/diskann-tools/src/utils/graph_data_types.rs
+index dd4ca6deeb..b6395712d8 100644
+--- a/diskann-tools/src/utils/graph_data_types.rs
++++ b/diskann-tools/src/utils/graph_data_types.rs
+@@ -3,7 +3,7 @@
+  * Licensed under the MIT license.
+  */
+ 
+-use diskann_providers::{common::MinMax8, model::graph::traits::GraphDataType};
++use diskann_providers::model::graph::traits::GraphDataType;
+ use diskann_vector::Half;
+ 
+ pub struct GraphDataF32Vector {}
+@@ -14,22 +14,6 @@ impl GraphDataType for GraphDataF32Vector {
+     type AssociatedDataType = ();
+ }
+ 
+-pub struct GraphDataMinMaxVector {}
+-
+-impl GraphDataType for GraphDataMinMaxVector {
+-    type VectorIdType = u32;
+-    type VectorDataType = MinMax8;
+-    type AssociatedDataType = ();
+-}
+-
+-pub struct GraphDataF32VectorU32Assoc {}
+-
+-impl GraphDataType for GraphDataF32VectorU32Assoc {
+-    type VectorIdType = u32;
+-    type VectorDataType = f32;
+-    type AssociatedDataType = u32;
+-}
+-
+ pub struct GraphDataHalfVector {}
+ 
+ impl GraphDataType for GraphDataHalfVector {
+@@ -53,11 +37,3 @@ impl GraphDataType for GraphDataU8Vector {
+     type VectorDataType = u8;
+     type AssociatedDataType = ();
+ }
+-
+-pub struct GraphDataFloatVectorU32Data {}
+-
+-impl GraphDataType for GraphDataFloatVectorU32Data {
+-    type VectorIdType = u32;
+-    type VectorDataType = f32;
+-    type AssociatedDataType = u32;
+-}
+diff --git a/diskann-tools/src/utils/ground_truth.rs b/diskann-tools/src/utils/ground_truth.rs
+index bea41b1e6f..883f0c2ece 100644
+--- a/diskann-tools/src/utils/ground_truth.rs
++++ b/diskann-tools/src/utils/ground_truth.rs
+@@ -349,70 +349,6 @@ pub fn compute_multivec_ground_truth_from_datafiles<
+     }
+ }
+ 
+-pub fn compute_range_search_ground_truth_from_datafiles<
+-    Data: GraphDataType,
+-    StorageProvider: StorageReadProvider + StorageWriteProvider,
+->(
+-    storage_provider: &StorageProvider,
+-    distance_function: Metric,
+-    base_file: &str,
+-    query_file: &str,
+-    ground_truth_file: &str,
+-    range_threshold: f32,
+-    tags_file: &str,
+-) -> CMDResult<()> {
+-    if !tags_file.is_empty() {
+-        // We have not implemented tags yet so let the user know!
+-        return Err(CMDToolError {
+-            details: "Tag files are not implemented for the ground_truth computation yet."
+-                .to_string(),
+-        });
+-    }
+-
+-    let dataset_iterator = VectorDataIterator::<StorageProvider, Data>::new(
+-        base_file,
+-        Option::None,
+-        storage_provider,
+-    )?;
+-
+-    // Load the query file
+-    let query_data =
+-        read_bin::<Data::VectorDataType>(&mut storage_provider.open_reader(query_file)?)?;
+-    let query_num = query_data.nrows();
+-    let query_dim = query_data.ncols();
+-    let queries: Vec<_> = query_data.row_iter().collect();
+-
+-    let query_aligned_dim = query_dim.next_multiple_of(8);
+-    let ground_truth_result = compute_range_search_ground_truth_from_data::<
+-        Data,
+-        StorageProvider,
+-        VectorDataIterator<StorageProvider, Data>,
+-    >(
+-        distance_function,
+-        dataset_iterator,
+-        queries,
+-        query_aligned_dim,
+-        range_threshold,
+-    );
+-    assert!(
+-        &ground_truth_result.is_ok(),
+-        "Ground-truth computation failed"
+-    );
+-    let ground_truth = ground_truth_result?;
+-
+-    assert_ne!(ground_truth.len(), 0, "No ground-truth results computed");
+-
+-    // Write results
+-    let _res = write_range_search_ground_truth(
+-        storage_provider,
+-        ground_truth_file,
+-        query_num,
+-        ground_truth,
+-    );
+-
+-    Ok(())
+-}
+-
+ fn write_range_search_ground_truth<StorageProvider: StorageReadProvider + StorageWriteProvider>(
+     storage_provider: &StorageProvider,
+     ground_truth_file: &str,
+@@ -741,46 +677,3 @@ where
+ 
+     Ok(neighbor_queues)
+ }
+-
+-pub fn compute_range_search_ground_truth_from_data<Data, VectorReader, VectorIteratorType>(
+-    distance_function: Metric,
+-    dataset_iter: VectorDataIterator<VectorReader, Data>,
+-    queries: Vec<&[Data::VectorDataType]>,
+-    query_aligned_dimmensions: usize,
+-    range_threshold: f32,
+-) -> CMDResult<Vec<Vec<Neighbor<u32>>>>
+-where
+-    Data: GraphDataType,
+-    VectorReader: StorageReadProvider,
+-{
+-    let query_num = queries.len();
+-    let mut neighbor_queues: Vec<Vec<Neighbor<u32>>> = Vec::with_capacity(query_num);
+-    for _ in 0..query_num {
+-        neighbor_queues.push(Vec::new());
+-    }
+-
+-    let mut queries_and_neighbor_queue: Vec<_> =
+-        queries.iter().zip(neighbor_queues.iter_mut()).collect();
+-
+-    let distance_comparer =
+-        Data::VectorDataType::distance(distance_function, Some(query_aligned_dimmensions));
+-
+-    let mut aligned_data = AlignedBoxWithSlice::new(query_aligned_dimmensions, 32)?;
+-    let mut aligned_query = AlignedBoxWithSlice::new(query_aligned_dimmensions, 32)?;
+-
+-    for (idx, (data_vector, _associated_data)) in dataset_iter.enumerate() {
+-        aligned_data[..data_vector.len()].copy_from_slice(&data_vector);
+-        for (query, ref mut neighbor_queue) in queries_and_neighbor_queue.iter_mut() {
+-            aligned_query[..query.len()].copy_from_slice(query);
+-            let distance = distance_comparer.evaluate_similarity(&*aligned_data, &aligned_query);
+-            if distance <= range_threshold {
+-                neighbor_queue.push(Neighbor {
+-                    id: idx as u32,
+-                    distance,
+-                })
+-            }
+-        }
+-    }
+-
+-    Ok(neighbor_queues)
+-}
+diff --git a/diskann-tools/src/utils/mod.rs b/diskann-tools/src/utils/mod.rs
+index c913849b6e..d39295595a 100644
+--- a/diskann-tools/src/utils/mod.rs
++++ b/diskann-tools/src/utils/mod.rs
+@@ -52,8 +52,5 @@ pub use tracing::{init_subscriber, init_test_subscriber};
+ 
+ pub mod multi_label;
+ pub use multi_label::MultiLabel;
+-pub mod filter_search_utils;
+-pub use filter_search_utils::*;
+-
+ pub mod relative_contrast;
+ pub use relative_contrast::*;
+diff --git a/diskann-tools/src/utils/random_data_generator.rs b/diskann-tools/src/utils/random_data_generator.rs
+index a3c3863e02..811e6434b6 100644
+--- a/diskann-tools/src/utils/random_data_generator.rs
++++ b/diskann-tools/src/utils/random_data_generator.rs
+@@ -56,7 +56,7 @@ Generate random points around a sphere with the specified radius and write them
+ When data_type is int8 or uint8 radius must be <= 127.0
+ */
+ #[allow(clippy::panic)]
+-pub fn write_random_data_writer<T: Sized + Write>(
++fn write_random_data_writer<T: Sized + Write>(
+     mut writer: BufWriter<T>,
+     data_type: DataType,
+     number_of_dimensions: usize,
+diff --git a/diskann-tools/src/utils/search_index_utils.rs b/diskann-tools/src/utils/search_index_utils.rs
+index ddbb0c0628..1d2f7c0be8 100644
+--- a/diskann-tools/src/utils/search_index_utils.rs
++++ b/diskann-tools/src/utils/search_index_utils.rs
+@@ -6,10 +6,9 @@ use std::{collections::HashSet, fmt, hash::Hash, io::Read, mem::size_of};
+ 
+ use bytemuck::cast_slice;
+ use diskann::{ANNError, ANNResult};
+-use diskann_providers::model::graph::traits::GraphDataType;
+ use diskann_providers::storage::StorageReadProvider;
+ use diskann_utils::io::Metadata;
+-use tracing::{error, info};
++use tracing::info;
+ 
+ use crate::utils::CMDToolError;
+ 
+@@ -20,13 +19,6 @@ pub struct TruthSet {
+     pub index_dimension: usize,
+ }
+ 
+-pub struct TruthSetWithAssociatedData<Data: GraphDataType> {
+-    pub index_nodes: Vec<<Data as GraphDataType>::AssociatedDataType>,
+-    pub distances: Option<Vec<f32>>,
+-    pub index_num_points: usize,
+-    pub index_dimension: usize,
+-}
+-
+ pub struct RangeSearchTruthSet {
+     pub index_nodes: Vec<Vec<u32>>,
+     pub distances: Option<Vec<Vec<f32>>>,
+@@ -176,41 +168,6 @@ pub fn calculate_recall<T: Eq + Hash + Copy>(
+     Ok(total_recall / num_queries as f64 * (100.0 / recall_bounds.get_k() as f64))
+ }
+ 
+-pub fn calculate_range_search_recall(
+-    num_queries: u32,
+-    groundtruth: &[Vec<u32>],
+-    our_results: &[Vec<u32>],
+-) -> ANNResult<f64> {
+-    let mut total_recall = 0.0;
+-    for i in 0..num_queries as usize {
+-        let mut gt: HashSet<u32> = HashSet::new();
+-        let mut res: HashSet<u32> = HashSet::new();
+-
+-        for &item in &groundtruth[i] {
+-            gt.insert(item);
+-        }
+-
+-        for &item in &our_results[i] {
+-            res.insert(item);
+-        }
+-
+-        let mut cur_recall = 0;
+-        for &v in &gt {
+-            if res.contains(&v) {
+-                cur_recall += 1;
+-            }
+-        }
+-
+-        if !gt.is_empty() {
+-            total_recall += (100.0 * cur_recall as f64) / gt.len() as f64;
+-        } else {
+-            total_recall += 100.0;
+-        }
+-    }
+-
+-    Ok(total_recall / num_queries as f64)
+-}
+-
+ /// Calculates the filtered search recall for a set of queries.
+ ///
+ /// This function computes the recall percentage for a filtered search scenario, where the recall
+@@ -327,38 +284,6 @@ pub fn calculate_filtered_search_recall(
+     Ok(total_recall / num_queries as f64)
+ }
+ 
+-pub fn get_graph_num_frozen_points(
+-    storage_provider: &impl StorageReadProvider,
+-    graph_file: &str,
+-) -> ANNResult<usize> {
+-    let mut file = storage_provider.open_reader(graph_file)?;
+-    let mut usize_buffer = [0; size_of::<usize>()];
+-    let mut u32_buffer = [0; size_of::<u32>()];
+-
+-    file.read_exact(&mut usize_buffer)?;
+-    file.read_exact(&mut u32_buffer)?;
+-    file.read_exact(&mut u32_buffer)?;
+-    file.read_exact(&mut usize_buffer)?;
+-    let file_frozen_pts = usize::from_le_bytes(usize_buffer);
+-
+-    Ok(file_frozen_pts)
+-}
+-
+-pub fn get_graph_max_observed_degree(
+-    storage_provider: &impl StorageReadProvider,
+-    graph_file: &str,
+-) -> ANNResult<u32> {
+-    let mut file = storage_provider.open_reader(graph_file)?;
+-    let mut usize_buffer = [0; size_of::<usize>()];
+-    let mut u32_buffer = [0; size_of::<u32>()];
+-
+-    file.read_exact(&mut usize_buffer)?;
+-    file.read_exact(&mut u32_buffer)?;
+-    let max_observed_degree = u32::from_le_bytes(u32_buffer);
+-
+-    Ok(max_observed_degree)
+-}
+-
+ pub fn load_truthset(
+     storage_provider: &impl StorageReadProvider,
+     bin_file: &str,
+@@ -414,49 +339,6 @@ pub fn load_truthset(
+     })
+ }
+ 
+-pub fn load_truthset_with_associated_data<Data: GraphDataType>(
+-    storage_provider: &impl StorageReadProvider,
+-    bin_file: &str,
+-) -> ANNResult<TruthSetWithAssociatedData<Data>> {
+-    let mut file = storage_provider.open_reader(bin_file)?;
+-
+-    let metadata = Metadata::read(&mut file)?;
+-    let (npts, dim) = metadata.into_dims();
+-
+-    info!("Metadata: #pts = {}, #dims = {}...", npts, dim);
+-
+-    let mut associated_data: Vec<Data::AssociatedDataType> =
+-        vec![Data::AssociatedDataType::default(); npts * dim];
+-
+-    for associated_datum in associated_data.iter_mut().take(npts * dim) {
+-        let mut associated_data_buf = vec![0u8; size_of::<Data::AssociatedDataType>()];
+-        file.read_exact(&mut associated_data_buf)
+-            .map_err(ANNError::log_io_error)?;
+-
+-        match bincode::deserialize::<Data::AssociatedDataType>(&associated_data_buf) {
+-            Ok(datum) => {
+-                *associated_datum = datum;
+-            }
+-            Err(_) => {
+-                error!("Error deserializing associated data");
+-                return Err(ANNError::log_index_error("Error reading associated data"));
+-            }
+-        }
+-    }
+-
+-    let mut dists: Vec<f32> = vec![0.0; npts * dim];
+-    let mut buffer = vec![0; npts * dim * size_of::<f32>()];
+-    file.read_exact(&mut buffer)?;
+-    dists.clone_from_slice(cast_slice::<u8, f32>(&buffer));
+-
+-    Ok(TruthSetWithAssociatedData {
+-        index_nodes: associated_data,
+-        distances: Some(dists),
+-        index_num_points: npts,
+-        index_dimension: dim,
+-    })
+-}
+-
+ // Load the range truthset from the file.
+ // The format of the file is as follows:
+ // 1. The first 4 bytes are the number of queries.
+@@ -705,51 +587,6 @@ mod test_search_index_utils {
+         }
+     }
+ 
+-    #[test]
+-    fn test_calculate_range_search_recall() {
+-        assert_eq!(
+-            calculate_range_search_recall(1, &[vec![5, 6],], &[vec![5, 6, 7, 8, 9],]).unwrap(),
+-            100.0,
+-            "Returned more results than ground truth"
+-        );
+-
+-        assert_eq!(
+-            calculate_range_search_recall(1, &[vec![0, 1, 2, 3, 4],], &[vec![0, 1],]).unwrap(),
+-            40.0,
+-            "Returned less results than ground truth"
+-        );
+-
+-        let groundtruth: Vec<Vec<u32>> = vec![vec![0, 1, 2, 3, 4], vec![5, 6]];
+-
+-        let our_results: Vec<Vec<u32>> = vec![vec![0, 1], vec![5, 6, 7, 8, 9]];
+-
+-        assert_eq!(
+-            calculate_range_search_recall(2, &groundtruth, &our_results).unwrap(),
+-            70.0,
+-            "Combination of both cases"
+-        );
+-
+-        assert_eq!(
+-            calculate_range_search_recall(1, &[vec![0, 1, 2, 3, 4],], &[vec![0, 1, 2, 3, 4],])
+-                .unwrap(),
+-            100.0,
+-            "The result matched the ground truth"
+-        );
+-
+-        assert_eq!(
+-            calculate_range_search_recall(1, &[vec![0, 1, 2, 3, 4],], &[vec![0, 1, 12, 13, 14],])
+-                .unwrap(),
+-            40.0,
+-            "The result partially matched the ground truth"
+-        );
+-
+-        assert_eq!(
+-            calculate_range_search_recall(1, &[vec![0; 0],], &[vec![0, 1, 2, 3, 4],]).unwrap(),
+-            100.0,
+-            "The empty ground truth"
+-        );
+-    }
+-
+     #[test]
+     fn test_calculate_filtered_search_recall() {
+         let filtered_search_recall =
+@@ -760,18 +597,6 @@ mod test_search_index_utils {
+             "Returned more results than ground truth"
+         );
+ 
+-        let range_search_recall =
+-            calculate_range_search_recall(1, &[vec![5, 6]], &[vec![5, 6, 7, 8, 9]]).unwrap();
+-        assert_eq!(
+-            range_search_recall, 100.0,
+-            "Returned more results than ground truth"
+-        );
+-
+-        assert_ne!(
+-            filtered_search_recall, range_search_recall,
+-            "This test case showcases the difference between range and filtered search"
+-        );
+-
+         assert_eq!(
+             calculate_filtered_search_recall(
+                 1,

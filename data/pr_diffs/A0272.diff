@@ -1,0 +1,115 @@
+diff --git a/packages/tracecat-registry/tracecat_registry/core/table.py b/packages/tracecat-registry/tracecat_registry/core/table.py
+index 13eee62973..cfe8cfc21b 100644
+--- a/packages/tracecat-registry/tracecat_registry/core/table.py
++++ b/packages/tracecat-registry/tracecat_registry/core/table.py
+@@ -272,6 +272,10 @@ async def create_table(
+             "List of column definitions. Each column should have 'name', 'type', and optionally 'nullable' and 'default' fields."
+         ),
+     ] = None,
++    ignore_if_exists: Annotated[
++        bool,
++        Doc("If true, skip creation when the table already exists."),
++    ] = False,
+ ) -> dict[str, Any]:
+     column_objects = []
+     if columns:
+@@ -285,7 +289,11 @@ async def create_table(
+                 )
+             )
+ 
+-    params = TableCreate(name=name, columns=column_objects)
++    params = TableCreate(
++        name=name,
++        columns=column_objects,
++        ignore_if_exists=ignore_if_exists,
++    )
+     async with TablesService.with_session() as service:
+         table = await service.create_table(params)
+     return table.model_dump()
+diff --git a/tests/registry/test_core_table.py b/tests/registry/test_core_table.py
+index 17c59d9790..b5a28564b7 100644
+--- a/tests/registry/test_core_table.py
++++ b/tests/registry/test_core_table.py
+@@ -359,6 +359,7 @@ async def test_create_table_without_columns(self, mock_with_session, mock_table)
+         table_create_arg = mock_service.create_table.call_args[0][0]
+         assert table_create_arg.name == "test_table"
+         assert table_create_arg.columns == []
++        assert table_create_arg.ignore_if_exists is False
+ 
+         # Verify the result
+         assert result == mock_table.model_dump.return_value
+@@ -389,6 +390,7 @@ async def test_create_table_with_columns(self, mock_with_session, mock_table):
+         table_create_arg = mock_service.create_table.call_args[0][0]
+         assert table_create_arg.name == "test_table"
+         assert len(table_create_arg.columns) == 2
++        assert table_create_arg.ignore_if_exists is False
+ 
+         # Check first column
+         col1 = table_create_arg.columns[0]
+@@ -407,6 +409,27 @@ async def test_create_table_with_columns(self, mock_with_session, mock_table):
+         # Verify the result
+         assert result == mock_table.model_dump.return_value
+ 
++    @patch("tracecat_registry.core.table.TablesService.with_session")
++    async def test_create_table_ignore_if_exists(
++        self, mock_with_session, mock_table
++    ):
++        """Test table creation when ignoring existing tables."""
++
++        mock_service = AsyncMock()
++        mock_service.create_table.return_value = mock_table
++
++        mock_ctx = AsyncMock()
++        mock_ctx.__aenter__.return_value = mock_service
++        mock_with_session.return_value = mock_ctx
++
++        result = await create_table(name="test_table", ignore_if_exists=True)
++
++        mock_service.create_table.assert_called_once()
++        table_create_arg = mock_service.create_table.call_args[0][0]
++        assert table_create_arg.ignore_if_exists is True
++
++        assert result == mock_table.model_dump.return_value
++
+ 
+ @pytest.mark.anyio
+ class TestCoreSearchRecords:
+diff --git a/tracecat/tables/models.py b/tracecat/tables/models.py
+index a906152bbe..a8d105b89b 100644
+--- a/tracecat/tables/models.py
++++ b/tracecat/tables/models.py
+@@ -135,6 +135,10 @@ class TableCreate(BaseModel):
+         default_factory=list,
+         description="The columns of the table",
+     )
++    ignore_if_exists: bool = Field(
++        default=False,
++        description="If True, do not raise an error when the table already exists.",
++    )
+ 
+     @field_validator("name")
+     @classmethod
+diff --git a/tracecat/tables/service.py b/tracecat/tables/service.py
+index baf4d09062..b5b10470b7 100644
+--- a/tracecat/tables/service.py
++++ b/tracecat/tables/service.py
+@@ -211,6 +211,19 @@ async def create_table(self, params: TableCreate) -> Table:
+         conn = await self.session.connection()
+         await conn.execute(sa.DDL('CREATE SCHEMA IF NOT EXISTS "%s"', schema_name))
+ 
++        if params.ignore_if_exists:
++            try:
++                existing_table = await self.get_table_by_name(params.name)
++            except TracecatNotFoundError:
++                existing_table = None
++            else:
++                self.logger.info(
++                    "Table already exists, skipping creation",
++                    table_name=table_name,
++                    schema_name=schema_name,
++                )
++                return existing_table
++
+         # Define table using SQLAlchemy schema objects
+         new_table = sa.Table(
+             table_name,

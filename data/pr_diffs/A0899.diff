@@ -1,0 +1,285 @@
+diff --git a/sky/provision/kubernetes/instance.py b/sky/provision/kubernetes/instance.py
+index fe4a9711799..5592cebc04f 100644
+--- a/sky/provision/kubernetes/instance.py
++++ b/sky/provision/kubernetes/instance.py
+@@ -162,6 +162,86 @@ def _lack_resource_msg(resource: str,
+     return msg
+ 
+ 
++def _format_pvc_binding_error(pvc_details: Optional[str],
++                              pvc_names: List[str],
++                              namespace: str) -> str:
++    """Format a PVC binding error message.
++
++    Args:
++        pvc_details: Optional details about the PVC issue (e.g., event messages).
++            If None, a generic message is used.
++        pvc_names: List of PVC names that have binding issues.
++        namespace: Kubernetes namespace.
++
++    Returns:
++        Formatted error message with debug instructions.
++    """
++    if pvc_details:
++        header = f'PVC binding issue detected: {pvc_details}.'
++    else:
++        header = 'PVC binding issue detected.'
++    # kubectl describe pvc can take multiple PVC names as args
++    pvc_names_str = ' '.join(pvc_names) if pvc_names else '<pvc-name>'
++    return (f'{header}\n'
++            'Check if the storage class supports the requested access '
++            'mode and if there is sufficient storage capacity.\n'
++            'To debug, run:\n'
++            '  sky volumes ls\n'
++            f'  kubectl describe pvc {pvc_names_str} -n {namespace}')
++
++
++def _get_pvc_binding_status(namespace: str, context: Optional[str],
++                            pod: Any) -> Optional[str]:
++    """Check if any PVCs used by a pod are pending/unbound.
++
++    Returns an error message if any PVC is pending, None otherwise.
++    """
++    if pod.spec.volumes is None:
++        return None
++
++    pending_pvcs = []  # List of (pvc_name, details_string)
++    for vol in pod.spec.volumes:
++        pvc_claim = vol.persistent_volume_claim
++        if pvc_claim is None:
++            continue
++        pvc_name = pvc_claim.claim_name
++        try:
++            pvc = kubernetes.core_api(
++                context).read_namespaced_persistent_volume_claim(
++                    name=pvc_name,
++                    namespace=namespace,
++                    _request_timeout=kubernetes.API_TIMEOUT)
++            if pvc.status.phase == 'Pending':
++                # Get events for the PVC to understand why it's pending
++                pvc_events = kubernetes.core_api(context).list_namespaced_event(
++                    namespace,
++                    field_selector=(
++                        f'involvedObject.name={pvc_name},'
++                        'involvedObject.kind=PersistentVolumeClaim'),
++                    _request_timeout=kubernetes.API_TIMEOUT)
++                event_messages = []
++                for event in pvc_events.items:
++                    if event.type == 'Warning' or event.reason in (
++                            'ProvisioningFailed', 'WaitForFirstConsumer'):
++                        msg = event.message or ''
++                        if msg:
++                            event_messages.append(f'{event.reason}: {msg}')
++                pending_info = f'{pvc_name} (phase: Pending)'
++                if event_messages:
++                    # Take the most recent event message
++                    pending_info += f' - {event_messages[-1]}'
++                pending_pvcs.append((pvc_name, pending_info))
++        except Exception as e:  # pylint: disable=broad-except
++            logger.debug(f'Failed to get PVC {pvc_name} status: {e}')
++            continue
++
++    if pending_pvcs:
++        pvc_names = [pvc[0] for pvc in pending_pvcs]
++        pvc_details = ', '.join(pvc[1] for pvc in pending_pvcs)
++        return _format_pvc_binding_error(pvc_details, pvc_names, namespace)
++    return None
++
++
+ def _raise_pod_scheduling_errors(namespace, context, new_nodes):
+     """Raise pod scheduling failure reason.
+ 
+@@ -294,9 +374,24 @@ def _raise_pod_scheduling_errors(namespace, context, new_nodes):
+                     insufficent_resources=nice_names,
+                 )
+ 
++            # Check for PVC binding issues
++            pvc_error = _get_pvc_binding_status(namespace, context, pod)
++            has_pvc_issue = ('unbound immediate PersistentVolumeClaims'
++                             in event_message)
++            if pvc_error is not None or has_pvc_issue:
++                pvc_msg = pvc_error if pvc_error else (
++                    _format_pvc_binding_error(pvc_details=None,
++                                              pvc_names=[],
++                                              namespace=namespace))
++                raise config_lib.KubernetesError(
++                    f'{pvc_msg}\n'
++                    f'Pod status: {pod_status} '
++                    f'Details: \'{event_message}\' ')
++
+             raise config_lib.KubernetesError(f'{timeout_err_msg} '
+                                              f'Pod status: {pod_status} '
+                                              f'Details: \'{event_message}\' ')
++
+     raise config_lib.KubernetesError(f'{timeout_err_msg}')
+ 
+ 
+@@ -1319,8 +1414,8 @@ def run_instances(region: str, cluster_name: str, cluster_name_on_cloud: str,
+     try:
+         return _create_pods(region, cluster_name, cluster_name_on_cloud, config)
+     except (kubernetes.api_exception(), config_lib.KubernetesError) as e:
+-        e_msg = common_utils.format_exception(e).replace('\n', ' ')
+-        logger.warning('run_instances: Error occurred when creating pods: '
++        e_msg = common_utils.format_exception(e)
++        logger.warning('run_instances: Error occurred when creating pods:\n'
+                        f'{e_msg}')
+         raise
+ 
+diff --git a/tests/unit_tests/kubernetes/test_provision.py b/tests/unit_tests/kubernetes/test_provision.py
+index 1b6ad9cc256..968bc49c372 100644
+--- a/tests/unit_tests/kubernetes/test_provision.py
++++ b/tests/unit_tests/kubernetes/test_provision.py
+@@ -635,3 +635,153 @@ def mock_list_namespaced_pod(*args, **kwargs):
+     assert call_count[0] == 1 + instance._MAX_QUERY_INSTANCES_RETRIES
+     # Should return empty dict when no pods found
+     assert result == {}
++
++
++def test_get_pvc_binding_status_no_volumes(monkeypatch):
++    """Test _get_pvc_binding_status with no volumes."""
++    pod = mock.MagicMock()
++    pod.spec.volumes = None
++
++    result = instance._get_pvc_binding_status('test-namespace', 'test-context',
++                                              pod)
++    assert result is None
++
++
++def test_get_pvc_binding_status_no_pvc(monkeypatch):
++    """Test _get_pvc_binding_status with volumes but no PVC."""
++    pod = mock.MagicMock()
++    volume = mock.MagicMock()
++    volume.persistent_volume_claim = None
++    pod.spec.volumes = [volume]
++
++    result = instance._get_pvc_binding_status('test-namespace', 'test-context',
++                                              pod)
++    assert result is None
++
++
++def test_get_pvc_binding_status_bound_pvc(monkeypatch):
++    """Test _get_pvc_binding_status with a bound PVC."""
++    pod = mock.MagicMock()
++    pvc_claim = mock.MagicMock()
++    pvc_claim.claim_name = 'test-pvc'
++    volume = mock.MagicMock()
++    volume.persistent_volume_claim = pvc_claim
++    pod.spec.volumes = [volume]
++
++    # Mock the PVC as bound
++    pvc = mock.MagicMock()
++    pvc.status.phase = 'Bound'
++
++    core_api_mock = mock.MagicMock()
++    core_api_mock.read_namespaced_persistent_volume_claim.return_value = pvc
++
++    monkeypatch.setattr('sky.adaptors.kubernetes.core_api',
++                        lambda *args, **kwargs: core_api_mock)
++
++    result = instance._get_pvc_binding_status('test-namespace', 'test-context',
++                                              pod)
++    assert result is None
++
++
++def test_get_pvc_binding_status_pending_pvc(monkeypatch):
++    """Test _get_pvc_binding_status with a pending PVC."""
++    pod = mock.MagicMock()
++    pvc_claim = mock.MagicMock()
++    pvc_claim.claim_name = 'test-pvc'
++    volume = mock.MagicMock()
++    volume.persistent_volume_claim = pvc_claim
++    pod.spec.volumes = [volume]
++
++    # Mock the PVC as pending
++    pvc = mock.MagicMock()
++    pvc.status.phase = 'Pending'
++
++    # Mock the events for the PVC
++    pvc_event = mock.MagicMock()
++    pvc_event.type = 'Warning'
++    pvc_event.reason = 'ProvisioningFailed'
++    pvc_event.message = 'storageclass does not support ReadWriteMany'
++    pvc_events = mock.MagicMock()
++    pvc_events.items = [pvc_event]
++
++    core_api_mock = mock.MagicMock()
++    core_api_mock.read_namespaced_persistent_volume_claim.return_value = pvc
++    core_api_mock.list_namespaced_event.return_value = pvc_events
++
++    monkeypatch.setattr('sky.adaptors.kubernetes.core_api',
++                        lambda *args, **kwargs: core_api_mock)
++
++    result = instance._get_pvc_binding_status('test-namespace', 'test-context',
++                                              pod)
++    assert result is not None
++    assert 'test-pvc' in result
++    assert 'Pending' in result
++    assert 'ProvisioningFailed' in result
++    assert 'storageclass does not support ReadWriteMany' in result
++    assert 'kubectl describe pvc' in result
++    assert 'test-namespace' in result
++
++
++def test_raise_pod_scheduling_errors_pvc_unbound(monkeypatch):
++    """Test that _raise_pod_scheduling_errors surfaces PVC binding issues."""
++    error_message = '0/3 nodes are available: 3 pod has unbound immediate PersistentVolumeClaims.'
++
++    namespace = 'test-namespace'
++    context = 'test-context'
++
++    new_node = mock.MagicMock()
++    new_node.metadata = mock.MagicMock()
++    new_node.metadata.name = 'test-node'
++    new_node.status = mock.MagicMock()
++    new_node.status.phase = 'Pending'
++
++    # Mock the pod with a PVC
++    pvc_claim = mock.MagicMock()
++    pvc_claim.claim_name = 'test-pvc'
++    volume = mock.MagicMock()
++    volume.persistent_volume_claim = pvc_claim
++
++    read_namespaced_pod_mock = mock.MagicMock()
++    read_namespaced_pod_mock.status.phase = 'Pending'
++    read_namespaced_pod_mock.spec.node_selector = None
++    read_namespaced_pod_mock.spec.volumes = [volume]
++
++    # Mock the PVC as pending
++    pvc = mock.MagicMock()
++    pvc.status.phase = 'Pending'
++
++    # Mock the events for the PVC
++    pvc_event = mock.MagicMock()
++    pvc_event.type = 'Warning'
++    pvc_event.reason = 'ProvisioningFailed'
++    pvc_event.message = 'storageclass does not support ReadWriteMany'
++    pvc_events = mock.MagicMock()
++    pvc_events.items = [pvc_event]
++
++    # Mock the pod scheduling event
++    test_event = mock.MagicMock()
++    test_event.metadata = mock.MagicMock()
++    test_event.metadata.creation_timestamp = '2021-01-01T00:00:00Z'
++    test_event.reason = 'FailedScheduling'
++    test_event.message = error_message
++
++    events_mock = mock.MagicMock()
++    events_mock.items = [test_event]
++
++    core_api_mock = mock.MagicMock()
++    core_api_mock.read_namespaced_pod.return_value = read_namespaced_pod_mock
++    core_api_mock.read_namespaced_persistent_volume_claim.return_value = pvc
++    core_api_mock.list_namespaced_event.side_effect = [events_mock, pvc_events]
++
++    monkeypatch.setattr('sky.adaptors.kubernetes.core_api',
++                        lambda *args, **kwargs: core_api_mock)
++
++    with pytest.raises(config_lib.KubernetesError) as exc_info:
++        instance._raise_pod_scheduling_errors(namespace, context, [new_node])
++
++    error_str = str(exc_info.value)
++    # Verify that PVC binding issue is mentioned in the error
++    assert 'PVC binding issue' in error_str or 'unbound' in error_str
++    assert 'test-pvc' in error_str or 'PersistentVolumeClaims' in error_str
++
++

@@ -1,0 +1,88 @@
+diff --git a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
+index d5e205d53083..adb7585e7281 100644
+--- a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
++++ b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.test.tsx
+@@ -135,5 +135,19 @@ describe('SiteRowItem', () => {
+         getByText('metamask.io/portfolio?utm_source=mobile'),
+       ).toBeOnTheScreen();
+     });
++
++    it('renders site logo with logoNeedsPadding flag', () => {
++      const site = createSite({
++        logoUrl: 'https://example.com/logo.png',
++        logoNeedsPadding: true,
++      });
++
++      const { getByTestId } = render(
++        <SiteRowItem site={site} onPress={mockOnPress} />,
++      );
++
++      const image = getByTestId('site-logo-image');
++      expect(image).toBeOnTheScreen();
++    });
+   });
+ });
+diff --git a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx
+index 4f49b2a1d50d..42dd1926911f 100644
+--- a/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx
++++ b/app/components/UI/Sites/components/SiteRowItem/SiteRowItem.tsx
+@@ -17,6 +17,11 @@ export interface SiteData {
+   displayUrl: string;
+   logoUrl?: string;
+   featured?: boolean;
++  /**
++   * When true, applies additional padding around the logo image.
++   * Useful for logos that extend to the edges (like the MetaMask fox).
++   */
++  logoNeedsPadding?: boolean;
+ }
+ 
+ interface SiteRowItemProps {
+@@ -42,7 +47,9 @@ const SiteRowItem = ({ site, onPress }: SiteRowItemProps) => {
+       {/* Logo */}
+       <Box twClassName="flex-row items-center flex-1">
+         {site.logoUrl && !imageError ? (
+-          <Box twClassName="w-10 h-10 rounded-full bg-white border border-muted mr-4 overflow-hidden items-center justify-center p-0.1">
++          <Box
++            twClassName={`w-10 h-10 rounded-full bg-white border border-muted mr-4 overflow-hidden items-center justify-center ${site.logoNeedsPadding ? 'p-1' : 'p-0.1'}`}
++          >
+             <Image
+               testID="site-logo-image"
+               source={{ uri: site.logoUrl }}
+diff --git a/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts b/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts
+index 887d9690e4e8..843f922b4d54 100644
+--- a/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts
++++ b/app/components/UI/Sites/hooks/useSiteData/useSitesData.test.ts
+@@ -18,6 +18,7 @@ const EXPECTED_PORTFOLIO_SITE = {
+   logoUrl:
+     'https://raw.githubusercontent.com/MetaMask/metamask-mobile/main/logo.png',
+   featured: true,
++  logoNeedsPadding: true,
+ };
+ 
+ describe('useSitesData', () => {
+diff --git a/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts b/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts
+index fbcbaf9f2aa9..6611502aa1d5 100644
+--- a/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts
++++ b/app/components/UI/Sites/hooks/useSiteData/useSitesData.ts
+@@ -43,6 +43,7 @@ const PORTFOLIO_SITE: SiteData = {
+   logoUrl:
+     'https://raw.githubusercontent.com/MetaMask/metamask-mobile/main/logo.png',
+   featured: true,
++  logoNeedsPadding: true,
+ };
+ 
+ /**
+diff --git a/app/components/Views/SitesFullView/SitesFullView.tsx b/app/components/Views/SitesFullView/SitesFullView.tsx
+index 3a2ffa4187c3..dae3de7ad993 100644
+--- a/app/components/Views/SitesFullView/SitesFullView.tsx
++++ b/app/components/Views/SitesFullView/SitesFullView.tsx
+@@ -90,7 +90,7 @@ const SitesFullView: React.FC = () => {
+   }, [isSearchActive, searchQuery]);
+ 
+   return (
+-    <SafeAreaView style={styles.safeArea} edges={['left', 'right', 'bottom']}>
++    <SafeAreaView style={styles.safeArea} edges={['left', 'right']}>
+       <View
+         style={[
+           styles.headerContainer,

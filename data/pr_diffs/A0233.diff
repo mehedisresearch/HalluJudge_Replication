@@ -1,0 +1,1217 @@
+diff --git a/app/blog/draft.js b/app/blog/draft.js
+index f94eba0f964..c7d97147b26 100644
+--- a/app/blog/draft.js
++++ b/app/blog/draft.js
+@@ -75,7 +75,8 @@ module.exports = function route(server) {
+ 
+     // console.log('Draft: Rendering draft HTML for entry at: ' + filePath);
+ 
+-    Entry.get(blogID, filePath, function (entry) {
++    Entry.get(blogID, filePath, function (err, entry) {
++      if (err) return next(err);
+       if (!entry || !entry.draft || entry.deleted) return next();
+ 
+       // GET FULL ENTRY RETURNS NULL SINCE IT"S DRAFT
+@@ -86,7 +87,8 @@ module.exports = function route(server) {
+       Entries.adjacentTo(
+         blogID,
+         entry.id,
+-        function (nextEntry, previousEntry, index) {
++        function (err, nextEntry, previousEntry, index) {
++          if (err) return next(err);
+           entry.next = nextEntry;
+           entry.index = index;
+           entry.previous = previousEntry;
+diff --git a/app/blog/entries.js b/app/blog/entries.js
+index 79a68f8c5fb..cd8495780f2 100644
+--- a/app/blog/entries.js
++++ b/app/blog/entries.js
+@@ -20,7 +20,8 @@ module.exports = function (req, res, next) {
+ 
+   // Fetch entries and render the view
+   req.log("Loading entries for page", pageNo, "with page size", pageSize);
+-  Entries.getPage(blog.id, pageNo, pageSize, (entries, pagination) => {
++  Entries.getPage(blog.id, pageNo, pageSize, (err, entries, pagination) => {
++    if (err) return next(err);
+     pagination.current = pageNo;
+ 
+     res.locals.entries = entries;
+diff --git a/app/blog/entry.js b/app/blog/entry.js
+index 10492421f7c..38ca62abc4d 100644
+--- a/app/blog/entry.js
++++ b/app/blog/entry.js
+@@ -25,7 +25,9 @@ module.exports = function (request, response, next) {
+   url = decodeURIComponent(url);
+   url = url.toLowerCase();
+ 
+-  Entry.getByUrl(blog.id, url, function (entry) {
++  Entry.getByUrl(blog.id, url, function (err, entry) {
++    if (err) return next(err);
++
+     if (!entry || entry.deleted || entry.draft) return next();
+ 
+     // If comments are enabled in settings, they are shown on all blog posts and pages
+@@ -56,10 +58,12 @@ module.exports = function (request, response, next) {
+     if (normalize(entry.url) !== normalize(url) && url === "/") return next();
+ 
+     Entries.adjacentTo(blog.id, entry.id, function (
++      err,
+       nextEntry,
+       previousEntry,
+       index
+     ) {
++      if (err) return next(err);
+       entry.next = nextEntry;
+       entry.previous = previousEntry;
+       entry.adjacent = !!(nextEntry || previousEntry);
+diff --git a/app/blog/random.js b/app/blog/random.js
+index bf649eebf3a..976b5d8d2e5 100644
+--- a/app/blog/random.js
++++ b/app/blog/random.js
+@@ -9,7 +9,8 @@ module.exports = function (req, res, next) {
+   const queryString = queryIndex >= 0 ? url.slice(queryIndex) : "";
+ 
+   // todo: implement Entries.random using srandmember
+-  Entries.getAll(req.blog.id, function (entries) {
++  Entries.getAll(req.blog.id, function (err, entries) {
++    if (err) return next(err);
+     if (!entries || !entries.length) return next();
+     let entry = randomFrom(entries);
+     let attempts = 0;
+diff --git a/app/blog/render/load/augment.js b/app/blog/render/load/augment.js
+index 8da722176dd..42371045cd6 100644
+--- a/app/blog/render/load/augment.js
++++ b/app/blog/render/load/augment.js
+@@ -94,7 +94,8 @@ module.exports = function (req, res, entry, callback) {
+       if (typeof linkUrl !== "string") {
+         return next(null, null);
+       }
+-      Entry.getByUrl(req.blog.id, linkUrl, function (entry) {
++      Entry.getByUrl(req.blog.id, linkUrl, function (err, entry) {
++        if (err) return next(err);
+         if (entry) {
+           debug("Found", entry.path, "for", linkUrl);
+         } else {
+diff --git a/app/blog/render/retrieve/allEntries.js b/app/blog/render/retrieve/allEntries.js
+index bc708060e80..1eb3479748e 100644
+--- a/app/blog/render/retrieve/allEntries.js
++++ b/app/blog/render/retrieve/allEntries.js
+@@ -1,7 +1,8 @@
+ var Entries = require("models/entries");
+ 
+ module.exports = function (req, callback) {
+-  Entries.getAll(req.blog.id, function (allEntries) {
++  Entries.getAll(req.blog.id, function (err, allEntries) {
++    if (err) return callback(err);
+     return callback(null, allEntries);
+   });
+ };
+diff --git a/app/blog/render/retrieve/archives.js b/app/blog/render/retrieve/archives.js
+index 657e3791dd1..6c159d7fb0a 100644
+--- a/app/blog/render/retrieve/archives.js
++++ b/app/blog/render/retrieve/archives.js
+@@ -4,7 +4,8 @@ var moment = require("moment");
+ require("moment-timezone");
+ 
+ module.exports = function (req, callback) {
+-  Entries.getAll(req.blog.id, function (allEntries) {
++  Entries.getAll(req.blog.id, function (err, allEntries) {
++    if (err) return callback(err);
+     var years = {};
+ 
+     for (var x in allEntries) {
+diff --git a/app/blog/render/retrieve/folder.js b/app/blog/render/retrieve/folder.js
+index 96f00d28296..a2bba953c79 100644
+--- a/app/blog/render/retrieve/folder.js
++++ b/app/blog/render/retrieve/folder.js
+@@ -42,7 +42,8 @@ module.exports = function (req, callback) {
+               });
+             },
+             function (done) {
+-              Entry.get(req.blog.id, fullPathToItem, function (entry) {
++              Entry.get(req.blog.id, fullPathToItem, function (err, entry) {
++                if (err) return done(err);
+                 done(null, { entry });
+               });
+             },
+@@ -62,7 +63,7 @@ module.exports = function (req, callback) {
+         );
+       },
+       function (err, contents) {
+-        if (err) return callback(null, []);
++        if (err) return callback(err);
+         callback(null, {
+           contents,
+           parent,
+diff --git a/app/blog/render/retrieve/latestEntry.js b/app/blog/render/retrieve/latestEntry.js
+index 66145d46ceb..888db9e92f0 100644
+--- a/app/blog/render/retrieve/latestEntry.js
++++ b/app/blog/render/retrieve/latestEntry.js
+@@ -1,7 +1,8 @@
+ var Entries = require("models/entries");
+ 
+ module.exports = function (req, callback) {
+-  Entries.getPage(req.blog.id, 1, 1, function (entries) {
++  Entries.getPage(req.blog.id, 1, 1, function (err, entries) {
++    if (err) return callback(err);
+     entries = entries || [];
+ 
+     return callback(null, entries[0] || {});
+diff --git a/app/blog/render/retrieve/page.js b/app/blog/render/retrieve/page.js
+index b7060b2f9cc..74aa0c4e8cb 100644
+--- a/app/blog/render/retrieve/page.js
++++ b/app/blog/render/retrieve/page.js
+@@ -5,7 +5,8 @@ module.exports = function (req, callback) {
+     pageNo = parseInt(req.query.page) || 1,
+     pageSize = req.blog.pageSize || 5;
+ 
+-  Entries.getPage(blog.id, pageNo, pageSize, function (entries, pagination) {
++  Entries.getPage(blog.id, pageNo, pageSize, function (err, entries, pagination) {
++    if (err) return callback(err);
+ 
+     pagination.current = pageNo;
+ 
+diff --git a/app/blog/render/retrieve/posts.js b/app/blog/render/retrieve/posts.js
+index ec751ae4d73..12c01d3b65b 100644
+--- a/app/blog/render/retrieve/posts.js
++++ b/app/blog/render/retrieve/posts.js
+@@ -20,13 +20,14 @@ module.exports = function (req, callback) {
+ 
+   // Fetch entries and render the view
+   req.log("Loading entries for page", pageNo, "with page size", pageSize);
+-  Entries.getPage(blog.id, pageNo, pageSize, (entries, pagination) => {
++  Entries.getPage(blog.id, pageNo, pageSize, (err, entries, pagination) => {
++    if (err) return callback(err);
+     pagination.current = pageNo;
+ 
+ 
+     if (entries.length > 0) {
+         entries.at(-1).pagination = pagination;
+-    } 
++    }
+ 
+     callback(null, entries);
+   }, { sortBy, order });
+diff --git a/app/blog/render/retrieve/recentEntries.js b/app/blog/render/retrieve/recentEntries.js
+index 495bf730fef..762ff043d5f 100644
+--- a/app/blog/render/retrieve/recentEntries.js
++++ b/app/blog/render/retrieve/recentEntries.js
+@@ -1,7 +1,8 @@
+ var Entries = require("models/entries");
+ 
+ module.exports = function (req, callback) {
+-  Entries.getRecent(req.blog.id, function (recentEntries) {
++  Entries.getRecent(req.blog.id, function (err, recentEntries) {
++    if (err) return callback(err);
+     return callback(null, recentEntries);
+   });
+ };
+diff --git a/app/blog/render/retrieve/tagged.js b/app/blog/render/retrieve/tagged.js
+index 59e2bfb4c3d..e1b7f79e4ce 100644
+--- a/app/blog/render/retrieve/tagged.js
++++ b/app/blog/render/retrieve/tagged.js
+@@ -25,7 +25,8 @@ module.exports = function (req, callback) {
+     function (err, allEntryIDs) {
+       let entryIDs = _.intersection.apply(null, allEntryIDs);
+ 
+-      Entry.get(blogID, entryIDs, function (entries) {
++      Entry.get(blogID, entryIDs, function (err, entries) {
++        if (err) return callback(err);
+         entries.sort(function (a, b) {
+           return b.dateStamp - a.dateStamp;
+         });
+diff --git a/app/blog/tagged.js b/app/blog/tagged.js
+index 9122bebb404..0be1f893430 100644
+--- a/app/blog/tagged.js
++++ b/app/blog/tagged.js
+@@ -9,7 +9,9 @@ module.exports = function (server) {
+     var slug = request.params.tag;
+ 
+     Tags.get(blogID, slug, function (err, entryIDs, tag) {
+-      Entry.get(blogID, entryIDs, function (entries) {
++      if (err) return next(err);
++      Entry.get(blogID, entryIDs, function (err, entries) {
++        if (err) return next(err);
+         entries = _.sortBy(entries, "dateStamp").reverse();
+ 
+         response.locals.tag = tag;
+diff --git a/app/build/plugins/wikilinks/byTitle.js b/app/build/plugins/wikilinks/byTitle.js
+index a7fab9ccf52..f285c9d8acf 100644
+--- a/app/build/plugins/wikilinks/byTitle.js
++++ b/app/build/plugins/wikilinks/byTitle.js
+@@ -5,7 +5,8 @@ module.exports = function byTitle(blogID, href, done) {
+   // model and build so this is neccessary for now...
+   const { getAll } = require("models/entries");
+ 
+-  getAll(blogID, function (allEntries) {
++  getAll(blogID, function (err, allEntries) {
++    if (err) return done(err);
+     const perfectMatch = allEntries.find((entry) => entry.title === href);
+ 
+     if (perfectMatch) return done(null, perfectMatch);
+diff --git a/app/build/plugins/wikilinks/byURL.js b/app/build/plugins/wikilinks/byURL.js
+index d5445dff8f0..44bebc623d5 100644
+--- a/app/build/plugins/wikilinks/byURL.js
++++ b/app/build/plugins/wikilinks/byURL.js
+@@ -4,7 +4,8 @@ module.exports = function byURL(blogID, href, done) {
+   const normalizedHref = urlNormalizer(href);
+   const { getByUrl } = require("models/entry");
+   
+-  getByUrl(blogID, normalizedHref, function (entry) {
++  getByUrl(blogID, normalizedHref, function (err, entry) {
++    if (err) return done(err);
+     if (entry) return done(null, entry);
+ 
+     done(new Error("No entry found by URL with href: " + href));
+diff --git a/app/dashboard/site/export.js b/app/dashboard/site/export.js
+index 74b33e2f1e4..c20e0f347e4 100644
+--- a/app/dashboard/site/export.js
++++ b/app/dashboard/site/export.js
+@@ -134,17 +134,21 @@ require("moment-timezone");
+ 
+ const loadEntries = (blogID) => {
+     return new Promise((resolve, reject) => {
+-        Entries.getAll(blogID, function (allEntries) {
++        Entries.getAll(blogID, function (err, allEntries) {
++            if (err) return reject(err);
+             resolve(allEntries);
+         });
+     });
+ }
+ 
++Export.get('/wordpress', async function (req, res, next) {
++    let allEntries;
+ 
+-
+-Export.get('/wordpress', async function (req, res) {
+-
+-    const allEntries = await loadEntries(req.blog.id);
++    try {
++        allEntries = await loadEntries(req.blog.id);
++    } catch (err) {
++        return next(err);
++    }
+ 
+     allEntries.forEach((entry, index) => {
+         entry.absoluteURL =
+diff --git a/app/dashboard/site/folder/file.js b/app/dashboard/site/folder/file.js
+index 8c5a3b6bca7..73555429b14 100644
+--- a/app/dashboard/site/folder/file.js
++++ b/app/dashboard/site/folder/file.js
+@@ -20,7 +20,8 @@ module.exports = async function (blog, path) {
+         });
+       }),
+       new Promise((resolve, reject) => {
+-        Entry.get(blogID, path, function (entry) {
++        Entry.get(blogID, path, function (err, entry) {
++          if (err) return reject(err);
+           resolve(entry);
+         });
+       }),
+diff --git a/app/dashboard/site/load/scheduled.js b/app/dashboard/site/load/scheduled.js
+index 8e02bfac7ac..73d1a407761 100644
+--- a/app/dashboard/site/load/scheduled.js
++++ b/app/dashboard/site/load/scheduled.js
+@@ -11,13 +11,13 @@ module.exports = function (req, res, next) {
+   Entries.getListIDs(blogID, "scheduled", options, function (err, ids) {
+     if (err) {
+       console.log(err);
+-      return next();
++      return next(err);
+     }
+ 
+-    Entry.get(blogID, ids, function (entries) {
++    Entry.get(blogID, ids, function (err, entries) {
+       if (err) {
+         console.log(err);
+-        return next();
++        return next(err);
+       }
+ 
+       res.locals.more_scheduled_entries =
+diff --git a/app/documentation/featured/candidates.js b/app/documentation/featured/candidates.js
+index 84331fea6e0..5ed82e9485f 100644
+--- a/app/documentation/featured/candidates.js
++++ b/app/documentation/featured/candidates.js
+@@ -54,7 +54,8 @@ function main (callback) {
+           User.getById(blog.owner, function (err, user) {
+             if (err || !user || user.isDisabled) return next();
+ 
+-            Entries.getPage(blog.id, 1, 1, function (entries) {
++            Entries.getPage(blog.id, 1, 1, function (err, entries) {
++              if (err) return next(err);
+               if (!entries.length) return next();
+ 
+               next(null, {
+diff --git a/app/models/entries/index.js b/app/models/entries/index.js
+index 8337260dc7b..cebc6ab69cf 100644
+--- a/app/models/entries/index.js
++++ b/app/models/entries/index.js
+@@ -43,11 +43,11 @@ module.exports = (function () {
+ 
+     // Get the index of the entry in the list of entries
+     redis.zrank(listKey(blogID, "entries"), entryID, function (error, rank) {
+-      if (error) throw error;
++      if (error) return callback(error);
+ 
+       // If the entry has no rank its not got siblings
+       // make sure you don't just bang rank, 0 is falsy in JS!
+-      if (typeof rank !== "number") return callback();
++      if (typeof rank !== "number") return callback(null);
+ 
+       var lowerBound = rank > 0 ? rank - 1 : 0;
+ 
+@@ -56,9 +56,10 @@ module.exports = (function () {
+         lowerBound,
+         rank + 1,
+         function (error, entryIDs) {
+-          if (error) throw error;
++          if (error) return callback(error);
+ 
+-          Entry.get(blogID, entryIDs, function (entries) {
++          Entry.get(blogID, entryIDs, function (err, entries) {
++            if (err) return callback(err);
+             // {skinny: true},
+ 
+             var next, previous;
+@@ -71,7 +72,7 @@ module.exports = (function () {
+                   : undefined;
+             }
+ 
+-            return callback(next, previous, ++rank);
++            return callback(null, next, previous, ++rank);
+           });
+         }
+       );
+@@ -117,25 +118,37 @@ module.exports = (function () {
+     // Skinny is true by default
+     options.skinny = options.skinny !== false;
+ 
+-    var totalToFetch = 0,
+-      response = {},
+-      lists = options.lists.slice();
++    var response = {},
++      lists = options.lists.slice(),
++      totalToFetch = lists.length,
++      completed = 0,
++      finished = false;
+ 
+     delete options.lists;
+ 
++    if (!totalToFetch) {
++      return callback(null, response);
++    }
++
+     for (var i in lists) {
+-      totalToFetch++;
+       options.list = lists[i];
+       getRange(blogID, 0, -1, options, onComplete(options.list));
+     }
+ 
+     function onComplete(listName) {
+-      return function (listOfEntries) {
+-        totalToFetch--;
++      return function (err, listOfEntries) {
++        if (finished) return;
++
++        if (err) {
++          finished = true;
++          return callback(err);
++        }
+ 
+         response[listName] = listOfEntries;
++        completed++;
+ 
+-        if (!totalToFetch) {
++        if (completed === totalToFetch) {
++          finished = true;
+           callback(null, response);
+         }
+       };
+@@ -159,7 +172,7 @@ module.exports = (function () {
+     }
+ 
+     redis.zrevrange(list, start, end, function (err, ids) {
+-      if (err) throw err;
++      if (err) return callback(err);
+ 
+       return callback(null, ids);
+     });
+@@ -170,12 +183,13 @@ module.exports = (function () {
+     ensure(blogID, "string").and(dothis, "function").and(callback, "function");
+ 
+     redis.zrevrange(listKey(blogID, "all"), 0, -1, function (error, ids) {
+-      if (error) throw error;
++      if (error) return callback(error);
+ 
+       async.eachSeries(
+         ids,
+         function (id, next) {
+-          Entry.get(blogID, id, function (entry) {
++          Entry.get(blogID, id, function (err, entry) {
++            if (err) return next(err);
+             dothis(entry, next);
+           });
+         },
+@@ -192,7 +206,8 @@ module.exports = (function () {
+     redis.ZRANGEBYSCORE(key, after, Date.now(), function (err, ids) {
+       if (err) return callback(err);
+ 
+-      Entry.get(blogID, ids, function (entries) {
++      Entry.get(blogID, ids, function (entryErr, entries) {
++        if (entryErr) return callback(entryErr);
+         callback(null, entries || []);
+       });
+     });
+@@ -206,7 +221,8 @@ module.exports = (function () {
+     redis.ZRANGEBYSCORE(key, after, Date.now(), function (err, ids) {
+       if (err) return callback(err);
+ 
+-      Entry.get(blogID, ids, function (entries) {
++      Entry.get(blogID, ids, function (entryErr, entries) {
++        if (entryErr) return callback(entryErr);
+         callback(null, entries || []);
+       });
+     });
+@@ -223,14 +239,14 @@ module.exports = (function () {
+     var key = listKey(blogID, listName);
+ 
+     redis.zrevrange(key, start, end, function (err, entryIDs) {
+-      // todo add err as first parameter of callback
+-      if (err) return callback([]);
++      if (err) return callback(err);
+ 
+-      if (!options.full && !options.skinny) return callback(entryIDs);
++      if (!options.full && !options.skinny) return callback(null, entryIDs);
+ 
+       // options,
+-      Entry.get(blogID, entryIDs, function (entries) {
+-        return callback(entries);
++      Entry.get(blogID, entryIDs, function (entryErr, entries) {
++        if (entryErr) return callback(entryErr);
++        return callback(null, entries);
+       });
+     });
+   }
+@@ -263,14 +279,14 @@ module.exports = (function () {
+       redis.sort(sortOptions, function (error, entryIDs) {
+         if (error) {
+           console.error(error);
+-          return callback([]);
++          return callback(error);
+         }
+ 
+ 
+         redis.zcard(listKey(blogID, "entries"), function (error, totalEntries) {
+           if (error) {
+             console.error(error);
+-            return callback([]);
++            return callback(error);
+           }
+           handlePaginationAndCallback(
+             blogID,
+@@ -296,14 +312,14 @@ module.exports = (function () {
+         function (error, entryIDs) {
+           if (error) {
+             console.error(error);
+-            return callback([]);
++            return callback(error);
+           }
+           redis.zcard(
+             listKey(blogID, "entries"),
+             function (error, totalEntries) {
+               if (error) {
+                 console.error(error);
+-                return callback([]);
++                return callback(error);
+               }
+ 
+               handlePaginationAndCallback(
+@@ -337,8 +353,9 @@ module.exports = (function () {
+     callback
+   ) {
+ 
+-    Entry.get(blogID, entryIDs, function (entries) {
+-        
++    Entry.get(blogID, entryIDs, function (err, entries) {
++      if (err) return callback(err);
++
+       var pagination = {};
+ 
+       totalEntries = parseInt(totalEntries);
+@@ -364,24 +381,26 @@ module.exports = (function () {
+         index--;
+       });
+ 
+-      return callback(entries, pagination);
++      return callback(null, entries, pagination);
+     });
+   }
+ 
+   function lastUpdate(blogID, callback) {
+-    getRange(blogID, 0, 1, { skinny: true }, function (entries) {
++    getRange(blogID, 0, 1, { skinny: true }, function (err, entries) {
++      if (err) return callback(err);
+       if (entries && entries.length)
+         return callback(null, entries[0].dateStamp);
+ 
+-      return callback();
++      return callback(null);
+     });
+   }
+ 
+   function getRecent(blogID, callback) {
+-    getRange(blogID, 0, 30, { skinny: true }, function (entries) {
++    getRange(blogID, 0, 30, { skinny: true }, function (err, entries) {
++      if (err) return callback(err);
+       redis.zcard(listKey(blogID, "entries"), function (error, totalEntries) {
+         // We need to add error handling
+-        if (error) return callback([]);
++        if (error) return callback(error);
+ 
+         // The first entry published should have an index of 1
+         // The fifth entry published should have an index of 5
+@@ -393,7 +412,7 @@ module.exports = (function () {
+           index--;
+         });
+ 
+-        callback(entries);
++        callback(null, entries);
+       });
+     });
+   }
+diff --git a/app/models/entries/tests.js b/app/models/entries/tests.js
+index d633935ced6..939fb05f4d7 100644
+--- a/app/models/entries/tests.js
++++ b/app/models/entries/tests.js
+@@ -76,10 +76,10 @@ describe("entries", function () {
+         // if array, return an array of fake entries
+         if (Array.isArray(ids)) {
+             const entries = ids.map((id) => ({ id }));
+-            return callback(entries);
++            return callback(null, entries);
+             // return a single fake entry
+         } else {
+-            return callback({ id: ids });
++            return callback(null, { id: ids });
+         }
+     });
+ 
+@@ -88,7 +88,8 @@ describe("entries", function () {
+     const blogID = this.blog.id;
+ 
+     // get the second page of entries, 2 per page, sorted by date with newest first
+-    Entries.getPage(blogID, pageNo, pageSize, function (entries, pagination) {
++    Entries.getPage(blogID, pageNo, pageSize, function (err, entries, pagination) {
++        expect(err).toBeNull();
+         expect(entries.map((entry) => entry.id)).toEqual(["/d.txt", "/c.txt"]);
+         expect(pagination).toEqual({
+             current: 2,
+@@ -99,10 +100,12 @@ describe("entries", function () {
+         });
+ 
+         // get the first page of entries, 2 per page, sorted reverse alphabetically
+-        Entries.getPage(blogID, 1, pageSize, function (entries, pagination) {
++        Entries.getPage(blogID, 1, pageSize, function (err2, entries, pagination) {
++            expect(err2).toBeNull();
+             expect(entries.map((entry) => entry.id)).toEqual(["/f.txt", "/e.txt"]);
+             // get the first page of entries, 2 per page, sorted alphabetically
+-            Entries.getPage(blogID, 1, pageSize, function (entries, pagination) {
++            Entries.getPage(blogID, 1, pageSize, function (err3, entries, pagination) {
++                expect(err3).toBeNull();
+                 expect(entries.map((entry) => entry.id)).toEqual(["/a.txt", "/b.txt"]);
+                 done();
+             }, { sortBy: "id", order: "asc" });
+@@ -122,10 +125,11 @@ describe("entries", function () {
+         id,
+         dateStamp: Date.now() - index * 1000,
+       }));
+-      callback(entries);
++      callback(null, entries);
+     });
+ 
+-    Entries.getRecent(this.blog.id, function (entries) {
++    Entries.getRecent(this.blog.id, function (err, entries) {
++      expect(err).toBeNull();
+       expect(entries.map((entry) => entry.id)).toEqual(["id3", "id2", "id1"]);
+       expect(entries[0].index).toBe(3);
+       expect(entries[1].index).toBe(2);
+@@ -135,7 +139,8 @@ describe("entries", function () {
+   });
+ 
+   it("getRecent should return an empty array if there are no entries", function (done) {
+-    Entries.getRecent(this.blog.id, function (entries) {
++    Entries.getRecent(this.blog.id, function (err, entries) {
++      expect(err).toBeNull();
+       expect(entries).toEqual([]);
+       done();
+     });
+@@ -145,7 +150,7 @@ describe("entries", function () {
+     beforeEach(function () {
+       spyOn(Entry, "get").and.callFake((blogID, ids, callback) => {
+         const entries = ids.map((id) => ({ id }));
+-        callback(entries);
++        callback(null, entries);
+       });
+     });
+ 
+@@ -155,7 +160,8 @@ describe("entries", function () {
+       // Add mock entries in Redis
+       await redis.zadd(key, 1, "id1", 2, "id2", 3, "id3");
+ 
+-      Entries.adjacentTo(this.blog.id, "id2", function (next, previous, rank) {
++      Entries.adjacentTo(this.blog.id, "id2", function (err, next, previous, rank) {
++        expect(err).toBeNull();
+         expect(previous).toEqual({ id: "id1" });
+         expect(next).toEqual({ id: "id3" });
+         expect(rank).toBe(2);
+@@ -169,7 +175,8 @@ describe("entries", function () {
+       // Add mock entries in Redis
+       await redis.zadd(key, 1, "id1", 2, "id2", 3, "id3");
+ 
+-      Entries.adjacentTo(this.blog.id, "id1", function (next, previous, rank) {
++      Entries.adjacentTo(this.blog.id, "id1", function (err, next, previous, rank) {
++        expect(err).toBeNull();
+         expect(previous).toBeUndefined();
+         expect(next).toEqual({ id: "id2" });
+         expect(rank).toBe(1);
+@@ -183,7 +190,8 @@ describe("entries", function () {
+       // Add mock entries in Redis
+       await redis.zadd(key, 1, "id1", 2, "id2", 3, "id3");
+ 
+-      Entries.adjacentTo(this.blog.id, "id3", function (next, previous, rank) {
++      Entries.adjacentTo(this.blog.id, "id3", function (err, next, previous, rank) {
++        expect(err).toBeNull();
+         expect(previous).toEqual({ id: "id2" });
+         expect(next).toBeUndefined();
+         expect(rank).toBe(3);
+@@ -212,13 +220,13 @@ describe("entries", function () {
+       // Mock Entry.get to return the entries
+       spyOn(Entry, "get").and.callFake((blogID, id, callback) => {
+         const result = entries.find((entry) => entry.id === id);
+-        callback(result);
++        callback(null, result);
+       });
+ 
+       // Mock Entry.set
+       spyOn(Entry, "set").and.callFake((blogID, path, changes, callback) => {
+         expect(changes).toEqual(jasmine.any(Object));
+-        callback();
++        callback(null);
+       });
+ 
+       Entries.resave(this.blog.id, function (err) {
+diff --git a/app/models/entry/_setUrl.js b/app/models/entry/_setUrl.js
+index 60dc9d19ac1..36e6a982259 100644
+--- a/app/models/entry/_setUrl.js
++++ b/app/models/entry/_setUrl.js
+@@ -159,7 +159,8 @@ function check (blogID, candidate, entryID, callback) {
+     if (existingID === entryID) return callback();
+ 
+     // This url points to a different entry
+-    get(blogID, existingID, function (existingEntry) {
++    get(blogID, existingID, function (err, existingEntry) {
++      if (err) return callback(err);
+       // For some reason (bug) the url key was
+       // set but the entry does not exist. Claim the url.
+       if (!existingEntry) return callback();
+diff --git a/app/models/entry/drop.js b/app/models/entry/drop.js
+index 100b8bf19ff..3934c6bf23c 100644
+--- a/app/models/entry/drop.js
++++ b/app/models/entry/drop.js
+@@ -6,7 +6,10 @@ var get = require("./get");
+ module.exports = function drop(blogID, path, callback) {
+   ensure(blogID, "string").and(path, "string").and(callback, "function");
+ 
+-  get(blogID, path, function (entry) {
++  get(blogID, path, function (err, entry) {
++    if (err) {
++      return callback(err);
++    }
+     if (!entry) {
+       return callback();
+     }
+diff --git a/app/models/entry/get.js b/app/models/entry/get.js
+index 9a0d5837e94..6fa7d0a67c8 100644
+--- a/app/models/entry/get.js
++++ b/app/models/entry/get.js
+@@ -13,7 +13,7 @@ module.exports = function (blogID, entryIDs, callback) {
+ 
+   // Empty list of entry IDs, leave now!
+   if (type(entryIDs, "array") && !entryIDs.length) {
+-    return callback([]);
++    return callback(null, []);
+   }
+ 
+   // We're only getting one entry now...
+@@ -29,7 +29,7 @@ module.exports = function (blogID, entryIDs, callback) {
+   ensure(entryIDs, "array");
+ 
+   redis.mget(entryIDs, function (err, entries) {
+-    if (err) throw err;
++    if (err) return callback(err);
+ 
+     entries = entries || [];
+ 
+@@ -45,8 +45,8 @@ module.exports = function (blogID, entryIDs, callback) {
+       entries = entries[0];
+     }
+ 
+-    if (single && !entries) return callback();
++    if (single && !entries) return callback(null);
+ 
+-    return callback(entries);
++    return callback(null, entries);
+   });
+ };
+diff --git a/app/models/entry/getByUrl.js b/app/models/entry/getByUrl.js
+index b360775b73d..391d7c6cfb7 100644
+--- a/app/models/entry/getByUrl.js
++++ b/app/models/entry/getByUrl.js
+@@ -7,9 +7,9 @@ module.exports = function getByUrl(blogID, entryUrl, callback) {
+   ensure(blogID, "string").and(entryUrl, "string").and(callback, "function");
+ 
+   redis.get(urlKey(blogID, entryUrl), function (error, entryID) {
+-    if (error) throw error;
++    if (error) return callback(error);
+ 
+-    if (entryID === null || entryID === undefined) return callback();
++    if (entryID === null || entryID === undefined) return callback(null);
+ 
+     get(blogID, entryID, callback);
+   });
+diff --git a/app/models/entry/search.js b/app/models/entry/search.js
+index e4fe3a0fe82..7ae73707400 100644
+--- a/app/models/entry/search.js
++++ b/app/models/entry/search.js
+@@ -1,11 +1,7 @@
+ const ensure = require("helper/ensure");
+ const client = require("models/client");
+ const { promisify } = require("util");
+-const get = promisify((blogID, entryIDs, callback) =>
+-  require("./get")(blogID, entryIDs, function (entries) {
+-    callback(null, entries);
+-  })
+-);
++const get = promisify(require("./get"));
+ 
+ const zscan = promisify(client.zscan).bind(client);
+ const TIMEOUT = 8000;
+diff --git a/app/models/entry/tests/errors.js b/app/models/entry/tests/errors.js
+new file mode 100644
+index 00000000000..0defa98b21b
+--- /dev/null
++++ b/app/models/entry/tests/errors.js
+@@ -0,0 +1,33 @@
++describe("entry error handling", function () {
++  require("./setup")();
++
++  it("propagates redis errors from get", function (done) {
++    const client = require("models/client");
++    const get = require("../get");
++    const error = new Error("Redis mget failure");
++
++    spyOn(client, "mget").and.callFake(function (keys, callback) {
++      callback(error);
++    });
++
++    get(this.blog.id, "/missing", function (err) {
++      expect(err).toBe(error);
++      done();
++    });
++  });
++
++  it("propagates redis errors from getByUrl", function (done) {
++    const client = require("models/client");
++    const getByUrl = require("../getByUrl");
++    const error = new Error("Redis get failure");
++
++    spyOn(client, "get").and.callFake(function (key, callback) {
++      callback(error);
++    });
++
++    getByUrl(this.blog.id, "/missing", function (err) {
++      expect(err).toBe(error);
++      done();
++    });
++  });
++});
+diff --git a/app/models/entry/tests/setup.js b/app/models/entry/tests/setup.js
+index 62ca6d99b60..6e5d210f136 100644
+--- a/app/models/entry/tests/setup.js
++++ b/app/models/entry/tests/setup.js
+@@ -10,8 +10,9 @@ module.exports = function () {
+ 
+   beforeEach(function () {
+     this.get = async path => {
+-      return new Promise(resolve => {
+-        get(this.blog.id, path, entry => {
++      return new Promise((resolve, reject) => {
++        get(this.blog.id, path, (err, entry) => {
++          if (err) return reject(err);
+           resolve(entry);
+         });
+       });
+@@ -27,8 +28,9 @@ module.exports = function () {
+     };
+ 
+     this.drop = async path => {
+-      return new Promise(resolve => {
+-        drop(this.blog.id, path, () => {
++      return new Promise((resolve, reject) => {
++        drop(this.blog.id, path, err => {
++          if (err) return reject(err);
+           resolve();
+         });
+       });
+@@ -38,7 +40,8 @@ module.exports = function () {
+       return new Promise((resolve, reject) => {
+         fs.remove(this.blogDirectory + path, err => {
+           if (err) reject(err);
+-          drop(this.blog.id, path, () => {
++          drop(this.blog.id, path, err => {
++            if (err) return reject(err);
+             resolve();
+           });
+         });
+@@ -50,12 +53,13 @@ module.exports = function () {
+         fs.outputFileSync(this.blogDirectory + path, contents);
+         build(this.blog, path, (err, entry) => {
+           if (err) return reject(err);
+-          set(this.blog.id, path, entry, err => {
+-            if (err) return reject(err);
+-            get(this.blog.id, path, entry => {
+-              resolve(entry);
++            set(this.blog.id, path, entry, err => {
++              if (err) return reject(err);
++              get(this.blog.id, path, (getErr, entry) => {
++                if (getErr) return reject(getErr);
++                resolve(entry);
++              });
+             });
+-          });
+         });
+       });
+     };
+diff --git a/app/models/template/getPartials.js b/app/models/template/getPartials.js
+index e7850fe71f6..0017f25f6ff 100644
+--- a/app/models/template/getPartials.js
++++ b/app/models/template/getPartials.js
+@@ -16,9 +16,9 @@ module.exports = function getPartials(blogID, templateID, partials, callback) {
+   var Entry = require("../entry");
+   var allPartials = {};
+   var retrieve = {};
+-  var getEntry = promisify((blogID, partial, cb) => Entry.get(blogID, partial, function(entry){
+-    cb(null, entry);
+-  }));
++  var getEntry = promisify((blogID, partial, cb) =>
++    Entry.get(blogID, partial, cb)
++  );
+ 
+   for (var i in partials) if (partials[i]) allPartials[i] = partials[i];
+ 
+@@ -39,14 +39,19 @@ module.exports = function getPartials(blogID, templateID, partials, callback) {
+         // If the partial's name starts with a slash,
+         // it is a path to an entry.
+         if (partial.charAt(0) === "/") {
+-          Entry.get(blogID, partial, async function (entry) {
++          Entry.get(blogID, partial, async function (err, entry) {
++            if (err) return next(err);
+             // empty string and not undefined to
+             // prevent infinite fetches
+             allPartials[partial] = "";
+ 
+             // try lower case
+             if (!entry || !entry.html) {
+-              entry = await getEntry(blogID, partial.toLowerCase());
++              try {
++                entry = await getEntry(blogID, partial.toLowerCase());
++              } catch (error) {
++                return next(error);
++              }
+             }
+ 
+             if (!entry || !entry.html) {
+diff --git a/app/models/user/checkAccessToken.js b/app/models/user/checkAccessToken.js
+index 59343dddaf2..caee8df61e6 100644
+--- a/app/models/user/checkAccessToken.js
++++ b/app/models/user/checkAccessToken.js
+@@ -9,10 +9,11 @@ var key = require("./key");
+ // password flow.
+ module.exports = function (token, callback) {
+   client.get(key.accessToken(token), function (err, value) {
+-    if (err || !value) return callback(new Error("Invalid access token"));
++    if (err) return callback(err);
++    if (!value) return callback(new Error("Invalid access token"));
+ 
+     client.del(key.accessToken(token), function (err) {
+-      if (err) throw err;
++      if (err) return callback(err);
+ 
+       callback(null, value);
+     });
+diff --git a/app/models/user/tests/checkAccessToken.js b/app/models/user/tests/checkAccessToken.js
+new file mode 100644
+index 00000000000..cbe2b9a22f2
+--- /dev/null
++++ b/app/models/user/tests/checkAccessToken.js
+@@ -0,0 +1,42 @@
++describe("user.checkAccessToken", function () {
++  const client = require("models/client");
++  const checkAccessToken = require("../checkAccessToken");
++
++  const originalGet = client.get;
++  const originalDel = client.del;
++
++  afterEach(function () {
++    client.get = originalGet;
++    client.del = originalDel;
++  });
++
++  it("returns redis get errors", function (done) {
++    const error = new Error("Redis get failed");
++
++    spyOn(client, "get").and.callFake(function (key, callback) {
++      callback(error);
++    });
++
++    checkAccessToken("token", function (err) {
++      expect(err).toBe(error);
++      done();
++    });
++  });
++
++  it("returns redis del errors", function (done) {
++    const error = new Error("Redis del failed");
++
++    spyOn(client, "get").and.callFake(function (key, callback) {
++      callback(null, "value");
++    });
++
++    spyOn(client, "del").and.callFake(function (key, callback) {
++      callback(error);
++    });
++
++    checkAccessToken("token", function (err) {
++      expect(err).toBe(error);
++      done();
++    });
++  });
++});
+diff --git a/app/scheduler/daily/entries.js b/app/scheduler/daily/entries.js
+index 368813f4070..d11340743d4 100644
+--- a/app/scheduler/daily/entries.js
++++ b/app/scheduler/daily/entries.js
+@@ -25,7 +25,8 @@ function main (callback) {
+             if (err) return next(err);
+             total_entries += total;
+ 
+-            Entries.getRecent(blog.id, function (entries) {
++            Entries.getRecent(blog.id, function (err, entries) {
++              if (err) return next(err);
+               entries.forEach(function (entry) {
+                 if (entry.created < yesterday) return;
+                 if (entry.title) {
+diff --git a/app/scheduler/publish-scheduled-entries.js b/app/scheduler/publish-scheduled-entries.js
+index 6c5a3fe347b..c5a21f2d059 100644
+--- a/app/scheduler/publish-scheduled-entries.js
++++ b/app/scheduler/publish-scheduled-entries.js
+@@ -10,7 +10,7 @@ function publishScheduledEntries (callback = function () {}) {
+       blogIDs,
+       function (blogID, nextBlog) {
+         Entries.get(blogID, { lists: ["scheduled"] }, function (err, list) {
+-          if (err) return callback(err);
++          if (err) return nextBlog(err);
+           async.each(
+             list.scheduled,
+             function (futureEntry, nextEntry) {
+diff --git a/app/sync/fix/list-ghosts.js b/app/sync/fix/list-ghosts.js
+index d023f69ae1a..2f8b8449a53 100644
+--- a/app/sync/fix/list-ghosts.js
++++ b/app/sync/fix/list-ghosts.js
+@@ -18,7 +18,8 @@ function main(blog, callback) {
+         async.each(
+           res,
+           function (id, next) {
+-            Entry.get(blog.id, id, function (entry) {
++            Entry.get(blog.id, id, function (err, entry) {
++              if (err) return next(err);
+               if (entry && entry.id === id) return next();
+ 
+               report.push([list, "MISMATCH", id]);
+diff --git a/app/sync/fix/menu-ghosts.js b/app/sync/fix/menu-ghosts.js
+index 1ee13897415..4313c45fd52 100644
+--- a/app/sync/fix/menu-ghosts.js
++++ b/app/sync/fix/menu-ghosts.js
+@@ -10,7 +10,8 @@ function main(blog, callback) {
+   async.map(
+     blog.menu,
+     function (item, next) {
+-      Entry.get(blog.id, item.id, function (entry) {
++      Entry.get(blog.id, item.id, function (err, entry) {
++        if (err) return next(err);
+         if (entry && entry.deleted) {
+           report.push(["Delete", item]);
+           next(null, null);
+diff --git a/app/sync/fix/tag-ghosts.js b/app/sync/fix/tag-ghosts.js
+index ad1c07e08d6..170ed325a49 100644
+--- a/app/sync/fix/tag-ghosts.js
++++ b/app/sync/fix/tag-ghosts.js
+@@ -21,7 +21,8 @@ module.exports = function main(blog, callback) {
+           async.each(
+             entryIDs,
+             function (entryID, next) {
+-              Entry.get(blog.id, entryID, function (entry) {
++              Entry.get(blog.id, entryID, function (err, entry) {
++                if (err) return next(err);
+                 if (!entry) {
+                   report.push(["MISSING", entryID]);
+                   const multi = client.multi();
+diff --git a/app/sync/update/rebuildDependents.js b/app/sync/update/rebuildDependents.js
+index 2397bd25e6d..62aab5ff2f5 100644
+--- a/app/sync/update/rebuildDependents.js
++++ b/app/sync/update/rebuildDependents.js
+@@ -32,7 +32,11 @@ module.exports = function (blogID, path, callback) {
+       async.eachSeries(
+         dependent_paths,
+         function (dependent_path, next) {
+-          Entry.get(blogID, dependent_path, function (entry) {
++          Entry.get(blogID, dependent_path, function (err, entry) {
++            if (err) {
++              log("Error fetching dependent entry", dependent_path, err);
++              return next(err);
++            }
+             if (!entry) {
+               log("No entry for dependent_path:", dependent_path);
+               return next();
+diff --git a/scripts/blog/detect_date_mistakes.js b/scripts/blog/detect_date_mistakes.js
+index e24dbf9cc51..58236498e97 100644
+--- a/scripts/blog/detect_date_mistakes.js
++++ b/scripts/blog/detect_date_mistakes.js
+@@ -90,8 +90,8 @@ function loadEntries(blogID, callback) {
+   Entries.get(blogID, { list: "deleted" }, function (err, { deleted }) {
+     if (err) return callback(err);
+ 
+-    Entries.getAll(blogID, function (published) {
+-      if (err) return callback(err);
++    Entries.getAll(blogID, function (allErr, published) {
++      if (allErr) return callback(allErr);
+ 
+       callback(null, { published, deleted });
+     });
+diff --git a/scripts/blog/rescreenshot-link-posts.js b/scripts/blog/rescreenshot-link-posts.js
+index 4a9d297b86b..b7b7eafa705 100644
+--- a/scripts/blog/rescreenshot-link-posts.js
++++ b/scripts/blog/rescreenshot-link-posts.js
+@@ -38,7 +38,10 @@ const main = async (blog, cb) => {
+           nextEntry();
+         });
+       },
+-      () => done(null, cb)
++      (err) => {
++        if (err) return done(err, cb);
++        done(null, cb);
++      }
+     );
+   });
+ };
+diff --git a/scripts/blog/search.js b/scripts/blog/search.js
+index 055feca13d2..b08dbd31610 100644
+--- a/scripts/blog/search.js
++++ b/scripts/blog/search.js
+@@ -9,7 +9,8 @@ get(process.argv[2], function (err, user, blog) {
+ 
+   search.query(string).end(function (err, ids) {
+     console.log(ids);
+-    Entry.get(blog.id, ids, function (entries) {
++    Entry.get(blog.id, ids, function (err, entries) {
++      if (err) throw err;
+       console.log("found", entries.length, "entries");
+     });
+   });
+diff --git a/scripts/blog/write-data-metadata.js b/scripts/blog/write-data-metadata.js
+index 378ac930af2..d4502188b8a 100644
+--- a/scripts/blog/write-data-metadata.js
++++ b/scripts/blog/write-data-metadata.js
+@@ -39,7 +39,11 @@ get(process.argv[2], function (err, user, blog) {
+       console.log(entry.path, "writing");
+       client.write(blog.id, entry.path, contents, next);
+     },
+-    function () {
++    function (err) {
++      if (err) {
++        console.log(err);
++        process.exit(1);
++      }
+       console.log("Done!");
+       process.exit();
+     }
+diff --git a/scripts/dropbox/fix-entry-dates.js b/scripts/dropbox/fix-entry-dates.js
+index 162be02fe40..688c1799122 100644
+--- a/scripts/dropbox/fix-entry-dates.js
++++ b/scripts/dropbox/fix-entry-dates.js
+@@ -12,7 +12,10 @@ const getAllIDs = promisify(Entries.getAllIDs);
+ const setEntry = promisify(Entry.set);
+ const getEntry = (blogID, id) =>
+   new Promise((resolve, reject) =>
+-    Entry.get(blogID, id, (entry) => resolve(entry))
++    Entry.get(blogID, id, (err, entry) => {
++      if (err) return reject(err);
++      resolve(entry);
++    })
+   );
+ 
+ const main = async (blogID) => {
+diff --git a/scripts/entry/each/validate.js b/scripts/entry/each/validate.js
+index 87cc202032c..9be4d6c0f8a 100644
+--- a/scripts/entry/each/validate.js
++++ b/scripts/entry/each/validate.js
+@@ -24,7 +24,8 @@ eachEntry(
+       Entry.set(blog.id, entry.id, entry, function (err) {
+         if (err) throw err;
+ 
+-        Entry.get(blog.id, entry.id, function (savedEntry) {
++        Entry.get(blog.id, entry.id, function (err, savedEntry) {
++          if (err) return next(err);
+           // The entry changed, lets work out
+           // why before continuing
+           if (!_.isEqual(savedEntry, entry)) {
+diff --git a/scripts/entry/search.js b/scripts/entry/search.js
+index ced3da5140b..3d4d3a3aaec 100644
+--- a/scripts/entry/search.js
++++ b/scripts/entry/search.js
+@@ -27,7 +27,11 @@ get(handle, function (user, blog) {
+ 
+       nextEntry();
+     },
+-    function () {
++    function (err) {
++      if (err) {
++        console.error(err);
++        process.exit(1);
++      }
+       console.log();
+       console.log("Search complete!");
+       process.exit();
+diff --git a/scripts/get/entry.js b/scripts/get/entry.js
+index ca9df31629b..a5d6d1cc2bd 100644
+--- a/scripts/get/entry.js
++++ b/scripts/get/entry.js
+@@ -13,12 +13,14 @@ module.exports = function get(url, callback) {
+     // getByUrl fails otherwise. This is probably a flaw?
+     url.path = decodeURIComponent(url.path);
+ 
+-    Entry.getByUrl(blog.id, url.path, function (entryFromPermalink) {
+-      Entry.get(blog.id, url.path, function (entryFromPath) {
++    Entry.getByUrl(blog.id, url.path, function (err, entryFromPermalink) {
++      if (err) return callback(err);
++      Entry.get(blog.id, url.path, function (entryErr, entryFromPath) {
++        if (entryErr) return callback(entryErr);
+         if (!entryFromPermalink && !entryFromPath)
+           return callback(new Error("No entry"), user, blog);
+ 
+-        callback(err, user, blog, entryFromPermalink || entryFromPath);
++        callback(null, user, blog, entryFromPermalink || entryFromPath);
+       });
+     });
+   });

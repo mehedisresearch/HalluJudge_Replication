@@ -1,0 +1,129 @@
+diff --git a/src/coreclr/nativeaot/System.Private.CoreLib/src/Internal/Runtime/TypeLoaderExceptionHelper.cs b/src/coreclr/nativeaot/System.Private.CoreLib/src/Internal/Runtime/TypeLoaderExceptionHelper.cs
+index e837f7c6c96518..61eec06e53d27b 100644
+--- a/src/coreclr/nativeaot/System.Private.CoreLib/src/Internal/Runtime/TypeLoaderExceptionHelper.cs
++++ b/src/coreclr/nativeaot/System.Private.CoreLib/src/Internal/Runtime/TypeLoaderExceptionHelper.cs
+@@ -24,6 +24,11 @@ public static Exception CreateBadImageFormatException(ExceptionStringID id)
+             return new BadImageFormatException(GetFormatString(id));
+         }
+ 
++        public static Exception CreateBadImageFormatException(ExceptionStringID id, string fileName)
++        {
++            return new BadImageFormatException(SR.Format(GetFormatString(id), fileName), fileName);
++        }
++
+         public static Exception CreateTypeLoadException(ExceptionStringID id, string typeName, string moduleName)
+         {
+             return new TypeLoadException(SR.Format(GetFormatString(id), typeName, moduleName), typeName);
+@@ -118,6 +123,8 @@ private static string GetFormatString(ExceptionStringID id)
+                     return SR.IO_FileNotFound_FileName;
+                 case ExceptionStringID.BadImageFormatGeneric:
+                     return SR.Arg_BadImageFormatException;
++                case ExceptionStringID.BadImageFormatFileName:
++                    return SR.BadImageFormat_FileName;
+                 case ExceptionStringID.MarshalDirectiveGeneric:
+                     return SR.Arg_MarshalDirectiveException;
+                 case ExceptionStringID.AmbiguousMatchUnsafeAccessor:
+diff --git a/src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.cs b/src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.cs
+index 77726678807362..ca7c889c93c6f2 100644
+--- a/src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.cs
++++ b/src/coreclr/tools/Common/Compiler/CompilerTypeSystemContext.cs
+@@ -194,13 +194,21 @@ private EcmaModule AddModule(string filePath, string expectedSimpleName, bool us
+                     filePath = Path.GetFullPath(filePath);
+                     peReader = OpenPEFile(filePath, out mappedViewAccessor);
+ 
++                    try
++                    {
+ #if !READYTORUN
+-                if (peReader.HasMetadata && (peReader.PEHeaders.CorHeader.Flags & (CorFlags.ILLibrary | CorFlags.ILOnly)) == 0)
+-                    throw new NotSupportedException($"Error: C++/CLI is not supported: '{filePath}'");
++                    if (peReader.HasMetadata && (peReader.PEHeaders.CorHeader.Flags & (CorFlags.ILLibrary | CorFlags.ILOnly)) == 0)
++                        throw new NotSupportedException($"Error: C++/CLI is not supported: '{filePath}'");
+ #endif
+-
+-                    pdbReader = PortablePdbSymbolReader.TryOpenEmbedded(peReader, GetMetadataStringDecoder())
+-                                ?? OpenAssociatedSymbolFile(filePath, peReader);
++                        pdbReader = PortablePdbSymbolReader.TryOpenEmbedded(peReader, GetMetadataStringDecoder())
++                                    ?? OpenAssociatedSymbolFile(filePath, peReader);
++                    }
++                    catch (BadImageFormatException)
++                    {
++                        if (!throwOnFailureToLoad)
++                            return null;
++                        ThrowHelper.ThrowBadImageFormatException(ExceptionStringID.BadImageFormatFileName, filePath);
++                    }
+                 }
+                 else
+                 {
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/ExceptionStringID.cs b/src/coreclr/tools/Common/TypeSystem/Common/ExceptionStringID.cs
+index b2ea129eea4c21..e8fc944b3f97e6 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/ExceptionStringID.cs
++++ b/src/coreclr/tools/Common/TypeSystem/Common/ExceptionStringID.cs
+@@ -43,6 +43,7 @@ public enum ExceptionStringID
+ 
+         // BadImageFormatException
+         BadImageFormatGeneric,
++        BadImageFormatFileName,
+ 
+         // MarshalDirectiveException
+         MarshalDirectiveGeneric,
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/Properties/Resources.resx b/src/coreclr/tools/Common/TypeSystem/Common/Properties/Resources.resx
+index 53f193ad0321f2..ef5d8a3b1f1c43 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/Properties/Resources.resx
++++ b/src/coreclr/tools/Common/TypeSystem/Common/Properties/Resources.resx
+@@ -186,6 +186,9 @@
+   <data name="BadImageFormatGeneric" xml:space="preserve">
+     <value>The format of a DLL or executable being loaded is invalid</value>
+   </data>
++  <data name="BadImageFormatFileName" xml:space="preserve">
++    <value>Bad IL format. The format of the file '{0}' is invalid.</value>
++  </data>
+   <data name="MarshalDirectiveGeneric" xml:space="preserve">
+     <value>Marshaling directives are invalid</value>
+   </data>
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/ThrowHelper.cs b/src/coreclr/tools/Common/TypeSystem/Common/ThrowHelper.cs
+index dedc738c40046f..a973cf1b980b47 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/ThrowHelper.cs
++++ b/src/coreclr/tools/Common/TypeSystem/Common/ThrowHelper.cs
+@@ -65,6 +65,12 @@ public static void ThrowBadImageFormatException()
+             throw new TypeSystemException.BadImageFormatException();
+         }
+ 
++        [System.Diagnostics.DebuggerHidden]
++        public static void ThrowBadImageFormatException(ExceptionStringID id, string fileName)
++        {
++            throw new TypeSystemException.BadImageFormatException(id, fileName);
++        }
++
+         [System.Diagnostics.DebuggerHidden]
+         public static void ThrowMarshalDirectiveException()
+         {
+diff --git a/src/coreclr/tools/Common/TypeSystem/Common/TypeSystemException.cs b/src/coreclr/tools/Common/TypeSystem/Common/TypeSystemException.cs
+index e4f101ba1ee6b4..ace4863abe3c4d 100644
+--- a/src/coreclr/tools/Common/TypeSystem/Common/TypeSystemException.cs
++++ b/src/coreclr/tools/Common/TypeSystem/Common/TypeSystemException.cs
+@@ -155,6 +155,11 @@ internal BadImageFormatException()
+                 : base(ExceptionStringID.BadImageFormatGeneric)
+             {
+             }
++
++            internal BadImageFormatException(ExceptionStringID id, string fileName)
++                : base(id, fileName)
++            {
++            }
+         }
+ 
+         public class MarshalDirectiveException : TypeSystemException
+diff --git a/src/libraries/System.Private.CoreLib/src/Resources/Strings.resx b/src/libraries/System.Private.CoreLib/src/Resources/Strings.resx
+index 5249116e7a8976..65a243a6cd13fb 100644
+--- a/src/libraries/System.Private.CoreLib/src/Resources/Strings.resx
++++ b/src/libraries/System.Private.CoreLib/src/Resources/Strings.resx
+@@ -2021,6 +2021,9 @@
+   <data name="BadImageFormat_BadILFormat" xml:space="preserve">
+     <value>Bad IL format.</value>
+   </data>
++  <data name="BadImageFormat_FileName" xml:space="preserve">
++    <value>Bad IL format. The format of the file '{0}' is invalid.</value>
++  </data>
+   <data name="BadImageFormat_EmptyAssembly" xml:space="preserve">
+     <value>Assembly image is empty. The stream or byte array must contain a valid PE file.</value>
+   </data>

@@ -1,0 +1,691 @@
+diff --git a/maven/core-unittests/src/test/java/com/codename1/testing/DeviceRunnerTest.java b/maven/core-unittests/src/test/java/com/codename1/testing/DeviceRunnerTest.java
+new file mode 100644
+index 00000000000..5ac47fa8176
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/testing/DeviceRunnerTest.java
+@@ -0,0 +1,253 @@
++package com.codename1.testing;
++
++import com.codename1.test.UITestBase;
++import com.codename1.ui.Form;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import java.io.ByteArrayInputStream;
++import java.io.ByteArrayOutputStream;
++import java.io.DataOutputStream;
++import java.io.IOException;
++import java.lang.reflect.Field;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.doAnswer;
++import static org.mockito.Mockito.when;
++
++class DeviceRunnerTest extends UITestBase {
++    private Form currentForm;
++
++    @BeforeEach
++    void setupRunnerEnvironment() throws Exception {
++        currentForm = null;
++        when(implementation.getCurrentForm()).thenAnswer(invocation -> currentForm);
++        doAnswer(invocation -> {
++            currentForm = invocation.getArgument(0);
++            return null;
++        }).when(implementation).setCurrentForm(any(Form.class));
++    }
++
++    @AfterEach
++    void resetReporting() {
++        TestReporting.setInstance(null);
++    }
++
++    @Test
++    void runTestsProcessesTestsDatAndReportsResults() throws Exception {
++        byte[] data = createTestsDat(PassingUnitTest.class.getName(), FailingUnitTest.class.getName());
++        when(implementation.getResourceAsStream(any(), eq("/tests.dat"))).thenAnswer(invocation -> new ByteArrayInputStream(data));
++
++        RecordingTestReporting reporting = new RecordingTestReporting();
++        TestReporting.setInstance(reporting);
++
++        TestDeviceRunner runner = new TestDeviceRunner();
++        PassingUnitTest.reset();
++        FailingUnitTest.reset();
++
++        runner.runTests();
++
++        assertEquals(Arrays.asList(PassingUnitTest.class.getName(), FailingUnitTest.class.getName()), reporting.startedTests);
++        assertEquals(Arrays.asList(PassingUnitTest.class.getName(), FailingUnitTest.class.getName()), reporting.finishedTests);
++        assertEquals(Arrays.asList(Boolean.TRUE, Boolean.FALSE), reporting.results);
++        assertEquals(Arrays.asList("start", "stop", "start", "stop"), runner.lifecycle);
++        assertEquals(1, runner.getPassedCount());
++        assertEquals(1, runner.getFailedCount());
++        assertTrue(PassingUnitTest.prepared);
++        assertTrue(PassingUnitTest.cleaned);
++        assertTrue(FailingUnitTest.prepared);
++        assertTrue(FailingUnitTest.cleaned);
++        assertEquals(runner.getClass().getName(), reporting.finishedSuites.get(0));
++    }
++
++    @Test
++    void runTestHandlesInstantiationFailureGracefully() throws Exception {
++        RecordingTestReporting reporting = new RecordingTestReporting();
++        TestReporting.setInstance(reporting);
++
++        TestDeviceRunner runner = new TestDeviceRunner();
++        runner.runTest("java.lang.String");
++
++        assertTrue(reporting.messages.contains("Failed to create instance of java.lang.String"));
++        assertTrue(reporting.messages.contains("Verify the class is public and doesn't have a specialized constructor"));
++        assertEquals(1, reporting.exceptions.size());
++        assertEquals(0, runner.getPassedCount());
++        assertEquals(0, runner.getFailedCount());
++        assertTrue(runner.lifecycle.isEmpty());
++    }
++
++    @Test
++    void runTestCapturesExceptionsDuringExecution() throws Exception {
++        RecordingTestReporting reporting = new RecordingTestReporting();
++        TestReporting.setInstance(reporting);
++
++        TestDeviceRunner runner = new TestDeviceRunner();
++        ThrowingUnitTest.reset();
++
++        runner.runTest(ThrowingUnitTest.class.getName());
++
++        assertEquals(1, runner.getFailedCount());
++        assertEquals(0, runner.getPassedCount());
++        assertEquals(Arrays.asList("start", "stop"), runner.lifecycle);
++        assertEquals(1, reporting.exceptions.size());
++        assertEquals(2, reporting.finishedTests.size());
++        assertEquals(ThrowingUnitTest.class.getName(), reporting.finishedTests.get(0));
++        assertEquals(Boolean.FALSE, reporting.results.get(0));
++        assertFalse(ThrowingUnitTest.cleaned);
++    }
++
++    private byte[] createTestsDat(String... classNames) throws IOException {
++        ByteArrayOutputStream bos = new ByteArrayOutputStream();
++        DataOutputStream dos = new DataOutputStream(bos);
++        dos.writeInt(1);
++        dos.writeInt(classNames.length);
++        for (String name : classNames) {
++            dos.writeUTF(name);
++        }
++        dos.close();
++        return bos.toByteArray();
++    }
++
++    private static class TestDeviceRunner extends DeviceRunner {
++        private final List<String> lifecycle = new ArrayList<String>();
++
++        protected void startApplicationInstance() {
++            lifecycle.add("start");
++        }
++
++        protected void stopApplicationInstance() {
++            lifecycle.add("stop");
++        }
++
++        int getPassedCount() {
++            return getIntField("passedTests");
++        }
++
++        int getFailedCount() {
++            return getIntField("failedTests");
++        }
++
++        private int getIntField(String name) {
++            try {
++                Field f = DeviceRunner.class.getDeclaredField(name);
++                f.setAccessible(true);
++                return f.getInt(this);
++            } catch (Exception e) {
++                throw new IllegalStateException(e);
++            }
++        }
++    }
++
++    private static class RecordingTestReporting extends TestReporting {
++        private final List<String> startedTests = new ArrayList<String>();
++        private final List<String> finishedTests = new ArrayList<String>();
++        private final List<Boolean> results = new ArrayList<Boolean>();
++        private final List<String> messages = new ArrayList<String>();
++        private final List<Throwable> exceptions = new ArrayList<Throwable>();
++        private final List<String> finishedSuites = new ArrayList<String>();
++
++        public void startingTestCase(String testName) {
++            super.startingTestCase(testName);
++            startedTests.add(testName);
++        }
++
++        public void finishedTestCase(String testName, boolean passed) {
++            super.finishedTestCase(testName, passed);
++            finishedTests.add(testName);
++            results.add(Boolean.valueOf(passed));
++        }
++
++        public void logMessage(String message) {
++            super.logMessage(message);
++            messages.add(message);
++        }
++
++        public void logException(Throwable err) {
++            super.logException(err);
++            exceptions.add(err);
++        }
++
++        public void testExecutionFinished(String testSuiteName) {
++            super.testExecutionFinished(testSuiteName);
++            finishedSuites.add(testSuiteName);
++        }
++    }
++
++    public static class PassingUnitTest extends AbstractTest {
++        private static boolean prepared;
++        private static boolean cleaned;
++
++        public static void reset() {
++            prepared = false;
++            cleaned = false;
++        }
++
++        public void prepare() {
++            prepared = true;
++        }
++
++        public boolean runTest() {
++            return true;
++        }
++
++        public void cleanup() {
++            cleaned = true;
++        }
++
++        public boolean shouldExecuteOnEDT() {
++            return true;
++        }
++    }
++
++    public static class FailingUnitTest extends AbstractTest {
++        private static boolean prepared;
++        private static boolean cleaned;
++
++        public static void reset() {
++            prepared = false;
++            cleaned = false;
++        }
++
++        public void prepare() {
++            prepared = true;
++        }
++
++        public boolean runTest() {
++            return false;
++        }
++
++        public void cleanup() {
++            cleaned = true;
++        }
++
++        public boolean shouldExecuteOnEDT() {
++            return false;
++        }
++    }
++
++    public static class ThrowingUnitTest extends AbstractTest {
++        private static boolean cleaned;
++
++        public static void reset() {
++            cleaned = false;
++        }
++
++        public boolean runTest() {
++            throw new IllegalStateException("boom");
++        }
++
++        public void cleanup() {
++            cleaned = true;
++        }
++
++        public boolean shouldExecuteOnEDT() {
++            return true;
++        }
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/testing/TestReportingTest.java b/maven/core-unittests/src/test/java/com/codename1/testing/TestReportingTest.java
+new file mode 100644
+index 00000000000..da16a21861c
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/testing/TestReportingTest.java
+@@ -0,0 +1,104 @@
++package com.codename1.testing;
++
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.Test;
++
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.io.OutputStream;
++import java.lang.reflect.Field;
++import java.util.Hashtable;
++import java.util.List;
++import java.util.ArrayList;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class TestReportingTest {
++    @AfterEach
++    void resetSingleton() {
++        TestReporting.setInstance(null);
++    }
++
++    @Test
++    void finishedTestCaseStoresResultsAndWritesReport() throws Exception {
++        TestReporting reporting = new TestReporting();
++        reporting.finishedTestCase("alpha", true);
++        reporting.finishedTestCase("beta", false);
++
++        Hashtable<?, ?> table = getResults(reporting);
++        assertEquals(Boolean.TRUE, table.get("alpha"));
++        assertEquals(Boolean.FALSE, table.get("beta"));
++
++        ByteArrayOutputStream out = new ByteArrayOutputStream();
++        reporting.writeReport("suite", out);
++        String report = new String(out.toByteArray(), "UTF-8");
++        assertTrue(report.contains("alpha passed"));
++        assertTrue(report.contains("beta failed"));
++    }
++
++    @Test
++    void singletonAccessorsReturnConfiguredInstance() {
++        TestReporting custom = new TestReporting();
++        TestReporting.setInstance(custom);
++        assertSame(custom, TestReporting.getInstance());
++
++        TestReporting.setInstance(null);
++        assertNotNull(TestReporting.getInstance());
++    }
++
++    @Test
++    void deprecatedEntryPointsDelegateToNewMethods() throws Exception {
++        DelegatingReporting reporting = new DelegatingReporting();
++        DummyUnitTest dummy = new DummyUnitTest();
++
++        reporting.startingTestCase(dummy);
++        reporting.finishedTestCase(dummy, true);
++        reporting.testExecutionFinished("suite");
++        reporting.writeReport("suite", new ByteArrayOutputStream());
++
++        assertEquals(1, reporting.started.size());
++        assertEquals(DummyUnitTest.class.getName(), reporting.started.get(0));
++        assertEquals(1, reporting.finished.size());
++        assertEquals(Boolean.TRUE, reporting.finished.get(0));
++        assertTrue(reporting.legacyFinishedInvoked);
++        assertTrue(reporting.reportInvoked);
++    }
++
++    @SuppressWarnings("unchecked")
++    private Hashtable<String, Boolean> getResults(TestReporting reporting) throws Exception {
++        Field field = TestReporting.class.getDeclaredField("testsExecuted");
++        field.setAccessible(true);
++        return (Hashtable<String, Boolean>) field.get(reporting);
++    }
++
++    private static class DelegatingReporting extends TestReporting {
++        private final List<String> started = new ArrayList<String>();
++        private final List<Boolean> finished = new ArrayList<Boolean>();
++        private boolean legacyFinishedInvoked;
++        private boolean reportInvoked;
++
++        public void startingTestCase(String testName) {
++            super.startingTestCase(testName);
++            started.add(testName);
++        }
++
++        public void finishedTestCase(String testName, boolean passed) {
++            super.finishedTestCase(testName, passed);
++            finished.add(Boolean.valueOf(passed));
++        }
++
++        public void testExecutionFinished() {
++            legacyFinishedInvoked = true;
++        }
++
++        public void writeReport(OutputStream os) throws IOException {
++            reportInvoked = true;
++        }
++    }
++
++    private static class DummyUnitTest extends AbstractTest {
++        public boolean runTest() {
++            return true;
++        }
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/testing/TestRunnerComponentTest.java b/maven/core-unittests/src/test/java/com/codename1/testing/TestRunnerComponentTest.java
+new file mode 100644
+index 00000000000..bf6a160a96f
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/testing/TestRunnerComponentTest.java
+@@ -0,0 +1,141 @@
++package com.codename1.testing;
++
++import com.codename1.test.UITestBase;
++import com.codename1.ui.Button;
++import com.codename1.ui.Container;
++import com.codename1.ui.Display;
++import com.codename1.ui.Form;
++import com.codename1.ui.events.ActionListener;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import java.lang.reflect.Field;
++import java.util.LinkedList;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.doAnswer;
++import static org.mockito.Mockito.when;
++
++class TestRunnerComponentTest extends UITestBase {
++    private Form currentForm;
++
++    @BeforeEach
++    void prepareDisplay() throws Exception {
++        currentForm = null;
++        when(implementation.getCurrentForm()).thenAnswer(invocation -> currentForm);
++        doAnswer(invocation -> {
++            currentForm = invocation.getArgument(0);
++            return null;
++        }).when(implementation).setCurrentForm(any(Form.class));
++    }
++
++    @AfterEach
++    void cleanupForms() {
++        currentForm = null;
++    }
++
++    @Test
++    void runTestsUpdatesStatusForSuccessAndFailure() throws Exception {
++        TestRunnerComponent component = new TestRunnerComponent();
++        component.add(new SimpleTest("PassingTest", true, true, null), new SimpleTest("FailingTest", false, false, null));
++        Form form = component.showForm();
++        assertNotNull(form);
++        assertSame(form, currentForm);
++
++        component.runTests();
++        flushSerialCalls();
++
++        Container resultsPane = getResultsPane(component);
++        assertEquals(3, resultsPane.getComponentCount());
++        Button first = (Button) resultsPane.getComponentAt(1);
++        Button second = (Button) resultsPane.getComponentAt(2);
++
++        assertEquals("PassingTest: Passed", first.getText());
++        assertEquals(0x00ff00, first.getUnselectedStyle().getBgColor());
++        assertEquals("FailingTest: Failed", second.getText());
++        assertEquals(0xff0000, second.getUnselectedStyle().getBgColor());
++    }
++
++    @Test
++    void showFormCreatesAndReusesHostForm() {
++        TestRunnerComponent component = new TestRunnerComponent();
++        Form first = component.showForm();
++        Form second = component.showForm();
++
++        assertSame(first, second);
++        assertTrue(first.contains(component));
++    }
++
++    @Test
++    void runTestsAddsFailureActionListenerOnException() throws Exception {
++        RuntimeException failure = new RuntimeException("explode");
++        TestRunnerComponent component = new TestRunnerComponent();
++        component.add(new SimpleTest("Explosive", true, true, failure));
++        component.showForm();
++
++        component.runTests();
++        flushSerialCalls();
++
++        Container resultsPane = getResultsPane(component);
++        Button status = (Button) resultsPane.getComponentAt(1);
++        assertEquals("Explosive: Failed", status.getText());
++        ActionListener[] listeners = status.getListeners(ActionListener.class);
++        assertTrue(listeners.length > 0);
++    }
++
++    private Container getResultsPane(TestRunnerComponent component) throws Exception {
++        Field field = TestRunnerComponent.class.getDeclaredField("resultsPane");
++        field.setAccessible(true);
++        return (Container) field.get(component);
++    }
++
++    private void flushSerialCalls() throws Exception {
++        Field pendingField = Display.class.getDeclaredField("pendingSerialCalls");
++        pendingField.setAccessible(true);
++        Field runningField = Display.class.getDeclaredField("runningSerialCallsQueue");
++        runningField.setAccessible(true);
++        List<Runnable> pending = (List<Runnable>) pendingField.get(Display.getInstance());
++        LinkedList<Runnable> running = (LinkedList<Runnable>) runningField.get(Display.getInstance());
++        while (!pending.isEmpty() || !running.isEmpty()) {
++            while (!pending.isEmpty()) {
++                Runnable next = pending.remove(0);
++                next.run();
++            }
++            while (!running.isEmpty()) {
++                Runnable next = running.removeFirst();
++                next.run();
++            }
++        }
++    }
++
++    private static class SimpleTest extends AbstractTest {
++        private final String name;
++        private final boolean shouldExecuteOnEDT;
++        private final boolean result;
++        private final RuntimeException toThrow;
++        SimpleTest(String name, boolean shouldExecuteOnEDT, boolean result, RuntimeException toThrow) {
++            this.name = name;
++            this.shouldExecuteOnEDT = shouldExecuteOnEDT;
++            this.result = result;
++            this.toThrow = toThrow;
++        }
++
++        public boolean runTest() {
++            if (toThrow != null) {
++                throw toThrow;
++            }
++            return result;
++        }
++
++        public boolean shouldExecuteOnEDT() {
++            return shouldExecuteOnEDT;
++        }
++
++        public String toString() {
++            return name;
++        }
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/testing/TestUtilsTest.java b/maven/core-unittests/src/test/java/com/codename1/testing/TestUtilsTest.java
+new file mode 100644
+index 00000000000..db439163ae7
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/testing/TestUtilsTest.java
+@@ -0,0 +1,169 @@
++package com.codename1.testing;
++
++import com.codename1.test.UITestBase;
++import com.codename1.ui.Button;
++import com.codename1.ui.Component;
++import com.codename1.ui.Form;
++import com.codename1.ui.Label;
++import com.codename1.ui.List;
++import com.codename1.ui.TextArea;
++import com.codename1.ui.layouts.BoxLayout;
++import com.codename1.ui.list.DefaultListModel;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.doAnswer;
++import static org.mockito.Mockito.when;
++
++class TestUtilsTest extends UITestBase {
++    private Form currentForm;
++
++    @BeforeEach
++    void configureDisplay() throws Exception {
++        currentForm = null;
++        when(implementation.getCurrentForm()).thenAnswer(invocation -> currentForm);
++        doAnswer(invocation -> {
++            currentForm = invocation.getArgument(0);
++            return null;
++        }).when(implementation).setCurrentForm(any(Form.class));
++    }
++
++    @AfterEach
++    void clearForm() {
++        currentForm = null;
++    }
++
++    @Test
++    void findersAndClicksLocateComponents() {
++        SpyForm form = new SpyForm();
++        form.setLayout(BoxLayout.y());
++        RecordingButton button = new RecordingButton("Tap me");
++        button.setName("actionButton");
++        Label label = new Label("Hello");
++        label.setName("helloLabel");
++        form.add(button);
++        form.add(label);
++        currentForm = form;
++
++        Component located = TestUtils.findByName("actionButton");
++        assertSame(button, located);
++        assertSame(button, TestUtils.findLabelText("Tap me"));
++
++        TestUtils.clickButtonByName("actionButton");
++        TestUtils.clickButtonByLabel("Tap me");
++
++        assertEquals(2, button.getPressedCount());
++        assertEquals(2, button.getReleasedCount());
++    }
++
++    @Test
++    void selectionAndVisibilityHelpersWork() {
++        SpyForm form = new SpyForm();
++        form.setLayout(BoxLayout.y());
++        List<String> list = new List<String>(new DefaultListModel<String>("A", "B", "C"));
++        list.setName("options");
++        Label label = new Label("Target");
++        label.setName("targetLabel");
++        form.add(list);
++        form.add(label);
++        currentForm = form;
++
++        TestUtils.selectInList("options", 2);
++        assertEquals(2, list.getSelectedIndex());
++
++        TestUtils.selectInList(new int[]{0}, 1);
++        assertEquals(1, list.getSelectedIndex());
++
++        TestUtils.ensureVisible("targetLabel");
++        assertSame(label, form.lastScrolled);
++
++        TestUtils.ensureVisible(new int[]{1});
++        assertSame(label, form.lastScrolled);
++    }
++
++    @Test
++    void setTextUpdatesLabelsAndTextAreas() {
++        SpyForm form = new SpyForm();
++        form.setLayout(BoxLayout.y());
++        Label label = new Label("Initial");
++        label.setName("label");
++        TextArea area = new TextArea();
++        area.setName("field");
++        form.add(label);
++        form.add(area);
++        currentForm = form;
++
++        TestUtils.setText("label", "Updated");
++        assertEquals("Updated", label.getText());
++
++        TestUtils.setText("field", "Typed");
++        assertEquals("Typed", area.getText());
++
++        TestUtils.setText(new int[]{0}, "Changed");
++        assertEquals("Changed", label.getText());
++
++        TestUtils.setText(new int[]{1}, "Replaced");
++        assertEquals("Replaced", area.getText());
++    }
++
++    @Test
++    void assertionHelpersValidateExpectations() {
++        TestUtils.assertEqual(5, 5);
++        RuntimeException mismatch = assertThrows(RuntimeException.class, () -> TestUtils.assertEqual(5, 4));
++        assertTrue(mismatch.getMessage().contains("Expected [5], Actual [4]"));
++
++        TestUtils.assertNotEqual("a", "b");
++        assertThrows(RuntimeException.class, () -> TestUtils.assertNotEqual("a", "a"));
++
++        TestUtils.assertTrue(true);
++        assertThrows(RuntimeException.class, () -> TestUtils.assertTrue(false));
++
++        TestUtils.assertFalse(false);
++        assertThrows(RuntimeException.class, () -> TestUtils.assertFalse(true));
++
++        TestUtils.assertNull(null);
++        assertThrows(RuntimeException.class, () -> TestUtils.assertNull("value"));
++
++        TestUtils.assertNotNull("value");
++        assertThrows(RuntimeException.class, () -> TestUtils.assertNotNull(null));
++    }
++
++    private static class RecordingButton extends Button {
++        private int pressedCount;
++        private int releasedCount;
++
++        RecordingButton(String text) {
++            super(text);
++        }
++
++        public void pressed() {
++            pressedCount++;
++            super.pressed();
++        }
++
++        public void released() {
++            releasedCount++;
++            super.released();
++        }
++
++        int getPressedCount() {
++            return pressedCount;
++        }
++
++        int getReleasedCount() {
++            return releasedCount;
++        }
++    }
++
++    private static class SpyForm extends Form {
++        private Component lastScrolled;
++
++        public void scrollComponentToVisible(Component c) {
++            lastScrolled = c;
++            super.scrollComponentToVisible(c);
++        }
++    }
++}

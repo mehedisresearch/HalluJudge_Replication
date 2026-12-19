@@ -1,0 +1,102 @@
+diff --git a/ui/selectors/approvals.test.ts b/ui/selectors/approvals.test.ts
+index 841d5df1121d..149d186dff70 100644
+--- a/ui/selectors/approvals.test.ts
++++ b/ui/selectors/approvals.test.ts
+@@ -1,5 +1,6 @@
+ import { ApprovalType } from '@metamask/controller-utils';
+ import {
++  type ApprovalsMetaMaskState,
+   getApprovalFlows,
+   getApprovalsByOrigin,
+   getPendingApprovals,
+@@ -77,6 +78,69 @@ describe('approval selectors', () => {
+         Object.values(mockedState.metamask.pendingApprovals),
+       );
+     });
++
++    it('should return same reference when state has not changed (memoization)', () => {
++      const result1 = getPendingApprovals(mockedState);
++      const result2 = getPendingApprovals(mockedState);
++
++      expect(result1).toBe(result2);
++    });
++
++    it('should return new reference when pendingApprovals change', () => {
++      const result1 = getPendingApprovals(mockedState);
++
++      const modifiedState = {
++        ...mockedState,
++        metamask: {
++          ...mockedState.metamask,
++          pendingApprovals: {
++            ...mockedState.metamask.pendingApprovals,
++            '3': {
++              id: '3',
++              origin: 'origin',
++              time: Date.now(),
++              type: ApprovalType.EthSignTypedData,
++              requestData: {},
++              requestState: null,
++              expectsResult: false,
++            },
++          },
++        },
++      };
++
++      const result2 = getPendingApprovals(modifiedState);
++
++      expect(result1).not.toBe(result2);
++      expect(result2.length).toBe(3);
++    });
++
++    it('should handle empty pendingApprovals', () => {
++      const emptyState = {
++        metamask: {
++          pendingApprovals: {},
++          approvalFlows: [],
++        },
++      };
++
++      const result = getPendingApprovals(emptyState);
++
++      expect(result).toStrictEqual([]);
++    });
++
++    it('should handle null/undefined pendingApprovals', () => {
++      const nullState = {
++        metamask: {
++          pendingApprovals: null,
++          approvalFlows: [],
++        },
++      };
++
++      const result = getPendingApprovals(
++        nullState as unknown as ApprovalsMetaMaskState,
++      );
++
++      expect(result).toStrictEqual([]);
++    });
+   });
+ 
+   describe('pendingApprovalsSortedSelector', () => {
+diff --git a/ui/selectors/approvals.ts b/ui/selectors/approvals.ts
+index caeba873341c..f3a5c9387c84 100644
+--- a/ui/selectors/approvals.ts
++++ b/ui/selectors/approvals.ts
+@@ -58,9 +58,13 @@ export function selectHasApprovalFlows(state: ApprovalsMetaMaskState) {
+   return (state.metamask.approvalFlows?.length ?? 0) > 0;
+ }
+ 
+-export function getPendingApprovals(state: ApprovalsMetaMaskState) {
+-  return Object.values(state.metamask.pendingApprovals ?? {});
+-}
++const getPendingApprovalsObject = (state: ApprovalsMetaMaskState) =>
++  state.metamask.pendingApprovals ?? {};
++
++export const getPendingApprovals = createSelector(
++  getPendingApprovalsObject,
++  (approvals) => Object.values(approvals),
++);
+ 
+ export function pendingApprovalsSortedSelector(state: ApprovalsMetaMaskState) {
+   return getPendingApprovals(state).sort((a1, a2) => a1.time - a2.time);

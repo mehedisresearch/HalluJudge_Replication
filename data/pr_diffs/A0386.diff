@@ -1,0 +1,509 @@
+diff --git a/src/integrations/prefect-dbt/prefect_dbt/core/_executor.py b/src/integrations/prefect-dbt/prefect_dbt/core/_executor.py
+index 6d08824bf1d4..395da9dbfb94 100644
+--- a/src/integrations/prefect-dbt/prefect_dbt/core/_executor.py
++++ b/src/integrations/prefect-dbt/prefect_dbt/core/_executor.py
+@@ -41,7 +41,11 @@ class DbtExecutor(Protocol):
+     """Protocol for dbt execution backends."""
+ 
+     def execute_node(
+-        self, node: DbtNode, command: str, full_refresh: bool = False
++        self,
++        node: DbtNode,
++        command: str,
++        full_refresh: bool = False,
++        target: str | None = None,
+     ) -> ExecutionResult: ...
+ 
+     def execute_wave(
+@@ -49,6 +53,7 @@ def execute_wave(
+         nodes: list[DbtNode],
+         full_refresh: bool = False,
+         indirect_selection: str | None = None,
++        target: str | None = None,
+     ) -> ExecutionResult: ...
+ 
+ 
+@@ -94,6 +99,7 @@ def _invoke(
+         selectors: list[str],
+         full_refresh: bool = False,
+         indirect_selection: str | None = None,
++        target: str | None = None,
+     ) -> ExecutionResult:
+         """Build CLI args and invoke dbt.
+ 
+@@ -109,6 +115,8 @@ def _invoke(
+             full_refresh: Whether to pass --full-refresh
+             indirect_selection: dbt indirect selection mode (e.g. "empty"
+                 to suppress automatic test inclusion)
++            target: dbt target name to override the default from
++                profiles.yml (maps to `--target` / `-t`)
+         """
+         invoke_kwargs: dict[str, Any] = {
+             "project_dir": str(self._settings.project_dir),
+@@ -119,6 +127,8 @@ def _invoke(
+         }
+         if indirect_selection is not None:
+             invoke_kwargs["indirect_selection"] = indirect_selection
++        if target is not None:
++            invoke_kwargs["target"] = target
+ 
+         if self._threads is not None:
+             invoke_kwargs["threads"] = self._threads
+@@ -185,7 +195,11 @@ def _extract_artifacts(self, res: Any) -> dict[str, Any] | None:
+         return artifacts or None
+ 
+     def execute_node(
+-        self, node: DbtNode, command: str, full_refresh: bool = False
++        self,
++        node: DbtNode,
++        command: str,
++        full_refresh: bool = False,
++        target: str | None = None,
+     ) -> ExecutionResult:
+         """Execute a single dbt node with the specified command.
+ 
+@@ -194,6 +208,7 @@ def execute_node(
+             command: dbt command ("run", "seed", "snapshot", "test")
+             full_refresh: Whether to pass --full-refresh (ignored for
+                 commands that don't support it, like "test" and "snapshot")
++            target: dbt target name (`--target` / `-t`)
+ 
+         Returns:
+             ExecutionResult with success/failure status and artifacts
+@@ -203,6 +218,7 @@ def execute_node(
+             node_ids=[node.unique_id],
+             selectors=[node.dbt_selector],
+             full_refresh=full_refresh,
++            target=target,
+         )
+ 
+     def execute_wave(
+@@ -210,6 +226,7 @@ def execute_wave(
+         nodes: list[DbtNode],
+         full_refresh: bool = False,
+         indirect_selection: str | None = None,
++        target: str | None = None,
+     ) -> ExecutionResult:
+         """Execute a wave of nodes using `dbt build`.
+ 
+@@ -221,6 +238,7 @@ def execute_wave(
+             indirect_selection: dbt indirect selection mode.  Pass
+                 ``"empty"`` to prevent dbt from automatically including
+                 tests attached to selected models.
++            target: dbt target name (`--target` / `-t`)
+ 
+         Returns:
+             ExecutionResult with success/failure status and artifacts
+@@ -239,4 +257,5 @@ def execute_wave(
+             selectors=selectors,
+             full_refresh=full_refresh,
+             indirect_selection=indirect_selection,
++            target=target,
+         )
+diff --git a/src/integrations/prefect-dbt/prefect_dbt/core/_freshness.py b/src/integrations/prefect-dbt/prefect_dbt/core/_freshness.py
+index 992a94065304..27c683e82efa 100644
+--- a/src/integrations/prefect-dbt/prefect_dbt/core/_freshness.py
++++ b/src/integrations/prefect-dbt/prefect_dbt/core/_freshness.py
+@@ -155,6 +155,7 @@ def parse_source_freshness_results(
+ def run_source_freshness(
+     settings: Any,
+     target_path: Path | None = None,
++    target: str | None = None,
+ ) -> dict[str, SourceFreshnessResult]:
+     """Run `dbt source freshness` and parse the results.
+ 
+@@ -163,6 +164,7 @@ def run_source_freshness(
+     Args:
+         settings: PrefectDbtSettings instance
+         target_path: Optional override for the target directory
++        target: dbt target name (`--target` / `-t`)
+ 
+     Returns:
+         Dict mapping source unique_id to SourceFreshnessResult
+@@ -185,6 +187,8 @@ def run_source_freshness(
+             resolved_profiles_dir,
+         ]
+         args.extend(["--target-path", str(output_target)])
++        if target is not None:
++            args.extend(["--target", target])
+ 
+         try:
+             dbtRunner().invoke(args)
+diff --git a/src/integrations/prefect-dbt/prefect_dbt/core/_manifest.py b/src/integrations/prefect-dbt/prefect_dbt/core/_manifest.py
+index 1a93e5e01a7e..f4a6f4b7c99c 100644
+--- a/src/integrations/prefect-dbt/prefect_dbt/core/_manifest.py
++++ b/src/integrations/prefect-dbt/prefect_dbt/core/_manifest.py
+@@ -517,6 +517,7 @@ def resolve_selection(
+     select: str | None = None,
+     exclude: str | None = None,
+     target_path: Path | None = None,
++    target: str | None = None,
+ ) -> set[str]:
+     """Resolve dbt selectors to a set of node unique_ids.
+ 
+@@ -531,6 +532,7 @@ def resolve_selection(
+             `"+stg_users"`)
+         exclude: dbt exclude expression
+         target_path: Optional override for dbt target directory
++        target: dbt target name (`--target` / `-t`)
+ 
+     Returns:
+         Set of unique_ids matching the selection criteria
+@@ -556,6 +558,8 @@ def resolve_selection(
+         args.extend(["--exclude", exclude])
+     if target_path is not None:
+         args.extend(["--target-path", str(target_path)])
++    if target is not None:
++        args.extend(["--target", target])
+ 
+     result = dbtRunner().invoke(args)
+ 
+diff --git a/src/integrations/prefect-dbt/prefect_dbt/core/_orchestrator.py b/src/integrations/prefect-dbt/prefect_dbt/core/_orchestrator.py
+index b8eab562db09..d1a1128c66a7 100644
+--- a/src/integrations/prefect-dbt/prefect_dbt/core/_orchestrator.py
++++ b/src/integrations/prefect-dbt/prefect_dbt/core/_orchestrator.py
+@@ -377,6 +377,7 @@ def run_build(
+         exclude: str | None = None,
+         full_refresh: bool = False,
+         only_fresh_sources: bool = False,
++        target: str | None = None,
+     ) -> dict[str, Any]:
+         """Execute a dbt build wave-by-wave or per-node.
+ 
+@@ -399,6 +400,8 @@ def run_build(
+             only_fresh_sources: When True, skip models whose upstream
+                 sources are stale (freshness status "error" or "runtime
+                 error").  Downstream dependents are also skipped.
++            target: dbt target name to override the default from
++                profiles.yml (maps to `--target` / `-t`)
+ 
+         Returns:
+             Dict mapping node unique_id to result dict. Each result has:
+@@ -424,6 +427,7 @@ def run_build(
+                     select=select,
+                     exclude=exclude,
+                     target_path=self._resolve_target_path(),
++                    target=target,
+                 )
+ 
+         # 3. Filter nodes
+@@ -437,6 +441,7 @@ def run_build(
+             freshness_results = run_source_freshness(
+                 self._settings,
+                 target_path=self._resolve_target_path(),
++                target=target,
+             )
+ 
+             if only_fresh_sources and freshness_results:
+@@ -487,9 +492,12 @@ def run_build(
+                 all_nodes=parser.all_nodes,
+                 adapter_type=parser.adapter_type,
+                 project_name=parser.project_name,
++                target=target,
+             )
+         else:
+-            execution_results = self._execute_per_wave(waves, full_refresh)
++            execution_results = self._execute_per_wave(
++                waves, full_refresh, target=target
++            )
+ 
+         build_completed = datetime.now(timezone.utc)
+         elapsed_time = (build_completed - build_started).total_seconds()
+@@ -507,7 +515,7 @@ def run_build(
+     # PER_WAVE execution
+     # ------------------------------------------------------------------
+ 
+-    def _execute_per_wave(self, waves, full_refresh):
++    def _execute_per_wave(self, waves, full_refresh, target: str | None = None):
+         """Execute waves one at a time, each as a single dbt invocation."""
+         results: dict[str, Any] = {}
+         failed_nodes: list[str] = []
+@@ -537,13 +545,15 @@ def _execute_per_wave(self, waves, full_refresh):
+                         wave.nodes,
+                         full_refresh=full_refresh,
+                         indirect_selection=indirect_selection,
++                        target=target,
+                     )
+                 except TypeError as type_err:
+                     # Only retry without the kwarg when the executor
+-                    # truly doesn't accept indirect_selection (legacy
+-                    # signature).  Re-raise any other TypeError so it
+-                    # isn't silently swallowed and retried.
+-                    if "indirect_selection" not in str(type_err):
++                    # truly doesn't accept indirect_selection/target
++                    # (legacy signature).  Re-raise any other TypeError
++                    # so it isn't silently swallowed and retried.
++                    err_msg = str(type_err)
++                    if "indirect_selection" not in err_msg and "target" not in err_msg:
+                         raise
+                     wave_result = self._executor.execute_wave(
+                         wave.nodes,
+@@ -713,6 +723,7 @@ def _execute_per_node(
+         all_nodes=None,
+         adapter_type=None,
+         project_name=None,
++        target: str | None = None,
+     ):
+         """Execute each node as an individual Prefect task.
+ 
+@@ -758,7 +769,7 @@ def _execute_per_node(
+         # The core task function.  Shared by both regular Task and
+         # MaterializingTask paths; the only difference is how the task
+         # object wrapping this function is constructed.
+-        def _run_dbt_node(node, command, full_refresh, asset_key=None):
++        def _run_dbt_node(node, command, full_refresh, target=None, asset_key=None):
+             # Acquire named concurrency slot if configured
+             if concurrency_name:
+                 ctx = prefect_concurrency(concurrency_name, strict=True)
+@@ -767,7 +778,9 @@ def _run_dbt_node(node, command, full_refresh, asset_key=None):
+ 
+             started_at = datetime.now(timezone.utc)
+             with ctx:
+-                result = executor.execute_node(node, command, full_refresh)
++                result = executor.execute_node(
++                    node, command, full_refresh, target=target
++                )
+             completed_at = datetime.now(timezone.utc)
+ 
+             timing = {
+@@ -920,6 +933,7 @@ def _build_asset_task(node, with_opts):
+                             "node": node,
+                             "command": command,
+                             "full_refresh": full_refresh,
++                            "target": target,
+                             "asset_key": asset_key,
+                         },
+                     )
+diff --git a/src/integrations/prefect-dbt/tests/core/conftest.py b/src/integrations/prefect-dbt/tests/core/conftest.py
+index 73c12e56e623..132da11bc5de 100644
+--- a/src/integrations/prefect-dbt/tests/core/conftest.py
++++ b/src/integrations/prefect-dbt/tests/core/conftest.py
+@@ -48,7 +48,7 @@ def _make_mock_executor(
+     """Create a mock DbtExecutor that returns the given result for execute_wave."""
+     executor = MagicMock(spec=DbtExecutor)
+ 
+-    def _execute_wave(nodes, full_refresh=False, indirect_selection=None):
++    def _execute_wave(nodes, full_refresh=False, indirect_selection=None, target=None):
+         return ExecutionResult(
+             success=success,
+             node_ids=[n.unique_id for n in nodes],
+@@ -91,7 +91,7 @@ def _make_mock_executor_per_node(
+     executor = MagicMock(spec=DbtExecutor)
+     fail_nodes = fail_nodes or set()
+ 
+-    def _execute_node(node, command, full_refresh=False):
++    def _execute_node(node, command, full_refresh=False, target=None):
+         should_fail = (not success and not fail_nodes) or node.unique_id in fail_nodes
+         if should_fail:
+             return ExecutionResult(
+diff --git a/src/integrations/prefect-dbt/tests/core/test_executor.py b/src/integrations/prefect-dbt/tests/core/test_executor.py
+index 6ef632fd73b8..b68ed229dd12 100644
+--- a/src/integrations/prefect-dbt/tests/core/test_executor.py
++++ b/src/integrations/prefect-dbt/tests/core/test_executor.py
+@@ -208,6 +208,22 @@ def test_full_refresh(self, mock_dbt):
+ 
+         assert "--full-refresh" in _invoked_args(mock_runner)
+ 
++    def test_target_forwarded(self, mock_dbt):
++        _, mock_runner = mock_dbt
++        executor = DbtCoreExecutor(_make_settings())
++        executor.execute_node(_make_node(), "run", target="prod")
++
++        args = _invoked_args(mock_runner)
++        idx = args.index("--target")
++        assert args[idx + 1] == "prod"
++
++    def test_target_absent_by_default(self, mock_dbt):
++        _, mock_runner = mock_dbt
++        executor = DbtCoreExecutor(_make_settings())
++        executor.execute_node(_make_node(), "run")
++
++        assert "--target" not in _invoked_args(mock_runner)
++
+     def test_full_refresh_ignored_for_test_command(self, mock_dbt):
+         _, mock_runner = mock_dbt
+         executor = DbtCoreExecutor(_make_settings())
+@@ -391,6 +407,22 @@ def test_full_refresh_passed_for_build(self, mock_dbt):
+ 
+         assert "--full-refresh" in _invoked_args(mock_runner)
+ 
++    def test_target_forwarded(self, mock_dbt):
++        _, mock_runner = mock_dbt
++        executor = DbtCoreExecutor(_make_settings())
++        executor.execute_wave([_make_node()], target="staging")
++
++        args = _invoked_args(mock_runner)
++        idx = args.index("--target")
++        assert args[idx + 1] == "staging"
++
++    def test_target_absent_by_default(self, mock_dbt):
++        _, mock_runner = mock_dbt
++        executor = DbtCoreExecutor(_make_settings())
++        executor.execute_wave([_make_node()])
++
++        assert "--target" not in _invoked_args(mock_runner)
++
+ 
+ # =============================================================================
+ # TestStateFlags
+diff --git a/src/integrations/prefect-dbt/tests/core/test_orchestrator_per_node.py b/src/integrations/prefect-dbt/tests/core/test_orchestrator_per_node.py
+index b598b04a192a..1389fe9abeb8 100644
+--- a/src/integrations/prefect-dbt/tests/core/test_orchestrator_per_node.py
++++ b/src/integrations/prefect-dbt/tests/core/test_orchestrator_per_node.py
+@@ -310,6 +310,30 @@ def test_flow():
+         args, kwargs = executor.execute_node.call_args
+         assert args[2] is True or kwargs.get("full_refresh") is True
+ 
++    def test_target_forwarded_to_executor(self, per_node_orch):
++        orch, executor = per_node_orch(SINGLE_MODEL)
++
++        @flow
++        def test_flow():
++            return orch.run_build(target="prod")
++
++        test_flow()
++
++        _, kwargs = executor.execute_node.call_args
++        assert kwargs["target"] == "prod"
++
++    def test_target_none_by_default(self, per_node_orch):
++        orch, executor = per_node_orch(SINGLE_MODEL)
++
++        @flow
++        def test_flow():
++            return orch.run_build()
++
++        test_flow()
++
++        _, kwargs = executor.execute_node.call_args
++        assert kwargs["target"] is None
++
+ 
+ # =============================================================================
+ # TestPerNodeCommandMapping
+@@ -606,7 +630,7 @@ def test_retry_succeeds_on_second_attempt(self, per_node_orch):
+         """Node fails once, then succeeds on retry."""
+         call_count = 0
+ 
+-        def _execute_node(node, command, full_refresh=False):
++        def _execute_node(node, command, full_refresh=False, target=None):
+             nonlocal call_count
+             call_count += 1
+             if call_count == 1:
+diff --git a/src/integrations/prefect-dbt/tests/core/test_orchestrator_per_wave.py b/src/integrations/prefect-dbt/tests/core/test_orchestrator_per_wave.py
+index 127e49a78d78..b1f743ad39a2 100644
+--- a/src/integrations/prefect-dbt/tests/core/test_orchestrator_per_wave.py
++++ b/src/integrations/prefect-dbt/tests/core/test_orchestrator_per_wave.py
+@@ -570,6 +570,7 @@ def test_settings_paths_passed_to_resolve(
+             select="tag:nightly",
+             exclude=None,
+             target_path=tmp_path,
++            target=None,
+         )
+ 
+     @patch("prefect_dbt.core._orchestrator.resolve_selection")
+@@ -596,6 +597,7 @@ def test_select_and_exclude_together(
+             select="tag:daily",
+             exclude="model.test.leaf",
+             target_path=tmp_path,
++            target=None,
+         )
+ 
+     @patch("prefect_dbt.core._orchestrator.resolve_selection")
+@@ -680,6 +682,77 @@ def test_default_target_path_from_settings(
+ # =============================================================================
+ 
+ 
++class TestRunBuildTarget:
++    def test_target_forwarded_to_executor(self, tmp_path):
++        data = {
++            "nodes": {
++                "model.test.m1": {
++                    "name": "m1",
++                    "resource_type": "model",
++                    "depends_on": {"nodes": []},
++                    "config": {"materialized": "table"},
++                }
++            },
++            "sources": {},
++        }
++        manifest = write_manifest(tmp_path, data)
++        executor = _make_mock_executor()
++        orch = PrefectDbtOrchestrator(
++            settings=_make_mock_settings(),
++            manifest_path=manifest,
++            executor=executor,
++        )
++
++        orch.run_build(target="prod")
++
++        _, kwargs = executor.execute_wave.call_args
++        assert kwargs["target"] == "prod"
++
++    def test_target_none_by_default(self, tmp_path):
++        data = {
++            "nodes": {
++                "model.test.m1": {
++                    "name": "m1",
++                    "resource_type": "model",
++                    "depends_on": {"nodes": []},
++                    "config": {"materialized": "table"},
++                }
++            },
++            "sources": {},
++        }
++        manifest = write_manifest(tmp_path, data)
++        executor = _make_mock_executor()
++        orch = PrefectDbtOrchestrator(
++            settings=_make_mock_settings(),
++            manifest_path=manifest,
++            executor=executor,
++        )
++
++        orch.run_build()
++
++        _, kwargs = executor.execute_wave.call_args
++        assert kwargs["target"] is None
++
++    @patch("prefect_dbt.core._orchestrator.resolve_selection")
++    def test_target_forwarded_to_resolve_selection(
++        self, mock_resolve, tmp_path, diamond_manifest_data
++    ):
++        manifest = write_manifest(tmp_path, diamond_manifest_data)
++        mock_resolve.return_value = {"model.test.root"}
++
++        executor = _make_mock_executor()
++        orch = PrefectDbtOrchestrator(
++            settings=_make_mock_settings(),
++            manifest_path=manifest,
++            executor=executor,
++        )
++
++        orch.run_build(select="tag:daily", target="staging")
++
++        mock_resolve.assert_called_once()
++        assert mock_resolve.call_args.kwargs["target"] == "staging"
++
++
+ class TestRunBuildArtifacts:
+     def test_execution_time_from_artifacts_enriches_timing(self, tmp_path):
+         data = {
+diff --git a/src/integrations/prefect-dbt/tests/core/test_orchestrator_test_strategies.py b/src/integrations/prefect-dbt/tests/core/test_orchestrator_test_strategies.py
+index dec00ada3327..39a40542edf8 100644
+--- a/src/integrations/prefect-dbt/tests/core/test_orchestrator_test_strategies.py
++++ b/src/integrations/prefect-dbt/tests/core/test_orchestrator_test_strategies.py
+@@ -778,10 +778,12 @@ def test_non_signature_type_error_not_swallowed(self, tmp_path):
+         is not swallowed by the legacy fallback — it surfaces as a wave error."""
+ 
+         class BuggyExecutor:
+-            def execute_node(self, node, command, full_refresh=False):
++            def execute_node(self, node, command, full_refresh=False, target=None):
+                 return ExecutionResult(success=True, node_ids=[node.unique_id])
+ 
+-            def execute_wave(self, nodes, full_refresh=False, indirect_selection=None):
++            def execute_wave(
++                self, nodes, full_refresh=False, indirect_selection=None, target=None
++            ):
+                 # A bug inside the executor — not a signature mismatch.
+                 raise TypeError("unsupported operand type(s)")
+ 

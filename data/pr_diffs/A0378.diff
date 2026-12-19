@@ -1,0 +1,59 @@
+diff --git a/app/src/main/java/com/theveloper/pixelplay/PixelPlayApplication.kt b/app/src/main/java/com/theveloper/pixelplay/PixelPlayApplication.kt
+index be9b9ffa05..75993ec472 100644
+--- a/app/src/main/java/com/theveloper/pixelplay/PixelPlayApplication.kt
++++ b/app/src/main/java/com/theveloper/pixelplay/PixelPlayApplication.kt
+@@ -25,6 +25,9 @@ class PixelPlayApplication : Application(), ImageLoaderFactory, Configuration.Pr
+ 
+     @Inject
+     lateinit var telegramStreamProxy: com.theveloper.pixelplay.data.telegram.TelegramStreamProxy
++
++    @Inject
++    lateinit var neteaseStreamProxy: com.theveloper.pixelplay.data.netease.NeteaseStreamProxy
+     
+     @Inject
+     lateinit var telegramCacheManager: com.theveloper.pixelplay.data.telegram.TelegramCacheManager
+@@ -64,6 +67,7 @@ class PixelPlayApplication : Application(), ImageLoaderFactory, Configuration.Pr
+         }
+         
+         telegramStreamProxy.start()
++        neteaseStreamProxy.start()
+         
+         // Trigger robust cache cleanup on startup to remove orphaned files from previous sessions
+         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+diff --git a/app/src/main/java/com/theveloper/pixelplay/data/service/player/DualPlayerEngine.kt b/app/src/main/java/com/theveloper/pixelplay/data/service/player/DualPlayerEngine.kt
+index 3e2130448b..fbc5a7e21f 100644
+--- a/app/src/main/java/com/theveloper/pixelplay/data/service/player/DualPlayerEngine.kt
++++ b/app/src/main/java/com/theveloper/pixelplay/data/service/player/DualPlayerEngine.kt
+@@ -38,6 +38,7 @@ import javax.inject.Singleton
+ import kotlin.coroutines.resume
+ 
+ import com.theveloper.pixelplay.data.telegram.TelegramRepository
++import com.theveloper.pixelplay.data.netease.NeteaseStreamProxy
+ import androidx.media3.datasource.ResolvingDataSource
+ import androidx.media3.datasource.DefaultDataSource
+ import androidx.media3.datasource.DataSpec
+@@ -58,6 +59,7 @@ class DualPlayerEngine @Inject constructor(
+     @ApplicationContext private val context: Context,
+     private val telegramRepository: TelegramRepository,
+     private val telegramStreamProxy: com.theveloper.pixelplay.data.telegram.TelegramStreamProxy,
++    private val neteaseStreamProxy: NeteaseStreamProxy,
+     private val telegramCacheManager: com.theveloper.pixelplay.data.telegram.TelegramCacheManager,
+     private val connectivityStateHolder: com.theveloper.pixelplay.presentation.viewmodel.ConnectivityStateHolder
+ ) {
+@@ -370,6 +372,16 @@ class DualPlayerEngine @Inject constructor(
+                              return dataSpec.buildUpon().setUri(android.net.Uri.parse(proxyUrl)).build()
+                          }
+                      }
++                 } else if (dataSpec.uri.scheme == "netease") {
++                     val neteaseSongId = dataSpec.uri.host?.toLongOrNull()
++                     if (neteaseSongId != null) {
++                         val proxyUrl = neteaseStreamProxy.getProxyUrl(neteaseSongId)
++                         if (proxyUrl.isNotEmpty()) {
++                             Timber.tag("DualPlayerEngine").d("Resolving Netease URI for songId: $neteaseSongId")
++                             return dataSpec.buildUpon().setUri(android.net.Uri.parse(proxyUrl)).build()
++                         }
++                         Timber.tag("DualPlayerEngine").w("Netease proxy not ready for songId=$neteaseSongId; playback may fail")
++                     }
+                  }
+                  return dataSpec
+             }

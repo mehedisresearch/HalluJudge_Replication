@@ -1,0 +1,327 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 0ff7f0098f..b20ff956ec 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -5444,7 +5444,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "vtcode-bash-runner"
+-version = "0.31.0"
++version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "path-clean",
+@@ -5457,7 +5457,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "vtcode-commons"
+-version = "0.31.0"
++version = "0.1.0"
+ dependencies = [
+  "anyhow",
+ ]
+@@ -5578,7 +5578,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "vtcode-exec-events"
+-version = "0.31.0"
++version = "0.1.0"
+ dependencies = [
+  "log",
+  "schemars 0.8.22",
+@@ -5589,7 +5589,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "vtcode-indexer"
+-version = "0.31.0"
++version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "regex",
+@@ -5611,7 +5611,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "vtcode-markdown-store"
+-version = "0.31.0"
++version = "0.1.0"
+ dependencies = [
+  "anyhow",
+  "fs2",
+diff --git a/docs/component_extraction_todo.md b/docs/component_extraction_todo.md
+index 013b12929d..4da249e64d 100644
+--- a/docs/component_extraction_todo.md
++++ b/docs/component_extraction_todo.md
+@@ -63,10 +63,14 @@ This list tracks actionable tasks spawned from the component extraction plan as
+ 
+ ## Release execution
+ - [x] Align extracted crate versions to `0.1.0`, enable publishing metadata, and record the changes in the changelog.
++  - Normalized the `Cargo.toml` manifests for `vtcode-commons`, `vtcode-markdown-store`, `vtcode-indexer`, `vtcode-bash-runner`, and `vtcode-exec-events` to `0.1.0` so the release tags match the plan.
+ - [x] Run `cargo publish --dry-run -p <crate>` for each extracted crate to validate manifests before release (revisit `vtcode-bash-runner` once `vtcode-commons` is published to crates.io).
+ - [x] Schedule the sequential publishes, tag pushes, and dependency updates outlined in the release plan.
+-- [ ] Execute the sequential publishes, push tags, rerun the `vtcode-bash-runner` dry run after releasing `vtcode-commons`, and merge the dependency bump PRs to finish the extraction effort.
+-  - New helper script `scripts/publish_extracted_crates.sh` automates the release order with optional dry-run coverage; use it when the release window opens.
++  - [ ] Execute the sequential publishes, push tags, rerun the `vtcode-bash-runner` dry run after releasing `vtcode-commons`, and merge the dependency bump PRs to finish the extraction effort.
++    - [x] Ensure the release automation enforces the fmt/clippy/nextest validation suite before publishing (falls back to `cargo test` when `cargo-nextest` is unavailable).
++    - New helper script `scripts/publish_extracted_crates.sh` automates the release order with optional dry-run coverage; use it when the release window opens.
++    - [x] Harden the release script dry-run path so rehearsals avoid creating tags or mutating the lockfile, and document the behavior in the release plan.
++    - [x] Regenerate crate API docs as part of the release automation by default while allowing skips for rehearsals.
+ 
+ 
+ 
+diff --git a/docs/component_release_plan.md b/docs/component_release_plan.md
+index 904987a6ba..6814c01c0b 100644
+--- a/docs/component_release_plan.md
++++ b/docs/component_release_plan.md
+@@ -72,10 +72,15 @@ publish has fully propagated on crates.io (typically a few minutes) before movin
+ 
+ The `scripts/publish_extracted_crates.sh` helper mirrors the sequence below. It
+ provides optional dry-run coverage (`--dry-run` flag or `VT_RELEASE_DRY_RUN=1`)
+-and can resume from any crate via `--start-from <crate>`. Invoke the script to
+-run the fmt/clippy/test validation suite, execute the publish command for each
+-crate, tag the release, and prompt for the dependency bump follow-up. Use it
+-during rehearsals and the live release window to keep the process consistent.
++and can resume from any crate via `--start-from <crate>`. Dry runs rehearse the
++publishes without mutating the repository (no tags or lockfile updates) so the
++script is safe to use while practicing the release. Invoke the script to run the
++fmt/clippy/test validation suite, regenerate crate API docs, execute the publish
++command for each crate, tag the release, and prompt for the dependency bump
++follow-up. Use it during rehearsals and the live release window to keep the
++process consistent. Pass `--skip-docs` (or set `VT_RELEASE_SKIP_DOCS=1`) if the
++docs were refreshed manually and you want to avoid rebuilding them during the
++publish sequence.
+ 
+ 1. **`vtcode-commons`**
+    - Commands: `cargo publish -p vtcode-commons`, then `git tag vtcode-commons-v0.1.0`.
+diff --git a/scripts/publish_extracted_crates.sh b/scripts/publish_extracted_crates.sh
+index 65bde6d597..392016b07a 100755
+--- a/scripts/publish_extracted_crates.sh
++++ b/scripts/publish_extracted_crates.sh
+@@ -8,7 +8,7 @@ set -euo pipefail
+ 
+ usage() {
+     cat <<USAGE
+-Usage: $0 [--dry-run] [--start-from <crate>] [--skip-tests]
++Usage: $0 [--dry-run] [--start-from <crate>] [--skip-tests] [--skip-docs]
+ 
+ Options:
+   --dry-run          Use `cargo publish --dry-run` for each crate instead of
+@@ -20,18 +20,28 @@ Options:
+   --skip-tests       Skip running the workspace fmt/clippy/test checks. Use with
+                      caution; the release plan expects the validation suite to
+                      pass before publishing.
++  --skip-docs        Skip regenerating API docs for each crate prior to
++                     publishing.
+   -h, --help         Show this help message and exit.
+ 
+ Environment variables:
+   VT_RELEASE_DRY_RUN When set to `1`, the script defaults to performing a dry
+                      run. Passing `--dry-run` or providing `--start-from` still
+                      works while the variable is set.
++  VT_RELEASE_SKIP_DOCS
++                     When set to `1`, skip regenerating API docs even if
++                     `--skip-docs` is not passed.
+ USAGE
+ }
+ 
+ DRY_RUN=${VT_RELEASE_DRY_RUN:-0}
+ START_FROM=""
+ RUN_TESTS=1
++RUN_DOCS=1
++
++if [[ ${VT_RELEASE_SKIP_DOCS:-0} -eq 1 ]]; then
++    RUN_DOCS=0
++fi
+ 
+ while [[ $# -gt 0 ]]; do
+     case "$1" in
+@@ -47,6 +57,10 @@ while [[ $# -gt 0 ]]; do
+             RUN_TESTS=0
+             shift
+             ;;
++        --skip-docs)
++            RUN_DOCS=0
++            shift
++            ;;
+         -h|--help)
+             usage
+             exit 0
+@@ -99,26 +113,68 @@ publish_cmd() {
+     fi
+ }
+ 
++generate_docs() {
++    local crate="$1"
++    if [[ $RUN_DOCS -eq 0 ]]; then
++        echo "Skipping doc generation for ${crate}."
++        return
++    fi
++    run_cmd "cargo doc --no-deps --all-features -p ${crate}"
++}
++
++maybe_tag() {
++    local tag="$1"
++    if [[ $DRY_RUN -eq 1 ]]; then
++        echo "[dry-run] Skipping creation of git tag ${tag}."
++        return
++    fi
++    if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
++        echo "Tag ${tag} already exists; skipping creation."
++        return
++    fi
++    run_cmd "git tag ${tag}"
++}
++
++post_publish_follow_up() {
++    local crate="$1"
++    if [[ $DRY_RUN -eq 1 ]]; then
++        echo "[dry-run] Would run 'cargo update -p ${crate}' and 'cargo check -p ${crate}'."
++        return
++    fi
++    run_cmd "cargo update -p ${crate}"
++    run_cmd "cargo check -p ${crate}"
++}
++
+ if [[ $RUN_TESTS -eq 1 ]]; then
+     run_cmd "cargo fmt"
+     run_cmd "cargo clippy --all-targets --all-features"
+-    run_cmd "cargo test"
++    if cargo nextest --version >/dev/null 2>&1; then
++        run_cmd "cargo nextest run --workspace"
++    else
++        echo "cargo nextest not found; falling back to cargo test"
++        run_cmd "cargo test"
++    fi
+ fi
+ 
+ for crate in "${CRATES[@]}"; do
++    generate_docs "$crate"
+     if [[ "$crate" == "vtcode-bash-runner" && $DRY_RUN -eq 0 ]]; then
+         echo "Re-running vtcode-bash-runner dry run now that vtcode-commons is published..."
+         run_cmd "cargo publish --dry-run -p vtcode-bash-runner"
+     fi
+     publish_cmd "$crate"
+     tag="${crate}-v0.1.0"
+-    run_cmd "git tag ${tag}"
+-    run_cmd "cargo update -p ${crate}"
+-    run_cmd "cargo check -p ${crate}"
++    maybe_tag "${tag}"
++    post_publish_follow_up "${crate}"
+     echo "Completed processing for ${crate}."
+     echo "---"
+-    echo "Review the updated Cargo.lock and bump the dependency in dependent crates before pushing ${tag}."
+-    echo "When ready, commit the changes, push the tag, and proceed to the next crate."
++    if [[ $DRY_RUN -eq 1 ]]; then
++        echo "[dry-run] Validate docs/changelogs and rehearse dependency bumps after each publish."
++        echo "[dry-run] Use a real run without --dry-run to create tags and refresh dependencies."
++    else
++        echo "Review the updated Cargo.lock and bump the dependency in dependent crates before pushing ${tag}."
++        echo "When ready, commit the changes, push the tag, and proceed to the next crate."
++    fi
+     echo "=========================="
+     echo
+ done
+diff --git a/vtcode-bash-runner/Cargo.toml b/vtcode-bash-runner/Cargo.toml
+index ef461af731..cf55cfe445 100644
+--- a/vtcode-bash-runner/Cargo.toml
++++ b/vtcode-bash-runner/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "vtcode-bash-runner"
+-version = "0.31.0"
++version = "0.1.0"
+ edition = "2024"
+ description = "Cross-platform shell execution helpers extracted from VTCode"
+ license = "MIT"
+@@ -20,9 +20,9 @@ exec-events = ["dep:vtcode-exec-events"]
+ anyhow = "1.0"
+ path-clean = "1.0"
+ shell-escape = "0.1"
+-vtcode-commons = { path = "../vtcode-commons", version = "0.31.0" }
++vtcode-commons = { path = "../vtcode-commons", version = "0.1.0" }
+ serde = { version = "1.0", features = ["derive"], optional = true }
+-vtcode-exec-events = { path = "../vtcode-exec-events", version = "0.31.0", optional = true }
++vtcode-exec-events = { path = "../vtcode-exec-events", version = "0.1.0", optional = true }
+ 
+ [lints]
+ workspace = true
+diff --git a/vtcode-commons/Cargo.toml b/vtcode-commons/Cargo.toml
+index bc35355331..eeae5bb876 100644
+--- a/vtcode-commons/Cargo.toml
++++ b/vtcode-commons/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "vtcode-commons"
+-version = "0.31.0"
++version = "0.1.0"
+ edition = "2021"
+ authors = ["vinhnx <vinhnx@users.noreply.github.com>"]
+ description = "Shared traits for paths, telemetry, and error reporting reused across VTCode component extractions"
+diff --git a/vtcode-config/Cargo.toml b/vtcode-config/Cargo.toml
+index 74c6fb42b8..b2a7b045bc 100644
+--- a/vtcode-config/Cargo.toml
++++ b/vtcode-config/Cargo.toml
+@@ -24,7 +24,7 @@ serde_json = "1.0"
+ toml = "0.9.7"
+ toml_edit = "0.22"
+ tracing = "0.1"
+-vtcode-commons = { path = "../vtcode-commons", version = "0.31.0" }
++vtcode-commons = { path = "../vtcode-commons", version = "0.1.0" }
+ dotenvy = "0.15"
+ schemars = { version = "0.8", optional = true, features = ["indexmap"] }
+ 
+diff --git a/vtcode-core/Cargo.toml b/vtcode-core/Cargo.toml
+index 9a307a11e0..f0dfaf8ebb 100644
+--- a/vtcode-core/Cargo.toml
++++ b/vtcode-core/Cargo.toml
+@@ -110,11 +110,11 @@ rig = { package = "rig-core", version = "0.21", default-features = false, featur
+ avt = "0.16.0"
+ portable-pty = "0.9.0"
+ ansi-to-tui = "7.0.0"
+-vtcode-commons = { path = "../vtcode-commons", version = "0.31.0" }
+-vtcode-exec-events = { path = "../vtcode-exec-events", version = "0.31.0" }
++vtcode-commons = { path = "../vtcode-commons", version = "0.1.0" }
++vtcode-exec-events = { path = "../vtcode-exec-events", version = "0.1.0" }
+ vtcode-config = { path = "../vtcode-config", version = "0.31.0" }
+-vtcode-markdown-store = { path = "../vtcode-markdown-store", version = "0.31.0" }
+-vtcode-indexer = { path = "../vtcode-indexer", version = "0.31.0" }
++vtcode-markdown-store = { path = "../vtcode-markdown-store", version = "0.1.0" }
++vtcode-indexer = { path = "../vtcode-indexer", version = "0.1.0" }
+ 
+ # Token counting for attention budget management
+ tokenizers = { version = "0.15", features = ["http"] }
+diff --git a/vtcode-exec-events/Cargo.toml b/vtcode-exec-events/Cargo.toml
+index a147c36c8a..157ba81c6f 100644
+--- a/vtcode-exec-events/Cargo.toml
++++ b/vtcode-exec-events/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "vtcode-exec-events"
+-version = "0.31.0"
++version = "0.1.0"
+ edition = "2024"
+ description = "Structured execution telemetry event schema used across VTCode crates."
+ license = "MIT OR Apache-2.0"
+diff --git a/vtcode-indexer/Cargo.toml b/vtcode-indexer/Cargo.toml
+index bc7a9e3e8a..e5995ffe59 100644
+--- a/vtcode-indexer/Cargo.toml
++++ b/vtcode-indexer/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "vtcode-indexer"
+-version = "0.31.0"
++version = "0.1.0"
+ edition = "2024"
+ authors = ["vinhnx <vinhnx@users.noreply.github.com>"]
+ description = "Workspace-friendly code indexer extracted from VTCode"
+diff --git a/vtcode-markdown-store/Cargo.toml b/vtcode-markdown-store/Cargo.toml
+index 17ad9fc8a8..f1a102f430 100644
+--- a/vtcode-markdown-store/Cargo.toml
++++ b/vtcode-markdown-store/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "vtcode-markdown-store"
+-version = "0.31.0"
++version = "0.1.0"
+ edition = "2024"
+ authors = ["vinhnx <vinhnx@users.noreply.github.com>"]
+ description = "Markdown-backed storage utilities extracted from VTCode"

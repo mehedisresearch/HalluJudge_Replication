@@ -1,0 +1,759 @@
+diff --git a/app/components/assets/notes/index.tsx b/app/components/assets/notes/index.tsx
+index bbde59cfce..a4238c47b8 100644
+--- a/app/components/assets/notes/index.tsx
++++ b/app/components/assets/notes/index.tsx
+@@ -1,5 +1,6 @@
+ import { useFetcher, useLoaderData } from "@remix-run/react";
+ import { MarkdownViewer } from "~/components/markdown/markdown-viewer";
++import { Button } from "~/components/shared/button";
+ import { useUserData } from "~/hooks/use-user-data";
+ import type { loader } from "~/routes/_layout+/assets.$assetId.activity";
+ import { isFormProcessing } from "~/utils/form";
+@@ -27,6 +28,18 @@ export const Notes = () => {
+ 
+   return (
+     <div>
++      {hasNotes ? (
++        <div className="mb-4 flex justify-end">
++          <Button
++            to={`/assets/${asset.id}/activity.csv`}
++            variant="secondary"
++            download
++            reloadDocument
++          >
++            Export activity CSV
++          </Button>
++        </div>
++      ) : null}
+       <NewNote fetcher={fetcher} />
+       {hasNotes ? (
+         <ul className="notes-list mt-8 w-full">
+diff --git a/app/components/booking/notes/index.tsx b/app/components/booking/notes/index.tsx
+index b029fbd0a3..7efe24659f 100644
+--- a/app/components/booking/notes/index.tsx
++++ b/app/components/booking/notes/index.tsx
+@@ -1,5 +1,6 @@
+ import { useFetcher, useLoaderData } from "@remix-run/react";
+ import { MarkdownViewer } from "~/components/markdown/markdown-viewer";
++import { Button } from "~/components/shared/button";
+ import { useUserData } from "~/hooks/use-user-data";
+ import type { loader } from "~/routes/_layout+/bookings.$bookingId.activity";
+ import { isFormProcessing } from "~/utils/form";
+@@ -27,6 +28,18 @@ export const BookingNotes = () => {
+ 
+   return (
+     <div>
++      {hasNotes ? (
++        <div className="mb-4 flex justify-end">
++          <Button
++            to={`/bookings/${booking.id}/activity.csv`}
++            variant="secondary"
++            download
++            reloadDocument
++          >
++            Export activity CSV
++          </Button>
++        </div>
++      ) : null}
+       <NewBookingNote fetcher={fetcher} />
+       {hasNotes ? (
+         <ul className="notes-list mt-8 w-full">
+diff --git a/app/routes/_layout+/assets.$assetId.activity[.csv].ts b/app/routes/_layout+/assets.$assetId.activity[.csv].ts
+new file mode 100644
+index 0000000000..4b00c10a8d
+--- /dev/null
++++ b/app/routes/_layout+/assets.$assetId.activity[.csv].ts
+@@ -0,0 +1,63 @@
++import { json, type LoaderFunctionArgs } from "@remix-run/node";
++import { z } from "zod";
++import { db } from "~/database/db.server";
++import { exportAssetNotesToCsv } from "~/utils/csv.server";
++import { makeShelfError } from "~/utils/error";
++import { error, getParams } from "~/utils/http.server";
++import {
++  PermissionAction,
++  PermissionEntity,
++} from "~/utils/permissions/permission.data";
++import { requirePermission } from "~/utils/roles.server";
++
++function buildFilename(title: string) {
++  const sanitizedTitle = title
++    .replace(/[\\/:*?"<>|]/g, "-")
++    .replace(/\s+/g, " ")
++    .trim();
++  const base = sanitizedTitle.length > 0 ? sanitizedTitle : "asset";
++  const timestamp = new Date().toISOString().replace(/[:.]/g, "").slice(0, 15);
++  return `${base}-activity-${timestamp}.csv`;
++}
++
++export async function loader({ context, request, params }: LoaderFunctionArgs) {
++  const authSession = context.getSession();
++  const { userId } = authSession;
++
++  const { assetId } = getParams(params, z.object({ assetId: z.string() }), {
++    additionalData: { userId },
++  });
++
++  try {
++    const { organizationId } = await requirePermission({
++      userId,
++      request,
++      entity: PermissionEntity.note,
++      action: PermissionAction.read,
++    });
++
++    const asset = await db.asset.findFirstOrThrow({
++      where: { id: assetId, organizationId },
++      select: { title: true },
++    });
++
++    const csv = await exportAssetNotesToCsv({
++      request,
++      assetId,
++      organizationId,
++    });
++
++    return new Response(csv, {
++      status: 200,
++      headers: {
++        "content-type": "text/csv",
++        "content-disposition": `attachment; filename="${buildFilename(
++          asset.title
++        )}"`,
++      },
++    });
++  } catch (cause) {
++    const reason = makeShelfError(cause, { userId });
++    return json(error(reason), { status: reason.status });
++  }
++}
+diff --git a/app/routes/_layout+/bookings.$bookingId.activity[.csv].ts b/app/routes/_layout+/bookings.$bookingId.activity[.csv].ts
+new file mode 100644
+index 0000000000..d1bda33eba
+--- /dev/null
++++ b/app/routes/_layout+/bookings.$bookingId.activity[.csv].ts
+@@ -0,0 +1,63 @@
++import { json, type LoaderFunctionArgs } from "@remix-run/node";
++import { z } from "zod";
++import { db } from "~/database/db.server";
++import { exportBookingNotesToCsv } from "~/utils/csv.server";
++import { makeShelfError } from "~/utils/error";
++import { error, getParams } from "~/utils/http.server";
++import {
++  PermissionAction,
++  PermissionEntity,
++} from "~/utils/permissions/permission.data";
++import { requirePermission } from "~/utils/roles.server";
++
++const buildFilename = (name: string) => {
++  const sanitizedName = name
++    .replace(/[\\/:*?"<>|]/g, "-")
++    .replace(/\s+/g, " ")
++    .trim();
++  const base = sanitizedName.length > 0 ? sanitizedName : "booking";
++  const timestamp = new Date().toISOString().replace(/[:.]/g, "").slice(0, 15);
++  return `${base}-activity-${timestamp}.csv`;
++};
++
++export async function loader({ context, request, params }: LoaderFunctionArgs) {
++  const authSession = context.getSession();
++  const { userId } = authSession;
++
++  const { bookingId } = getParams(params, z.object({ bookingId: z.string() }), {
++    additionalData: { userId },
++  });
++
++  try {
++    const { organizationId } = await requirePermission({
++      userId,
++      request,
++      entity: PermissionEntity.bookingNote,
++      action: PermissionAction.read,
++    });
++
++    const booking = await db.booking.findFirstOrThrow({
++      where: { id: bookingId, organizationId },
++      select: { name: true },
++    });
++
++    const csv = await exportBookingNotesToCsv({
++      request,
++      bookingId,
++      organizationId,
++    });
++
++    return new Response(csv, {
++      status: 200,
++      headers: {
++        "content-type": "text/csv",
++        "content-disposition": `attachment; filename="${buildFilename(
++          booking.name
++        )}"`,
++      },
++    });
++  } catch (cause) {
++    const reason = makeShelfError(cause, { userId });
++    return json(error(reason), { status: reason.status });
++  }
++}
+diff --git a/app/utils/csv.server.ts b/app/utils/csv.server.ts
+index 21941053dc..6281d88048 100644
+--- a/app/utils/csv.server.ts
++++ b/app/utils/csv.server.ts
+@@ -1,6 +1,7 @@
+ import type {
+   Asset,
+   AssetIndexSettings,
++  Note,
+   Organization,
+   Prisma,
+   Tag,
+@@ -41,6 +42,7 @@ import {
+ } from "~/modules/booking/service.server";
+ import type { BookingWithCustodians } from "~/modules/booking/types";
+ import { formatBookingsDates } from "~/modules/booking/utils.server";
++import { getDateTimeFormat } from "~/utils/client-hints";
+ import { checkExhaustiveSwitch } from "./check-exhaustive-switch";
+ import { getAdvancedFiltersFromRequest } from "./cookies.server";
+ import { formatCurrency } from "./currency";
+@@ -657,6 +659,132 @@ export async function exportBookingsFromIndexToCsv({
+   }
+ }
+ 
++const ACTIVITY_HEADER = "Date,Author,Type,Content";
++
++type ActivityNote = Pick<Note, "content" | "createdAt" | "type"> & {
++  user: {
++    firstName: string | null;
++    lastName: string | null;
++  } | null;
++};
++
++const sanitizeCsvValue = (value: string | null | undefined) =>
++  formatValueForCsv((value ?? "").replace(/\r?\n/g, "\\n"));
++
++const notesToCsv = (notes: ActivityNote[], formatter: Intl.DateTimeFormat) => {
++  const rows = notes.map((note) => {
++    const author = note.user
++      ? [note.user.firstName, note.user.lastName]
++          .filter(Boolean)
++          .join(" ")
++          .trim()
++      : "";
++
++    return [
++      sanitizeCsvValue(formatter.format(note.createdAt)),
++      sanitizeCsvValue(author),
++      sanitizeCsvValue(note.type),
++      sanitizeCsvValue(note.content ?? ""),
++    ].join(",");
++  });
++
++  return [ACTIVITY_HEADER, ...rows].join("\n");
++};
++
++export async function exportAssetNotesToCsv({
++  request,
++  assetId,
++  organizationId,
++}: {
++  request: Request;
++  assetId: string;
++  organizationId: string;
++}) {
++  const formatter = getDateTimeFormat(request, {
++    dateStyle: "short",
++    timeStyle: "short",
++  });
++
++  const notes = await db.note.findMany({
++    where: {
++      assetId,
++      asset: { organizationId },
++    },
++    include: {
++      user: {
++        select: {
++          firstName: true,
++          lastName: true,
++        },
++      },
++    },
++    orderBy: {
++      createdAt: "desc",
++    },
++  });
++
++  const activityNotes = notes.map<ActivityNote>((note) => ({
++    content: note.content,
++    createdAt: note.createdAt,
++    type: note.type,
++    user: note.user
++      ? {
++          firstName: note.user.firstName,
++          lastName: note.user.lastName,
++        }
++      : null,
++  }));
++
++  return notesToCsv(activityNotes, formatter);
++}
++
++export async function exportBookingNotesToCsv({
++  request,
++  bookingId,
++  organizationId,
++}: {
++  request: Request;
++  bookingId: string;
++  organizationId: string;
++}) {
++  const formatter = getDateTimeFormat(request, {
++    dateStyle: "short",
++    timeStyle: "short",
++  });
++
++  const notes = await db.bookingNote.findMany({
++    where: {
++      bookingId,
++      booking: { organizationId },
++    },
++    include: {
++      user: {
++        select: {
++          firstName: true,
++          lastName: true,
++        },
++      },
++    },
++    orderBy: {
++      createdAt: "desc",
++    },
++  });
++
++  const activityNotes = notes.map<ActivityNote>((note) => ({
++    content: note.content,
++    createdAt: note.createdAt,
++    type: note.type,
++    user: note.user
++      ? {
++          firstName: note.user.firstName,
++          lastName: note.user.lastName,
++        }
++      : null,
++  }));
++
++  return notesToCsv(activityNotes, formatter);
++}
++
+ /** Define some types to use for normalizing bookings across the different fetches */
+ type FlexibleAsset = Partial<Asset> & {
+   title: string;
+diff --git a/test/components/assets/notes/index.test.tsx b/test/components/assets/notes/index.test.tsx
+new file mode 100644
+index 0000000000..5ebeab22ce
+--- /dev/null
++++ b/test/components/assets/notes/index.test.tsx
+@@ -0,0 +1,76 @@
++import { render, screen } from "@testing-library/react";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++
++import { Notes } from "~/components/assets/notes";
++import { useFetcher, useLoaderData } from "@remix-run/react";
++
++// why: providing stable Remix hooks for rendering Notes component in isolation
++vi.mock("@remix-run/react", async () => {
++  const actual =
++    await vi.importActual<typeof import("@remix-run/react")>(
++      "@remix-run/react"
++    );
++
++  return {
++    ...actual,
++    useLoaderData: vi.fn(),
++    useFetcher: vi.fn(() => ({
++      Form: ({ children, ...props }: any) => <form {...props}>{children}</form>,
++      state: "idle",
++      data: null,
++      formData: null,
++      submit: vi.fn(),
++    })),
++    Link: ({ to, children, ...props }: any) => (
++      <a href={typeof to === "string" ? to : ""} {...props}>
++        {children}
++      </a>
++    ),
++  };
++});
++
++// why: isolating note creation form during Notes component tests
++vi.mock("~/components/assets/notes/new", () => ({
++  NewNote: () => <div data-testid="new-note-form" />,
++}));
++
++// why: avoiding Remix loader context requirements for user data hook
++vi.mock("~/hooks/use-user-data", () => ({
++  useUserData: vi.fn(() => ({
++    firstName: "Carlos",
++    lastName: "Virreira",
++  })),
++}));
++
++const useLoaderDataMock = vi.mocked(useLoaderData);
++const useFetcherMock = vi.mocked(useFetcher);
++
++describe("Notes", () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++    useLoaderDataMock.mockReturnValue({
++      asset: {
++        id: "asset-123",
++        title: "Studio Camera",
++        notes: [
++          {
++            id: "note-1",
++            content: "Sample",
++            type: "COMMENT",
++            createdAt: new Date(),
++            dateDisplay: "Today",
++          },
++        ],
++      },
++    });
++  });
++
++  it("renders an export button linked to the asset activity CSV", () => {
++    render(<Notes />);
++
++    expect(useFetcherMock).toHaveBeenCalled();
++    const link = screen.getByRole("link", { name: "Export activity CSV" });
++    expect(link).toHaveAttribute("download");
++    expect(link).toHaveAttribute("href", "/assets/asset-123/activity.csv");
++  });
++});
+diff --git a/test/components/booking/notes/index.test.tsx b/test/components/booking/notes/index.test.tsx
+new file mode 100644
+index 0000000000..a6ef425e79
+--- /dev/null
++++ b/test/components/booking/notes/index.test.tsx
+@@ -0,0 +1,76 @@
++import { render, screen } from "@testing-library/react";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++
++import { BookingNotes } from "~/components/booking/notes";
++import { useFetcher, useLoaderData } from "@remix-run/react";
++
++// why: supplying deterministic Remix hooks for BookingNotes component rendering
++vi.mock("@remix-run/react", async () => {
++  const actual =
++    await vi.importActual<typeof import("@remix-run/react")>(
++      "@remix-run/react"
++    );
++
++  return {
++    ...actual,
++    useLoaderData: vi.fn(),
++    useFetcher: vi.fn(() => ({
++      Form: ({ children, ...props }: any) => <form {...props}>{children}</form>,
++      state: "idle",
++      data: null,
++      formData: null,
++      submit: vi.fn(),
++    })),
++    Link: ({ to, children, ...props }: any) => (
++      <a href={typeof to === "string" ? to : ""} {...props}>
++        {children}
++      </a>
++    ),
++  };
++});
++
++// why: isolating booking note creation form while testing export button rendering
++vi.mock("~/components/booking/notes/new", () => ({
++  NewBookingNote: () => <div data-testid="new-booking-note-form" />,
++}));
++
++// why: preventing Remix loader dependency for user data hook usage
++vi.mock("~/hooks/use-user-data", () => ({
++  useUserData: vi.fn(() => ({
++    firstName: "Casey",
++    lastName: "Lee",
++  })),
++}));
++
++const useLoaderDataMock = vi.mocked(useLoaderData);
++const useFetcherMock = vi.mocked(useFetcher);
++
++describe("BookingNotes", () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++    useLoaderDataMock.mockReturnValue({
++      booking: {
++        id: "booking-42",
++        name: "Studio Session",
++        notes: [
++          {
++            id: "booking-note-1",
++            content: "Bring lenses",
++            type: "COMMENT",
++            createdAt: new Date(),
++            dateDisplay: "Today",
++          },
++        ],
++      },
++    });
++  });
++
++  it("renders a CSV export button for the active booking", () => {
++    render(<BookingNotes />);
++
++    expect(useFetcherMock).toHaveBeenCalled();
++    const link = screen.getByRole("link", { name: "Export activity CSV" });
++    expect(link).toHaveAttribute("download");
++    expect(link).toHaveAttribute("href", "/bookings/booking-42/activity.csv");
++  });
++});
+diff --git a/test/routes-tests/_layout+/assets.$assetId.activity[.csv].test.ts b/test/routes-tests/_layout+/assets.$assetId.activity[.csv].test.ts
+new file mode 100644
+index 0000000000..f66439effb
+--- /dev/null
++++ b/test/routes-tests/_layout+/assets.$assetId.activity[.csv].test.ts
+@@ -0,0 +1,115 @@
++import type { LoaderFunctionArgs } from "@remix-run/node";
++import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++
++import { db } from "~/database/db.server";
++import { getDateTimeFormat } from "~/utils/client-hints";
++import { requirePermission } from "~/utils/roles.server";
++
++// why: verifying CSV loader behavior without executing real permission checks
++vi.mock("~/utils/roles.server", () => ({
++  requirePermission: vi.fn(),
++}));
++
++// why: controlling Prisma responses for asset activity CSV loader tests
++vi.mock("~/database/db.server", () => ({
++  db: {
++    asset: {
++      findFirstOrThrow: vi.fn(),
++    },
++    note: {
++      findMany: vi.fn(),
++    },
++  },
++}));
++
++// why: stabilizing date formatting output for CSV assertions
++vi.mock("~/utils/client-hints", async () => {
++  const actual = await vi.importActual<typeof import("~/utils/client-hints")>(
++    "~/utils/client-hints"
++  );
++
++  return {
++    ...actual,
++    getDateTimeFormat: vi.fn(),
++  };
++});
++
++// why: suppress lottie animation initialization during route import
++vi.mock("lottie-react", () => ({
++  __esModule: true,
++  default: vi.fn(() => null),
++}));
++
++let loader: (typeof import("~/routes/_layout+/assets.$assetId.activity[.csv]"))["loader"];
++const requirePermissionMock = vi.mocked(requirePermission);
++const getDateTimeFormatMock = vi.mocked(getDateTimeFormat);
++const dbMock = db as unknown as {
++  asset: { findFirstOrThrow: ReturnType<typeof vi.fn> };
++  note: { findMany: ReturnType<typeof vi.fn> };
++};
++
++beforeAll(async () => {
++  ({ loader } = await import(
++    "~/routes/_layout+/assets.$assetId.activity[.csv]"
++  ));
++});
++
++describe("app/routes/_layout+/assets.$assetId.activity[.csv] loader", () => {
++  const context = {
++    getSession: () => ({ userId: "user-123" }),
++  } as LoaderFunctionArgs["context"];
++
++  beforeEach(() => {
++    vi.clearAllMocks();
++    requirePermissionMock.mockResolvedValue({
++      organizationId: "org-1",
++    } as any);
++    dbMock.asset.findFirstOrThrow.mockResolvedValue({
++      id: "asset-123",
++      title: "Test Asset",
++    });
++    dbMock.note.findMany.mockResolvedValue([
++      {
++        id: "note-1",
++        content: 'Line with "quotes"\nand newline',
++        type: "COMMENT",
++        createdAt: new Date("2024-01-02T10:00:00.000Z"),
++        user: { firstName: "Carlos", lastName: "Virreira" },
++      },
++      {
++        id: "note-2",
++        content: "System note",
++        type: "UPDATE",
++        createdAt: new Date("2024-01-01T09:30:00.000Z"),
++        user: null,
++      },
++    ] as any);
++    getDateTimeFormatMock.mockReturnValue({
++      format: (date: Date) => `formatted-${date.toISOString()}`,
++    } as Intl.DateTimeFormat);
++  });
++
++  it("returns a CSV response with formatted asset notes", async () => {
++    const response = await loader({
++      context,
++      request: new Request("https://example.com/assets/asset-123/activity.csv"),
++      params: { assetId: "asset-123" },
++    } as LoaderFunctionArgs);
++
++    expect(response.status).toBe(200);
++    expect(response.headers.get("content-type")).toBe("text/csv");
++    expect(response.headers.get("content-disposition")).toContain(
++      "Test Asset-activity"
++    );
++
++    const csv = await response.text();
++    const rows = csv.trim().split("\n");
++    expect(rows[0]).toBe("Date,Author,Type,Content");
++    expect(rows[1]).toBe(
++      '"formatted-2024-01-02T10:00:00.000Z","Carlos Virreira","COMMENT","Line with ""quotes""\\nand newline"'
++    );
++    expect(rows[2]).toBe(
++      '"formatted-2024-01-01T09:30:00.000Z","","UPDATE","System note"'
++    );
++  });
++});
+diff --git a/test/routes-tests/_layout+/bookings.$bookingId.activity[.csv].test.ts b/test/routes-tests/_layout+/bookings.$bookingId.activity[.csv].test.ts
+new file mode 100644
+index 0000000000..2cc23bf992
+--- /dev/null
++++ b/test/routes-tests/_layout+/bookings.$bookingId.activity[.csv].test.ts
+@@ -0,0 +1,117 @@
++import type { LoaderFunctionArgs } from "@remix-run/node";
++import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++
++import { db } from "~/database/db.server";
++import { getDateTimeFormat } from "~/utils/client-hints";
++import { requirePermission } from "~/utils/roles.server";
++
++// why: verifying booking note CSV loader without triggering actual permission checks
++vi.mock("~/utils/roles.server", () => ({
++  requirePermission: vi.fn(),
++}));
++
++// why: providing deterministic Prisma responses for booking activity CSV tests
++vi.mock("~/database/db.server", () => ({
++  db: {
++    booking: {
++      findFirstOrThrow: vi.fn(),
++    },
++    bookingNote: {
++      findMany: vi.fn(),
++    },
++  },
++}));
++
++// why: ensuring predictable timestamp formatting in CSV output assertions
++vi.mock("~/utils/client-hints", async () => {
++  const actual = await vi.importActual<typeof import("~/utils/client-hints")>(
++    "~/utils/client-hints"
++  );
++
++  return {
++    ...actual,
++    getDateTimeFormat: vi.fn(),
++  };
++});
++
++// why: suppress lottie animation initialization during route import
++vi.mock("lottie-react", () => ({
++  __esModule: true,
++  default: vi.fn(() => null),
++}));
++
++let loader: (typeof import("~/routes/_layout+/bookings.$bookingId.activity[.csv]"))["loader"];
++const requirePermissionMock = vi.mocked(requirePermission);
++const getDateTimeFormatMock = vi.mocked(getDateTimeFormat);
++const dbMock = db as unknown as {
++  booking: { findFirstOrThrow: ReturnType<typeof vi.fn> };
++  bookingNote: { findMany: ReturnType<typeof vi.fn> };
++};
++
++beforeAll(async () => {
++  ({ loader } = await import(
++    "~/routes/_layout+/bookings.$bookingId.activity[.csv]"
++  ));
++});
++
++describe("app/routes/_layout+/bookings.$bookingId.activity[.csv] loader", () => {
++  const context = {
++    getSession: () => ({ userId: "user-456" }),
++  } as LoaderFunctionArgs["context"];
++
++  beforeEach(() => {
++    vi.clearAllMocks();
++    requirePermissionMock.mockResolvedValue({
++      organizationId: "org-9",
++    } as any);
++    dbMock.booking.findFirstOrThrow.mockResolvedValue({
++      id: "booking-789",
++      name: "Field Shoot",
++    });
++    dbMock.bookingNote.findMany.mockResolvedValue([
++      {
++        id: "booking-note-1",
++        content: 'Packed "Lens" set\nVerify inventory',
++        type: "COMMENT",
++        createdAt: new Date("2024-02-10T08:15:00.000Z"),
++        user: { firstName: "Alex", lastName: "Stone" },
++      },
++      {
++        id: "booking-note-2",
++        content: "System update",
++        type: "UPDATE",
++        createdAt: new Date("2024-02-09T12:00:00.000Z"),
++        user: null,
++      },
++    ] as any);
++    getDateTimeFormatMock.mockReturnValue({
++      format: (date: Date) => `formatted-${date.toISOString()}`,
++    } as Intl.DateTimeFormat);
++  });
++
++  it("returns a CSV response with formatted booking notes", async () => {
++    const response = await loader({
++      context,
++      request: new Request(
++        "https://example.com/bookings/booking-789/activity.csv"
++      ),
++      params: { bookingId: "booking-789" },
++    } as LoaderFunctionArgs);
++
++    expect(response.status).toBe(200);
++    expect(response.headers.get("content-type")).toBe("text/csv");
++    expect(response.headers.get("content-disposition")).toContain(
++      "Field Shoot-activity"
++    );
++
++    const csv = await response.text();
++    const rows = csv.trim().split("\n");
++    expect(rows[0]).toBe("Date,Author,Type,Content");
++    expect(rows[1]).toBe(
++      '"formatted-2024-02-10T08:15:00.000Z","Alex Stone","COMMENT","Packed ""Lens"" set\\nVerify inventory"'
++    );
++    expect(rows[2]).toBe(
++      '"formatted-2024-02-09T12:00:00.000Z","","UPDATE","System update"'
++    );
++  });
++});

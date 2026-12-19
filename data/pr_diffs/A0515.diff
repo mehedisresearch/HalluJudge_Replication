@@ -1,0 +1,182 @@
+diff --git a/weblate/addons/models.py b/weblate/addons/models.py
+index 6774beb187b2..1889d15faee0 100644
+--- a/weblate/addons/models.py
++++ b/weblate/addons/models.py
+@@ -5,7 +5,7 @@
+ from __future__ import annotations
+ 
+ import logging
+-from collections import defaultdict
++from dataclasses import dataclass, field
+ from typing import TYPE_CHECKING, Literal
+ 
+ import sentry_sdk
+@@ -54,6 +54,23 @@
+ ADDONS = ClassLoader("WEBLATE_ADDONS", construct=False, base_class=BaseAddon)
+ 
+ 
++@dataclass
++class AddonCache:
++    """
++    Cache for add-ons associated with a component.
++
++    Stores all add-ons, their names, a name-to-addon lookup, and per-event lists.
++    """
++
++    addons: list[Addon] = field(default_factory=list)
++    names: list[str] = field(default_factory=list)
++    lookup: dict[str, Addon] = field(default_factory=dict)
++    events: dict[int, list[Addon]] = field(default_factory=dict)
++
++    def get_event(self, event: int) -> list[Addon]:
++        return self.events.get(event, [])
++
++
+ class AddonQuerySet(models.QuerySet):
+     def filter_component(self, component):
+         return self.prefetch_related("event_set").filter(component=component)
+@@ -70,7 +87,7 @@ def filter_sitewide(self):
+         )
+ 
+     def filter_event(self, component, event):
+-        return component.addons_cache[event]
++        return component.addons_cache.get_event(event)
+ 
+     def prefetch_for_components(self, components: Iterable[Component]) -> None:
+         """
+@@ -118,8 +135,7 @@ def prefetch_for_components(self, components: Iterable[Component]) -> None:
+ 
+         # Group addons by component
+         for component in components:
+-            result = defaultdict(list)
+-            result["__lookup__"] = {}
++            result = AddonCache()
+ 
+             # Build set of ancestor category IDs for this component
+             ancestor_category_ids = set()
+@@ -157,10 +173,10 @@ def prefetch_for_components(self, components: Iterable[Component]) -> None:
+                     or is_sitewide_addon
+                 ):
+                     for installed in addon.event_set.all():
+-                        result[installed.event].append(addon)
+-                    result["__all__"].append(addon)
+-                    result["__names__"].append(addon.name)
+-                    result["__lookup__"][addon.name] = addon
++                        result.events.setdefault(installed.event, []).append(addon)
++                    result.addons.append(addon)
++                    result.names.append(addon.name)
++                    result.lookup[addon.name] = addon
+ 
+             # Set the cache on the component
+             component.__dict__["addons_cache"] = result
+diff --git a/weblate/addons/tests.py b/weblate/addons/tests.py
+index 515ec74b2301..b30e56b73604 100644
+--- a/weblate/addons/tests.py
++++ b/weblate/addons/tests.py
+@@ -183,7 +183,7 @@ def test_create_category_addon(self) -> None:
+         self.assertEqual(category.addon_set.count(), 1)
+         self.assertIn("Test category", str(addon.instance))
+         self.component.drop_addons_cache()
+-        self.assertIn("weblate.base.test", self.component.addons_cache["__names__"])
++        self.assertIn("weblate.base.test", self.component.addons_cache.names)
+ 
+         sitewide = Addon.objects.filter_sitewide()
+         self.assertEqual(sitewide.count(), 0)
+@@ -250,7 +250,7 @@ def test_nested_category_addon_in_component_cache(self) -> None:
+         self.component.save()
+         NoOpAddon.create(category=parent, acting_user=self.user)
+         self.component.drop_addons_cache()
+-        self.assertIn("weblate.base.test", self.component.addons_cache["__names__"])
++        self.assertIn("weblate.base.test", self.component.addons_cache.names)
+ 
+ 
+ class IntegrationTest(TestAddonMixin, ViewTestCase):
+@@ -299,11 +299,11 @@ def test_update(self) -> None:
+         self.assertIn("po/cs.po", commit)
+ 
+     def test_crash(self) -> None:
+-        self.assertEqual([], self.component.addons_cache["__names__"])
++        self.assertEqual([], self.component.addons_cache.names)
+ 
+         addon = CrashAddon.create(component=self.component)
+         self.assertEqual(
+-            ["weblate.base.crash"], self.component.addons_cache["__names__"]
++            ["weblate.base.crash"], self.component.addons_cache.names
+         )
+         self.assertTrue(Addon.objects.filter(name=CrashAddon.name).exists())
+ 
+@@ -317,7 +317,7 @@ def test_crash(self) -> None:
+             user=None,
+         )
+ 
+-        self.assertEqual([], self.component.addons_cache["__names__"])
++        self.assertEqual([], self.component.addons_cache.names)
+         self.assertFalse(Addon.objects.filter(name=CrashAddon.name).exists())
+ 
+     def test_process_error(self) -> None:
+diff --git a/weblate/trans/forms.py b/weblate/trans/forms.py
+index 27b28ffc29c1..ab7faacf39a4 100644
+--- a/weblate/trans/forms.py
++++ b/weblate/trans/forms.py
+@@ -3038,7 +3038,7 @@ def get_template_context(self, obj):
+         context = super().get_template_context(obj)
+         context["languages_addon"] = any(
+             addon.name == "weblate.consistency.languages"
+-            for addon in obj.component.addons_cache["__all__"]
++            for addon in obj.component.addons_cache.addons
+         )
+         return context
+ 
+diff --git a/weblate/trans/guide.py b/weblate/trans/guide.py
+index 49f6d43bfaa6..cce286d48e28 100644
+--- a/weblate/trans/guide.py
++++ b/weblate/trans/guide.py
+@@ -255,7 +255,7 @@ class AddonGuideline(Guideline):
+     url = "addons"
+ 
+     def is_passing(self):
+-        return self.addon in self.component.addons_cache["__names__"]
++        return self.addon in self.component.addons_cache.names
+ 
+     def is_relevant(self):
+         if self.addon not in ADDONS:
+diff --git a/weblate/trans/models/component.py b/weblate/trans/models/component.py
+index 5fc67c98cdd8..bf32cd2576a7 100644
+--- a/weblate/trans/models/component.py
++++ b/weblate/trans/models/component.py
+@@ -150,7 +150,7 @@
+ 
+     from django_stubs_ext import StrOrPromise
+ 
+-    from weblate.addons.models import Addon
++    from weblate.addons.models import Addon, AddonCache
+     from weblate.auth.models import AuthenticatedHttpRequest, User
+     from weblate.checks.base import BaseCheck
+     from weblate.formats.base import TranslationFormat
+@@ -3728,7 +3728,7 @@ def after_save(
+             # Run automatically installed addons. They are run upon installation,
+             # but there are no translations created at that point. This complements
+             # installation in install_autoaddon.
+-            for addon in self.addons_cache["__all__"]:
++            for addon in self.addons_cache.addons:
+                 # Skip addons installed elsewhere (repo/project wide)
+                 if addon.component_id != self.id:
+                     continue
+@@ -4244,7 +4244,7 @@ def guidelines(self):
+         return [guide(self) for guide in GUIDELINES]
+ 
+     @cached_property
+-    def addons_cache(self):
++    def addons_cache(self) -> AddonCache:
+         from weblate.addons.models import Addon
+ 
+         # Use prefetch_for_components to populate the cache
+@@ -4253,7 +4253,7 @@ def addons_cache(self):
+         return self.__dict__["addons_cache"]
+ 
+     def get_addon(self, name: str) -> Addon | None:
+-        return self.addons_cache["__lookup__"].get(name)
++        return self.addons_cache.lookup.get(name)
+ 
+     def schedule_sync_terminology(self) -> None:
+         """Trigger terminology sync in the background."""

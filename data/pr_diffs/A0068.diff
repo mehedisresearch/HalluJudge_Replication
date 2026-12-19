@@ -1,0 +1,724 @@
+diff --git a/services/banco-central/index.js b/services/banco-central/index.js
+index 56c2461f3..d53b15ac1 100644
+--- a/services/banco-central/index.js
++++ b/services/banco-central/index.js
+@@ -9,23 +9,23 @@ const formatCsvFile = (file) => {
+   return file
+     .filter(([ispb, name, code]) => ispb && code)
+     .map(
+-    ([
+-      ispb, // ISPB
+-      name, // Nome_Reduzido
+-      code, // Número_Código // Participa_da_Compe // Acesso_Principal
+-      ,
+-      ,
+-      fullName, // Nome_Extenso // Início_da_Operação
+-      ,
+-    ]) => {
+-      return {
+-        ispb,
+-        name: name && name.trim(),
+-        code: Number(code),
+-        fullName: fullName && fullName.trim().replace(/\\"|"/g, ''), // Remove aspas
+-      };
+-    }
+-  );
++      ([
++        ispb, // ISPB
++        name, // Nome_Reduzido
++        code, // Número_Código // Participa_da_Compe // Acesso_Principal
++        ,
++        ,
++        fullName, // Nome_Extenso // Início_da_Operação
++        ,
++      ]) => {
++        return {
++          ispb,
++          name: name && name.trim(),
++          code: Number(code),
++          fullName: fullName && fullName.trim().replace(/\\"|"/g, ''), // Remove aspas
++        };
++      }
++    );
+ };
+ 
+ export const getBanksData = async () => {
+diff --git a/services/isbn/cbl.js b/services/isbn/cbl.js
+index 31b74ce92..49cd6a7fa 100644
+--- a/services/isbn/cbl.js
++++ b/services/isbn/cbl.js
+@@ -68,54 +68,76 @@ function parseLocation(city, state) {
+  * @returns The book details if found.
+  */
+ export default async function searchInCbl(isbn) {
+-  const isbn13 = isbn.length === 10 ? convertIsbn10ToIsbn13(isbn) : isbn;
+-  const isbn10 = isbn.length === 13 ? convertIsbn13ToIsbn10(isbn) : isbn;
+-
+-  // Try to mimic the CBL website request.
+-  const searchPayload = {
+-    count: true,
+-    facets: ['Imprint,count:50', 'Authors,count:50'],
+-    filter: '',
+-    orderby: null,
+-    queryType: 'full',
+-    search: `${isbn13} OR ${isbn10}`,
+-    searchFields: 'FormattedKey,RowKey',
+-    searchMode: 'any',
+-    select: '*',
+-    skip: 0,
+-    top: 12,
+-  };
++  try {
++    const isbn13 = isbn.length === 10 ? convertIsbn10ToIsbn13(isbn) : isbn;
++    const isbn10 = isbn.length === 13 ? convertIsbn13ToIsbn10(isbn) : isbn;
+ 
+-  const response = await axios.post(API_SEARCH_URL, searchPayload, {
+-    headers: {
+-      Accept: 'application/json',
+-      'Api-Key': API_KEY,
+-    },
+-  });
++    // Try to mimic the CBL website request.
++    const searchPayload = {
++      count: true,
++      facets: ['Imprint,count:50', 'Authors,count:50'],
++      filter: '',
++      orderby: null,
++      queryType: 'full',
++      search: `${isbn13} OR ${isbn10}`,
++      searchFields: 'FormattedKey,RowKey',
++      searchMode: 'any',
++      select: '*',
++      skip: 0,
++      top: 12,
++    };
+ 
+-  if (!response.data.value || !response.data.value[0]) {
+-    throw new NotFoundError({ message: 'ISBN não encontrado' });
+-  }
++    const response = await axios.post(API_SEARCH_URL, searchPayload, {
++      headers: {
++        Accept: 'application/json',
++        'Api-Key': API_KEY,
++      },
++      timeout: 5000,
++    });
+ 
+-  const cblBook = response.data.value[0];
++    if (!response.data.value || !response.data.value[0]) {
++      throw new NotFoundError({ message: 'ISBN não encontrado' });
++    }
+ 
+-  return {
+-    isbn: cblBook.RowKey,
+-    title: cblBook.Title,
+-    subtitle: cblBook.Subtitle,
+-    authors: cblBook.Authors,
+-    publisher: cblBook.Imprint,
+-    synopsis: cblBook.Sinopse,
+-    dimensions: parseDimensions(cblBook.Dimensao),
+-    year: cblBook.Ano ? parseInt(cblBook.Ano, 10) : null,
+-    format: cblBook.Formato === 'Papel' ? 'PHYSICAL' : 'DIGITAL',
+-    page_count: cblBook.Paginas ? parseInt(cblBook.Paginas, 10) : null,
+-    subjects: [cblBook.Subject]
+-      .concat(cblBook.PalavrasChave || [])
+-      .filter(Boolean),
+-    location: parseLocation(cblBook.Cidade, cblBook.UF),
+-    retail_price: null,
+-    cover_url: null,
+-    provider: 'cbl',
+-  };
++    const cblBook = response.data.value[0];
++
++    return {
++      isbn: cblBook.RowKey,
++      title: cblBook.Title,
++      subtitle: cblBook.Subtitle,
++      authors: cblBook.Authors,
++      publisher: cblBook.Imprint,
++      synopsis: cblBook.Sinopse,
++      dimensions: parseDimensions(cblBook.Dimensao),
++      year: cblBook.Ano ? parseInt(cblBook.Ano, 10) : null,
++      format: cblBook.Formato === 'Papel' ? 'PHYSICAL' : 'DIGITAL',
++      page_count: cblBook.Paginas ? parseInt(cblBook.Paginas, 10) : null,
++      subjects: [cblBook.Subject]
++        .concat(cblBook.PalavrasChave || [])
++        .filter(Boolean),
++      location: parseLocation(cblBook.Cidade, cblBook.UF),
++      retail_price: null,
++      cover_url: null,
++      provider: 'cbl',
++    };
++  } catch (error) {
++    // Log the error for debugging
++    console.error('[cbl] Error fetching ISBN:', {
++      isbn,
++      error: error.message,
++      code: error.code,
++      status: error.response?.status,
++    });
++
++    // If it's already a NotFoundError, re-throw it
++    if (error instanceof NotFoundError) {
++      throw error;
++    }
++
++    // For network errors, timeouts, DNS issues, or API errors (like 500),
++    // convert them to NotFoundError so the system can try other providers
++    throw new NotFoundError({
++      message: 'ISBN não encontrado',
++    });
++  }
+ }
+diff --git a/services/isbn/googleBooks.js b/services/isbn/googleBooks.js
+index 84c113a7b..ae8ace2f4 100644
+--- a/services/isbn/googleBooks.js
++++ b/services/isbn/googleBooks.js
+@@ -47,44 +47,67 @@ function parsePrice(saleInfo) {
+  * @returns The book details if found.
+  */
+ export default async function searchInGoogleBooks(isbn) {
+-  const response = await axios.get(API_SEARCH_URL, {
+-    params: { q: `isbn:${isbn}`, country: 'BR' },
+-    headers: { Accept: 'application/json' },
+-  });
++  try {
++    const response = await axios.get(API_SEARCH_URL, {
++      params: { q: `isbn:${isbn}`, country: 'BR' },
++      headers: { Accept: 'application/json' },
++      timeout: 5000,
++    });
+ 
+-  if (!response.data.items || !response.data.items[0]) {
+-    throw new NotFoundError({ message: 'ISBN não encontrado' });
+-  }
++    if (!response.data.items || !response.data.items[0]) {
++      throw new NotFoundError({ message: 'ISBN não encontrado' });
++    }
+ 
+-  const gbBook = response.data.items[0];
++    const gbBook = response.data.items[0];
+ 
+-  const { volumeInfo } = gbBook;
++    const { volumeInfo } = gbBook;
+ 
+-  const coverUrl =
+-    volumeInfo.imageLinks.extraLarge ||
+-    volumeInfo.imageLinks.large ||
+-    volumeInfo.imageLinks.medium ||
+-    volumeInfo.imageLinks.small ||
+-    volumeInfo.imageLinks.thumbnail ||
+-    volumeInfo.imageLinks.smallThumbnail;
++    const coverUrl =
++      volumeInfo.imageLinks &&
++      (volumeInfo.imageLinks.extraLarge ||
++        volumeInfo.imageLinks.large ||
++        volumeInfo.imageLinks.medium ||
++        volumeInfo.imageLinks.small ||
++        volumeInfo.imageLinks.thumbnail ||
++        volumeInfo.imageLinks.smallThumbnail);
+ 
+-  return {
+-    isbn,
+-    title: volumeInfo.title.trim(),
+-    subtitle: null,
+-    authors: volumeInfo.authors,
+-    publisher: volumeInfo.publisher,
+-    synopsis: volumeInfo.description,
+-    dimensions: parseDimensions(volumeInfo.dimensions),
+-    year:
+-      volumeInfo.publishedDate &&
+-      parseInt(volumeInfo.publishedDate.substring(0, 4), 10),
+-    format: volumeInfo.dimensions ? 'PHYSICAL' : 'DIGITAL',
+-    page_count: volumeInfo.pageCount,
+-    subjects: volumeInfo.categories,
+-    location: null,
+-    retail_price: parsePrice(gbBook.saleInfo),
+-    cover_url: coverUrl && coverUrl.replace('http://', 'https://'),
+-    provider: 'google-books',
+-  };
++    return {
++      isbn,
++      title: volumeInfo.title.trim(),
++      subtitle: null,
++      authors: volumeInfo.authors,
++      publisher: volumeInfo.publisher,
++      synopsis: volumeInfo.description,
++      dimensions: parseDimensions(volumeInfo.dimensions),
++      year:
++        volumeInfo.publishedDate &&
++        parseInt(volumeInfo.publishedDate.substring(0, 4), 10),
++      format: volumeInfo.dimensions ? 'PHYSICAL' : 'DIGITAL',
++      page_count: volumeInfo.pageCount,
++      subjects: volumeInfo.categories,
++      location: null,
++      retail_price: parsePrice(gbBook.saleInfo),
++      cover_url: coverUrl && coverUrl.replace('http://', 'https://'),
++      provider: 'google-books',
++    };
++  } catch (error) {
++    // Log the error for debugging
++    console.error('[google-books] Error fetching ISBN:', {
++      isbn,
++      error: error.message,
++      code: error.code,
++      status: error.response?.status,
++    });
++
++    // If it's already a NotFoundError, re-throw it
++    if (error instanceof NotFoundError) {
++      throw error;
++    }
++
++    // For network errors, timeouts, DNS issues, or API errors (like 500),
++    // convert them to NotFoundError so the system can try other providers
++    throw new NotFoundError({
++      message: 'ISBN não encontrado',
++    });
++  }
+ }
+diff --git a/services/isbn/mercadoEditorial.js b/services/isbn/mercadoEditorial.js
+index 09d047fce..04a8c01fd 100644
+--- a/services/isbn/mercadoEditorial.js
++++ b/services/isbn/mercadoEditorial.js
+@@ -53,42 +53,66 @@ function parsePrice(currency, price) {
+  * @returns The book details if found.
+  */
+ export default async function searchInMercadoEditorial(isbn) {
+-  const response = await axios.get(API_SEARCH_URL, {
+-    params: { isbn },
+-    headers: { Accept: 'application/json' },
+-  });
++  try {
++    const response = await axios.get(API_SEARCH_URL, {
++      params: { isbn },
++      headers: { Accept: 'application/json' },
++      timeout: 5000,
++    });
+ 
+-  if (!response.data.books || !response.data.books[0]) {
+-    throw new NotFoundError({ message: 'ISBN não encontrado' });
+-  }
++    if (!response.data.books || !response.data.books[0]) {
++      throw new NotFoundError({ message: 'ISBN não encontrado' });
++    }
+ 
+-  const meBook = response.data.books[0];
++    const meBook = response.data.books[0];
+ 
+-  return {
+-    isbn: meBook.isbn,
+-    title: meBook.titulo,
+-    subtitle:
+-      meBook.subtitulo && meBook.subtitulo.length > 0 ? meBook.subtitulo : null,
+-    authors: meBook.contribuicao.map(
+-      (contributor) => `${contributor.nome} ${contributor.sobrenome}`
+-    ),
+-    publisher: meBook.editora.nome_fantasia,
+-    synopsis: meBook.sinopse,
+-    dimensions: parseDimensions(meBook.medidas),
+-    year: meBook.ano_edicao ? parseInt(meBook.ano_edicao, 10) : null,
+-    format: meBook.formato === 'BOOK' ? 'PHYSICAL' : 'DIGITAL',
+-    page_count:
+-      meBook.medidas && meBook.medidas.paginas
+-        ? parseInt(meBook.medidas.paginas, 10)
+-        : null,
+-    subjects:
+-      meBook.catalogacao && meBook.catalogacao.palavras_chave.split(','),
+-    location: null,
+-    retail_price: parsePrice(meBook.moeda, meBook.preco),
+-    cover_url:
+-      meBook.imagens &&
+-      meBook.imagens.imagem_primeira_capa &&
+-      meBook.imagens.imagem_primeira_capa.grande,
+-    provider: 'mercado-editorial',
+-  };
++    return {
++      isbn: meBook.isbn,
++      title: meBook.titulo,
++      subtitle:
++        meBook.subtitulo && meBook.subtitulo.length > 0
++          ? meBook.subtitulo
++          : null,
++      authors: meBook.contribuicao.map(
++        (contributor) => `${contributor.nome} ${contributor.sobrenome}`
++      ),
++      publisher: meBook.editora.nome_fantasia,
++      synopsis: meBook.sinopse,
++      dimensions: parseDimensions(meBook.medidas),
++      year: meBook.ano_edicao ? parseInt(meBook.ano_edicao, 10) : null,
++      format: meBook.formato === 'BOOK' ? 'PHYSICAL' : 'DIGITAL',
++      page_count:
++        meBook.medidas && meBook.medidas.paginas
++          ? parseInt(meBook.medidas.paginas, 10)
++          : null,
++      subjects:
++        meBook.catalogacao && meBook.catalogacao.palavras_chave.split(','),
++      location: null,
++      retail_price: parsePrice(meBook.moeda, meBook.preco),
++      cover_url:
++        meBook.imagens &&
++        meBook.imagens.imagem_primeira_capa &&
++        meBook.imagens.imagem_primeira_capa.grande,
++      provider: 'mercado-editorial',
++    };
++  } catch (error) {
++    // Log the error for debugging
++    console.error('[mercado-editorial] Error fetching ISBN:', {
++      isbn,
++      error: error.message,
++      code: error.code,
++      status: error.response?.status,
++    });
++
++    // If it's already a NotFoundError, re-throw it
++    if (error instanceof NotFoundError) {
++      throw error;
++    }
++
++    // For network errors, timeouts, DNS issues, or API errors (like 500),
++    // convert them to NotFoundError so the system can try other providers
++    throw new NotFoundError({
++      message: 'ISBN não encontrado',
++    });
++  }
+ }
+diff --git a/services/isbn/openLibrary.js b/services/isbn/openLibrary.js
+index 2d9a36a75..e429f3b7e 100644
+--- a/services/isbn/openLibrary.js
++++ b/services/isbn/openLibrary.js
+@@ -52,51 +52,76 @@ function parseYear(publishDate) {
+  * @returns The book details if found.
+  */
+ export default async function searchInOpenLibrary(isbn) {
+-  const bibKey = `ISBN:${isbn}`;
+-
+-  const response = await axios.get(API_SEARCH_URL, {
+-    params: {
+-      bibkeys: bibKey,
+-      jscmd: 'data',
+-      format: 'json',
+-    },
+-    headers: { Accept: 'application/json' },
+-  });
+-
+-  if (Object.keys(response.data).length === 0 || !response.data[bibKey]) {
+-    throw new NotFoundError({ message: 'ISBN não encontrado' });
+-  }
+-
+-  const olBook = response.data[bibKey];
++  try {
++    const bibKey = `ISBN:${isbn}`;
+ 
+-  const { data: details } = await axios.get(
+-    `${API_BASE_URL}/isbn/${isbn}.json`,
+-    {
+-      headers: {
+-        Accept: 'application/json',
++    const response = await axios.get(API_SEARCH_URL, {
++      params: {
++        bibkeys: bibKey,
++        jscmd: 'data',
++        format: 'json',
+       },
++      headers: { Accept: 'application/json' },
++      timeout: 5000,
++    });
++
++    if (Object.keys(response.data).length === 0 || !response.data[bibKey]) {
++      throw new NotFoundError({ message: 'ISBN não encontrado' });
+     }
+-  );
+ 
+-  return {
+-    isbn,
+-    title: olBook.title,
+-    subtitle: olBook.subtitle,
+-    authors: olBook.authors.map((contributor) => contributor.name),
+-    publisher: olBook.publishers.map((publisher) => publisher.name).join(' & '),
+-    synopsis: details.description && details.description.value,
+-    dimensions: parseDimensions(details.physical_dimensions),
+-    year: parseYear(olBook.publish_date),
+-    format: 'PHYSICAL',
+-    page_count: olBook.number_of_pages,
+-    subjects: (olBook.subjects || []).map((subject) => subject.name),
+-    location:
+-      olBook.publish_places &&
+-      olBook.publish_places[0] &&
+-      olBook.publish_places[0].name &&
+-      olBook.publish_places[0].name.replace('Brazil', 'Brasil'),
+-    retail_price: null,
+-    cover_url: olBook.cover && olBook.cover.large,
+-    provider: 'open-library',
+-  };
++    const olBook = response.data[bibKey];
++
++    const { data: details } = await axios.get(
++      `${API_BASE_URL}/isbn/${isbn}.json`,
++      {
++        headers: {
++          Accept: 'application/json',
++        },
++        timeout: 5000,
++      }
++    );
++
++    return {
++      isbn,
++      title: olBook.title,
++      subtitle: olBook.subtitle,
++      authors: olBook.authors.map((contributor) => contributor.name),
++      publisher: olBook.publishers
++        .map((publisher) => publisher.name)
++        .join(' & '),
++      synopsis: details.description && details.description.value,
++      dimensions: parseDimensions(details.physical_dimensions),
++      year: parseYear(olBook.publish_date),
++      format: 'PHYSICAL',
++      page_count: olBook.number_of_pages,
++      subjects: (olBook.subjects || []).map((subject) => subject.name),
++      location:
++        olBook.publish_places &&
++        olBook.publish_places[0] &&
++        olBook.publish_places[0].name &&
++        olBook.publish_places[0].name.replace('Brazil', 'Brasil'),
++      retail_price: null,
++      cover_url: olBook.cover && olBook.cover.large,
++      provider: 'open-library',
++    };
++  } catch (error) {
++    // Log the error for debugging
++    console.error('[open-library] Error fetching ISBN:', {
++      isbn,
++      error: error.message,
++      code: error.code,
++      status: error.response?.status,
++    });
++
++    // If it's already a NotFoundError, re-throw it
++    if (error instanceof NotFoundError) {
++      throw error;
++    }
++
++    // For network errors, timeouts, DNS issues, or API errors (like 500),
++    // convert them to NotFoundError so the system can try other providers
++    throw new NotFoundError({
++      message: 'ISBN não encontrado',
++    });
++  }
+ }
+diff --git a/tests/cpetc/aeroporto-v1.test.js b/tests/cpetc/aeroporto-v1.test.js
+index 2e4ec6eea..553d3cec4 100644
+--- a/tests/cpetc/aeroporto-v1.test.js
++++ b/tests/cpetc/aeroporto-v1.test.js
+@@ -7,19 +7,31 @@ let shouldSkipTests = true; // Default to skip for safety
+ beforeAll(async () => {
+   try {
+     // Quick health check for CPTEC service
+-    const response = await axios.get('http://servicos.cptec.inpe.br/XML/listaCidades?city=brasilia', {
+-      timeout: 2000, // Short timeout to fail fast on DNS issues
+-    });
+-    
++    const response = await axios.get(
++      'http://servicos.cptec.inpe.br/XML/listaCidades?city=brasilia',
++      {
++        timeout: 2000, // Short timeout to fail fast on DNS issues
++      }
++    );
++
+     if (response.status === 200) {
+       shouldSkipTests = false;
+       console.log('✅ CPTEC service is available - running tests');
+     }
+   } catch (error) {
+-    if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET') {
+-      console.warn('⚠️  CPTEC service unavailable (network/DNS issue) - skipping tests');
++    if (
++      error.code === 'ENOTFOUND' ||
++      error.code === 'ECONNREFUSED' ||
++      error.code === 'ECONNRESET'
++    ) {
++      console.warn(
++        '⚠️  CPTEC service unavailable (network/DNS issue) - skipping tests'
++      );
+     } else {
+-      console.warn('⚠️  CPTEC service health check failed - skipping tests:', error.message);
++      console.warn(
++        '⚠️  CPTEC service health check failed - skipping tests:',
++        error.message
++      );
+     }
+     shouldSkipTests = true;
+   }
+diff --git a/tests/cpetc/cidade-v1.test.js b/tests/cpetc/cidade-v1.test.js
+index 85905f6e5..44e390ff4 100644
+--- a/tests/cpetc/cidade-v1.test.js
++++ b/tests/cpetc/cidade-v1.test.js
+@@ -7,19 +7,31 @@ let shouldSkipTests = true; // Default to skip for safety
+ beforeAll(async () => {
+   try {
+     // Quick health check for CPTEC service
+-    const response = await axios.get('http://servicos.cptec.inpe.br/XML/listaCidades?city=brasilia', {
+-      timeout: 2000, // Short timeout to fail fast on DNS issues
+-    });
+-    
++    const response = await axios.get(
++      'http://servicos.cptec.inpe.br/XML/listaCidades?city=brasilia',
++      {
++        timeout: 2000, // Short timeout to fail fast on DNS issues
++      }
++    );
++
+     if (response.status === 200) {
+       shouldSkipTests = false;
+       console.log('✅ CPTEC service is available - running tests');
+     }
+   } catch (error) {
+-    if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET') {
+-      console.warn('⚠️  CPTEC service unavailable (network/DNS issue) - skipping tests');
++    if (
++      error.code === 'ENOTFOUND' ||
++      error.code === 'ECONNREFUSED' ||
++      error.code === 'ECONNRESET'
++    ) {
++      console.warn(
++        '⚠️  CPTEC service unavailable (network/DNS issue) - skipping tests'
++      );
+     } else {
+-      console.warn('⚠️  CPTEC service health check failed - skipping tests:', error.message);
++      console.warn(
++        '⚠️  CPTEC service health check failed - skipping tests:',
++        error.message
++      );
+     }
+     shouldSkipTests = true;
+   }
+diff --git a/tests/cpetc/ondas-v1.test.js b/tests/cpetc/ondas-v1.test.js
+index 3c4aed699..b39f7fe04 100644
+--- a/tests/cpetc/ondas-v1.test.js
++++ b/tests/cpetc/ondas-v1.test.js
+@@ -7,19 +7,31 @@ let shouldSkipTests = true; // Default to skip for safety
+ beforeAll(async () => {
+   try {
+     // Quick health check for CPTEC service
+-    const response = await axios.get('http://servicos.cptec.inpe.br/XML/listaCidades?city=brasilia', {
+-      timeout: 2000, // Short timeout to fail fast on DNS issues
+-    });
+-    
++    const response = await axios.get(
++      'http://servicos.cptec.inpe.br/XML/listaCidades?city=brasilia',
++      {
++        timeout: 2000, // Short timeout to fail fast on DNS issues
++      }
++    );
++
+     if (response.status === 200) {
+       shouldSkipTests = false;
+       console.log('✅ CPTEC service is available - running tests');
+     }
+   } catch (error) {
+-    if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET') {
+-      console.warn('⚠️  CPTEC service unavailable (network/DNS issue) - skipping tests');
++    if (
++      error.code === 'ENOTFOUND' ||
++      error.code === 'ECONNREFUSED' ||
++      error.code === 'ECONNRESET'
++    ) {
++      console.warn(
++        '⚠️  CPTEC service unavailable (network/DNS issue) - skipping tests'
++      );
+     } else {
+-      console.warn('⚠️  CPTEC service health check failed - skipping tests:', error.message);
++      console.warn(
++        '⚠️  CPTEC service health check failed - skipping tests:',
++        error.message
++      );
+     }
+     shouldSkipTests = true;
+   }
+diff --git a/tests/cpetc/previsao-v1.test.js b/tests/cpetc/previsao-v1.test.js
+index d60d83d3c..401b28619 100644
+--- a/tests/cpetc/previsao-v1.test.js
++++ b/tests/cpetc/previsao-v1.test.js
+@@ -7,19 +7,31 @@ let shouldSkipTests = true; // Default to skip for safety
+ beforeAll(async () => {
+   try {
+     // Quick health check for CPTEC service
+-    const response = await axios.get('http://servicos.cptec.inpe.br/XML/listaCidades?city=brasilia', {
+-      timeout: 2000, // Short timeout to fail fast on DNS issues
+-    });
+-    
++    const response = await axios.get(
++      'http://servicos.cptec.inpe.br/XML/listaCidades?city=brasilia',
++      {
++        timeout: 2000, // Short timeout to fail fast on DNS issues
++      }
++    );
++
+     if (response.status === 200) {
+       shouldSkipTests = false;
+       console.log('✅ CPTEC service is available - running tests');
+     }
+   } catch (error) {
+-    if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET') {
+-      console.warn('⚠️  CPTEC service unavailable (network/DNS issue) - skipping tests');
++    if (
++      error.code === 'ENOTFOUND' ||
++      error.code === 'ECONNREFUSED' ||
++      error.code === 'ECONNRESET'
++    ) {
++      console.warn(
++        '⚠️  CPTEC service unavailable (network/DNS issue) - skipping tests'
++      );
+     } else {
+-      console.warn('⚠️  CPTEC service health check failed - skipping tests:', error.message);
++      console.warn(
++        '⚠️  CPTEC service health check failed - skipping tests:',
++        error.message
++      );
+     }
+     shouldSkipTests = true;
+   }
+diff --git a/tests/ibge-uf-v1.test.js b/tests/ibge-uf-v1.test.js
+index c4c1da0ce..f0dd4122b 100644
+--- a/tests/ibge-uf-v1.test.js
++++ b/tests/ibge-uf-v1.test.js
+@@ -9,19 +9,31 @@ let shouldSkipTests = true; // Default to skip for safety
+ beforeAll(async () => {
+   try {
+     // Quick health check for IBGE service
+-    const response = await axios.get('https://servicodados.ibge.gov.br/api/v1/localidades/estados', {
+-      timeout: 2000, // Short timeout to fail fast on DNS issues
+-    });
+-    
++    const response = await axios.get(
++      'https://servicodados.ibge.gov.br/api/v1/localidades/estados',
++      {
++        timeout: 2000, // Short timeout to fail fast on DNS issues
++      }
++    );
++
+     if (response.status === 200) {
+       shouldSkipTests = false;
+       console.log('✅ IBGE service is available - running tests');
+     }
+   } catch (error) {
+-    if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET') {
+-      console.warn('⚠️  IBGE service unavailable (network/DNS issue) - skipping tests');
++    if (
++      error.code === 'ENOTFOUND' ||
++      error.code === 'ECONNREFUSED' ||
++      error.code === 'ECONNRESET'
++    ) {
++      console.warn(
++        '⚠️  IBGE service unavailable (network/DNS issue) - skipping tests'
++      );
+     } else {
+-      console.warn('⚠️  IBGE service health check failed - skipping tests:', error.message);
++      console.warn(
++        '⚠️  IBGE service health check failed - skipping tests:',
++        error.message
++      );
+     }
+     shouldSkipTests = true;
+   }

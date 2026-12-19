@@ -1,0 +1,929 @@
+diff --git a/.claude/skills/rank-llm-eval/SKILL.md b/.claude/skills/rank-llm-eval/SKILL.md
+new file mode 100644
+index 00000000..239d9f8e
+--- /dev/null
++++ b/.claude/skills/rank-llm-eval/SKILL.md
+@@ -0,0 +1,67 @@
++---
++name: rank-llm-eval
++description: Use when analyzing rank_llm evaluation outputs across runs or models. Covers aggregated trec_eval JSONL files, response-analysis metrics, retrieval-cache handoff files, and side-by-side comparison of stored evaluation artifacts.
++---
++
++# rank_llm Eval
++
++Analyze and compare RankLLM evaluation outputs across models, prompt templates, or retrieval settings.
++
++## When to Use
++
++- After `rank-llm evaluate`
++- After `rank-llm analyze`
++- When comparing two rerank runs or model variants
++- When checking whether a retrieval-cache or rerank artifact is ready for downstream evaluation
++
++## What It Does
++
++### Aggregated Metric Comparison
++
++- Load two `trec_eval_aggregated_results_<model>.jsonl` files
++- Compare per-file metric values side by side
++- Report deltas for metrics such as `ndcg_cut_10`, `map_cut_100`, or recall-style scores
++
++### Response Analysis Interpretation
++
++- Read `analyze` summaries and error counts
++- Flag mixed valid and malformed outputs when `partial_success` appears
++- Separate response-format problems from ranking-quality problems
++
++### Retrieval Handoff Checks
++
++- Confirm that a run has the expected rerank JSONL or TREC artifacts before aggregation
++- Confirm that cached retrieval JSON exists when evaluation depends on precomputed retrieval results
++
++## Usage
++
++Compare two evaluation outputs:
++
++```bash
++python3 .claude/skills/rank-llm-eval/scripts/compare.py \
++  --run-a trec_eval_aggregated_results_a.jsonl \
++  --run-b trec_eval_aggregated_results_b.jsonl
++```
++
++Or use the CLI directly:
++
++```bash
++rank-llm evaluate --model-name castorini/rank_zephyr_7b_v1_full
++rank-llm analyze --files invocations.json --verbose
++rank-llm view rerank_results.jsonl
++```
++
++## Reference Files
++
++- `references/metrics.md` - Metric names, output files, and interpretation guidance
++
++## Comparison Script
++
++See `scripts/compare.py` for the side-by-side comparison tool.
++
++## Gotchas
++
++- `evaluate` aggregates stored rerank outputs. It does not execute reranking by itself.
++- Comparing two aggregated evaluation files only makes sense when both runs cover the same datasets or TREC output files.
++- `analyze` focuses on response and parsing quality, not ranking quality. A clean `analyze` result does not imply good `ndcg_cut_10`.
++- `partial_success` means some responses were usable and some were malformed. Treat that as a data-quality issue before reading too much into the metric deltas.
+diff --git a/.claude/skills/rank-llm-eval/references/metrics.md b/.claude/skills/rank-llm-eval/references/metrics.md
+new file mode 100644
+index 00000000..8eea1a95
+--- /dev/null
++++ b/.claude/skills/rank-llm-eval/references/metrics.md
+@@ -0,0 +1,45 @@
++# rank_llm Evaluation Outputs
++
++## `rank-llm evaluate`
++
++The CLI aggregates `trec_eval` metrics from stored rerank outputs and writes:
++
++```text
++trec_eval_aggregated_results_<model>.jsonl
++```
++
++Each JSONL record contains:
++
++- `file`: the evaluated run file
++- `result`: a list of metric objects
++
++Typical metric names include:
++
++- `ndcg_cut_10`
++- `map_cut_100`
++- `recall_20`
++
++Interpretation:
++
++- prefer comparing the same metric across the same evaluated files
++- do not compare a DL19 run to a DL20 run and treat the delta as meaningful
++
++## `rank-llm analyze`
++
++The CLI reports response-analysis metrics over stored files. These are useful for:
++
++- malformed output counts
++- parsing failures
++- coarse sanity checks on invocation quality
++
++Interpretation:
++
++- good analysis metrics do not guarantee strong ranking metrics
++- `partial_success` means at least some records were malformed but the command still extracted usable information
++
++## Evaluation Readiness Checklist
++
++- rerank output exists and is structurally valid
++- TREC run file exists when downstream tooling expects one
++- aggregated evaluation files being compared cover the same benchmark slices
++- response analysis does not reveal systemic parsing failures
+diff --git a/.claude/skills/rank-llm-eval/scripts/compare.py b/.claude/skills/rank-llm-eval/scripts/compare.py
+new file mode 100755
+index 00000000..0ccdd339
+--- /dev/null
++++ b/.claude/skills/rank-llm-eval/scripts/compare.py
+@@ -0,0 +1,85 @@
++#!/usr/bin/env python3
++"""Compare two RankLLM aggregated evaluation JSONL files side by side."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++
++def load_metrics(path: str) -> dict[str, dict[str, float]]:
++    by_file: dict[str, dict[str, float]] = {}
++    for line_number, line in enumerate(
++        Path(path).read_text(encoding="utf-8").splitlines(),
++        start=1,
++    ):
++        stripped = line.strip()
++        if not stripped:
++            continue
++        try:
++            record = json.loads(stripped)
++        except json.JSONDecodeError as exc:
++            raise ValueError(f"{path}: invalid JSON on line {line_number}: {exc.msg}") from exc
++        file_name = record.get("file")
++        results = record.get("result", [])
++        if not isinstance(file_name, str) or not isinstance(results, list):
++            raise ValueError(f"{path}: malformed record on line {line_number}")
++        metric_map: dict[str, float] = {}
++        for item in results:
++            if not isinstance(item, dict):
++                continue
++            metric = item.get("metric")
++            value = item.get("value")
++            if not isinstance(metric, str):
++                continue
++            try:
++                metric_map[metric] = float(value)
++            except (TypeError, ValueError):
++                continue
++        by_file[file_name] = metric_map
++    return by_file
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser(
++        description="Compare two RankLLM aggregated evaluation JSONL files"
++    )
++    parser.add_argument("--run-a", required=True, help="First aggregated JSONL file")
++    parser.add_argument("--run-b", required=True, help="Second aggregated JSONL file")
++    args = parser.parse_args()
++
++    try:
++        run_a = load_metrics(args.run_a)
++        run_b = load_metrics(args.run_b)
++    except ValueError as exc:
++        print(str(exc), file=sys.stderr)
++        raise SystemExit(1) from exc
++
++    common_files = sorted(set(run_a) & set(run_b))
++    if not common_files:
++        print("No common evaluated files found.", file=sys.stderr)
++        raise SystemExit(1)
++
++    print(f"Run A: {args.run_a}")
++    print(f"Run B: {args.run_b}")
++    print(f"Common evaluated files: {len(common_files)}")
++
++    for file_name in common_files:
++        metrics_a = run_a[file_name]
++        metrics_b = run_b[file_name]
++        common_metrics = sorted(set(metrics_a) & set(metrics_b))
++        if not common_metrics:
++            continue
++        print(f"\nFile: {file_name}")
++        print(f"{'Metric':<20} {'Run A':>10} {'Run B':>10} {'Delta':>10}")
++        for metric in common_metrics:
++            value_a = metrics_a[metric]
++            value_b = metrics_b[metric]
++            delta = value_b - value_a
++            print(f"{metric:<20} {value_a:>10.4f} {value_b:>10.4f} {delta:>10.4f}")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/.claude/skills/rank-llm-install/SKILL.md b/.claude/skills/rank-llm-install/SKILL.md
+new file mode 100644
+index 00000000..1d32ea4b
+--- /dev/null
++++ b/.claude/skills/rank-llm-install/SKILL.md
+@@ -0,0 +1,89 @@
++---
++name: rank-llm-install
++description: Set up a rank_llm development environment. Use when someone is onboarding, setting up a fresh clone, choosing extras such as cloud, api, local, or pyserini, or troubleshooting whether the packaged rank-llm CLI is ready.
++---
++
++# rank_llm Install
++
++Development environment setup for [rank_llm](https://github.com/castorini/rank_llm) and its packaged `rank-llm` CLI.
++
++## Prerequisites
++
++- Python 3.11+
++- Git
++- Java 21 only for retrieval or evaluation workflows that use `pyserini`
++
++## Verify Runtime
++
++```bash
++python3 --version
++command -v uv
++```
++
++If `uv` is on PATH, use it silently. If not, ask once whether to install `uv` or continue with a fallback `pip` or `conda` path.
++
++## Clone (if needed)
++
++If no `pyproject.toml` is present:
++
++```bash
++git clone git@github.com:castorini/rank_llm.git && cd rank_llm
++```
++
++## Install (source - preferred)
++
++### uv path
++
++```bash
++uv python install 3.11
++uv venv --python 3.11
++source .venv/bin/activate
++uv sync --group dev --extra cloud --extra api
++```
++
++### pip path
++
++```bash
++python3 -m venv .venv
++source .venv/bin/activate
++pip install -e ".[cloud,api]"
++pip install pre-commit
++```
++
++### conda fallback
++
++```bash
++conda create -n rankllm python=3.11 -c conda-forge -y
++conda activate rankllm
++pip install -e ".[cloud,api]"
++```
++
++### PyPI alternative
++
++```bash
++uv pip install rank-llm
++```
++
++## Smoke Test
++
++```bash
++rank-llm doctor --output json
++rank-llm --help
++```
++
++## Pre-commit (source installs)
++
++```bash
++uv run pre-commit install --install-hooks --hook-type pre-commit --hook-type pre-push
++```
++
++## Reference Files
++
++- `references/extras.md` - Optional extras and when to add them
++
++## Gotchas
++
++- `rank-llm` is the canonical CLI entry point. The legacy scripts under `src/rank_llm/scripts/` remain available, but they are compatibility wrappers.
++- `cloud` is the default hosted-provider stack and `api` is the lightweight HTTP server stack. This pair is the best default for most contributor workflows.
++- `pyserini` requires Java 21 and is only needed for retrieval or evaluation workflows.
++- `local`, `vllm`, `sglang`, and `tensorrt-llm` pull in heavier inference stacks. Do not install them by default.
+diff --git a/.claude/skills/rank-llm-install/references/extras.md b/.claude/skills/rank-llm-install/references/extras.md
+new file mode 100644
+index 00000000..3519d0d0
+--- /dev/null
++++ b/.claude/skills/rank-llm-install/references/extras.md
+@@ -0,0 +1,41 @@
++# rank_llm Extras
++
++Use the smallest dependency stack that supports the workflow in front of you.
++
++## Default Contributor Install
++
++```bash
++uv sync --group dev --extra cloud --extra api
++```
++
++This covers:
++- hosted OpenAI-compatible rerankers
++- Gemini rerankers
++- `rank-llm serve http`
++- `rank-llm doctor`, `prompt`, `view`, `describe`, `schema`, and `validate`
++
++## Optional Extras
++
++| Workflow | `uv` install | `pip` install |
++| --- | --- | --- |
++| Hosted OpenAI or OpenRouter reranking only | `uv sync --group dev --extra openai` | `pip install -e ".[openai]"` |
++| Hosted Gemini reranking only | `uv sync --group dev --extra genai` | `pip install -e ".[genai]"` |
++| All hosted providers | `uv sync --group dev --extra cloud` | `pip install -e ".[cloud]"` |
++| HTTP API server | `uv sync --group dev --extra api` | `pip install -e ".[api]"` |
++| Retrieval or trec_eval-based evaluation | `uv sync --group dev --extra pyserini` | `pip install -e ".[pyserini]"` |
++| Local Hugging Face and PyTorch rerankers | `uv sync --group dev --extra local` | `pip install -e ".[local]"` |
++| vLLM batched inference | `uv sync --group dev --extra vllm` | `pip install -e ".[vllm]"` |
++| SGLang batched inference | `uv sync --group dev --extra sglang` | `pip install -e ".[sglang]"` |
++| TensorRT-LLM batched inference | `uv sync --group dev --extra tensorrt-llm` | `pip install -e ".[tensorrt-llm]"` |
++| MCP server bundle | `uv sync --group dev --extra mcp` | `pip install -e ".[mcp]"` |
++| Full HTTP and MCP server bundle | `uv sync --group dev --extra server` | `pip install -e ".[server]"` |
++| Training scripts | `uv sync --group dev --extra training` | `pip install -e ".[training]"` |
++| Everything | `uv sync --group dev --extra all` | `pip install -e ".[all]"` |
++
++## Notes
++
++- `genai` is the canonical Gemini extra. `gemini` exists as a compatibility alias.
++- `cloud` aggregates the hosted-provider stacks.
++- `api` is intentionally lighter than `server`.
++- `mcp` currently pulls a larger bundle because it includes model-serving and `pyserini`-dependent pieces.
++- Install `flashinfer` separately for some `sglang` setups and `flash-attn` separately for TensorRT-LLM or training workflows when needed.
+diff --git a/.claude/skills/rank-llm-quickstart/SKILL.md b/.claude/skills/rank-llm-quickstart/SKILL.md
+new file mode 100644
+index 00000000..bc3872b4
+--- /dev/null
++++ b/.claude/skills/rank-llm-quickstart/SKILL.md
+@@ -0,0 +1,81 @@
++---
++name: rank-llm-quickstart
++description: Use when working with the rank-llm CLI: rerank, evaluate, analyze, retrieve-cache, serve, validate, prompt, view, describe, schema, or doctor. Covers entry points, common flags, JSONL and TREC artifacts, and end-to-end retrieval plus reranking workflows.
++---
++
++# rank_llm Quickstart
++
++Reference for the packaged `rank-llm` CLI.
++
++## CLI Entry Point
++
++```bash
++rank-llm <command> [options]
++```
++
++## Primary Commands
++
++| Command | Purpose |
++| --- | --- |
++| `rerank` | Run reranking from dataset retrieval, request files, or direct JSON input |
++| `evaluate` | Aggregate `trec_eval` metrics across stored rerank outputs |
++| `analyze` | Analyze stored responses and error counts |
++| `retrieve-cache` | Build cached retrieval JSON from an existing TREC run |
++| `serve http` | Start the HTTP server |
++| `serve mcp` | Start the MCP server |
++
++## Introspection Commands
++
++| Command | Purpose |
++| --- | --- |
++| `doctor` | Check Python version and optional dependency readiness |
++| `describe <cmd>` | Return structured command metadata |
++| `schema <name>` | Print JSON Schema for supported inputs and outputs |
++| `validate rerank` | Validate rerank inputs without executing a model |
++| `prompt list\|show\|render` | Inspect bundled prompt templates |
++| `view <path>` | Inspect rerank JSONL, request JSONL, TREC runs, and invocation histories |
++
++## Quick Workflow
++
++```bash
++# 1. Check environment
++rank-llm doctor
++
++# 2. Run retrieval + reranking
++rank-llm rerank --model-path castorini/rank_zephyr_7b_v1_full --dataset dl20 \
++  --retrieval-method bm25 --top-k-candidates 100 \
++  --output-jsonl-file rerank_results.jsonl --output-trec-file rerank_results.trec
++
++# 3. Inspect the artifact
++rank-llm view rerank_results.jsonl
++
++# 4. Aggregate trec_eval metrics from stored outputs
++rank-llm evaluate --model-name castorini/rank_zephyr_7b_v1_full
++
++# 5. Analyze invocation histories or stored response files
++rank-llm analyze --files demo_outputs/inference_invocations_history.json --verbose
++```
++
++## Reference Files
++
++Read these on demand for details:
++
++- `references/cli-examples.md` - Common invocations for each command
++- `references/input-output-examples.md` - JSONL, TREC, and invocation-history artifact shapes
++- `references/workflows.md` - Backend and workflow selection guide
++
++## Key Concepts
++
++- **Input modes**: `rerank` accepts dataset retrieval, request files, direct JSON payloads, or stdin.
++- **Artifact families**: the CLI works with request JSONL, rerank JSONL, TREC runs, invocation histories, and aggregated evaluation JSONL.
++- **Hosted vs local backends**: hosted provider paths usually need `cloud`; local model paths usually need `local` or a batched backend extra.
++- **Prompt templates**: rerank behavior is template-driven. Inspect bundled templates with `rank-llm prompt`.
++
++## Gotchas
++
++- `rerank` requires one input source: `--dataset`, `--requests-file`, `--input-json`, or `--stdin`.
++- Dataset-backed `rerank` also requires `--retrieval-method`.
++- `rank-llm view` detects `.trec`, `.jsonl`, and invocation-history `.json` artifacts, but it does not inspect arbitrary JSON files.
++- `evaluate` operates on stored rerank outputs in a directory and writes `trec_eval_aggregated_results_<model>.jsonl`.
++- `analyze` can return `partial_success` when a file mixes valid and malformed model outputs.
++- `serve http` needs the `api` extra. `serve mcp` needs the `mcp` stack.
+diff --git a/.claude/skills/rank-llm-quickstart/references/cli-examples.md b/.claude/skills/rank-llm-quickstart/references/cli-examples.md
+new file mode 100644
+index 00000000..e9b70383
+--- /dev/null
++++ b/.claude/skills/rank-llm-quickstart/references/cli-examples.md
+@@ -0,0 +1,85 @@
++# rank_llm CLI Examples
++
++## Rerank
++
++### Dataset-backed retrieval plus reranking
++
++```bash
++rank-llm rerank \
++  --model-path castorini/rank_zephyr_7b_v1_full \
++  --dataset dl20 \
++  --retrieval-method SPLADE++_EnsembleDistil_ONNX \
++  --top-k-candidates 100 \
++  --prompt-template-path src/rank_llm/rerank/prompt_templates/rank_zephyr_template.yaml \
++  --context-size 4096 \
++  --variable-passages
++```
++
++### Request-file batch reranking
++
++```bash
++rank-llm rerank \
++  --model-path gpt-4o \
++  --requests-file requests.jsonl \
++  --top-k-candidates 100 \
++  --output-jsonl-file rerank_results.jsonl \
++  --output-trec-file rerank_results.trec \
++  --invocations-history-file invocations.json
++```
++
++### Direct JSON reranking
++
++```bash
++rank-llm rerank \
++  --model-path gpt-4o-mini \
++  --input-json '{"query":"who wrote neuromancer","candidates":["William Gibson wrote Neuromancer.","Neal Stephenson wrote Snow Crash."]}'
++```
++
++### Validate without executing a model
++
++```bash
++rank-llm validate rerank --requests-file requests.jsonl
++rank-llm rerank --model-path gpt-4o --requests-file requests.jsonl --validate-only
++```
++
++## Prompt Inspection
++
++```bash
++rank-llm prompt list
++rank-llm prompt show rank_zephyr
++rank-llm prompt render rank_zephyr --input-json '{"query":"what is bm25","candidates":["BM25 is a sparse retrieval scoring function."]}'
++```
++
++## Artifact Inspection
++
++```bash
++rank-llm view rerank_results.jsonl
++rank-llm view rerank_results.trec
++rank-llm view invocations.json --records 2
++```
++
++## Evaluation and Analysis
++
++```bash
++rank-llm evaluate --model-name castorini/rank_zephyr_7b_v1_full
++rank-llm analyze --files invocations.json --verbose
++```
++
++## Retrieve Cache
++
++```bash
++rank-llm retrieve-cache \
++  --trec-file run.trec \
++  --collection-file collection.tsv \
++  --query-file queries.tsv \
++  --output-file retrieval_cache.json \
++  --output-trec-file retrieval_cache.trec \
++  --topk 20
++```
++
++## Servers
++
++```bash
++rank-llm serve http --model-path castorini/rank_zephyr_7b_v1_full --port 8082
++rank-llm serve mcp --transport stdio
++```
+diff --git a/.claude/skills/rank-llm-quickstart/references/input-output-examples.md b/.claude/skills/rank-llm-quickstart/references/input-output-examples.md
+new file mode 100644
+index 00000000..92c20d05
+--- /dev/null
++++ b/.claude/skills/rank-llm-quickstart/references/input-output-examples.md
+@@ -0,0 +1,52 @@
++# rank_llm Artifact Examples
++
++## Request JSONL
++
++One JSON object per line:
++
++```json
++{"query":{"text":"what is bm25","qid":"q1"},"candidates":[{"docid":"D1","score":12.4,"doc":"BM25 is a sparse retrieval scoring function."},{"docid":"D2","score":11.1,"doc":"Dense retrieval uses vector similarity."}]}
++```
++
++## Rerank Output JSONL
++
++One JSON object per line:
++
++```json
++{"query":{"text":"what is bm25","qid":"q1"},"candidates":[{"docid":"D1","score":1.0,"doc":"BM25 is a sparse retrieval scoring function."},{"docid":"D2","score":0.5,"doc":"Dense retrieval uses vector similarity."}]}
++```
++
++`rank-llm view` treats a JSONL file as rerank output when each candidate already looks like a ranked record with `docid`, `score`, and `doc`.
++
++## Invocation History JSON
++
++```json
++[
++  {
++    "query": {"text": "what is bm25", "qid": "q1"},
++    "invocations_history": [
++      {
++        "prompt": "...",
++        "response": "...",
++        "input_token_count": 120,
++        "output_token_count": 16
++      }
++    ]
++  }
++]
++```
++
++## TREC Run Output
++
++```text
++q1 Q0 D1 1 12.4 rank_llm
++q1 Q0 D2 2 11.1 rank_llm
++```
++
++## Aggregated Evaluation JSONL
++
++`rank-llm evaluate` writes `trec_eval_aggregated_results_<model>.jsonl` records shaped like:
++
++```json
++{"file":"rerank_results.txt","result":[{"metric":"ndcg_cut_10","value":"0.7031"},{"metric":"map_cut_100","value":"0.4120"}]}
++```
+diff --git a/.claude/skills/rank-llm-quickstart/references/workflows.md b/.claude/skills/rank-llm-quickstart/references/workflows.md
+new file mode 100644
+index 00000000..d91ef884
+--- /dev/null
++++ b/.claude/skills/rank-llm-quickstart/references/workflows.md
+@@ -0,0 +1,42 @@
++# rank_llm Workflow Guide
++
++## Default Hosted Workflow
++
++Use this when the user wants the common contributor setup:
++
++- install `cloud` and `api`
++- run hosted rerankers such as OpenAI-compatible or Gemini models
++- use `serve http` if needed
++
++## Retrieval or Evaluation Workflow
++
++Add `pyserini` when the task includes:
++
++- dataset-backed retrieval paths that depend on Pyserini
++- `trec_eval`-based evaluation over standard collections
++- reconstruction of cached retrieval results from existing TREC runs
++
++This path also requires Java 21.
++
++## Local Model Workflow
++
++Add `local` when the user wants:
++
++- MonoT5, DuoT5, MonoELECTRA, or other local Hugging Face paths
++- local PyTorch or transformers inference without hosted APIs
++
++Then add a batched backend only if requested:
++
++- `vllm` for vLLM
++- `sglang` for SGLang
++- `tensorrt-llm` for TensorRT-LLM
++
++## API and MCP Workflow
++
++- `api` is the lighter HTTP-serving stack and is enough for `rank-llm serve http`
++- `mcp` is for `rank-llm serve mcp`
++- `server` aggregates `api` and `mcp`
++
++## Training Workflow
++
++Add `training` only when touching finetuning or reproduction scripts under `training/`.
+diff --git a/.claude/skills/rank-llm-verify/SKILL.md b/.claude/skills/rank-llm-verify/SKILL.md
+new file mode 100644
+index 00000000..6b63d841
+--- /dev/null
++++ b/.claude/skills/rank-llm-verify/SKILL.md
+@@ -0,0 +1,73 @@
++---
++name: rank-llm-verify
++description: Use when validating rank_llm artifacts after rerank, retrieve-cache, or related CLI workflows. Checks JSONL integrity, TREC formatting, candidate shape, invocation-history structure, and duplicate query identifiers. Wraps rank-llm view plus custom assertions.
++---
++
++# rank_llm Verify
++
++Validates stored RankLLM artifacts for correctness and structural consistency.
++
++## When to Use
++
++- After `rank-llm rerank`
++- After `rank-llm retrieve-cache`
++- Before using rerank outputs for `evaluate` or `analyze`
++- When comparing artifacts across models or prompt templates
++
++## What It Checks
++
++### JSONL Integrity
++
++- Every line is valid JSON
++- No empty files
++- No truncated or malformed records
++
++### Request Input
++
++- Every record has `query` and `candidates`
++- Every record has at least one candidate
++- Candidate entries expose either `doc` or `text`
++
++### Rerank Output
++
++- Every record has `query` and `candidates`
++- Every candidate has `docid`, `score`, and `doc`
++- No duplicate query identifiers when `qid` values are present
++
++### Invocation History
++
++- Top-level file is a JSON list
++- Each record has an `invocations_history` list
++- Every invocation entry is object-shaped
++
++### TREC Output
++
++- Every non-empty line has 6 columns
++- Rank field is an integer
++- Score field is numeric
++
++## Usage
++
++Run the verification script:
++
++```bash
++bash .claude/skills/rank-llm-verify/scripts/verify.sh <artifact-path> [artifact-type]
++```
++
++Supported artifact types:
++- `request-input`
++- `rerank-output`
++- `invocations-history`
++- `trec-output`
++
++If no artifact type is provided, the script attempts to auto-detect it with `rank-llm view`.
++
++## Verification Script
++
++See `scripts/verify.sh` for the runnable verification wrapper.
++
++## Gotchas
++
++- `rank-llm validate rerank` checks input contracts before execution. The verify script checks stored output artifacts after execution.
++- `rank-llm view` only detects supported artifact families. If a file is not one of those shapes, pass the artifact type manually or inspect the file directly.
++- A rerank JSONL file can be structurally valid and still be low quality. Use `evaluate` and `analyze` for score and response diagnostics.
+diff --git a/.claude/skills/rank-llm-verify/scripts/verify.sh b/.claude/skills/rank-llm-verify/scripts/verify.sh
+new file mode 100755
+index 00000000..9db88838
+--- /dev/null
++++ b/.claude/skills/rank-llm-verify/scripts/verify.sh
+@@ -0,0 +1,203 @@
++#!/usr/bin/env bash
++# rank-llm-verify: validate RankLLM artifact files.
++#
++# Usage:
++#   bash verify.sh <artifact-path> [artifact-type]
++#
++# artifact-type: request-input | rerank-output | invocations-history | trec-output
++
++set -euo pipefail
++
++ARTIFACT_PATH="${1:?Usage: verify.sh <artifact-path> [artifact-type]}"
++ARTIFACT_TYPE="${2:-}"
++FAILURES=0
++
++if [[ -z "${NO_COLOR:-}" ]]; then
++  RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
++else
++  RED=''; GREEN=''; YELLOW=''; NC=''
++fi
++
++pass() { printf '%b\n' "${GREEN}OK${NC} $1"; }
++fail() { printf '%b\n' "${RED}FAIL${NC} $1"; FAILURES=$((FAILURES + 1)); }
++warn() { printf '%b\n' "${YELLOW}WARN${NC} $1"; }
++
++echo "=== File Integrity ==="
++
++if [[ ! -f "$ARTIFACT_PATH" ]]; then
++  fail "File not found: $ARTIFACT_PATH"
++  exit 1
++fi
++pass "File exists"
++
++LINE_COUNT=$(wc -l < "$ARTIFACT_PATH" | tr -d ' ')
++BYTE_COUNT=$(wc -c < "$ARTIFACT_PATH" | tr -d ' ')
++if [[ "$BYTE_COUNT" -eq 0 ]]; then
++  fail "File is empty"
++  exit 1
++fi
++pass "File is non-empty"
++
++if [[ -z "$ARTIFACT_TYPE" ]]; then
++  DETECTED_TYPE=$(rank-llm view "$ARTIFACT_PATH" --output json 2>/dev/null | python3 -c '
++import json
++import sys
++
++try:
++    envelope = json.load(sys.stdin)
++    artifacts = envelope.get("artifacts", [])
++    if artifacts:
++        print(artifacts[0].get("value", {}).get("artifact_type", ""))
++except Exception:
++    pass
++')
++  if [[ -n "$DETECTED_TYPE" ]]; then
++    ARTIFACT_TYPE="$DETECTED_TYPE"
++    pass "Auto-detected artifact type: $ARTIFACT_TYPE"
++  else
++    warn "Could not auto-detect artifact type"
++  fi
++fi
++
++echo
++echo "=== Content Validation (${ARTIFACT_TYPE:-unknown}) ==="
++
++if ! python3 - "$ARTIFACT_PATH" "$ARTIFACT_TYPE" <<'PY'
++import json
++import sys
++from pathlib import Path
++
++path = Path(sys.argv[1])
++artifact_type = sys.argv[2]
++failures = 0
++
++
++def fail(message: str) -> None:
++    global failures
++    print(f"FAIL {message}")
++    failures += 1
++
++
++def ok(message: str) -> None:
++    print(f"OK {message}")
++
++
++def load_jsonl(file_path: Path) -> list[dict]:
++    records = []
++    for line_number, line in enumerate(file_path.read_text(encoding="utf-8").splitlines(), start=1):
++        stripped = line.strip()
++        if not stripped:
++            continue
++        try:
++            record = json.loads(stripped)
++        except json.JSONDecodeError as exc:
++            fail(f"invalid JSON on line {line_number}: {exc.msg}")
++            continue
++        if not isinstance(record, dict):
++            fail(f"line {line_number} is not a JSON object")
++            continue
++        records.append(record)
++    return records
++
++
++if artifact_type in {"request-input", "rerank-output"}:
++    records = load_jsonl(path)
++    if not records:
++        fail("no JSONL records loaded")
++    else:
++        ok(f"loaded {len(records)} JSONL records")
++    qids: list[str] = []
++    for index, record in enumerate(records, start=1):
++        if "query" not in record or "candidates" not in record:
++            fail(f"record {index} missing query or candidates")
++            continue
++        candidates = record["candidates"]
++        if not isinstance(candidates, list) or not candidates:
++            fail(f"record {index} has no candidates")
++            continue
++        query = record["query"]
++        if isinstance(query, dict) and query.get("qid"):
++            qids.append(str(query["qid"]))
++        for candidate_index, candidate in enumerate(candidates, start=1):
++            if not isinstance(candidate, dict):
++                fail(f"record {index} candidate {candidate_index} is not an object")
++                continue
++            if artifact_type == "request-input":
++                if "doc" not in candidate and "text" not in candidate:
++                    fail(f"record {index} candidate {candidate_index} missing doc/text")
++            else:
++                required = {"docid", "score", "doc"}
++                missing = sorted(required - candidate.keys())
++                if missing:
++                    fail(
++                        f"record {index} candidate {candidate_index} missing {', '.join(missing)}"
++                    )
++    duplicate_count = len(qids) - len(set(qids))
++    if duplicate_count:
++        fail(f"found {duplicate_count} duplicate qid values")
++    elif qids:
++        ok(f"no duplicate qid values across {len(qids)} records")
++
++elif artifact_type == "invocations-history":
++    try:
++        payload = json.loads(path.read_text(encoding="utf-8"))
++    except json.JSONDecodeError as exc:
++        fail(f"invalid JSON: {exc.msg}")
++        payload = []
++    if not isinstance(payload, list):
++        fail("top-level JSON value is not a list")
++        payload = []
++    else:
++        ok(f"loaded {len(payload)} top-level records")
++    for index, record in enumerate(payload, start=1):
++        if not isinstance(record, dict):
++            fail(f"record {index} is not an object")
++            continue
++        history = record.get("invocations_history")
++        if not isinstance(history, list):
++            fail(f"record {index} missing invocations_history list")
++            continue
++        for invocation_index, invocation in enumerate(history, start=1):
++            if not isinstance(invocation, dict):
++                fail(
++                    f"record {index} invocation {invocation_index} is not an object"
++                )
++
++elif artifact_type == "trec-output":
++    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++    if not lines:
++        fail("no non-empty TREC lines found")
++    else:
++        ok(f"loaded {len(lines)} TREC lines")
++    for line_number, line in enumerate(lines, start=1):
++        parts = line.split()
++        if len(parts) != 6:
++            fail(f"line {line_number} does not have 6 columns")
++            continue
++        try:
++            int(parts[3])
++        except ValueError:
++            fail(f"line {line_number} has a non-integer rank field")
++        try:
++            float(parts[4])
++        except ValueError:
++            fail(f"line {line_number} has a non-numeric score field")
++
++else:
++    fail("unknown artifact type; pass one explicitly")
++
++sys.exit(1 if failures else 0)
++PY
++then
++  FAILURES=$((FAILURES + 1))
++fi
++
++echo
++echo "=== Summary ==="
++if [[ "$FAILURES" -eq 0 ]]; then
++  pass "All checks passed"
++  exit 0
++fi
++
++fail "$FAILURES check groups failed"
++exit 1

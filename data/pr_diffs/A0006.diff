@@ -1,0 +1,125 @@
+diff --git a/packages/giselle-engine/src/core/generations/utils.ts b/packages/giselle-engine/src/core/generations/utils.ts
+index 571e291203..9b857a3f4a 100644
+--- a/packages/giselle-engine/src/core/generations/utils.ts
++++ b/packages/giselle-engine/src/core/generations/utils.ts
+@@ -198,13 +198,48 @@ async function buildGenerationMessageForTextGeneration(
+ 					contextNode.content,
+ 					fileResolver,
+ 				);
+-				userMessage = userMessage.replace(
+-					replaceKeyword,
+-					getFilesDescription(attachedFiles.length, fileContents.length),
+-				);
++				switch (llmProvider) {
++					case "anthropic":
++					case "openai":
++					case "perplexity":
++						userMessage = userMessage.replace(
++							replaceKeyword,
++							fileContents
++								.map((fileContent) => {
++									console.log(fileContent);
++									if (fileContent.type !== "file") {
++										return null;
++									}
++									if (
++										!(
++											fileContent.data instanceof Uint8Array ||
++											fileContent.data instanceof ArrayBuffer
++										)
++									) {
++										console.log("?>?>");
++										return null;
++									}
++									const text = new TextDecoder().decode(fileContent.data);
++									return `<WebPage name=${fileContent.filename}>${text}</WebPage>`;
++								})
++								.filter((data): data is string => data !== null)
++								.join(),
++						);
++						break;
++					case "google":
++						userMessage = userMessage.replace(
++							replaceKeyword,
++							getFilesDescription(attachedFiles.length, fileContents.length),
++						);
+ 
+-				attachedFiles.push(...fileContents);
+-				attachedFileNodeIds.push(contextNode.id);
++						attachedFiles.push(...fileContents);
++						attachedFileNodeIds.push(contextNode.id);
++						break;
++					default: {
++						const _exhaustiveCheck: never = llmProvider;
++						throw new Error(`Unhandled type: ${_exhaustiveCheck}`);
++					}
++				}
+ 				break;
+ 			}
+ 
+@@ -226,55 +261,18 @@ async function buildGenerationMessageForTextGeneration(
+ 			}
+ 		}
+ 	}
+-
+-	switch (llmProvider) {
+-		case "openai": {
+-			return [
+-				{
+-					role: "user",
+-					content: [
+-						...attachedFiles,
+-						{
+-							type: "text",
+-							text: userMessage,
+-						},
+-					],
+-				},
+-			];
+-		}
+-		case "anthropic":
+-		case "google": {
+-			return [
+-				{
+-					role: "user",
+-					content: [
+-						...attachedFiles,
+-						{
+-							type: "text",
+-							text: userMessage,
+-						},
+-					],
+-				},
+-			];
+-		}
+-		case "perplexity": {
+-			return [
++	return [
++		{
++			role: "user",
++			content: [
++				...attachedFiles,
+ 				{
+-					role: "user",
+-					content: [
+-						{
+-							type: "text",
+-							text: userMessage,
+-						},
+-					],
++					type: "text",
++					text: userMessage,
+ 				},
+-			];
+-		}
+-		default: {
+-			const _exhaustiveCheck: never = llmProvider;
+-			throw new Error(`Unhandled provider: ${_exhaustiveCheck}`);
+-		}
+-	}
++			],
++		},
++	];
+ }
+ 
+ function getOrdinal(n: number): string {

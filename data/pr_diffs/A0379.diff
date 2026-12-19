@@ -1,0 +1,287 @@
+diff --git a/ui-v2/e2e/fixtures/api-helpers/index.ts b/ui-v2/e2e/fixtures/api-helpers/index.ts
+index c3138deb2746..4b81b3dc8aed 100644
+--- a/ui-v2/e2e/fixtures/api-helpers/index.ts
++++ b/ui-v2/e2e/fixtures/api-helpers/index.ts
+@@ -58,3 +58,13 @@ export {
+ 	listVariables,
+ 	type Variable,
+ } from "./variables";
++export {
++	cleanupWorkPools,
++	createWorkPool,
++	deleteWorkPool,
++	getWorkPool,
++	listWorkPoolQueues,
++	listWorkPools,
++	type WorkPool,
++	type WorkPoolQueue,
++} from "./work-pools";
+diff --git a/ui-v2/e2e/fixtures/api-helpers/work-pools.ts b/ui-v2/e2e/fixtures/api-helpers/work-pools.ts
+new file mode 100644
+index 000000000000..839f58a6c88c
+--- /dev/null
++++ b/ui-v2/e2e/fixtures/api-helpers/work-pools.ts
+@@ -0,0 +1,100 @@
++import type { components } from "@/api/prefect";
++import type { PrefectApiClient } from "../api-client";
++
++export type WorkPool = components["schemas"]["WorkPool"];
++export type WorkPoolQueue = components["schemas"]["WorkQueueResponse"];
++
++export async function createWorkPool(
++	client: PrefectApiClient,
++	params: {
++		name: string;
++		type?: string;
++		description?: string;
++		isPaused?: boolean;
++	},
++): Promise<WorkPool> {
++	const { data, error } = await client.POST("/work_pools/", {
++		body: {
++			name: params.name,
++			type: params.type ?? "process",
++			description: params.description,
++			is_paused: params.isPaused ?? false,
++		},
++	});
++	if (error) {
++		throw new Error(`Failed to create work pool: ${JSON.stringify(error)}`);
++	}
++	return data;
++}
++
++export async function getWorkPool(
++	client: PrefectApiClient,
++	name: string,
++): Promise<WorkPool> {
++	const { data, error } = await client.GET("/work_pools/{name}", {
++		params: { path: { name } },
++	});
++	if (error) {
++		throw new Error(`Failed to get work pool: ${JSON.stringify(error)}`);
++	}
++	return data;
++}
++
++export async function listWorkPools(
++	client: PrefectApiClient,
++): Promise<WorkPool[]> {
++	const { data, error } = await client.POST("/work_pools/filter", {
++		body: {
++			limit: 100,
++			offset: 0,
++		},
++	});
++	if (error) {
++		throw new Error(`Failed to list work pools: ${JSON.stringify(error)}`);
++	}
++	return data ?? [];
++}
++
++export async function deleteWorkPool(
++	client: PrefectApiClient,
++	name: string,
++): Promise<void> {
++	const { error } = await client.DELETE("/work_pools/{name}", {
++		params: { path: { name } },
++	});
++	if (error) {
++		throw new Error(`Failed to delete work pool: ${JSON.stringify(error)}`);
++	}
++}
++
++export async function cleanupWorkPools(
++	client: PrefectApiClient,
++	prefix: string,
++): Promise<void> {
++	const pools = await listWorkPools(client);
++	const toDelete = pools.filter((p) => p.name.startsWith(prefix));
++	await Promise.all(
++		toDelete.map((p) => deleteWorkPool(client, p.name).catch(() => {})),
++	);
++}
++
++export async function listWorkPoolQueues(
++	client: PrefectApiClient,
++	workPoolName: string,
++): Promise<WorkPoolQueue[]> {
++	const { data, error } = await client.POST(
++		"/work_pools/{work_pool_name}/queues/filter",
++		{
++			params: { path: { work_pool_name: workPoolName } },
++			body: {
++				offset: 0,
++			},
++		},
++	);
++	if (error) {
++		throw new Error(
++			`Failed to list work pool queues: ${JSON.stringify(error)}`,
++		);
++	}
++	return data ?? [];
++}
+diff --git a/ui-v2/e2e/fixtures/index.ts b/ui-v2/e2e/fixtures/index.ts
+index ac8ef5abbd5c..211a6e8e0a96 100644
+--- a/ui-v2/e2e/fixtures/index.ts
++++ b/ui-v2/e2e/fixtures/index.ts
+@@ -28,6 +28,7 @@ export {
+ 	cleanupGlobalConcurrencyLimits,
+ 	cleanupTaskRunConcurrencyLimits,
+ 	cleanupVariables,
++	cleanupWorkPools,
+ 	createBlockDocument,
+ 	createDeployment,
+ 	createFlow,
+@@ -36,6 +37,7 @@ export {
+ 	createLogs,
+ 	createTaskRunConcurrencyLimit,
+ 	createVariable,
++	createWorkPool,
+ 	type Deployment,
+ 	deleteAutomation,
+ 	deleteBlockDocument,
+@@ -45,10 +47,12 @@ export {
+ 	deleteGlobalConcurrencyLimit,
+ 	deleteTaskRunConcurrencyLimit,
+ 	deleteVariable,
++	deleteWorkPool,
+ 	type Flow,
+ 	type FlowRun,
+ 	type GlobalConcurrencyLimit,
+ 	getBlockTypeBySlug,
++	getWorkPool,
+ 	listAutomations,
+ 	listBlockDocuments,
+ 	listBlockSchemas,
+@@ -59,8 +63,12 @@ export {
+ 	listGlobalConcurrencyLimits,
+ 	listTaskRunConcurrencyLimits,
+ 	listVariables,
++	listWorkPoolQueues,
++	listWorkPools,
+ 	type TaskRunConcurrencyLimit,
+ 	type Variable,
++	type WorkPool,
++	type WorkPoolQueue,
+ 	waitForServerHealth,
+ } from "./api-helpers/index";
+ export {
+diff --git a/ui-v2/e2e/work-pools/work-pools.spec.ts b/ui-v2/e2e/work-pools/work-pools.spec.ts
+new file mode 100644
+index 000000000000..31dbab055c54
+--- /dev/null
++++ b/ui-v2/e2e/work-pools/work-pools.spec.ts
+@@ -0,0 +1,111 @@
++import type { Page } from "@playwright/test";
++import {
++	cleanupWorkPools,
++	createWorkPool,
++	expect,
++	listWorkPools,
++	test,
++	waitForServerHealth,
++} from "../fixtures";
++
++const TEST_PREFIX = "e2e-wp-";
++
++async function waitForWorkPoolsPageReady(page: Page): Promise<void> {
++	await expect(
++		page
++			.getByRole("heading", { name: /add a work pool to get started/i })
++			.or(page.getByText(/\d+ work pools?/i)),
++	).toBeVisible({ timeout: 10000 });
++}
++
++test.describe("Work Pools List Page", () => {
++	test.describe.configure({ mode: "serial" });
++
++	test.beforeAll(async ({ apiClient }) => {
++		await waitForServerHealth(apiClient);
++	});
++
++	test.beforeEach(async ({ apiClient }) => {
++		try {
++			await cleanupWorkPools(apiClient, TEST_PREFIX);
++		} catch {
++			// Ignore cleanup errors
++		}
++	});
++
++	test.afterEach(async ({ apiClient }) => {
++		try {
++			await cleanupWorkPools(apiClient, TEST_PREFIX);
++		} catch {
++			// Ignore cleanup errors
++		}
++	});
++
++	test("Empty state when no work pools exist", async ({ page, apiClient }) => {
++		const pools = await listWorkPools(apiClient);
++		test.skip(pools.length > 0, "Work pools already exist from other tests");
++
++		await page.goto("/work-pools");
++		await waitForWorkPoolsPageReady(page);
++
++		await expect(
++			page.getByRole("heading", { name: /add a work pool to get started/i }),
++		).toBeVisible();
++		await expect(
++			page.getByRole("link", { name: /add work pool/i }),
++		).toBeVisible();
++	});
++
++	test("Displays work pools in list with name and type", async ({
++		page,
++		apiClient,
++	}) => {
++		const timestamp = Date.now();
++		const poolNameA = `${TEST_PREFIX}list-a-${timestamp}`;
++		const poolNameB = `${TEST_PREFIX}list-b-${timestamp}`;
++
++		await createWorkPool(apiClient, { name: poolNameA });
++		await createWorkPool(apiClient, { name: poolNameB });
++
++		await expect(async () => {
++			await page.goto("/work-pools");
++			await expect(page.getByRole("link", { name: poolNameA })).toBeVisible({
++				timeout: 2000,
++			});
++		}).toPass({ timeout: 15000 });
++
++		await expect(page.getByRole("link", { name: poolNameA })).toBeVisible();
++		await expect(page.getByRole("link", { name: poolNameB })).toBeVisible();
++
++		await expect(async () => {
++			await expect(page.getByText(/2 work pools/i)).toBeVisible({
++				timeout: 2000,
++			});
++		}).toPass({ timeout: 15000 });
++	});
++
++	test("Navigate to work pool detail from list", async ({
++		page,
++		apiClient,
++	}) => {
++		const timestamp = Date.now();
++		const poolName = `${TEST_PREFIX}nav-${timestamp}`;
++
++		await createWorkPool(apiClient, { name: poolName });
++
++		await expect(async () => {
++			await page.goto("/work-pools");
++			await expect(page.getByRole("link", { name: poolName })).toBeVisible({
++				timeout: 2000,
++			});
++		}).toPass({ timeout: 15000 });
++
++		await page.getByRole("link", { name: poolName }).click();
++
++		await expect(page).toHaveURL(
++			new RegExp(`/work-pools/work-pool/${poolName}`),
++			{ timeout: 10000 },
++		);
++		await expect(page.getByText(poolName)).toBeVisible();
++	});
++});

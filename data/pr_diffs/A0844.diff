@@ -1,0 +1,686 @@
+diff --git a/PySubtrans/README.md b/PySubtrans/README.md
+index 830f2762..71638a2c 100644
+--- a/PySubtrans/README.md
++++ b/PySubtrans/README.md
+@@ -33,12 +33,16 @@ options = init_options(
+     model="gpt-5-mini",
+     api_key="sk-your-api-key",
+     prompt="Translate these subtitles into Spanish",
++    preprocess_subtitles=True,
++    scene_threshold=90.0,
++    min_batch_size=2,
++    max_batch_size=40,
+ )
+ 
+-subtitles = init_subtitles("movie.srt")
++subtitles = init_subtitles("movie.srt", options=options)
+ 
+ translator = init_translator(options)
+-translator.Translate(subtitles)
++translator.TranslateSubtitles(subtitles)
+ 
+ subtitles.SaveTranslation("movie-translated.srt")
+ ```
+@@ -83,11 +87,12 @@ Note that there are a number of options which are only used by the GUI-Subtrans
+ 
+ ## Initialising Subtitles with `init_subtitles`
+ 
+-`init_subtitles` creates a `Subtitles` instance and optionally loads subtitle content from a file or string. It supports automatic format detection and handles multiple subtitle formats.
++`init_subtitles` creates a `Subtitles` instance, optionally loading subtitle content from a file or string. It auto-detects the format and, by default, prepares the subtitles for translation.
+ 
+ **Parameters:**
+ - `filepath`: Path to a subtitle file to load (mutually exclusive with `content`)
+ - `content`: Subtitle content as a string (mutually exclusive with `filepath`)
++- `options`: Optional `Options` instance providing preprocessing and batching settings
+ 
+ Format detection is automatic based on file extension or content analysis.
+ 
+@@ -115,9 +120,30 @@ This is a test"""
+ subtitles = init_subtitles(content=srt_content)
+ ```
+ 
++### Controlling preprocessing and batching
++
++By default `init_subtitles` preprocesses and batches lines that are loaded from a file or string. Supply an `Options` instance via the `options` argument to reuse existing settings such as `scene_threshold`, `min_batch_size` and `max_batch_size`. Set `preprocess_subtitles=False` in those options when you need to skip preprocessing, or pass `auto_batch=False` to postpone batching and call `batch_subtitles` later.
++
++## Batching subtitles with `batch_subtitles`
++
++Call `batch_subtitles` whenever you disable `auto_batch` or construct a `Subtitles` instance manually. Provide the scene threshold and batch size settings you want to use so `TranslateSubtitles` can be called safely.
++
++```python
++from PySubtrans import batch_subtitles, init_subtitles
++
++subtitles = init_subtitles("movie.srt", auto_batch=False)
++batch_subtitles(subtitles, scene_threshold=90.0, min_batch_size=2, max_batch_size=40)
++
++print(f"Created {subtitles.scenecount} scenes")
++```
++
++## Preprocessing subtitles with `preprocess_subtitles`
++
++`preprocess_subtitles` normalises subtitles using the same rules as the GUI and CLI helpers. Call it when you disable automatic preprocessing or when you build a `Subtitles` instance manually, and pass an `Options` instance or mapping when you need to customise preprocessing behaviour.
++
+ ## Preparing a `SubtitleTranslator` with `init_translator`
+ 
+-`init_translator` prepares a `SubtitleTranslator` instance that can be used to translate `Subtitles`. It uses the provided `Options` to initialise a `TranslationProvider` instance that connects to the chosen translation service.
++`init_translator` prepares a `SubtitleTranslator` instance that can be used to translate `Subtitles`. It uses the provided `Options` to initialise a `TranslationProvider` instance that connects to the chosen translation service. Subtitles must be batched prior to translation.
+ 
+ Example
+ 
+@@ -162,20 +188,23 @@ See [LLM-Subtrans](https://github.com/machinewrapped/llm-subtrans/instructions)
+ ## Working with projects using `init_project`
+ `SubtitleProject` provides a higher level interface for managing a translation job, with methods to read and write a project file to disk and event hooks on scene/batch translation.
+ 
+-`init_project` instantiates a `SubtitleProject` with a pre-initialised `SubtitleTranslator` and loads the source subtitles if a file path is supplied.
++`init_project` instantiates a `SubtitleProject` with a pre-initialised `SubtitleTranslator` and loads and prepares the source subtitles if a file path is supplied.
+ 
+ ```python
+-from PySubtrans import init_project
++from PySubtrans import init_options, init_project
+ 
+ # Create a project with a pre-warmed translator
+-translation_settings = {
+-    'provider': 'OpenRouter',
+-    'model': 'qwen/qwen3-235b-a22b:free',
+-    'target_language': 'Spanish',
+-    'api_key': 'your-openrouter-api-key'
+-}
++project_settings = init_options(
++    provider='OpenRouter',
++    model='qwen/qwen3-235b-a22b:free',
++    target_language='Spanish',
++    api_key='your-openrouter-api-key',
++    preprocess_subtitles=True,
++    scene_threshold=60,
++    max_batch_size=100,
++)
+ 
+-project = init_project('path_to_source_subtitles.srt', translation_settings=translation_settings)
++project = init_project(project_settings, filepath='path_to_source_subtitles.srt')
+ 
+ # Translate the subtitles
+ project.TranslateSubtitles()
+@@ -188,7 +217,7 @@ By default projects are only held in memory, but specifying `persistent=True` wi
+ 
+ ```python
+ # Create a persistent project that can be resumed later
+-project = init_project('subtitles.srt', persistent=True, translation_settings=translation_settings)
++project = init_project(project_settings, filepath='subtitles.srt', persistent=True)
+ # ... do some work
+ project.SaveProject()  # Progress is automatically saved
+ ```
+diff --git a/PySubtrans/SubtitleTranslator.py b/PySubtrans/SubtitleTranslator.py
+index 62cf1b2f..aaf3f974 100644
+--- a/PySubtrans/SubtitleTranslator.py
++++ b/PySubtrans/SubtitleTranslator.py
+@@ -11,8 +11,6 @@
+ from PySubtrans.Instructions import DEFAULT_TASK_TYPE, Instructions
+ from PySubtrans.SettingsType import SettingsType
+ from PySubtrans.Substitutions import Substitutions
+-from PySubtrans.SubtitleBatcher import SubtitleBatcher
+-from PySubtrans.SubtitleEditor import SubtitleEditor
+ from PySubtrans.SubtitleLine import SubtitleLine
+ from PySubtrans.SubtitleProcessor import SubtitleProcessor
+ from PySubtrans.Translation import Translation
+@@ -88,8 +86,6 @@ def __init__(self, settings: Options, translation_provider: TranslationProvider,
+         if not self.client:
+             raise ProviderError(_("Unable to create translation client"), translation_provider)
+ 
+-        self.batcher = SubtitleBatcher(settings)
+-
+         self.postprocessor = SubtitleProcessor(settings) if settings.get('postprocess_translation') else None
+ 
+     def StopTranslating(self):
+@@ -107,17 +103,7 @@ def TranslateSubtitles(self, subtitles : Subtitles):
+             logging.info(_("Resuming translation"))
+ 
+         if not subtitles.scenes:
+-            if self.retranslate or self.reparse:
+-                logging.warning(_("No previous translations found, starting fresh..."))
+-            with SubtitleEditor(subtitles) as editor:
+-                editor.AutoBatch(self.batcher)
+-
+-        if not subtitles.scenes:
+-            raise TranslationImpossibleError(_("No scenes to translate"))
+-
+-        if self.resume or self.retranslate:
+-            if not any(scene.any_translated for scene in subtitles.scenes):
+-                logging.warning(_("No previous translations found, starting fresh..."))
++            raise TranslationImpossibleError(_("Subtitles must be batched before translation"))
+ 
+         logging.info(_("Translating {linecount} lines in {scenecount} scenes").format(linecount=subtitles.linecount, scenecount=subtitles.scenecount))
+ 
+diff --git a/PySubtrans/UnitTests/test_PySubtrans.py b/PySubtrans/UnitTests/test_PySubtrans.py
+new file mode 100644
+index 00000000..9d808fc4
+--- /dev/null
++++ b/PySubtrans/UnitTests/test_PySubtrans.py
+@@ -0,0 +1,162 @@
++import os
++import tempfile
++import unittest
++
++from PySubtrans import (
++    batch_subtitles,
++    init_options,
++    init_project,
++    init_subtitles,
++    init_translator,
++)
++from PySubtrans.Helpers.TestCases import DummyProvider  # noqa: F401 - ensure provider is registered
++from PySubtrans.Helpers.Tests import (
++    log_input_expected_error,
++    log_input_expected_result,
++    log_test_name,
++    skip_if_debugger_attached,
++)
++from PySubtrans.SettingsType import SettingsType
++from PySubtrans.SubtitleError import TranslationImpossibleError
++
++
++class PySubtransConvenienceTests(unittest.TestCase):
++    def setUp(self) -> None:
++        log_test_name(self._testMethodName)
++        self.srt_content = """1\n00:00:01,000 --> 00:00:04,000\nHello world\n\n2\n00:00:06,000 --> 00:00:09,000\nHow are you?\n"""
++
++    def _create_options(self):
++        options = init_options(
++            provider="Dummy Provider",
++            model="dummy-model",
++            prompt="Translate test subtitles",
++            movie_name="Test Movie",
++            description="A short description",
++            names=["Alice", "Bob"],
++            target_language="Spanish",
++            preview=True,
++            preprocess_subtitles=True,
++            scene_threshold=20.0,
++            min_batch_size=1,
++            max_batch_size=5,
++        )
++
++        options.provider_settings['Dummy Provider'] = SettingsType({'data': {'names': ['Alice', 'Bob']}})
++        return options
++
++    def test_batch_subtitles_required_for_translation(self) -> None:
++        options = self._create_options()
++        manual_options = init_options(preprocess_subtitles=False)
++
++        subtitles = init_subtitles(
++            filepath=None,
++            content=self.srt_content,
++            options=manual_options,
++            auto_batch=False,
++        )
++        subtitles.UpdateSettings(SettingsType({
++            'movie_name': 'Test Movie',
++            'description': 'A short description',
++            'names': ['Alice', 'Bob'],
++            'target_language': 'Spanish',
++        }))
++
++        translator = init_translator(options)
++
++        if skip_if_debugger_attached("test_batch_subtitles_required_for_translation"):
++            return
++
++        with self.assertRaises(TranslationImpossibleError) as exc:
++            translator.TranslateSubtitles(subtitles)
++
++        log_input_expected_error("Translate without batching", TranslationImpossibleError, exc.exception)
++
++        scenes = batch_subtitles(subtitles, scene_threshold=20.0, min_batch_size=1, max_batch_size=5)
++
++        log_input_expected_result("scene count after batching", 1, len(scenes))
++        self.assertEqual(len(scenes), 1)
++
++        log_input_expected_result("batch count after batching", 1, len(scenes[0].batches))
++        self.assertEqual(len(scenes[0].batches), 1)
++
++        translator.TranslateSubtitles(subtitles)
++
++        log_input_expected_result("scene count remains", 1, subtitles.scenecount)
++        self.assertEqual(subtitles.scenecount, 1)
++
++    def test_init_subtitles_auto_batches(self) -> None:
++        options = self._create_options()
++
++        subtitles = init_subtitles(
++            filepath=None,
++            content=self.srt_content,
++            options=options,
++        )
++
++        log_input_expected_result("auto batch created scenes", True, subtitles.scenecount > 0)
++        self.assertGreater(subtitles.scenecount, 0)
++
++        batch_count = sum(len(scene.batches) for scene in subtitles.scenes)
++        log_input_expected_result("auto batch created batches", True, batch_count > 0)
++        self.assertGreater(batch_count, 0)
++
++        preprocess_setting = subtitles.settings.get('preprocess_subtitles')
++        log_input_expected_result(
++            "preprocess flag stored on subtitles",
++            None,
++            preprocess_setting,
++        )
++        self.assertIsNone(preprocess_setting)
++
++        scene_threshold = subtitles.settings.get('scene_threshold')
++        log_input_expected_result(
++            "scene threshold stored on subtitles",
++            None,
++            scene_threshold,
++        )
++        self.assertIsNone(scene_threshold)
++
++    def test_init_project_batches_on_creation(self) -> None:
++        options = self._create_options()
++
++        with tempfile.NamedTemporaryFile('w', suffix='.srt', delete=False) as handle:
++            handle.write(self.srt_content)
++            subtitle_path = handle.name
++
++        try:
++            project = init_project(options, filepath=subtitle_path)
++
++            log_input_expected_result("scenes created", True, project.subtitles.scenecount > 0)
++            self.assertGreater(project.subtitles.scenecount, 0)
++            batch_count = sum(len(scene.batches) for scene in project.subtitles.scenes)
++            log_input_expected_result("batches created", True, batch_count > 0)
++            self.assertGreater(batch_count, 0)
++
++            log_input_expected_result(
++                "project options preprocess flag",
++                True,
++                options.get_bool('preprocess_subtitles'),
++            )
++            self.assertTrue(options.get_bool('preprocess_subtitles'))
++
++            preprocess_setting = project.subtitles.settings.get('preprocess_subtitles')
++            log_input_expected_result(
++                "project subtitles preprocess flag",
++                None,
++                preprocess_setting,
++            )
++            self.assertIsNone(preprocess_setting)
++
++            scene_threshold = project.subtitles.settings.get('scene_threshold')
++            log_input_expected_result("project subtitles scene threshold", None, scene_threshold)
++            self.assertIsNone(scene_threshold)
++
++            log_input_expected_result("translator initialised", True, project.translator is not None)
++            self.assertIsNotNone(project.translator)
++        finally:
++            if os.path.exists(subtitle_path):
++                os.remove(subtitle_path)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/PySubtrans/__init__.py b/PySubtrans/__init__.py
+index f2c314c0..b7c60c67 100644
+--- a/PySubtrans/__init__.py
++++ b/PySubtrans/__init__.py
+@@ -7,15 +7,24 @@
+ -----------
+     >>> from PySubtrans import init_options, init_subtitles, init_translator
+     >>>
+-    >>> # Load subtitles from file
+-    >>> subs = init_subtitles(filepath="movie.srt")
+-    >>>
+     >>> # Configure translation options
+-    >>> opts = init_options(provider="openai", model="gpt-4o-mini", api_key="sk-...", prompt="Translate these subtitles into Spanish")
++    >>> opts = init_options(
++    ...     provider="openai",
++    ...     model="gpt-4o-mini",
++    ...     api_key="sk-...",
++    ...     prompt="Translate these subtitles into Spanish",
++    ...     preprocess_subtitles=True,
++    ...     scene_threshold=90.0,
++    ...     min_batch_size=2,
++    ...     max_batch_size=60,
++    ... )
+     >>>
+-    >>> # Create translator and translate
++    >>> # Load subtitles from file with automatic preprocessing and batching
++    >>> subs = init_subtitles(filepath="movie.srt", options=opts)
++    >>>
++    >>> # Create translator and translate the prepared subtitles
+     >>> translator = init_translator(opts)
+-    >>> translator.Translate(subs)
++    >>> translator.TranslateSubtitles(subs)
+     >>>
+     >>> # Save translated subtitles
+     >>> subs.SaveSubtitles("movie_translated.srt")
+@@ -90,7 +99,13 @@ def init_options(
+     return options
+ 
+ 
+-def init_subtitles(filepath: str|None, content: str|None) -> Subtitles:
++def init_subtitles(
++    filepath: str|None = None,
++    content: str|None = None,
++    *,
++    options: Options|Mapping[str, SettingType]|None = None,
++    auto_batch: bool = True,
++) -> Subtitles:
+     """
+     Initialise a :class:`Subtitles` instance and optionally load content from a file or string.
+ 
+@@ -102,6 +117,15 @@ def init_subtitles(filepath: str|None, content: str|None) -> Subtitles:
+     content : str|None
+         Subtitle content as a string. Attempts to auto-detect the format by contents.
+ 
++    options : Options or mapping, optional
++        Settings applied to the subtitles before preprocessing or batching. When omitted a default
++        :class:`Options` instance is created. Provide batching values such as ``scene_threshold``,
++        ``min_batch_size`` and ``max_batch_size`` via this mapping.
++
++    auto_batch : bool, optional
++        If True (default), automatically divide the subtitles into scenes and batches using
++        :func:`batch_subtitles` and the values supplied in ``options``.
++
+     Returns
+     -------
+     Subtitles : An initialised subtitles instance.
+@@ -127,16 +151,84 @@ def init_subtitles(filepath: str|None, content: str|None) -> Subtitles:
+         normalised_path = GetInputPath(filepath)
+         subtitles = Subtitles(normalised_path)
+         subtitles.LoadSubtitles(normalised_path)
+-        return subtitles
+-
+-    if content:
++    elif content:
+         format = SubtitleFormatRegistry.detect_format_from_content(content)
+         file_handler = SubtitleFormatRegistry.create_handler(format)
+         subtitles = Subtitles()
+         subtitles.LoadSubtitlesFromString(content, file_handler=file_handler)
+-        return subtitles
++    else:
++        return Subtitles()
++
++    if not subtitles.originals:
++        raise ValueError("No subtitle lines were loaded from the supplied input")
++
++    options_supplied = options is not None
++    if options is not None and not isinstance(options, (Options, Mapping)):
++        raise TypeError("options must be an Options instance, mapping, or None")
++    options = Options(options)
++
++    should_preprocess = options.get_bool('preprocess_subtitles') if options_supplied else True
++    if should_preprocess:
++        preprocess_subtitles(subtitles, options)
++
++    if auto_batch:
++        batch_subtitles(
++            subtitles,
++            scene_threshold=options.get_float('scene_threshold'),
++            min_batch_size=options.get_int('min_batch_size'),
++            max_batch_size=options.get_int('max_batch_size'),
++            fix_overlaps=options.get_bool('prevent_overlapping_times'),
++        )
++
++    return subtitles
++
++
++def batch_subtitles(
++    subtitles: Subtitles,
++    scene_threshold: float,
++    min_batch_size: int,
++    max_batch_size: int,
++    *,
++    fix_overlaps: bool = False,
++) -> list[SubtitleScene]:
++    """
++    Divide subtitles into scenes and batches using :class:`SubtitleBatcher`.
++
++    Parameters
++    ----------
++    subtitles : Subtitles
++        The subtitle collection to batch.
++    scene_threshold : float
++        Minimum gap between lines (in seconds) to consider a new scene.
++    min_batch_size : int
++        Minimum number of lines per batch.
++    max_batch_size : int
++        Maximum number of lines per batch.
++    fix_overlaps : bool, optional
++        If True, adjust overlapping subtitle times while batching.
++
++    Returns
++    -------
++    list[SubtitleScene]
++        The generated scenes containing batches of subtitle lines.
++    """
++    if not subtitles:
++        raise ValueError("No subtitles supplied for batching")
+ 
+-    return Subtitles()
++    if not subtitles.originals:
++        raise ValueError("No subtitle lines available to batch")
++
++    batcher = SubtitleBatcher(SettingsType({
++        'scene_threshold': scene_threshold,
++        'min_batch_size': min_batch_size,
++        'max_batch_size': max_batch_size,
++        'prevent_overlapping_times': fix_overlaps,
++    }))
++
++    with SubtitleEditor(subtitles) as editor:
++        editor.AutoBatch(batcher)
++
++    return subtitles.scenes
+ 
+ 
+ def init_translator(settings: Options|Mapping[str, SettingType]) -> SubtitleTranslator:
+@@ -189,40 +281,55 @@ def init_translator(settings: Options|Mapping[str, SettingType]) -> SubtitleTran
+     return SubtitleTranslator(settings, translation_provider)
+ 
+ 
+-def init_project(settings: Options|Mapping[str, SettingType]|None = None, filepath: str|None = None, persistent: bool = False) -> SubtitleProject:
++def init_project(
++    settings: Options|Mapping[str, SettingType]|None = None,
++    filepath: str|None = None,
++    persistent: bool = False,
++    *,
++    auto_batch: bool = True,
++) -> SubtitleProject:
+     """
+     Create a :class:`SubtitleProject` and optionally load subtitles from *filepath*.
+ 
+     Parameters
+     ----------
+-    filepath : str or None
++    settings : Options, Mapping[str, SettingType], or None, optional
++        Settings to configure the translation workflow. When provided, the translator will be automatically initialised and
++        the same settings will be used to preprocess and batch the subtitles.
++    filepath : str or None, optional
+         Path to the subtitle file to load into the project.
+     persistent : bool, optional
+-        If True, enables persistent project state by creating a`.subtrans` project file for the job.
+-    settings : Options, Mapping[str, SettingType], or None, optional
+-        Settings to configure the translatopm workflow. If provided, the translator will be automatically initialized.
++        If True, enables persistent project state by creating a `.subtrans` project file for the job.
++    auto_batch : bool, optional
++        If True (default), automatically divide the subtitles into scenes and batches using
++        :class:`SubtitleBatcher`.
+ 
+     Returns
+     -------
+     SubtitleProject
+         The initialized subtitle project.
+ 
++    Notes
++    -----
++    Subtitles are preprocessed and automatically divided into scenes and batches using :class:`SubtitleBatcher` with the supplied
++    settings (or default values when settings are omitted).
++
+     Examples
+     --------
+     Create a basic project:
+ 
+     >>> from PySubtrans import init_project
+-    >>> project = init_project("movie.srt")
++    >>> project = init_project(filepath="movie.srt")
+ 
+     Create a project with translator ready for translation:
+ 
+     >>> settings = {"provider": "OpenAI", "model": "gpt-4o", "target_language": "Spanish", "api_key": "your-key"}
+-    >>> project = init_project("movie.srt", settings)
++    >>> project = init_project(settings, filepath="movie.srt")
+     >>> project.TranslateSubtitles()
+ 
+     Create a persistent project:
+ 
+-    >>> project = init_project("movie.srt", persistent=True)
++    >>> project = init_project(filepath="movie.srt", persistent=True)
+     >>> project.SaveProject()
+     """
+     project = SubtitleProject(persistent=persistent)
+@@ -231,20 +338,39 @@ def init_project(settings: Options|Mapping[str, SettingType]|None = None, filepa
+     if normalised_path:
+         project.InitialiseProject(normalised_path)
+ 
+-    if settings:
+-        if not isinstance(settings, Options):
+-            if isinstance(settings, Mapping):
+-                settings = Options(SettingsType(settings))
+-            else:
+-                raise TypeError("translation_settings must be an Options instance or a mapping of option values")
++    options_supplied = settings is not None
++    if settings is not None and not isinstance(settings, (Options, Mapping)):
++        raise TypeError("settings must be an Options instance, mapping, or None")
++    options = Options(settings)
++
++    project.UpdateProjectSettings(options)
++
++    subtitles = project.subtitles
++    if subtitles and subtitles.originals:
++        should_preprocess = options.get_bool('preprocess_subtitles') if options_supplied else True
+ 
+-        if settings.provider:
+-            project.InitialiseTranslator(settings)
++        if should_preprocess:
++            preprocess_subtitles(subtitles, options)
++
++        if auto_batch:
++            batch_subtitles(
++                subtitles,
++                scene_threshold=options.get_float('scene_threshold'),
++                min_batch_size=options.get_int('min_batch_size'),
++                max_batch_size=options.get_int('max_batch_size'),
++                fix_overlaps=options.get_bool('prevent_overlapping_times'),
++            )
++
++    if options.provider:
++        project.InitialiseTranslator(options)
+ 
+     return project
+ 
+ 
+-def preprocess_subtitles(subtitles: Subtitles, options: Options) -> None:
++def preprocess_subtitles(
++    subtitles: Subtitles,
++    options: Options|Mapping[str, SettingType]|None = None,
++) -> None:
+     """
+     Preprocess subtitles to fix common issues before translation.
+ 
+@@ -254,26 +380,28 @@ def preprocess_subtitles(subtitles: Subtitles, options: Options) -> None:
+     ----------
+     subtitles : Subtitles
+         The subtitles to preprocess.
+-    options : Options
+-        Configuration options for preprocessing.
++    options : Options or mapping, optional
++        Configuration options for preprocessing. When omitted, default options are used.
+ 
+     Returns
+     -------
+     None
+-
+-    Examples
+-    --------
+-    >>> from PySubtrans import init_subtitles, init_options, preprocess_subtitles
+-    >>> subs = init_subtitles(filepath="movie.srt")
+-    >>> opts = PySubtrans.Options(max_line_duration=5.0, whitespaces_to_newline=True)
+-    >>> preprocess_subtitles(subs, opts)
+     """
+     from PySubtrans.SubtitleProcessor import SubtitleProcessor
+ 
+     if not subtitles or not subtitles.originals:
+         raise ValueError("No subtitles to preprocess")
+ 
+-    preprocessor = SubtitleProcessor(options)
++    if isinstance(options, Options):
++        preprocess_options = options
++    elif isinstance(options, Mapping):
++        preprocess_options = Options(SettingsType(options))
++    elif options is None:
++        preprocess_options = Options()
++    else:
++        raise TypeError("options must be an Options instance, mapping, or None")
++
++    preprocessor = SubtitleProcessor(preprocess_options)
+     with SubtitleEditor(subtitles) as editor:
+         editor.PreProcess(preprocessor)
+ 
+@@ -290,7 +418,9 @@ def preprocess_subtitles(subtitles: Subtitles, options: Options) -> None:
+     'SubtitleTranslator',
+     'TranslationProvider',
+     'init_options',
++    'batch_subtitles',
+     'init_project',
+     'init_subtitles',
+     'init_translator',
++    'preprocess_subtitles',
+ ]
+diff --git a/scripts/subtrans_common.py b/scripts/subtrans_common.py
+index 068cf94e..6db68354 100644
+--- a/scripts/subtrans_common.py
++++ b/scripts/subtrans_common.py
+@@ -6,6 +6,7 @@
+ 
+ from PySubtrans.Helpers import GetOutputPath
+ from PySubtrans.Helpers.Parse import ParseNames
++from PySubtrans import batch_subtitles, preprocess_subtitles
+ from PySubtrans.Options import Options, config_dir
+ from PySubtrans.Substitutions import Substitutions
+ from PySubtrans.SubtitleFormatRegistry import SubtitleFormatRegistry
+@@ -181,6 +182,35 @@ def CreateProject(options : Options, args: Namespace) -> SubtitleProject:
+ 
+     project.UpdateProjectSettings(options)
+ 
++    subtitles = project.subtitles
++    if subtitles and subtitles.originals:
++        preprocess_enabled = options.get_bool('preprocess_subtitles', True)
++        created_batches = False
++
++        if preprocess_enabled and not subtitles.scenes:
++            preprocess_subtitles(subtitles, options)
++
++        if not subtitles.scenes:
++            scene_threshold = options.get_float('scene_threshold')
++            min_batch_size = options.get_int('min_batch_size')
++            max_batch_size = options.get_int('max_batch_size')
++
++            if scene_threshold is None or min_batch_size is None or max_batch_size is None:
++                raise ValueError("scene_threshold, min_batch_size and max_batch_size must be specified for batching")
++
++            batch_subtitles(
++                subtitles,
++                scene_threshold=scene_threshold,
++                min_batch_size=min_batch_size,
++                max_batch_size=max_batch_size,
++            )
++            created_batches = True
++
++        if created_batches:
++            scene_count = subtitles.scenecount
++            batch_count = sum(len(scene.batches) for scene in subtitles.scenes)
++            logging.info(f"Created {scene_count} scenes and {batch_count} batches for translation")
++
+     if not args.output:
+         output_path = GetOutputPath(project.subtitles.sourcepath, project.subtitles.target_language or options.provider, project.subtitles.file_format)
+         if output_path:

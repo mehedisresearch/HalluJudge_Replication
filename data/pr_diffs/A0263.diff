@@ -1,0 +1,417 @@
+diff --git a/maven/core-unittests/src/test/java/com/codename1/io/CSVParserTest.java b/maven/core-unittests/src/test/java/com/codename1/io/CSVParserTest.java
+new file mode 100644
+index 00000000000..f9bac3b71dc
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/io/CSVParserTest.java
+@@ -0,0 +1,49 @@
++package com.codename1.io;
++
++import org.junit.jupiter.api.Test;
++
++import java.io.ByteArrayInputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class CSVParserTest {
++    @Test
++    void parsesSimpleRowsAndColumns() throws IOException {
++        String csv = "name,age,city\nAlice,30,Paris\nBob,25,London";
++        CSVParser parser = new CSVParser();
++
++        String[][] rows = parser.parse(new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
++
++        assertEquals(3, rows.length);
++        assertArrayEquals(new String[]{"name", "age", "city"}, rows[0]);
++        assertArrayEquals(new String[]{"Alice", "30", "Paris"}, rows[1]);
++        assertArrayEquals(new String[]{"Bob", "25", "London"}, rows[2]);
++    }
++
++    @Test
++    void supportsQuotedValuesAndEscapedQuotes() throws IOException {
++        String csv = "\"Name\",\"Address\",\"Notes\"\n" +
++                "\"Doe, John\",\"\"\"Main\"\" Street\"\",\"Line with\\nnewline\"";
++        CSVParser parser = new CSVParser();
++
++        String[][] rows = parser.parse(new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
++
++        assertEquals(2, rows.length);
++        assertArrayEquals(new String[]{"Name", "Address", "Notes"}, rows[0]);
++        assertArrayEquals(new String[]{"Doe, John", "\"Main\" Street", "Line with\nnewline"}, rows[1]);
++    }
++
++    @Test
++    void honorsCustomSeparatorAndEmptyValues() throws IOException {
++        String csv = "one;two;;\n;three;four;";
++        CSVParser parser = new CSVParser(';');
++
++        String[][] rows = parser.parse(new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
++
++        assertEquals(2, rows.length);
++        assertArrayEquals(new String[]{"one", "two", "", ""}, rows[0]);
++        assertArrayEquals(new String[]{"", "three", "four", ""}, rows[1]);
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/io/JSONParserTest.java b/maven/core-unittests/src/test/java/com/codename1/io/JSONParserTest.java
+new file mode 100644
+index 00000000000..e159fdf145f
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/io/JSONParserTest.java
+@@ -0,0 +1,107 @@
++package com.codename1.io;
++
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import java.io.IOException;
++import java.io.StringReader;
++import java.util.Hashtable;
++import java.util.List;
++import java.util.Map;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class JSONParserTest {
++    private JSONParser parser;
++
++    @BeforeEach
++    void setUp() {
++        parser = new JSONParser();
++    }
++
++    @Test
++    void parsesObjectsWithLongsBooleansAndNulls() throws IOException {
++        parser.setUseLongsInstance(true);
++        parser.setUseBooleanInstance(true);
++        parser.setIncludeNullsInstance(true);
++
++        String json = "{" +
++                "\"name\":\"Alice\"," +
++                "\"age\":30," +
++                "\"premium\":true," +
++                "\"scores\":[1,2.5,null]," +
++                "\"address\":{\"city\":\"Paris\"}" +
++                "}";
++
++        Map<String, Object> result = parser.parseJSON(new StringReader(json));
++
++        assertEquals("Alice", result.get("name"));
++        assertTrue(result.get("age") instanceof Long);
++        assertEquals(30L, result.get("age"));
++        assertEquals(Boolean.TRUE, result.get("premium"));
++
++        @SuppressWarnings("unchecked")
++        List<Object> scores = (List<Object>) result.get("scores");
++        assertEquals(3, scores.size());
++        assertEquals(1L, scores.get(0));
++        assertEquals(2.5d, (Double) scores.get(1));
++        assertNull(scores.get(2));
++
++        @SuppressWarnings("unchecked")
++        Map<String, Object> address = (Map<String, Object>) result.get("address");
++        assertEquals("Paris", address.get("city"));
++    }
++
++    @Test
++    void omitsNullValuesWhenIncludeNullsDisabled() throws IOException {
++        parser.setIncludeNullsInstance(false);
++        parser.setUseBooleanInstance(true);
++
++        String json = "{\"optional\":null,\"active\":false}";
++
++        Map<String, Object> result = parser.parseJSON(new StringReader(json));
++
++        assertFalse(result.containsKey("optional"));
++        assertEquals(Boolean.FALSE, result.get("active"));
++    }
++
++    @Test
++    void wrapsArrayRootsInsideMap() throws IOException {
++        String json = "[{\"id\":1},{\"id\":2}]";
++
++        Map<String, Object> result = parser.parseJSON(new StringReader(json));
++
++        assertTrue(result.containsKey("root"));
++        @SuppressWarnings("unchecked")
++        List<Map<String, Object>> list = (List<Map<String, Object>>) result.get("root");
++        assertEquals(2, list.size());
++        assertEquals(1.0, list.get(0).get("id"));
++        assertEquals(2.0, list.get(1).get("id"));
++    }
++
++    @Test
++    void legacyParseReturnsHashtable() throws IOException {
++        parser.setUseLongsInstance(false);
++        String json = "{\"value\":123.5,\"flag\":\"yes\"}";
++
++        Hashtable<String, Object> legacy = parser.parse(new StringReader(json));
++
++        assertEquals(123.5d, legacy.get("value"));
++        assertEquals("yes", legacy.get("flag"));
++    }
++
++    @Test
++    void nonStrictModeSanitizesInput() throws IOException {
++        parser.setStrict(false);
++        parser.setUseBooleanInstance(true);
++        parser.setUseLongsInstance(true);
++
++        String jsonish = "{foo:'bar',count:5,on:true}";
++
++        Map<String, Object> result = parser.parseJSON(new StringReader(jsonish));
++
++        assertEquals("bar", result.get("foo"));
++        assertEquals(5L, result.get("count"));
++        assertEquals(Boolean.TRUE, result.get("on"));
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/io/LogTest.java b/maven/core-unittests/src/test/java/com/codename1/io/LogTest.java
+new file mode 100644
+index 00000000000..089f89da581
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/io/LogTest.java
+@@ -0,0 +1,170 @@
++package com.codename1.io;
++
++import com.codename1.impl.CodenameOneImplementation;
++import com.codename1.ui.events.ActionEvent;
++import com.codename1.ui.events.ActionListener;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.io.OutputStreamWriter;
++import java.io.Writer;
++import java.lang.reflect.Field;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.atomic.AtomicReference;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.doAnswer;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.verify;
++
++class LogTest {
++    private Log originalLog;
++    private CodenameOneImplementation originalImplementation;
++    private CodenameOneImplementation mockImplementation;
++    private TestLog testLog;
++    private Field initializedField;
++    private boolean originalInitialized;
++    private final List<String> systemOutMessages = new ArrayList<>();
++    private final AtomicReference<ActionListener> listenerRef = new AtomicReference<>();
++
++    @BeforeEach
++    void setup() throws Exception {
++        originalLog = Log.getInstance();
++        originalImplementation = Util.getImplementation();
++
++        mockImplementation = mock(CodenameOneImplementation.class);
++        doAnswer(invocation -> {
++            systemOutMessages.add(invocation.getArgument(0, String.class));
++            return null;
++        }).when(mockImplementation).systemOut(anyString());
++        doAnswer(invocation -> null).when(mockImplementation).cleanup(any());
++        doAnswer(invocation -> {
++            Writer writer = invocation.getArgument(1);
++            writer.write("stack");
++            return null;
++        }).when(mockImplementation).printStackTraceToStream(any(), any());
++        doAnswer(invocation -> {
++            listenerRef.set(invocation.getArgument(0));
++            return null;
++        }).when(mockImplementation).setLogListener(any());
++
++        Util.setImplementation(mockImplementation);
++
++        testLog = new TestLog();
++        Log.install(testLog);
++
++        initializedField = Log.class.getDeclaredField("initialized");
++        initializedField.setAccessible(true);
++        originalInitialized = initializedField.getBoolean(null);
++        initializedField.setBoolean(null, true);
++
++        systemOutMessages.clear();
++        listenerRef.set(null);
++        Log.setLevel(Log.DEBUG);
++    }
++
++    @AfterEach
++    void tearDown() throws Exception {
++        Log.install(originalLog);
++        Util.setImplementation(originalImplementation);
++        if (initializedField != null) {
++            initializedField.setBoolean(null, originalInitialized);
++        }
++        Log.setLevel(Log.DEBUG);
++    }
++
++    @Test
++    void printRespectsLogLevelAndWritesToWriter() throws IOException {
++        testLog.resetContent();
++        systemOutMessages.clear();
++        Log.setLevel(Log.WARNING);
++
++        Log.p("ignored", Log.INFO);
++        assertEquals("", testLog.getWrittenContent());
++
++        Log.p("accepted", Log.ERROR);
++        String content = testLog.getWrittenContent();
++        assertTrue(content.contains("accepted"));
++        assertTrue(systemOutMessages.stream().anyMatch(s -> s.contains("accepted")));
++    }
++
++    @Test
++    void logThrowableWritesExceptionDetails() throws IOException {
++        testLog.resetContent();
++        systemOutMessages.clear();
++
++        RuntimeException failure = new RuntimeException("boom");
++        Log.e(failure);
++
++        String content = testLog.getWrittenContent();
++        assertTrue(content.contains("Exception: java.lang.RuntimeException - boom"));
++        assertTrue(content.contains("stack"));
++        verify(mockImplementation).printStackTraceToStream(any(), any());
++    }
++
++    @Test
++    void setFileURLRecreatesWriter() throws IOException {
++        testLog.resetContent();
++        Log.p("initial", Log.INFO);
++        int createdInitially = testLog.getCreateWriterCalls();
++
++        testLog.setFileURL("file:///tmp/log-a.txt");
++        int afterUpdate = testLog.getCreateWriterCalls();
++        assertTrue(afterUpdate > createdInitially);
++
++        testLog.resetContent();
++        Log.p("after", Log.INFO);
++        assertTrue(testLog.getWrittenContent().contains("after"));
++    }
++
++    @Test
++    void trackFileSystemLogsEvents() throws IOException {
++        Log.p("warmup", Log.INFO);
++        testLog.resetContent();
++        systemOutMessages.clear();
++
++        testLog.trackFileSystem();
++        ActionListener listener = listenerRef.get();
++        assertNotNull(listener);
++
++        listener.actionPerformed(new ActionEvent("stream opened"));
++
++        String content = testLog.getWrittenContent();
++        assertTrue(content.contains("stream opened"));
++        assertTrue(systemOutMessages.stream().anyMatch(s -> s.contains("stream opened")));
++    }
++
++    private static class TestLog extends Log {
++        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
++        private OutputStreamWriter writer = new OutputStreamWriter(buffer, StandardCharsets.UTF_8);
++        private int createWriterCalls;
++
++        @Override
++        protected Writer createWriter() {
++            createWriterCalls++;
++            writer = new OutputStreamWriter(buffer, StandardCharsets.UTF_8);
++            return writer;
++        }
++
++        void resetContent() throws IOException {
++            writer.flush();
++            buffer.reset();
++        }
++
++        String getWrittenContent() throws IOException {
++            writer.flush();
++            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
++        }
++
++        int getCreateWriterCalls() {
++            return createWriterCalls;
++        }
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/io/gzip/GZIPInputStreamTest.java b/maven/core-unittests/src/test/java/com/codename1/io/gzip/GZIPInputStreamTest.java
+new file mode 100644
+index 00000000000..85ea1c49a09
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/io/gzip/GZIPInputStreamTest.java
+@@ -0,0 +1,67 @@
++package com.codename1.io.gzip;
++
++import org.junit.jupiter.api.Test;
++
++import java.io.ByteArrayInputStream;
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class GZIPInputStreamTest {
++    @Test
++    void readsCompressedContentAndExposesHeaderMetadata() throws IOException, GZIPException {
++        String text = "Codename One gzip test payload";
++        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
++        GZIPOutputStream out = new GZIPOutputStream(compressed);
++        out.setName("payload.txt");
++        out.setComment("unit-test");
++        out.setOS(3);
++        out.setModifiedTime(123456789L);
++        out.write(text.getBytes(StandardCharsets.UTF_8));
++        out.finish();
++        long expectedCrc = out.getCRC();
++        out.close();
++
++        byte[] payload = compressed.toByteArray();
++        GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(payload));
++        in.readHeader();
++
++        ByteArrayOutputStream uncompressed = new ByteArrayOutputStream();
++        byte[] buffer = new byte[64];
++        int read;
++        while ((read = in.read(buffer)) != -1) {
++            uncompressed.write(buffer, 0, read);
++        }
++
++        assertEquals(text, new String(uncompressed.toByteArray(), StandardCharsets.UTF_8));
++        assertEquals("payload.txt", in.getName());
++        assertEquals("unit-test", in.getComment());
++        assertEquals(3, in.getOS());
++        assertEquals(123456789L, in.getModifiedtime());
++        assertEquals(expectedCrc, in.getCRC());
++    }
++
++    @Test
++    void crcUnavailableBeforeStreamIsConsumed() throws IOException {
++        String text = "partial";
++        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
++        GZIPOutputStream out = new GZIPOutputStream(compressed);
++        out.write(text.getBytes(StandardCharsets.UTF_8));
++        out.finish();
++        out.close();
++
++        GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(compressed.toByteArray()));
++
++        assertThrows(GZIPException.class, in::getCRC);
++    }
++
++    @Test
++    void readHeaderFailsOnInsufficientInput() throws IOException {
++        byte[] truncated = new byte[]{0x1f, (byte) 0x8b, 0x08};
++        GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(truncated));
++
++        assertThrows(IOException.class, in::readHeader);
++    }
++}

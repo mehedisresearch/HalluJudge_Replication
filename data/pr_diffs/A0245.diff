@@ -1,0 +1,652 @@
+diff --git a/app/ios/Podfile.lock b/app/ios/Podfile.lock
+index 2833a31a3d..5f77b43f08 100644
+--- a/app/ios/Podfile.lock
++++ b/app/ios/Podfile.lock
+@@ -1590,6 +1590,27 @@ PODS:
+     - Yoga
+   - react-native-sqlite-storage (6.0.1):
+     - React-Core
++  - react-native-webview (13.16.0):
++    - DoubleConversion
++    - glog
++    - hermes-engine
++    - RCT-Folly (= 2024.10.14.00)
++    - RCTRequired
++    - RCTTypeSafety
++    - React-Core
++    - React-debug
++    - React-Fabric
++    - React-featureflags
++    - React-graphics
++    - React-ImageManager
++    - React-NativeModulesApple
++    - React-RCTFabric
++    - React-rendererdebug
++    - React-utils
++    - ReactCodegen
++    - ReactCommon/turbomodule/bridging
++    - ReactCommon/turbomodule/core
++    - Yoga
+   - React-nativeconfig (0.76.9)
+   - React-NativeModulesApple (0.76.9):
+     - glog
+@@ -2183,6 +2204,7 @@ DEPENDENCIES:
+   - react-native-nfc-manager (from `../node_modules/react-native-nfc-manager`)
+   - react-native-safe-area-context (from `../node_modules/react-native-safe-area-context`)
+   - react-native-sqlite-storage (from `../node_modules/react-native-sqlite-storage`)
++  - react-native-webview (from `../node_modules/react-native-webview`)
+   - React-nativeconfig (from `../node_modules/react-native/ReactCommon`)
+   - React-NativeModulesApple (from `../node_modules/react-native/ReactCommon/react/nativemodule/core/platform/ios`)
+   - React-perflogger (from `../node_modules/react-native/ReactCommon/reactperflogger`)
+@@ -2355,6 +2377,8 @@ EXTERNAL SOURCES:
+     :path: "../node_modules/react-native-safe-area-context"
+   react-native-sqlite-storage:
+     :path: "../node_modules/react-native-sqlite-storage"
++  react-native-webview:
++    :path: "../node_modules/react-native-webview"
+   React-nativeconfig:
+     :path: "../node_modules/react-native/ReactCommon"
+   React-NativeModulesApple:
+@@ -2523,6 +2547,7 @@ SPEC CHECKSUMS:
+   react-native-nfc-manager: 66a00e5ddab9704efebe19d605b1b8afb0bb1bd7
+   react-native-safe-area-context: 90a89cb349c7f8168a707e6452288c2f665b9fd1
+   react-native-sqlite-storage: 0c84826214baaa498796c7e46a5ccc9a82e114ed
++  react-native-webview: 3f45e19f0ffc3701168768a6c37695e0f252410e
+   React-nativeconfig: 415626a63057638759bcc75e0a96e2e07771a479
+   React-NativeModulesApple: d33b55553c6957ff94835574636838d78121a1c6
+   React-perflogger: 72e653eb3aba9122f9e57cf012d22d2486f33358
+diff --git a/app/package.json b/app/package.json
+index 72bffcf7ed..079445130d 100644
+--- a/app/package.json
++++ b/app/package.json
+@@ -145,6 +145,7 @@
+     "react-native-svg": "15.12.1",
+     "react-native-svg-web": "^1.0.9",
+     "react-native-web": "^0.19.0",
++    "react-native-webview": "^13.16.0",
+     "react-qr-barcode-scanner": "^2.1.8",
+     "socket.io-client": "^4.8.1",
+     "tamagui": "1.126.14",
+diff --git a/app/src/components/NavBar/WebViewNavBar.tsx b/app/src/components/NavBar/WebViewNavBar.tsx
+new file mode 100644
+index 0000000000..3228652cd5
+--- /dev/null
++++ b/app/src/components/NavBar/WebViewNavBar.tsx
+@@ -0,0 +1,91 @@
++// SPDX-FileCopyrightText: 2025 Social Connect Labs, Inc.
++// SPDX-License-Identifier: BUSL-1.1
++// NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
++
++import React from 'react';
++import { StyleSheet, Text } from 'react-native';
++import { useSafeAreaInsets } from 'react-native-safe-area-context';
++import { ExternalLink, X } from '@tamagui/lucide-icons';
++
++import { Button, XStack } from '@selfxyz/mobile-sdk-alpha/components';
++
++import { black } from '@/utils/colors';
++import { dinot } from '@/utils/fonts';
++import { buttonTap } from '@/utils/haptic';
++
++export interface WebViewNavBarProps {
++  title?: string;
++  canGoBack?: boolean;
++  onBackPress: () => void;
++  onSharePress?: () => void;
++  onOpenExternalPress?: () => void;
++  isShareDisabled?: boolean;
++  isOpenExternalDisabled?: boolean;
++}
++
++export const WebViewNavBar: React.FC<WebViewNavBarProps> = ({
++  title,
++  onBackPress,
++  onOpenExternalPress,
++  isOpenExternalDisabled,
++}) => {
++  const insets = useSafeAreaInsets();
++
++  return (
++    <XStack
++      paddingHorizontal={20}
++      paddingVertical={10}
++      paddingTop={insets.top + 10}
++      gap={14}
++      alignItems="center"
++      backgroundColor="white"
++    >
++      {/* Left: Close Button */}
++      <Button
++        unstyled
++        hitSlop={{ top: 20, bottom: 20, left: 20, right: 10 }}
++        icon={<X size={24} color={black} />}
++        onPress={() => {
++          buttonTap();
++          onBackPress();
++        }}
++      />
++
++      {/* Center: Title */}
++      <XStack flex={1} alignItems="center" justifyContent="center">
++        <Text style={styles.title} numberOfLines={1}>
++          {title?.toUpperCase() || 'PAGE TITLE'}
++        </Text>
++      </XStack>
++
++      {/* Right: Open External Button */}
++      <Button
++        unstyled
++        disabled={isOpenExternalDisabled}
++        hitSlop={{ top: 20, bottom: 20, left: 10, right: 20 }}
++        icon={
++          <ExternalLink
++            size={24}
++            color={isOpenExternalDisabled ? black : black}
++            opacity={isOpenExternalDisabled ? 0.3 : 1}
++          />
++        }
++        onPress={() => {
++          buttonTap();
++          onOpenExternalPress?.();
++        }}
++      />
++    </XStack>
++  );
++};
++
++const styles = StyleSheet.create({
++  title: {
++    fontFamily: dinot,
++    fontSize: 15,
++    color: black,
++    letterSpacing: 0.6,
++    textAlign: 'center',
++    textTransform: 'uppercase',
++  },
++});
+diff --git a/app/src/components/WebViewFooter.tsx b/app/src/components/WebViewFooter.tsx
+new file mode 100644
+index 0000000000..7bca2fba35
+--- /dev/null
++++ b/app/src/components/WebViewFooter.tsx
+@@ -0,0 +1,86 @@
++// SPDX-FileCopyrightText: 2025 Social Connect Labs, Inc.
++// SPDX-License-Identifier: BUSL-1.1
++// NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
++
++import React from 'react';
++import { ArrowLeft, ArrowRight, RotateCcw } from '@tamagui/lucide-icons';
++
++import { Button, XStack, YStack } from '@selfxyz/mobile-sdk-alpha/components';
++
++import { black, slate50, slate400 } from '@/utils/colors';
++import { buttonTap } from '@/utils/haptic';
++
++export interface WebViewFooterProps {
++  canGoBack: boolean;
++  canGoForward: boolean;
++  onGoBack: () => void;
++  onGoForward: () => void;
++  onReload: () => void;
++  onOpenInBrowser: () => void;
++}
++
++const iconSize = 22;
++const buttonSize = 36;
++
++export const WebViewFooter: React.FC<WebViewFooterProps> = ({
++  canGoBack,
++  canGoForward,
++  onGoBack,
++  onGoForward,
++  onReload,
++  onOpenInBrowser: _onOpenInBrowser,
++}) => {
++  const renderIconButton = (
++    key: string,
++    icon: React.ReactNode,
++    onPress: () => void,
++    disabled?: boolean,
++  ) => (
++    <Button
++      key={key}
++      size="$4"
++      unstyled
++      disabled={disabled}
++      onPress={() => {
++        buttonTap();
++        onPress();
++      }}
++      backgroundColor={slate50}
++      borderRadius={buttonSize / 2}
++      width={buttonSize}
++      height={buttonSize}
++      alignItems="center"
++      justifyContent="center"
++      opacity={disabled ? 0.5 : 1}
++    >
++      {icon}
++    </Button>
++  );
++
++  return (
++    <YStack gap={12} paddingVertical={12} width="100%">
++      <XStack justifyContent="space-between" alignItems="center" width="100%">
++        {renderIconButton(
++          'back',
++          <ArrowLeft size={iconSize} color={canGoBack ? black : slate400} />,
++          onGoBack,
++          !canGoBack,
++        )}
++        {renderIconButton(
++          'reload',
++          <RotateCcw size={iconSize} color={black} />,
++          onReload,
++        )}
++        {renderIconButton(
++          'forward',
++          <ArrowRight
++            size={iconSize}
++            color={canGoForward ? black : slate400}
++          />,
++          onGoForward,
++          !canGoForward,
++        )}
++      </XStack>
++    </YStack>
++  );
++};
+diff --git a/app/src/navigation/index.tsx b/app/src/navigation/index.tsx
+index e35d0ce4e0..6293ca19af 100644
+--- a/app/src/navigation/index.tsx
++++ b/app/src/navigation/index.tsx
+@@ -25,6 +25,7 @@ import homeScreens from '@/navigation/home';
+ import onboardingScreens from '@/navigation/onboarding';
+ import sharedScreens from '@/navigation/shared';
+ import verificationScreens from '@/navigation/verification';
++import type { WebViewScreenParams } from '@/screens/shared/WebViewScreen';
+ import analytics from '@/utils/analytics';
+ import { setupUniversalLinkListenerInNavigation } from '@/utils/deeplinks';
+ 
+@@ -40,7 +41,7 @@ export const navigationScreens = {
+ };
+ const AppNavigation = createNativeStackNavigator({
+   id: undefined,
+-  initialRouteName: Platform.OS === 'web' ? 'Home' : 'Splash',
++  initialRouteName: Platform.OS === 'web' ? 'Home' : 'WebView',
+   screenOptions: {
+     header: DefaultNavBar,
+   },
+@@ -69,6 +70,7 @@ export type RootStackParamList = Omit<
+   AadhaarUploadError: {
+     errorType: string;
+   };
++  WebView: WebViewScreenParams;
+ };
+ 
+ export type RootStackScreenProps<T extends keyof RootStackParamList> =
+diff --git a/app/src/navigation/shared.ts b/app/src/navigation/shared.ts
+index e1defb90e1..2d04321a87 100644
+--- a/app/src/navigation/shared.ts
++++ b/app/src/navigation/shared.ts
+@@ -2,11 +2,20 @@
+ // SPDX-License-Identifier: BUSL-1.1
+ // NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
+ 
++import type { ComponentType } from 'react';
+ import type { NativeStackNavigationOptions } from '@react-navigation/native-stack';
+ 
+ import ComingSoonScreen from '@/screens/shared/ComingSoonScreen';
++import { WebViewScreen } from '@/screens/shared/WebViewScreen';
+ 
+-const sharedScreens = {
++type ScreenConfig = {
++  // Using ComponentType to avoid importing RootStack types and prevent cycles
++  screen: ComponentType<unknown>;
++  options?: NativeStackNavigationOptions;
++  initialParams?: Record<string, unknown>;
++};
++
++const sharedScreens: Record<string, ScreenConfig> = {
+   ComingSoon: {
+     screen: ComingSoonScreen,
+     options: {
+@@ -17,6 +26,19 @@ const sharedScreens = {
+       documentCategory: null,
+     },
+   },
++  WebView: {
++    screen: WebViewScreen,
++    options: {
++      headerShown: false,
++    } as NativeStackNavigationOptions,
++    initialParams: {
++      url: 'https://self.xyz',
++      title: undefined,
++      shareTitle: undefined,
++      shareMessage: undefined,
++      shareUrl: undefined,
++    },
++  },
+ };
+ 
+ export default sharedScreens;
+diff --git a/app/src/screens/account/settings/SettingsScreen.tsx b/app/src/screens/account/settings/SettingsScreen.tsx
+index 5e95d56bd1..db2a8dfd4f 100644
+--- a/app/src/screens/account/settings/SettingsScreen.tsx
++++ b/app/src/screens/account/settings/SettingsScreen.tsx
+@@ -33,7 +33,6 @@ import Star from '@/images/icons/star.svg';
+ import Telegram from '@/images/icons/telegram.svg';
+ import Web from '@/images/icons/webpage.svg';
+ import X from '@/images/icons/x.svg';
+-import type { RootStackParamList } from '@/navigation';
+ import { useSettingStore } from '@/stores/settingStore';
+ import { amber500, black, neutral700, slate800, white } from '@/utils/colors';
+ import { extraYPadding } from '@/utils/constants';
+@@ -41,6 +40,8 @@ import { impactLight } from '@/utils/haptic';
+ import { getCountry, getLocales, getTimeZone } from '@/utils/locale';
+ 
+ import { version } from '../../../../package.json';
++// Avoid importing RootStackParamList to prevent type cycles; use minimal typing
++type MinimalRootStackParamList = Record<string, object | undefined>;
+ 
+ interface MenuButtonProps extends PropsWithChildren {
+   Icon: React.FC<SvgProps>;
+@@ -52,11 +53,8 @@ interface SocialButtonProps {
+ }
+ 
+ const emailFeedback = 'support@self.xyz';
+-type RouteOption =
+-  | keyof RootStackParamList
+-  | 'share'
+-  | 'email_feedback'
+-  | 'ManageDocuments';
++// Avoid importing RootStackParamList; we only need string route names plus a few literals
++type RouteOption = string | 'share' | 'email_feedback' | 'ManageDocuments';
+ 
+ const storeURL = Platform.OS === 'ios' ? appStoreUrl : playStoreUrl;
+ 
+@@ -144,7 +142,7 @@ const SocialButton: React.FC<SocialButtonProps> = ({ Icon, href }) => {
+ const SettingsScreen: React.FC = () => {
+   const { isDevMode, setDevModeOn } = useSettingStore();
+   const navigation =
+-    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
++    useNavigation<NativeStackNavigationProp<MinimalRootStackParamList>>();
+ 
+   const screenRoutes = useMemo(() => {
+     return isDevMode ? [...routes, ...DEBUG_MENU] : routes;
+@@ -230,9 +228,11 @@ ${deviceInfo.map(([k, v]) => `${k}=${v}`).join('; ')}
+                 justifyContent="flex-start"
+                 width="100%"
+               >
+-                {screenRoutes.map(([Icon, menuText, menuRoute]) => (
++                {screenRoutes.map(([Icon, menuText, menuRoute], idx) => (
+                   <MenuButton
+-                    key={menuRoute}
++                    key={
++                      typeof menuRoute === 'string' ? menuRoute : String(idx)
++                    }
+                     Icon={Icon}
+                     onPress={onMenuPress(menuRoute)}
+                   >
+diff --git a/app/src/screens/shared/WebViewScreen.tsx b/app/src/screens/shared/WebViewScreen.tsx
+new file mode 100644
+index 0000000000..d20d0a4463
+--- /dev/null
++++ b/app/src/screens/shared/WebViewScreen.tsx
+@@ -0,0 +1,223 @@
++// SPDX-FileCopyrightText: 2025 Social Connect Labs, Inc.
++// SPDX-License-Identifier: BUSL-1.1
++// NOTE: Converts to Apache-2.0 on 2029-06-11 per LICENSE.
++
++import React, { useCallback, useMemo, useRef, useState } from 'react';
++import {
++  ActivityIndicator,
++  BackHandler,
++  Linking,
++  Platform,
++  Share,
++  StyleSheet,
++  View,
++} from 'react-native';
++import type { WebView as WebViewType } from 'react-native-webview';
++import WebView from 'react-native-webview';
++import type { WebViewNavigation } from 'react-native-webview/lib/WebViewTypes';
++import { useFocusEffect } from '@react-navigation/native';
++import type { NativeStackScreenProps } from '@react-navigation/native-stack';
++
++import { WebViewNavBar } from '@/components/NavBar/WebViewNavBar';
++import { WebViewFooter } from '@/components/WebViewFooter';
++import { ExpandableBottomLayout } from '@/layouts/ExpandableBottomLayout';
++import { charcoal, slate200, white } from '@/utils/colors';
++
++export interface WebViewScreenParams {
++  url: string;
++  title?: string;
++  shareTitle?: string;
++  shareMessage?: string;
++  shareUrl?: string;
++}
++
++type WebViewNavParamList = { WebView: WebViewScreenParams };
++type WebViewScreenProps = NativeStackScreenProps<
++  WebViewNavParamList,
++  'WebView'
++>;
++
++const defaultUrl = 'https://self.xyz';
++
++export const WebViewScreen: React.FC<WebViewScreenProps> = ({
++  navigation,
++  route,
++}) => {
++  const params = route?.params as WebViewScreenParams | undefined;
++  const safeParams: WebViewScreenParams = params ?? { url: defaultUrl };
++  const { url, title, shareMessage, shareTitle, shareUrl } = safeParams;
++  const webViewRef = useRef<WebViewType>(null);
++  const [canGoBackInWebView, setCanGoBackInWebView] = useState(false);
++  const [canGoForwardInWebView, setCanGoForwardInWebView] = useState(false);
++  const [isLoading, setIsLoading] = useState(true);
++  const [currentUrl, setCurrentUrl] = useState(url || defaultUrl);
++  const [pageTitle, setPageTitle] = useState<string | undefined>(title);
++
++  const derivedTitle = pageTitle || title || currentUrl;
++  const stackCanGoBack =
++    typeof navigation?.canGoBack === 'function'
++      ? navigation.canGoBack()
++      : false;
++
++  const openUrl = useCallback(async (targetUrl: string) => {
++    try {
++      const supported = await Linking.canOpenURL(targetUrl);
++      if (supported) {
++        await Linking.openURL(targetUrl);
++      }
++    } catch (error) {
++      console.error('Failed to open URL externally', error);
++    }
++  }, []);
++
++  const handleShare = useCallback(async () => {
++    const sharePayloadUrl = shareUrl ?? currentUrl;
++    const sharePayloadMessage = shareMessage ?? sharePayloadUrl;
++    const payloadTitle = shareTitle ?? derivedTitle ?? sharePayloadUrl;
++
++    try {
++      await Share.share(
++        Platform.select({
++          ios: {
++            title: payloadTitle,
++            url: sharePayloadUrl,
++            message: sharePayloadMessage,
++          },
++          default: {
++            title: payloadTitle,
++            message: sharePayloadMessage,
++          },
++        }) ?? {
++          title: payloadTitle,
++          message: sharePayloadMessage,
++        },
++      );
++    } catch (error) {
++      console.error('Failed to share WebView URL', error);
++    }
++  }, [currentUrl, derivedTitle, shareMessage, shareTitle, shareUrl]);
++
++  const handleOpenExternal = useCallback(async () => {
++    await openUrl(currentUrl);
++  }, [currentUrl, openUrl]);
++
++  const handleReload = useCallback(() => {
++    setIsLoading(true);
++    webViewRef.current?.reload();
++  }, []);
++
++  const handleGoBack = useCallback(() => {
++    if (canGoBackInWebView) {
++      webViewRef.current?.goBack();
++      return;
++    }
++    if (typeof navigation?.canGoBack === 'function' && navigation.canGoBack()) {
++      navigation.goBack();
++    }
++  }, [canGoBackInWebView, navigation]);
++
++  const handleGoForward = useCallback(() => {
++    if (canGoForwardInWebView) {
++      webViewRef.current?.goForward();
++    }
++  }, [canGoForwardInWebView]);
++
++  useFocusEffect(
++    useCallback(() => {
++      const subscription = BackHandler.addEventListener(
++        'hardwareBackPress',
++        () => {
++          if (canGoBackInWebView) {
++            webViewRef.current?.goBack();
++            return true;
++          }
++          return false;
++        },
++      );
++
++      return () => subscription.remove();
++    }, [canGoBackInWebView]),
++  );
++
++  const isShareAvailable = useMemo(() => {
++    return Boolean(shareMessage || shareUrl || currentUrl);
++  }, [currentUrl, shareMessage, shareUrl]);
++
++  return (
++    <ExpandableBottomLayout.Layout backgroundColor={white}>
++      <ExpandableBottomLayout.TopSection
++        backgroundColor={white}
++        alignItems="stretch"
++        justifyContent="flex-start"
++        padding={0}
++      >
++        <WebViewNavBar
++          title={derivedTitle}
++          canGoBack={stackCanGoBack}
++          onBackPress={handleGoBack}
++          onSharePress={isShareAvailable ? handleShare : undefined}
++          onOpenExternalPress={handleOpenExternal}
++          isShareDisabled={!isShareAvailable}
++        />
++        <View style={styles.webViewContainer}>
++          {isLoading && (
++            <View pointerEvents="none" style={styles.loadingOverlay}>
++              <ActivityIndicator size="small" color={charcoal} />
++            </View>
++          )}
++          <WebView
++            ref={webViewRef}
++            source={{ uri: url || defaultUrl }}
++            onNavigationStateChange={(event: WebViewNavigation) => {
++              setCanGoBackInWebView(event.canGoBack);
++              setCanGoForwardInWebView(event.canGoForward);
++              setCurrentUrl(event.url);
++              if (!title && event.title) {
++                setPageTitle(event.title);
++              }
++            }}
++            onLoadStart={() => setIsLoading(true)}
++            onLoadEnd={() => setIsLoading(false)}
++            startInLoadingState
++            style={styles.webView}
++          />
++        </View>
++      </ExpandableBottomLayout.TopSection>
++      <ExpandableBottomLayout.BottomSection
++        backgroundColor={white}
++        borderTopLeftRadius={30}
++        borderTopRightRadius={30}
++        borderTopWidth={1}
++        borderColor={slate200}
++        style={{ paddingTop: 0 }}
++      >
++        <WebViewFooter
++          canGoBack={canGoBackInWebView}
++          canGoForward={canGoForwardInWebView}
++          onGoBack={handleGoBack}
++          onGoForward={handleGoForward}
++          onReload={handleReload}
++          onOpenInBrowser={handleOpenExternal}
++        />
++      </ExpandableBottomLayout.BottomSection>
++    </ExpandableBottomLayout.Layout>
++  );
++};
++
++const styles = StyleSheet.create({
++  webViewContainer: {
++    flex: 1,
++    alignSelf: 'stretch',
++    backgroundColor: white,
++  },
++  webView: {
++    flex: 1,
++    backgroundColor: white,
++  },
++  loadingOverlay: {
++    ...StyleSheet.absoluteFillObject,
++    alignItems: 'center',
++    justifyContent: 'center',
++    backgroundColor: 'rgba(255,255,255,0.5)',
++  },
++});
+diff --git a/yarn.lock b/yarn.lock
+index d79760da93..03936976bb 100644
+--- a/yarn.lock
++++ b/yarn.lock
+@@ -7419,6 +7419,7 @@ __metadata:
+     react-native-svg-transformer: "npm:^1.5.1"
+     react-native-svg-web: "npm:^1.0.9"
+     react-native-web: "npm:^0.19.0"
++    react-native-webview: "npm:^13.16.0"
+     react-qr-barcode-scanner: "npm:^2.1.8"
+     react-test-renderer: "npm:^18.3.1"
+     rollup-plugin-visualizer: "npm:^6.0.3"
+@@ -26584,6 +26585,19 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
++"react-native-webview@npm:^13.16.0":
++  version: 13.16.0
++  resolution: "react-native-webview@npm:13.16.0"
++  dependencies:
++    escape-string-regexp: "npm:^4.0.0"
++    invariant: "npm:2.2.4"
++  peerDependencies:
++    react: "*"
++    react-native: "*"
++  checksum: 10c0/813c3cb176effd65f8d9b45eb00732ac87bfab2d0b1c4016f0d43e95f9a287e495913540ebe4f47da868c804f6fdcb2246a2156d6e31712bd426b43bcecc8e7f
++  languageName: node
++  linkType: hard
++
+ "react-native@npm:0.76.9":
+   version: 0.76.9
+   resolution: "react-native@npm:0.76.9"

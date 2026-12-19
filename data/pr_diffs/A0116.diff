@@ -1,0 +1,272 @@
+diff --git a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/processing/bpmn/behavior/BpmnStateTransitionBehavior.java b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/processing/bpmn/behavior/BpmnStateTransitionBehavior.java
+index a1c2d4fc537ce..3c1a158503a22 100644
+--- a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/processing/bpmn/behavior/BpmnStateTransitionBehavior.java
++++ b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/processing/bpmn/behavior/BpmnStateTransitionBehavior.java
+@@ -507,9 +507,10 @@ Either<ProcessInstanceInterrupted, BpmnElementContext> executeRuntimeInstruction
+     }
+ 
+     final var processInstance = stateBehavior.getElementInstance(context.getProcessInstanceKey());
+-    if (processInstance.isTerminating()) {
+-      // if the process instance is already terminating, we don't need to interrupt and terminate it
+-      // again, the instruction has already been processed.
++    if (processInstance == null || processInstance.isTerminating()) {
++      // if the process instance is null (already removed from state) or already terminating, we
++      // don't need to interrupt and terminate it again — the instruction is stale or already
++      // processed.
+       return Either.right(context);
+     }
+ 
+diff --git a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementCompletedV1Applier.java b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementCompletedV1Applier.java
+index 39c32ed8d3200..9e29e9600b3f8 100644
+--- a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementCompletedV1Applier.java
++++ b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementCompletedV1Applier.java
+@@ -64,6 +64,10 @@ public void applyState(final long key, final ProcessInstanceRecord value) {
+     eventScopeInstanceState.deleteInstance(key);
+     elementInstanceState.removeInstance(key);
+ 
++    if (value.getBpmnElementType() == BpmnElementType.PROCESS) {
++      elementInstanceState.removeRuntimeInstructions(key);
++    }
++
+     final var flowScopeInstance = elementInstanceState.getInstance(value.getFlowScopeKey());
+ 
+     if (flowScopeInstance == null) {
+diff --git a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementCompletedV2Applier.java b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementCompletedV2Applier.java
+index f92912f447658..061a2767dbee6 100644
+--- a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementCompletedV2Applier.java
++++ b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementCompletedV2Applier.java
+@@ -64,6 +64,10 @@ public void applyState(final long key, final ProcessInstanceRecord value) {
+     eventScopeInstanceState.deleteInstance(key);
+     elementInstanceState.removeInstance(key);
+ 
++    if (value.getBpmnElementType() == BpmnElementType.PROCESS) {
++      elementInstanceState.removeRuntimeInstructions(key);
++    }
++
+     if (value.getBpmnElementType() == BpmnElementType.PROCESS
+         && !value.hasParentProcessInstance()) {
+       deleteBusinessIdIndex(value);
+diff --git a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementTerminatedV1Applier.java b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementTerminatedV1Applier.java
+index a2726eb67d06f..114b030397fb5 100644
+--- a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementTerminatedV1Applier.java
++++ b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementTerminatedV1Applier.java
+@@ -48,6 +48,10 @@ public void applyState(final long key, final ProcessInstanceRecord value) {
+     eventScopeInstanceState.deleteInstance(key);
+     elementInstanceState.removeInstance(key);
+ 
++    if (value.getBpmnElementType() == BpmnElementType.PROCESS) {
++      elementInstanceState.removeRuntimeInstructions(key);
++    }
++
+     final var flowScopeInstance = elementInstanceState.getInstance(value.getFlowScopeKey());
+ 
+     if (flowScopeInstance == null) {
+diff --git a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementTerminatedV2Applier.java b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementTerminatedV2Applier.java
+index eb8a7a8bdf5f9..fa51638ae8640 100644
+--- a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementTerminatedV2Applier.java
++++ b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/appliers/ProcessInstanceElementTerminatedV2Applier.java
+@@ -48,6 +48,10 @@ public void applyState(final long key, final ProcessInstanceRecord value) {
+     eventScopeInstanceState.deleteInstance(key);
+     elementInstanceState.removeInstance(key);
+ 
++    if (value.getBpmnElementType() == BpmnElementType.PROCESS) {
++      elementInstanceState.removeRuntimeInstructions(key);
++    }
++
+     if (value.getBpmnElementType() == BpmnElementType.PROCESS
+         && !value.hasParentProcessInstance()) {
+       deleteBusinessIdIndex(value);
+diff --git a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/instance/DbElementInstanceState.java b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/instance/DbElementInstanceState.java
+index a0dd07d70b963..b254445ad2f56 100644
+--- a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/instance/DbElementInstanceState.java
++++ b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/instance/DbElementInstanceState.java
+@@ -357,6 +357,12 @@ public void addRuntimeInstructions(
+     runtimeInstructionsByProcessInstanceKey.insert(elementInstanceKey, runtimeInstructions);
+   }
+ 
++  @Override
++  public void removeRuntimeInstructions(final long processInstanceKey) {
++    elementInstanceKey.wrapLong(processInstanceKey);
++    runtimeInstructionsByProcessInstanceKey.deleteIfExists(elementInstanceKey);
++  }
++
+   @Override
+   public void insertProcessInstanceKeyByBusinessId(
+       final String businessId,
+diff --git a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/mutable/MutableElementInstanceState.java b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/mutable/MutableElementInstanceState.java
+index 1a945f8847dc0..2e1f0f3d658c4 100644
+--- a/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/mutable/MutableElementInstanceState.java
++++ b/zeebe/engine/src/main/java/io/camunda/zeebe/engine/state/mutable/MutableElementInstanceState.java
+@@ -112,6 +112,17 @@ void addRuntimeInstructions(
+       long processInstanceKey,
+       List<ProcessInstanceCreationRuntimeInstructionValue> runtimeInstructions);
+ 
++  /**
++   * Removes all runtime instructions associated with the given process instance key.
++   *
++   * <p>This should be called when the process instance is removed from state to prevent stale
++   * runtime instructions from being evaluated after the instance no longer exists.
++   *
++   * @param processInstanceKey the key of the process instance whose runtime instructions should be
++   *     removed
++   */
++  void removeRuntimeInstructions(long processInstanceKey);
++
+   /**
+    * Inserts a mapping from business id to process instance key. This is used to enforce uniqueness
+    * of business id per process definition (scoped by tenant).
+diff --git a/zeebe/engine/src/test/java/io/camunda/zeebe/engine/processing/processinstance/CreateProcessInstanceWithTerminationInstructionTest.java b/zeebe/engine/src/test/java/io/camunda/zeebe/engine/processing/processinstance/CreateProcessInstanceWithTerminationInstructionTest.java
+index 52b61d5e198f2..acb8b9271fe05 100644
+--- a/zeebe/engine/src/test/java/io/camunda/zeebe/engine/processing/processinstance/CreateProcessInstanceWithTerminationInstructionTest.java
++++ b/zeebe/engine/src/test/java/io/camunda/zeebe/engine/processing/processinstance/CreateProcessInstanceWithTerminationInstructionTest.java
+@@ -327,4 +327,38 @@ record ->
+             Tuple.tuple(ProcessInstanceIntent.ELEMENT_TERMINATING, BpmnElementType.PROCESS),
+             Tuple.tuple(ProcessInstanceIntent.ELEMENT_TERMINATED, BpmnElementType.PROCESS));
+   }
++
++  @Test
++  public void shouldNotThrowNPEWhenCancellingInstanceWithRuntimeInstruction() {
++    // given
++    final String processId = "process";
++    final String serviceTaskId = "serviceTask";
++    ENGINE
++        .deployment()
++        .withXmlResource(
++            Bpmn.createExecutableProcess(processId)
++                .startEvent()
++                .serviceTask(serviceTaskId, t -> t.zeebeJobType("jobType"))
++                .endEvent()
++                .done())
++        .deploy();
++
++    final long processInstanceKey =
++        ENGINE
++            .processInstance()
++            .ofBpmnProcessId(processId)
++            .withRuntimeTerminateInstruction(serviceTaskId)
++            .create();
++
++    // when - cancel the process instance while the service task is active
++    ENGINE.processInstance().withInstanceKey(processInstanceKey).cancel();
++
++    // then - process should be terminated without NPE
++    assertThat(
++            RecordingExporter.processInstanceRecords(ProcessInstanceIntent.ELEMENT_TERMINATED)
++                .withProcessInstanceKey(processInstanceKey)
++                .withElementId(processId)
++                .exists())
++        .isTrue();
++  }
+ }
+diff --git a/zeebe/engine/src/test/java/io/camunda/zeebe/engine/state/instance/ElementInstanceStateTest.java b/zeebe/engine/src/test/java/io/camunda/zeebe/engine/state/instance/ElementInstanceStateTest.java
+index f3a7ff7f3d3f6..35e9c88493790 100644
+--- a/zeebe/engine/src/test/java/io/camunda/zeebe/engine/state/instance/ElementInstanceStateTest.java
++++ b/zeebe/engine/src/test/java/io/camunda/zeebe/engine/state/instance/ElementInstanceStateTest.java
+@@ -15,9 +15,11 @@
+ import io.camunda.zeebe.engine.state.mutable.MutableProcessingState;
+ import io.camunda.zeebe.engine.util.ProcessingStateRule;
+ import io.camunda.zeebe.protocol.ZbColumnFamilies;
++import io.camunda.zeebe.protocol.impl.record.value.processinstance.ProcessInstanceCreationRuntimeInstruction;
+ import io.camunda.zeebe.protocol.impl.record.value.processinstance.ProcessInstanceRecord;
+ import io.camunda.zeebe.protocol.record.intent.ProcessInstanceIntent;
+ import io.camunda.zeebe.protocol.record.value.BpmnElementType;
++import io.camunda.zeebe.protocol.record.value.RuntimeInstructionType;
+ import io.camunda.zeebe.test.util.MsgPackUtil;
+ import io.camunda.zeebe.util.buffer.BufferUtil;
+ import java.util.Arrays;
+@@ -567,4 +569,35 @@ private void assertProcessInstanceRecord(
+     assertThat(record.getProcessDefinitionKey()).isEqualTo(2);
+     assertThat(record.getBpmnElementType()).isEqualTo(BpmnElementType.START_EVENT);
+   }
++
++  @Test
++  public void shouldRemoveRuntimeInstructionsForProcessInstance() {
++    // given
++    final long processInstanceKey = 100L;
++    final var instruction =
++        new ProcessInstanceCreationRuntimeInstruction()
++            .setType(RuntimeInstructionType.TERMINATE_PROCESS_INSTANCE)
++            .setAfterElementId("taskA");
++    elementInstanceState.addRuntimeInstructions(processInstanceKey, List.of(instruction));
++
++    // verify instructions exist
++    assertThat(elementInstanceState.getRuntimeInstructionsForElementId(processInstanceKey, "taskA"))
++        .isNotEmpty();
++
++    // when
++    elementInstanceState.removeRuntimeInstructions(processInstanceKey);
++
++    // then
++    assertThat(elementInstanceState.getRuntimeInstructionsForElementId(processInstanceKey, "taskA"))
++        .isEmpty();
++  }
++
++  @Test
++  public void shouldNotFailWhenRemovingNonExistentRuntimeInstructions() {
++    // given - no runtime instructions exist for this key
++    final long processInstanceKey = 999L;
++
++    // when/then - should not throw
++    elementInstanceState.removeRuntimeInstructions(processInstanceKey);
++  }
+ }
+diff --git a/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_COMPLETED_v1.golden b/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_COMPLETED_v1.golden
+index 39c32ed8d3200..9e29e9600b3f8 100644
+--- a/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_COMPLETED_v1.golden
++++ b/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_COMPLETED_v1.golden
+@@ -64,6 +64,10 @@ final class ProcessInstanceElementCompletedV1Applier
+     eventScopeInstanceState.deleteInstance(key);
+     elementInstanceState.removeInstance(key);
+ 
++    if (value.getBpmnElementType() == BpmnElementType.PROCESS) {
++      elementInstanceState.removeRuntimeInstructions(key);
++    }
++
+     final var flowScopeInstance = elementInstanceState.getInstance(value.getFlowScopeKey());
+ 
+     if (flowScopeInstance == null) {
+diff --git a/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_COMPLETED_v2.golden b/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_COMPLETED_v2.golden
+index f92912f447658..061a2767dbee6 100644
+--- a/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_COMPLETED_v2.golden
++++ b/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_COMPLETED_v2.golden
+@@ -64,6 +64,10 @@ final class ProcessInstanceElementCompletedV2Applier
+     eventScopeInstanceState.deleteInstance(key);
+     elementInstanceState.removeInstance(key);
+ 
++    if (value.getBpmnElementType() == BpmnElementType.PROCESS) {
++      elementInstanceState.removeRuntimeInstructions(key);
++    }
++
+     if (value.getBpmnElementType() == BpmnElementType.PROCESS
+         && !value.hasParentProcessInstance()) {
+       deleteBusinessIdIndex(value);
+diff --git a/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_TERMINATED_v1.golden b/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_TERMINATED_v1.golden
+index a2726eb67d06f..114b030397fb5 100644
+--- a/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_TERMINATED_v1.golden
++++ b/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_TERMINATED_v1.golden
+@@ -48,6 +48,10 @@ final class ProcessInstanceElementTerminatedV1Applier
+     eventScopeInstanceState.deleteInstance(key);
+     elementInstanceState.removeInstance(key);
+ 
++    if (value.getBpmnElementType() == BpmnElementType.PROCESS) {
++      elementInstanceState.removeRuntimeInstructions(key);
++    }
++
+     final var flowScopeInstance = elementInstanceState.getInstance(value.getFlowScopeKey());
+ 
+     if (flowScopeInstance == null) {
+diff --git a/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_TERMINATED_v2.golden b/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_TERMINATED_v2.golden
+index eb8a7a8bdf5f9..fa51638ae8640 100644
+--- a/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_TERMINATED_v2.golden
++++ b/zeebe/engine/src/test/resources/state/appliers/golden/ProcessInstance_ELEMENT_TERMINATED_v2.golden
+@@ -48,6 +48,10 @@ final class ProcessInstanceElementTerminatedV2Applier
+     eventScopeInstanceState.deleteInstance(key);
+     elementInstanceState.removeInstance(key);
+ 
++    if (value.getBpmnElementType() == BpmnElementType.PROCESS) {
++      elementInstanceState.removeRuntimeInstructions(key);
++    }
++
+     if (value.getBpmnElementType() == BpmnElementType.PROCESS
+         && !value.hasParentProcessInstance()) {
+       deleteBusinessIdIndex(value);

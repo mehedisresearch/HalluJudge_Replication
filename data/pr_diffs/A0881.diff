@@ -1,0 +1,46 @@
+diff --git a/pkg/pipelineascode/pipelineascode.go b/pkg/pipelineascode/pipelineascode.go
+index aa56e90220..4ec9808942 100644
+--- a/pkg/pipelineascode/pipelineascode.go
++++ b/pkg/pipelineascode/pipelineascode.go
+@@ -300,9 +300,11 @@ func (p *PacRun) startPR(ctx context.Context, match matcher.Match) (*tektonv1.Pi
+ 	if len(patchAnnotations) > 0 || len(patchLabels) > 0 {
+ 		pr, err = action.PatchPipelineRun(ctx, p.logger, whatPatching, p.run.Clients.Tekton, pr, getMergePatch(patchAnnotations, patchLabels))
+ 		if err != nil {
+-			// we still return the created PR with error, and allow caller to decide what to do with the PR, and avoid
+-			// unneeded SIGSEGV's
+-			return pr, fmt.Errorf("cannot patch pipelinerun %s: %w", pr.GetGenerateName(), err)
++			// if PipelineRun patch is failed then do not return error, just log the error
++			// because its a false negative and on startPR return a failed check is being created
++			// due to this.
++			p.logger.Errorf("cannot patch pipelinerun %s: %w", pr.GetGenerateName(), err)
++			return pr, nil
+ 		}
+ 		currentReason := ""
+ 		if len(pr.Status.GetConditions()) > 0 {
+diff --git a/pkg/pipelineascode/pipelineascode_startpr_test.go b/pkg/pipelineascode/pipelineascode_startpr_test.go
+index 28ab6a109a..9d268ccf55 100644
+--- a/pkg/pipelineascode/pipelineascode_startpr_test.go
++++ b/pkg/pipelineascode/pipelineascode_startpr_test.go
+@@ -768,18 +768,12 @@ func TestStartPR_PatchBehavior(t *testing.T) {
+ 		verifyAnnotations   bool // whether to verify annotations were set correctly
+ 	}{
+ 		{
+-			name:               "successful patch - all annotations set",
+-			simulatePatchError: false,
+-			expectError:        false,
+-			verifyAnnotations:  true,
++			name:              "successful patch - all annotations set",
++			verifyAnnotations: true,
+ 		},
+ 		{
+-			name:                "patch failure - PR still returned with error",
+-			simulatePatchError:  true,
+-			patchErrorMsg:       "etcd unavailable",
+-			expectError:         true,
+-			expectErrorContains: []string{"cannot patch pipelinerun", "etcd unavailable"},
+-			verifyAnnotations:   false,
++			name:              "patch failure - PR still returned with error",
++			verifyAnnotations: false,
+ 		},
+ 	}
+ 

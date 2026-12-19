@@ -1,0 +1,940 @@
+diff --git a/docs/gateway/sandboxing.md b/docs/gateway/sandboxing.md
+index d62af2f4f7db8..23831a1f80430 100644
+--- a/docs/gateway/sandboxing.md
++++ b/docs/gateway/sandboxing.md
+@@ -214,6 +214,29 @@ Common pitfalls:
+ - `user` must be root for package installs (omit `user` or set `user: "0:0"`).
+ - Sandbox exec does **not** inherit host `process.env`. Use
+   `agents.defaults.sandbox.docker.env` (or a custom image) for skill API keys.
++  Values support SecretRef objects so credentials are never stored as plaintext:
++
++  ```json5
++  {
++    agents: {
++      defaults: {
++        sandbox: {
++          docker: {
++            env: {
++              LANG: "C.UTF-8",
++              // env var reference
++              API_KEY: { source: "env", provider: "default", id: "SANDBOX_API_KEY" },
++              // 1Password CLI via exec provider
++              DB_PASSWORD: { source: "exec", provider: "onepassword_db", id: "value" },
++            },
++          },
++        },
++      },
++    },
++  }
++  ```
++
++  See [Secrets Management](/gateway/secrets) for provider setup.
+ 
+ ## Tool policy + escape hatches
+ 
+diff --git a/docs/reference/secretref-credential-surface.md b/docs/reference/secretref-credential-surface.md
+index dd1b5f1fd2feb..ac9773e91f9cc 100644
+--- a/docs/reference/secretref-credential-surface.md
++++ b/docs/reference/secretref-credential-surface.md
+@@ -27,6 +27,8 @@ Scope intent:
+ - `skills.entries.*.apiKey`
+ - `agents.defaults.memorySearch.remote.apiKey`
+ - `agents.list[].memorySearch.remote.apiKey`
++- `agents.defaults.sandbox.docker.env.*`
++- `agents.list[].sandbox.docker.env.*`
+ - `talk.apiKey`
+ - `talk.providers.*.apiKey`
+ - `messages.tts.elevenlabs.apiKey`
+diff --git a/docs/reference/secretref-user-supplied-credentials-matrix.json b/docs/reference/secretref-user-supplied-credentials-matrix.json
+index 773ef8ab1624a..c8ac39d1ac379 100644
+--- a/docs/reference/secretref-user-supplied-credentials-matrix.json
++++ b/docs/reference/secretref-user-supplied-credentials-matrix.json
+@@ -22,6 +22,13 @@
+       "secretShape": "secret_input",
+       "optIn": true
+     },
++    {
++      "id": "agents.defaults.sandbox.docker.env.*",
++      "configFile": "openclaw.json",
++      "path": "agents.defaults.sandbox.docker.env.*",
++      "secretShape": "secret_input",
++      "optIn": true
++    },
+     {
+       "id": "agents.list[].memorySearch.remote.apiKey",
+       "configFile": "openclaw.json",
+@@ -29,6 +36,13 @@
+       "secretShape": "secret_input",
+       "optIn": true
+     },
++    {
++      "id": "agents.list[].sandbox.docker.env.*",
++      "configFile": "openclaw.json",
++      "path": "agents.list[].sandbox.docker.env.*",
++      "secretShape": "secret_input",
++      "optIn": true
++    },
+     {
+       "id": "auth-profiles.api_key.key",
+       "configFile": "auth-profiles.json",
+diff --git a/docs/tools/skills-config.md b/docs/tools/skills-config.md
+index 589d464bb13ca..6b42a9275bae4 100644
+--- a/docs/tools/skills-config.md
++++ b/docs/tools/skills-config.md
+@@ -75,3 +75,24 @@ Use one of:
+ - bake the env into your custom sandbox image
+ 
+ Global `env` and `skills.entries.<skill>.env/apiKey` apply to **host** runs only.
++
++`docker.env` values support SecretRef objects (`{ source, provider, id }`) so
++credentials are resolved at runtime instead of stored as plaintext:
++
++```json5
++{
++  agents: {
++    defaults: {
++      sandbox: {
++        docker: {
++          env: {
++            SKILL_API_KEY: { source: "env", provider: "default", id: "SKILL_API_KEY" },
++          },
++        },
++      },
++    },
++  },
++}
++```
++
++See [Secrets Management](/gateway/secrets) for env, file, and exec provider setup (including 1Password).
+diff --git a/src/agents/sandbox/config.ts b/src/agents/sandbox/config.ts
+index b7595ae8c4b32..5ea61cf43648b 100644
+--- a/src/agents/sandbox/config.ts
++++ b/src/agents/sandbox/config.ts
+@@ -1,4 +1,5 @@
+ import type { OpenClawConfig } from "../../config/config.js";
++import type { SandboxDockerSettings } from "../../config/types.sandbox.js";
+ import { resolveAgentConfig } from "../agent-scope.js";
+ import {
+   DEFAULT_SANDBOX_BROWSER_AUTOSTART_TIMEOUT_MS,
+@@ -34,8 +35,8 @@ type DangerousSandboxDockerBooleanKey = (typeof DANGEROUS_SANDBOX_DOCKER_BOOLEAN
+ type DangerousSandboxDockerBooleans = Pick<SandboxDockerConfig, DangerousSandboxDockerBooleanKey>;
+ 
+ function resolveDangerousSandboxDockerBooleans(
+-  agentDocker?: Partial<SandboxDockerConfig>,
+-  globalDocker?: Partial<SandboxDockerConfig>,
++  agentDocker?: SandboxDockerSettings,
++  globalDocker?: SandboxDockerSettings,
+ ): DangerousSandboxDockerBooleans {
+   const resolved = {} as DangerousSandboxDockerBooleans;
+   for (const key of DANGEROUS_SANDBOX_DOCKER_BOOLEAN_KEYS) {
+@@ -75,15 +76,25 @@ export function resolveSandboxScope(params: {
+ 
+ export function resolveSandboxDockerConfig(params: {
+   scope: SandboxScope;
+-  globalDocker?: Partial<SandboxDockerConfig>;
+-  agentDocker?: Partial<SandboxDockerConfig>;
++  globalDocker?: SandboxDockerSettings;
++  agentDocker?: SandboxDockerSettings;
+ }): SandboxDockerConfig {
+   const agentDocker = params.scope === "shared" ? undefined : params.agentDocker;
+   const globalDocker = params.globalDocker;
+ 
+-  const env = agentDocker?.env
++  // SecretRef values in env are resolved to plain strings before this function runs.
++  // Filter non-string values defensively — this function is also called from read-only
++  // paths (security audit, status, sandbox explain) that operate on raw unresolved config.
++  // The secrets resolution pipeline is the proper enforcement point for unresolved refs.
++  const rawEnv = agentDocker?.env
+     ? { ...(globalDocker?.env ?? { LANG: "C.UTF-8" }), ...agentDocker.env }
+     : (globalDocker?.env ?? { LANG: "C.UTF-8" });
++  const env: Record<string, string> = {};
++  for (const [k, v] of Object.entries(rawEnv)) {
++    if (typeof v === "string") {
++      env[k] = v;
++    }
++  }
+ 
+   const ulimits = agentDocker?.ulimits
+     ? { ...globalDocker?.ulimits, ...agentDocker.ulimits }
+diff --git a/src/agents/sandbox/types.docker.ts b/src/agents/sandbox/types.docker.ts
+index a594c0e7dbc59..62b7bf1115920 100644
+--- a/src/agents/sandbox/types.docker.ts
++++ b/src/agents/sandbox/types.docker.ts
+@@ -9,5 +9,8 @@ type RequiredDockerConfigKeys =
+   | "network"
+   | "capDrop";
+ 
+-export type SandboxDockerConfig = Omit<SandboxDockerSettings, RequiredDockerConfigKeys> &
+-  Required<Pick<SandboxDockerSettings, RequiredDockerConfigKeys>>;
++/** Resolved sandbox docker config — env values are plain strings after secret resolution. */
++export type SandboxDockerConfig = Omit<SandboxDockerSettings, RequiredDockerConfigKeys | "env"> &
++  Required<Pick<SandboxDockerSettings, RequiredDockerConfigKeys>> & {
++    env?: Record<string, string>;
++  };
+diff --git a/src/config/config.sandbox-docker.test.ts b/src/config/config.sandbox-docker.test.ts
+index 56d041b180d1a..4e903996f10a1 100644
+--- a/src/config/config.sandbox-docker.test.ts
++++ b/src/config/config.sandbox-docker.test.ts
+@@ -163,6 +163,75 @@ describe("sandbox docker config", () => {
+     expect(res.ok).toBe(false);
+   });
+ 
++  it("accepts SecretRef object as env value", () => {
++    const res = validateConfigObject({
++      agents: {
++        defaults: {
++          sandbox: {
++            docker: {
++              env: {
++                API_KEY: { source: "env", provider: "default", id: "MY_API_KEY" },
++              },
++            },
++          },
++        },
++      },
++    });
++    expect(res.ok).toBe(true);
++    if (res.ok) {
++      expect(res.config.agents?.defaults?.sandbox?.docker?.env?.API_KEY).toEqual({
++        source: "env",
++        provider: "default",
++        id: "MY_API_KEY",
++      });
++    }
++  });
++
++  it("accepts mixed string and SecretRef env values", () => {
++    const res = validateConfigObject({
++      agents: {
++        defaults: {
++          sandbox: {
++            docker: {
++              env: {
++                PLAIN: "plain-value",
++                SECRET: { source: "env", provider: "default", id: "SECRET_ENV_VAR" },
++                TEMPLATE: "${MY_SECRET}",
++              },
++            },
++          },
++        },
++      },
++    });
++    expect(res.ok).toBe(true);
++    if (res.ok) {
++      const env = res.config.agents?.defaults?.sandbox?.docker?.env;
++      expect(env?.PLAIN).toBe("plain-value");
++      expect(env?.SECRET).toEqual({
++        source: "env",
++        provider: "default",
++        id: "SECRET_ENV_VAR",
++      });
++      expect(env?.TEMPLATE).toBe("${MY_SECRET}");
++    }
++  });
++
++  it("filters out unresolved SecretRef objects in sandbox env at resolve time", () => {
++    const resolved = resolveSandboxDockerConfig({
++      scope: "agent",
++      globalDocker: {
++        env: {
++          PLAIN: "plain-value",
++          API_KEY: { source: "env", provider: "default", id: "MY_KEY" },
++        },
++      },
++    });
++    // Non-string values are filtered (not thrown) because this function is also
++    // called from read-only audit/status paths on unresolved config.
++    expect(resolved.env).toEqual({ PLAIN: "plain-value" });
++    expect(resolved.env!.API_KEY).toBeUndefined();
++  });
++
+   it("rejects non-string values in binds array", () => {
+     const res = validateConfigObject({
+       agents: {
+diff --git a/src/config/types.sandbox.ts b/src/config/types.sandbox.ts
+index 047f10cde534a..02daa600621f9 100644
+--- a/src/config/types.sandbox.ts
++++ b/src/config/types.sandbox.ts
+@@ -1,3 +1,5 @@
++import type { SecretInput } from "./types.secrets.js";
++
+ export type SandboxDockerSettings = {
+   /** Docker image to use for sandbox containers. */
+   image?: string;
+@@ -15,8 +17,8 @@ export type SandboxDockerSettings = {
+   user?: string;
+   /** Drop Linux capabilities. */
+   capDrop?: string[];
+-  /** Extra environment variables for sandbox exec. */
+-  env?: Record<string, string>;
++  /** Extra environment variables for sandbox exec (supports SecretRef for secret resolution). */
++  env?: Record<string, SecretInput>;
+   /** Optional setup command run once after container creation (array entries are joined by newline). */
+   setupCommand?: string;
+   /** Limit container PIDs (0 = Docker default). */
+diff --git a/src/config/zod-schema.agent-runtime.ts b/src/config/zod-schema.agent-runtime.ts
+index 3ede7218b807b..8c45bf02a3885 100644
+--- a/src/config/zod-schema.agent-runtime.ts
++++ b/src/config/zod-schema.agent-runtime.ts
+@@ -102,7 +102,7 @@ export const SandboxDockerSchema = z
+     network: z.string().optional(),
+     user: z.string().optional(),
+     capDrop: z.array(z.string()).optional(),
+-    env: z.record(z.string(), z.string()).optional(),
++    env: z.record(z.string(), SecretInputSchema).optional().register(sensitive),
+     setupCommand: z
+       .union([z.string(), z.array(z.string())])
+       .transform((value) => (Array.isArray(value) ? value.join("\n") : value))
+diff --git a/src/secrets/runtime-config-collectors-core.ts b/src/secrets/runtime-config-collectors-core.ts
+index 504331f0a962c..2543400337d16 100644
+--- a/src/secrets/runtime-config-collectors-core.ts
++++ b/src/secrets/runtime-config-collectors-core.ts
+@@ -8,6 +8,25 @@ import {
+ } from "./runtime-shared.js";
+ import { isRecord } from "./shared.js";
+ 
++/**
++ * Compute effective sandbox scope from raw config records.
++ * Mirrors `resolveSandboxScope` logic: agent scope > agent perSession > defaults scope > defaults perSession > "agent".
++ */
++function computeEffectiveSandboxScope(
++  agentSandbox: Record<string, unknown> | undefined,
++  defaultsSandbox: Record<string, unknown> | undefined,
++): string {
++  const scope = agentSandbox?.scope ?? defaultsSandbox?.scope;
++  if (typeof scope === "string" && scope.length > 0) {
++    return scope;
++  }
++  const perSession = agentSandbox?.perSession ?? defaultsSandbox?.perSession;
++  if (typeof perSession === "boolean") {
++    return perSession ? "session" : "shared";
++  }
++  return "agent";
++}
++
+ type ProviderLike = {
+   apiKey?: unknown;
+   headers?: unknown;
+@@ -374,6 +393,124 @@ function collectCronAssignments(params: {
+   });
+ }
+ 
++function collectSandboxDockerEnvAssignments(params: {
++  env: Record<string, unknown>;
++  pathPrefix: string;
++  defaults: SecretDefaults | undefined;
++  context: ResolverContext;
++  active: boolean;
++  inactiveReason?: string;
++}): void {
++  for (const [key, value] of Object.entries(params.env)) {
++    collectSecretInputAssignment({
++      value,
++      path: `${params.pathPrefix}.${key}`,
++      expected: "string",
++      defaults: params.defaults,
++      context: params.context,
++      active: params.active,
++      inactiveReason: params.inactiveReason,
++      apply: (resolved) => {
++        params.env[key] = resolved as string;
++      },
++    });
++  }
++}
++
++function collectAgentSandboxDockerEnvAssignments(params: {
++  config: OpenClawConfig;
++  defaults: SecretDefaults | undefined;
++  context: ResolverContext;
++}): void {
++  const agents = params.config.agents as Record<string, unknown> | undefined;
++  if (!isRecord(agents)) {
++    return;
++  }
++
++  // Collect from agents.defaults.sandbox.docker.env
++  const defaultsConfig = isRecord(agents.defaults) ? agents.defaults : undefined;
++  const defaultsSandbox = isRecord(defaultsConfig?.sandbox) ? defaultsConfig.sandbox : undefined;
++  const defaultsDocker = isRecord(defaultsSandbox?.docker) ? defaultsSandbox.docker : undefined;
++  const defaultsEnv = isRecord(defaultsDocker?.env) ? defaultsDocker.env : undefined;
++
++  const list = Array.isArray(agents.list) ? agents.list : [];
++  const defaultsMode = typeof defaultsSandbox?.mode === "string" ? defaultsSandbox.mode : "off";
++
++  // Per-key activity: a defaults env key is active when at least one agent consumes it.
++  // An agent consumes a defaults env key when it is enabled, its effective sandbox mode
++  // is not "off", and either its scope is "shared" (agent docker ignored, defaults env
++  // used directly) or it does not override that key in its own sandbox.docker.env.
++  if (defaultsEnv) {
++    for (const [key, value] of Object.entries(defaultsEnv)) {
++      const active =
++        list.length === 0
++          ? defaultsMode !== "off"
++          : list.some((rawAgent) => {
++              if (!isRecord(rawAgent) || rawAgent.enabled === false) {
++                return false;
++              }
++              const agentSandbox = isRecord(rawAgent.sandbox) ? rawAgent.sandbox : undefined;
++              const effectiveMode =
++                typeof agentSandbox?.mode === "string" ? agentSandbox.mode : defaultsMode;
++              if (effectiveMode === "off") {
++                return false;
++              }
++              const effectiveScope = computeEffectiveSandboxScope(agentSandbox, defaultsSandbox);
++              if (effectiveScope === "shared") {
++                return true;
++              }
++              const docker = isRecord(agentSandbox?.docker) ? agentSandbox.docker : undefined;
++              const agentEnv = isRecord(docker?.env) ? docker.env : undefined;
++              return !agentEnv || !Object.prototype.hasOwnProperty.call(agentEnv, key);
++            });
++
++      collectSecretInputAssignment({
++        value,
++        path: `agents.defaults.sandbox.docker.env.${key}`,
++        expected: "string",
++        defaults: params.defaults,
++        context: params.context,
++        active,
++        inactiveReason: active
++          ? undefined
++          : "defaults env key is not consumed by any active agent.",
++        apply: (resolved) => {
++          defaultsEnv[key] = resolved as string;
++        },
++      });
++    }
++  }
++
++  list.forEach((rawAgent, index) => {
++    if (!isRecord(rawAgent)) {
++      return;
++    }
++    const sandbox = isRecord(rawAgent.sandbox) ? rawAgent.sandbox : undefined;
++    const docker = isRecord(sandbox?.docker) ? sandbox.docker : undefined;
++    const env = isRecord(docker?.env) ? docker.env : undefined;
++    if (env) {
++      const enabled = rawAgent.enabled !== false;
++      const effectiveScope = computeEffectiveSandboxScope(sandbox, defaultsSandbox);
++      const effectiveMode = typeof sandbox?.mode === "string" ? sandbox.mode : defaultsMode;
++      // Inactive when: agent disabled, scope is shared (agent docker ignored), or mode is off.
++      const active = enabled && effectiveScope !== "shared" && effectiveMode !== "off";
++      const inactiveReason = !enabled
++        ? "agent is disabled."
++        : effectiveScope === "shared"
++          ? "agent sandbox scope is shared; agent-level docker env is ignored."
++          : "sandbox mode is off; env refs are not consumed.";
++      collectSandboxDockerEnvAssignments({
++        env,
++        pathPrefix: `agents.list.${index}.sandbox.docker.env`,
++        defaults: params.defaults,
++        context: params.context,
++        active,
++        inactiveReason,
++      });
++    }
++  });
++}
++
+ export function collectCoreConfigAssignments(params: {
+   config: OpenClawConfig;
+   defaults: SecretDefaults | undefined;
+@@ -398,6 +535,7 @@ export function collectCoreConfigAssignments(params: {
+   }
+ 
+   collectAgentMemorySearchAssignments(params);
++  collectAgentSandboxDockerEnvAssignments(params);
+   collectTalkAssignments(params);
+   collectGatewayAssignments(params);
+   collectMessagesTtsAssignments(params);
+diff --git a/src/secrets/runtime.coverage.test.ts b/src/secrets/runtime.coverage.test.ts
+index 35d265a612d59..705c15535fd18 100644
+--- a/src/secrets/runtime.coverage.test.ts
++++ b/src/secrets/runtime.coverage.test.ts
+@@ -78,6 +78,12 @@ function buildConfigForOpenClawTarget(entry: SecretRegistryEntry, envId: string)
+       "webhook",
+     );
+   }
++  if (
++    entry.id === "agents.defaults.sandbox.docker.env.*" ||
++    entry.id === "agents.list[].sandbox.docker.env.*"
++  ) {
++    setPathCreateStrict(config, ["agents", "defaults", "sandbox", "mode"], "non-main");
++  }
+   if (entry.id === "tools.web.search.gemini.apiKey") {
+     setPathCreateStrict(config, ["tools", "web", "search", "provider"], "gemini");
+   }
+diff --git a/src/secrets/runtime.test.ts b/src/secrets/runtime.test.ts
+index 463914bf8992f..2e99585d9a2e2 100644
+--- a/src/secrets/runtime.test.ts
++++ b/src/secrets/runtime.test.ts
+@@ -2174,6 +2174,435 @@ describe("secrets runtime snapshot", () => {
+     );
+   });
+ 
++  it("resolves SecretRef in agents.defaults.sandbox.docker.env", async () => {
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            mode: "non-main",
++            docker: {
++              env: {
++                API_KEY: { source: "env", provider: "default", id: "SANDBOX_API_KEY" },
++              },
++            },
++          },
++        },
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: { SANDBOX_API_KEY: "sk-sandbox-resolved" },
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    expect(snapshot.config.agents?.defaults?.sandbox?.docker?.env?.API_KEY).toBe(
++      "sk-sandbox-resolved",
++    );
++  });
++
++  it("resolves SecretRef in agents.list[].sandbox.docker.env", async () => {
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            mode: "non-main",
++          },
++        },
++        list: [
++          {
++            id: "worker",
++            sandbox: {
++              docker: {
++                env: {
++                  DB_PASSWORD: { source: "env", provider: "default", id: "WORKER_DB_PASSWORD" },
++                },
++              },
++            },
++          },
++        ],
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: { WORKER_DB_PASSWORD: "db-secret-resolved" },
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    expect(
++      (snapshot.config.agents?.list?.[0]?.sandbox?.docker?.env as Record<string, unknown>)
++        ?.DB_PASSWORD,
++    ).toBe("db-secret-resolved");
++  });
++
++  it("treats sandbox.docker.env refs as inactive on disabled agents", async () => {
++    const config = asConfig({
++      agents: {
++        list: [
++          {
++            id: "disabled-agent",
++            enabled: false,
++            sandbox: {
++              docker: {
++                env: {
++                  SECRET: { source: "env", provider: "default", id: "MISSING_DISABLED_SECRET" },
++                },
++              },
++            },
++          },
++        ],
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: {},
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    // Should not throw for the missing env var — agent is disabled
++    expect(
++      (snapshot.config.agents?.list?.[0]?.sandbox?.docker?.env as Record<string, unknown>)?.SECRET,
++    ).toEqual({ source: "env", provider: "default", id: "MISSING_DISABLED_SECRET" });
++    expect(snapshot.warnings.map((w) => w.path)).toContain(
++      "agents.list.0.sandbox.docker.env.SECRET",
++    );
++  });
++
++  it("treats sandbox.docker.env refs as inactive on shared-scope agents", async () => {
++    const config = asConfig({
++      agents: {
++        list: [
++          {
++            id: "shared-agent",
++            sandbox: {
++              scope: "shared",
++              docker: {
++                env: {
++                  SECRET: { source: "env", provider: "default", id: "MISSING_SHARED_SECRET" },
++                },
++              },
++            },
++          },
++        ],
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: {},
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    // Should not throw — scope is shared, agent-level docker env is ignored
++    expect(
++      (snapshot.config.agents?.list?.[0]?.sandbox?.docker?.env as Record<string, unknown>)?.SECRET,
++    ).toEqual({ source: "env", provider: "default", id: "MISSING_SHARED_SECRET" });
++    expect(snapshot.warnings.map((w) => w.path)).toContain(
++      "agents.list.0.sandbox.docker.env.SECRET",
++    );
++  });
++
++  it("treats sandbox.docker.env refs as inactive when defaults scope is shared", async () => {
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            scope: "shared",
++          },
++        },
++        list: [
++          {
++            id: "inherits-shared",
++            sandbox: {
++              docker: {
++                env: {
++                  SECRET: { source: "env", provider: "default", id: "MISSING_INHERITED_SECRET" },
++                },
++              },
++            },
++          },
++        ],
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: {},
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    expect(snapshot.warnings.map((w) => w.path)).toContain(
++      "agents.list.0.sandbox.docker.env.SECRET",
++    );
++  });
++
++  it("treats sandbox.docker.env refs as inactive when sandbox mode is off", async () => {
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            mode: "off",
++            docker: {
++              env: {
++                SECRET: { source: "env", provider: "default", id: "MISSING_MODE_OFF_SECRET" },
++              },
++            },
++          },
++        },
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: {},
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    expect(snapshot.warnings.map((w) => w.path)).toContain(
++      "agents.defaults.sandbox.docker.env.SECRET",
++    );
++  });
++
++  it("treats per-agent sandbox.docker.env refs as inactive when agent mode is off", async () => {
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            mode: "non-main",
++          },
++        },
++        list: [
++          {
++            id: "off-agent",
++            sandbox: {
++              mode: "off",
++              docker: {
++                env: {
++                  SECRET: { source: "env", provider: "default", id: "MISSING_AGENT_OFF_SECRET" },
++                },
++              },
++            },
++          },
++        ],
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: {},
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    expect(snapshot.warnings.map((w) => w.path)).toContain(
++      "agents.list.0.sandbox.docker.env.SECRET",
++    );
++  });
++
++  it("treats defaults env refs as inactive when all agents override mode to off", async () => {
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            mode: "non-main",
++            docker: {
++              env: {
++                SECRET: { source: "env", provider: "default", id: "MISSING_ALL_OFF_SECRET" },
++              },
++            },
++          },
++        },
++        list: [
++          { id: "agent-a", sandbox: { mode: "off" } },
++          { id: "agent-b", sandbox: { mode: "off" } },
++        ],
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: {},
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    expect(snapshot.warnings.map((w) => w.path)).toContain(
++      "agents.defaults.sandbox.docker.env.SECRET",
++    );
++  });
++
++  it("keeps defaults env refs active when agent overrides mode to non-off", async () => {
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            mode: "off",
++            docker: {
++              env: {
++                SHARED_KEY: { source: "env", provider: "default", id: "SHARED_SECRET" },
++              },
++            },
++          },
++        },
++        list: [
++          {
++            id: "sandboxed-agent",
++            sandbox: {
++              mode: "non-main",
++            },
++          },
++        ],
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: { SHARED_SECRET: "resolved-value" },
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    const env = snapshot.config.agents?.defaults?.sandbox?.docker?.env as Record<string, unknown>;
++    expect(env?.SHARED_KEY).toBe("resolved-value");
++  });
++
++  it("resolves defaults sandbox.docker.env refs even when agents define their own env", async () => {
++    // Sandbox env is merged key-by-key (global + agent), not replaced wholesale.
++    // Defaults refs must stay active even when agents have their own env maps,
++    // because agents may not override every key from defaults.
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            mode: "non-main",
++            docker: {
++              env: {
++                SHARED_KEY: { source: "env", provider: "default", id: "SHARED_SECRET" },
++              },
++            },
++          },
++        },
++        list: [
++          {
++            id: "agent-with-own-env",
++            sandbox: {
++              docker: {
++                env: {
++                  AGENT_ONLY: "agent-value",
++                },
++              },
++            },
++          },
++        ],
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: { SHARED_SECRET: "shared-resolved" },
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    const env = snapshot.config.agents?.defaults?.sandbox?.docker?.env as Record<string, unknown>;
++    expect(env?.SHARED_KEY).toBe("shared-resolved");
++  });
++
++  it("treats defaults env key as inactive when all active agents override it", async () => {
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            mode: "non-main",
++            docker: {
++              env: {
++                OVERRIDDEN: { source: "env", provider: "default", id: "MISSING_OVERRIDDEN" },
++                NOT_OVERRIDDEN: { source: "env", provider: "default", id: "NOT_OVERRIDDEN_SECRET" },
++              },
++            },
++          },
++        },
++        list: [
++          {
++            id: "agent-a",
++            sandbox: {
++              docker: {
++                env: { OVERRIDDEN: "agent-a-value" },
++              },
++            },
++          },
++          {
++            id: "agent-b",
++            sandbox: {
++              docker: {
++                env: { OVERRIDDEN: "agent-b-value" },
++              },
++            },
++          },
++        ],
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: { NOT_OVERRIDDEN_SECRET: "resolved-not-overridden" },
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    const env = snapshot.config.agents?.defaults?.sandbox?.docker?.env as Record<string, unknown>;
++    // OVERRIDDEN is shadowed by all agents — should be inactive (unresolved ref stays).
++    expect(env?.OVERRIDDEN).toEqual({
++      source: "env",
++      provider: "default",
++      id: "MISSING_OVERRIDDEN",
++    });
++    expect(snapshot.warnings.map((w) => w.path)).toContain(
++      "agents.defaults.sandbox.docker.env.OVERRIDDEN",
++    );
++    // NOT_OVERRIDDEN is consumed by both agents — should resolve.
++    expect(env?.NOT_OVERRIDDEN).toBe("resolved-not-overridden");
++  });
++
++  it("resolves mixed plain string and SecretRef values in sandbox.docker.env", async () => {
++    const config = asConfig({
++      agents: {
++        defaults: {
++          sandbox: {
++            mode: "non-main",
++            docker: {
++              env: {
++                PLAIN_VAR: "hello-world",
++                SECRET_VAR: { source: "env", provider: "default", id: "SANDBOX_SECRET_VAR" },
++                LANG: "C.UTF-8",
++              },
++            },
++          },
++        },
++      },
++    });
++
++    const snapshot = await prepareSecretsRuntimeSnapshot({
++      config,
++      env: { SANDBOX_SECRET_VAR: "secret-resolved" },
++      agentDirs: ["/tmp/openclaw-agent-main"],
++      loadAuthStore: () => ({ version: 1, profiles: {} }),
++    });
++
++    const env = snapshot.config.agents?.defaults?.sandbox?.docker?.env as Record<string, unknown>;
++    expect(env?.PLAIN_VAR).toBe("hello-world");
++    expect(env?.SECRET_VAR).toBe("secret-resolved");
++    expect(env?.LANG).toBe("C.UTF-8");
++  });
++
+   it("does not write inherited auth stores during runtime secret activation", async () => {
+     const root = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-secrets-runtime-"));
+     const stateDir = path.join(root, ".openclaw");
+diff --git a/src/secrets/target-registry-data.ts b/src/secrets/target-registry-data.ts
+index 3be4992d28ff9..82a9c049cdae4 100644
+--- a/src/secrets/target-registry-data.ts
++++ b/src/secrets/target-registry-data.ts
+@@ -52,6 +52,28 @@ const SECRET_TARGET_REGISTRY: SecretTargetRegistryEntry[] = [
+     includeInConfigure: true,
+     includeInAudit: true,
+   },
++  {
++    id: "agents.defaults.sandbox.docker.env.*",
++    targetType: "agents.defaults.sandbox.docker.env.*",
++    configFile: "openclaw.json",
++    pathPattern: "agents.defaults.sandbox.docker.env.*",
++    secretShape: SECRET_INPUT_SHAPE,
++    expectedResolvedValue: "string",
++    includeInPlan: true,
++    includeInConfigure: true,
++    includeInAudit: true,
++  },
++  {
++    id: "agents.list[].sandbox.docker.env.*",
++    targetType: "agents.list[].sandbox.docker.env.*",
++    configFile: "openclaw.json",
++    pathPattern: "agents.list[].sandbox.docker.env.*",
++    secretShape: SECRET_INPUT_SHAPE,
++    expectedResolvedValue: "string",
++    includeInPlan: true,
++    includeInConfigure: true,
++    includeInAudit: true,
++  },
+   {
+     id: "channels.bluebubbles.accounts.*.password",
+     targetType: "channels.bluebubbles.accounts.*.password",

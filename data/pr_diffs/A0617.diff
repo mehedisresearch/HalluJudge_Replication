@@ -1,0 +1,228 @@
+diff --git a/cmd/cmd_utils.go b/cmd/cmd_utils.go
+index 030e5b04d63..4ad1ed75b7b 100644
+--- a/cmd/cmd_utils.go
++++ b/cmd/cmd_utils.go
+@@ -23,6 +23,7 @@ import (
+ 	"github.com/cloudposse/atmos/pkg/auth/credentials"
+ 	"github.com/cloudposse/atmos/pkg/auth/validation"
+ 	cfg "github.com/cloudposse/atmos/pkg/config"
++	l "github.com/cloudposse/atmos/pkg/list"
+ 	log "github.com/cloudposse/atmos/pkg/logger"
+ 	"github.com/cloudposse/atmos/pkg/perf"
+ 	"github.com/cloudposse/atmos/pkg/schema"
+@@ -776,6 +777,16 @@ func showUsageExample(cmd *cobra.Command, details string) {
+ }
+ 
+ func stackFlagCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
++	// If a component was provided as the first argument, filter stacks by that component.
++	if len(args) > 0 && args[0] != "" {
++		output, err := listStacksForComponent(args[0])
++		if err != nil {
++			return nil, cobra.ShellCompDirectiveNoFileComp
++		}
++		return output, cobra.ShellCompDirectiveNoFileComp
++	}
++
++	// Otherwise, list all stacks.
+ 	output, err := listStacks(cmd)
+ 	if err != nil {
+ 		return nil, cobra.ShellCompDirectiveNoFileComp
+@@ -783,6 +794,24 @@ func stackFlagCompletion(cmd *cobra.Command, args []string, toComplete string) (
+ 	return output, cobra.ShellCompDirectiveNoFileComp
+ }
+ 
++// listStacksForComponent returns stacks that contain the specified component.
++func listStacksForComponent(component string) ([]string, error) {
++	configAndStacksInfo := schema.ConfigAndStacksInfo{}
++
++	atmosConfig, err := cfg.InitCliConfig(configAndStacksInfo, true)
++	if err != nil {
++		return nil, fmt.Errorf("%w", err)
++	}
++
++	stacksMap, err := e.ExecuteDescribeStacks(&atmosConfig, "", nil, nil, nil, false, false, false, false, nil)
++	if err != nil {
++		return nil, fmt.Errorf("%w", err)
++	}
++
++	output, err := l.FilterAndListStacks(stacksMap, component)
++	return output, err
++}
++
+ func AddStackCompletion(cmd *cobra.Command) {
+ 	if cmd.Flag("stack") == nil {
+ 		cmd.PersistentFlags().StringP("stack", "s", "", stackHint)
+diff --git a/tests/fixtures/scenarios/completions/stacks/catalog/mock.yaml b/tests/fixtures/scenarios/completions/stacks/catalog/mock.yaml
+index be7278920eb..31212805703 100644
+--- a/tests/fixtures/scenarios/completions/stacks/catalog/mock.yaml
++++ b/tests/fixtures/scenarios/completions/stacks/catalog/mock.yaml
+@@ -8,3 +8,8 @@ components:
+       vars:
+         foo: "catalog value"
+         bar: "catalog value"
++    vpc:
++      metadata:
++        component: vpc-component
++      vars:
++        cidr: "192.168.0.0/16"
+diff --git a/tests/fixtures/scenarios/completions/stacks/deploy/prod.yaml b/tests/fixtures/scenarios/completions/stacks/deploy/prod.yaml
+new file mode 100644
+index 00000000000..555b5663ce9
+--- /dev/null
++++ b/tests/fixtures/scenarios/completions/stacks/deploy/prod.yaml
+@@ -0,0 +1,10 @@
++# yaml-language-server: $schema=https://atmos.tools/schemas/atmos/atmos-manifest/1.0/atmos-manifest.json
++
++vars:
++  stage: prod
++
++components:
++  terraform:
++    vpc:
++      vars:
++        cidr: "10.0.0.0/16"
+diff --git a/tests/snapshots/TestCLICommands_completion_for_component_should_be_suggested.stdout.golden b/tests/snapshots/TestCLICommands_completion_for_component_should_be_suggested.stdout.golden
+index 9dbdd1cfac1..72ac2d58f8e 100644
+--- a/tests/snapshots/TestCLICommands_completion_for_component_should_be_suggested.stdout.golden
++++ b/tests/snapshots/TestCLICommands_completion_for_component_should_be_suggested.stdout.golden
+@@ -1,2 +1,3 @@
+ myapp
++vpc
+ :4
+diff --git a/tests/snapshots/TestCLICommands_completion_for_stacks_should_be_filtered_by_component.stderr.golden b/tests/snapshots/TestCLICommands_completion_for_stacks_should_be_filtered_by_component.stderr.golden
+new file mode 100644
+index 00000000000..83e63ae1698
+--- /dev/null
++++ b/tests/snapshots/TestCLICommands_completion_for_stacks_should_be_filtered_by_component.stderr.golden
+@@ -0,0 +1 @@
++Completion ended with directive: ShellCompDirectiveNoFileComp
+diff --git a/tests/snapshots/TestCLICommands_completion_for_stacks_should_be_filtered_by_component.stdout.golden b/tests/snapshots/TestCLICommands_completion_for_stacks_should_be_filtered_by_component.stdout.golden
+new file mode 100644
+index 00000000000..cb9d75d133b
+--- /dev/null
++++ b/tests/snapshots/TestCLICommands_completion_for_stacks_should_be_filtered_by_component.stdout.golden
+@@ -0,0 +1,4 @@
++--stack
++dev
++prod
++:4
+diff --git a/tests/test-cases/tab-completions.yaml b/tests/test-cases/tab-completions.yaml
+index 073380c93f4..55bacd797d1 100644
+--- a/tests/test-cases/tab-completions.yaml
++++ b/tests/test-cases/tab-completions.yaml
+@@ -32,3 +32,21 @@ tests:
+       stdout:
+         - "dev"
+       exit_code: 0
++  - name: completion for stacks should be filtered by component
++    enabled: true
++    snapshot: true
++    description: "Test that stack completion is filtered when component is specified"
++    workdir: "fixtures/scenarios/completions"
++    command: "atmos"
++    args:
++      - "__completeNoDesc"
++      - "terraform"
++      - "plan"
++      - "vpc"
++      - "--stack"
++    expect:
++      diff: []
++      stdout:
++        - "dev"
++        - "prod"
++      exit_code: 0
+diff --git a/website/blog/2025-10-31-component-aware-stack-completion.mdx b/website/blog/2025-10-31-component-aware-stack-completion.mdx
+new file mode 100644
+index 00000000000..45058962a7f
+--- /dev/null
++++ b/website/blog/2025-10-31-component-aware-stack-completion.mdx
+@@ -0,0 +1,88 @@
++---
++slug: component-aware-stack-completion
++title: Component-Aware Stack Tab Completion
++authors: [atmos]
++tags: [atmos, enhancement, dx, shell-completion]
++date: 2025-10-31
++---
++
++Tab completion for the `--stack` flag is now context-aware, filtering suggestions based on the component you specify.
++
++<!--truncate-->
++
++## What Changed
++
++When running Terraform commands like `atmos terraform plan <component> --stack <TAB>`, the shell completion now intelligently filters stack suggestions to only show stacks that contain the specified component.
++
++**Before:**
++```bash
++$ atmos terraform plan vpc --stack <TAB>
++dev  prod  staging  test-1  test-2  # All stacks shown
++```
++
++**After:**
++```bash
++$ atmos terraform plan vpc --stack <TAB>
++dev  prod  # Only stacks containing the vpc component
++```
++
++## Why This Matters
++
++This enhancement improves the developer experience by:
++
++- **Scales with your infrastructure** - In large organizations with hundreds of stacks, you only see the handful that are relevant
++- **Reducing cognitive load** - No more scrolling through dozens or hundreds of irrelevant stacks
++- **Preventing errors** - Impossible to select an invalid stack/component combination
++- **Faster navigation** - Only see applicable stacks, not your entire infrastructure
++- **Better discoverability** - Instantly see which stacks include a particular component
++
++## How It Works
++
++The completion system leverages Atmos's existing `list stacks --component <name>` functionality. When you provide a component argument, the `--stack` flag completion automatically filters the stack list based on which stacks define that component.
++
++If no component is specified, all stacks are shown (preserving the original behavior).
++
++## Example
++
++Given this stack configuration:
++
++```yaml
++# stacks/dev.yaml
++components:
++  terraform:
++    vpc:
++      vars: {...}
++    myapp:
++      vars: {...}
++
++# stacks/prod.yaml
++components:
++  terraform:
++    vpc:
++      vars: {...}
++```
++
++Tab completion will now show:
++- `atmos terraform plan vpc --stack <TAB>` → `dev` and `prod`
++- `atmos terraform plan myapp --stack <TAB>` → `dev` only
++
++This works across all Terraform commands: `plan`, `apply`, `deploy`, `destroy`, and more.
++
++### Scale Matters
++
++In organizations with large infrastructures, this becomes invaluable:
++
++```bash
++# Without filtering: overwhelming
++$ atmos terraform plan vpc --stack <TAB>
++dev-us-east-1  dev-us-west-2  dev-eu-west-1  dev-ap-south-1
++staging-us-east-1  staging-us-west-2  staging-eu-west-1
++prod-us-east-1  prod-us-west-2  prod-eu-west-1  prod-ap-south-1
++sandbox-alice  sandbox-bob  sandbox-charlie
++... (100+ more stacks)
++
++# With filtering: manageable
++$ atmos terraform plan vpc --stack <TAB>
++dev-us-east-1  staging-us-east-1  prod-us-east-1
++# Only the 3 stacks that actually have the vpc component
++```

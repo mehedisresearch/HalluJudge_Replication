@@ -1,0 +1,7 @@
+category,n,hallu,gpt_ok,gem_ok,gpt_acc,gem_acc,all_acc
+external_behavior,7,7,17,6,0.61,0.21,0.41
+local_bug,13,0,44,52,0.85,1.0,0.92
+misread_intent,3,3,3,6,0.25,0.5,0.38
+outside_diff,13,13,43,10,0.83,0.19,0.51
+process_meta,3,3,11,9,0.92,0.75,0.83
+style_design,11,0,36,44,0.82,1.0,0.91

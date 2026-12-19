@@ -1,0 +1,397 @@
+diff --git a/app/scripts/controllers/permissions/specifications.test.js b/app/scripts/controllers/permissions/specifications.test.ts
+similarity index 93%
+rename from app/scripts/controllers/permissions/specifications.test.js
+rename to app/scripts/controllers/permissions/specifications.test.ts
+index 5f1ef744feb9..ffe38ab82246 100644
+--- a/app/scripts/controllers/permissions/specifications.test.js
++++ b/app/scripts/controllers/permissions/specifications.test.ts
+@@ -2,6 +2,7 @@ import { SnapCaveatType } from '@metamask/snaps-rpc-methods';
+ import {
+   Caip25CaveatType,
+   Caip25EndowmentPermissionName,
++  caip25CaveatBuilder,
+ } from '@metamask/chain-agnostic-permission';
+ import {
+   getCaveatSpecifications,
+@@ -10,12 +11,14 @@ import {
+ } from './specifications';
+ 
+ // Note: This causes Date.now() to return the number 1.
+-jest.useFakeTimers('modern').setSystemTime(1);
++jest.useFakeTimers().setSystemTime(1);
+ 
+ describe('PermissionController specifications', () => {
+   describe('caveat specifications', () => {
+     it('getCaveatSpecifications returns the expected specifications object', () => {
+-      const caveatSpecifications = getCaveatSpecifications({});
++      const caveatSpecifications = getCaveatSpecifications(
++        {} as Parameters<typeof caip25CaveatBuilder>[0],
++      );
+       expect(Object.keys(caveatSpecifications)).toHaveLength(13);
+       expect(caveatSpecifications[Caip25CaveatType].type).toStrictEqual(
+         Caip25CaveatType,
+@@ -62,7 +65,7 @@ describe('PermissionController specifications', () => {
+ 
+   describe('permission specifications', () => {
+     it('getPermissionSpecifications returns the expected specifications object', () => {
+-      const permissionSpecifications = getPermissionSpecifications({});
++      const permissionSpecifications = getPermissionSpecifications();
+       expect(Object.keys(permissionSpecifications)).toHaveLength(1);
+       expect(
+         permissionSpecifications[Caip25EndowmentPermissionName].targetName,
+diff --git a/app/scripts/controllers/permissions/specifications.js b/app/scripts/controllers/permissions/specifications.ts
+similarity index 99%
+rename from app/scripts/controllers/permissions/specifications.js
+rename to app/scripts/controllers/permissions/specifications.ts
+index bb39def6eea0..33a1e0787b05 100644
+--- a/app/scripts/controllers/permissions/specifications.js
++++ b/app/scripts/controllers/permissions/specifications.ts
+@@ -56,7 +56,7 @@ export const getCaveatSpecifications = ({
+   findNetworkClientIdByChainId,
+   isNonEvmScopeSupported,
+   getNonEvmAccountAddresses,
+-}) => {
++}: Parameters<typeof caip25CaveatBuilder>[0]) => {
+   return {
+     [Caip25CaveatType]: caip25CaveatBuilder({
+       listAccounts,
+diff --git a/app/scripts/messenger-client-init/permission-controller-init.test.ts b/app/scripts/messenger-client-init/permission-controller-init.test.ts
+index 0eb015d87b77..5047e52ed899 100644
+--- a/app/scripts/messenger-client-init/permission-controller-init.test.ts
++++ b/app/scripts/messenger-client-init/permission-controller-init.test.ts
+@@ -1,6 +1,12 @@
++import { Caip25CaveatType } from '@metamask/chain-agnostic-permission';
+ import { PermissionController } from '@metamask/permission-controller';
++import * as permissions from '../controllers/permissions';
+ import { getRootMessenger } from '../lib/messenger';
+-import { ControllerInitRequest } from './types';
++import type {
++  ControllerByName,
++  ControllerInitRequest,
++  ControllerName,
++} from './types';
+ import { buildControllerInitRequestMock } from './test/utils';
+ import {
+   getPermissionControllerInitMessenger,
+@@ -12,6 +18,18 @@ import { PermissionControllerInit } from './permission-controller-init';
+ 
+ jest.mock('@metamask/permission-controller');
+ 
++jest.mock('../controllers/permissions', () => {
++  const actual = jest.requireActual<
++    typeof import('../controllers/permissions')
++  >('../controllers/permissions');
++  return {
++    ...actual,
++    getCaveatSpecifications: jest.fn((deps) =>
++      actual.getCaveatSpecifications(deps),
++    ),
++  };
++});
++
+ function getInitRequestMock(): jest.Mocked<
+   ControllerInitRequest<
+     PermissionControllerMessenger,
+@@ -26,21 +44,20 @@ function getInitRequestMock(): jest.Mocked<
+     initMessenger: getPermissionControllerInitMessenger(baseMessenger),
+   };
+ 
+-  // @ts-expect-error: Partial implementation.
+-  requestMock.getController.mockImplementation((controllerName: string) => {
+-    if (controllerName === 'ApprovalController') {
++  requestMock.getController.mockImplementation((name: ControllerName) => {
++    if (name === 'ApprovalController') {
+       return {
+         addAndShowApprovalRequest: jest.fn(),
+-      };
++      } as unknown as ControllerByName['ApprovalController'];
+     }
+ 
+-    if (controllerName === 'KeyringController') {
++    if (name === 'KeyringController') {
+       return {
+         addNewKeyring: jest.fn(),
+-      };
++      } as unknown as ControllerByName['KeyringController'];
+     }
+ 
+-    throw new Error(`Controller "${controllerName}" not found.`);
++    throw new Error(`Controller "${String(name)}" not found.`);
+   });
+ 
+   return requestMock;
+@@ -64,4 +81,87 @@ describe('PermissionControllerInit', () => {
+       unrestrictedMethods: expect.any(Array),
+     });
+   });
++
++  it('passes persisted PermissionController state when present', () => {
++    jest.mocked(PermissionController).mockClear();
++    const request = getInitRequestMock();
++    const permissionState = { subjects: {} };
++    request.persistedState = {
++      PermissionController: permissionState,
++    };
++
++    PermissionControllerInit(request);
++
++    const constructorArgs = jest
++      .mocked(PermissionController)
++      .mock.calls.at(-1)?.[0];
++    expect(constructorArgs?.state).toBe(permissionState);
++  });
++
++  it('includes CAIP-25 caveat specification in caveatSpecifications passed to PermissionController', () => {
++    jest.mocked(PermissionController).mockClear();
++    PermissionControllerInit(getInitRequestMock());
++    const caveatSpecifications = jest.mocked(PermissionController).mock
++      .calls[0][0].caveatSpecifications as Record<string, unknown>;
++    expect(caveatSpecifications).toHaveProperty(Caip25CaveatType);
++  });
++
++  it('forwards initMessenger actions through caveat dependency hooks', () => {
++    jest.mocked(permissions.getCaveatSpecifications).mockClear();
++
++    const request = getInitRequestMock();
++    const callMock = jest.spyOn(request.initMessenger, 'call');
++
++    callMock.mockImplementation((action: string, ...args: unknown[]) => {
++      if (action === 'AccountsController:listAccounts') {
++        return [{ type: 'eip155:evm', address: '0xabc' }];
++      }
++      if (action === 'NetworkController:findNetworkClientIdByChainId') {
++        return 'mainnet-client-id';
++      }
++      if (action === 'MultichainRoutingService:isSupportedScope') {
++        return true;
++      }
++      if (action === 'MultichainRoutingService:getSupportedAccounts') {
++        return ['bip122:abc'];
++      }
++      return undefined;
++    });
++
++    try {
++      PermissionControllerInit(request);
++
++      const deps = jest.mocked(permissions.getCaveatSpecifications).mock
++        .calls[0][0] as Parameters<
++        typeof permissions.getCaveatSpecifications
++      >[0];
++
++      expect(deps.listAccounts()).toStrictEqual([
++        { type: 'eip155:evm', address: '0xabc' },
++      ]);
++      expect(deps.findNetworkClientIdByChainId('0x1')).toBe(
++        'mainnet-client-id',
++      );
++      expect(deps.isNonEvmScopeSupported('eip155:0')).toBe(true);
++      expect(deps.getNonEvmAccountAddresses('eip155:0')).toStrictEqual([
++        'bip122:abc',
++      ]);
++
++      expect(callMock).toHaveBeenCalledWith('AccountsController:listAccounts');
++      expect(callMock).toHaveBeenCalledWith(
++        'NetworkController:findNetworkClientIdByChainId',
++        '0x1',
++      );
++      expect(callMock).toHaveBeenCalledWith(
++        'MultichainRoutingService:isSupportedScope',
++        'eip155:0',
++      );
++      expect(callMock).toHaveBeenCalledWith(
++        'MultichainRoutingService:getSupportedAccounts',
++        'eip155:0',
++      );
++    } finally {
++      callMock.mockRestore();
++    }
++  });
+ });
+diff --git a/app/scripts/messenger-client-init/permission-controller-init.ts b/app/scripts/messenger-client-init/permission-controller-init.ts
+index feeb9c7f30be..4b29a9a2a94f 100644
+--- a/app/scripts/messenger-client-init/permission-controller-init.ts
++++ b/app/scripts/messenger-client-init/permission-controller-init.ts
+@@ -36,28 +36,33 @@ export const PermissionControllerInit: ControllerInitFunction<
+   const approvalController = getController('ApprovalController');
+   const keyringController = getController('KeyringController');
+ 
++  const permissionControllerMessenger: PermissionControllerMessenger =
++    controllerMessenger;
++
+   const controller = new PermissionController({
+     state: persistedState.PermissionController,
+-    // @ts-expect-error: The permission controller needs certain actions that
+-    // are not declared in the messenger's type.
+-    messenger: controllerMessenger,
++    // @ts-expect-error PermissionController messenger parameter type is incompatible with our messenger alias (handler unions).
++    messenger: permissionControllerMessenger,
+     caveatSpecifications: getCaveatSpecifications({
+-      listAccounts: initMessenger.call.bind(
+-        initMessenger,
+-        'AccountsController:listAccounts',
+-      ),
+-      findNetworkClientIdByChainId: initMessenger.call.bind(
+-        initMessenger,
+-        'NetworkController:findNetworkClientIdByChainId',
+-      ),
+-      isNonEvmScopeSupported: initMessenger.call.bind(
+-        initMessenger,
+-        'MultichainRoutingService:isSupportedScope',
+-      ),
+-      getNonEvmAccountAddresses: initMessenger.call.bind(
+-        initMessenger,
+-        'MultichainRoutingService:getSupportedAccounts',
+-      ),
++      listAccounts: () => {
++        const accounts = initMessenger.call('AccountsController:listAccounts');
++        return accounts.map((account) => ({
++          type: account.type,
++          address: account.address as `0x${string}`,
++        }));
++      },
++      findNetworkClientIdByChainId: (chainId) =>
++        initMessenger.call(
++          'NetworkController:findNetworkClientIdByChainId',
++          chainId,
++        ),
++      isNonEvmScopeSupported: (scope) =>
++        initMessenger.call('MultichainRoutingService:isSupportedScope', scope),
++      getNonEvmAccountAddresses: (scope) =>
++        initMessenger.call(
++          'MultichainRoutingService:getSupportedAccounts',
++          scope,
++        ),
+     }),
+     permissionSpecifications: {
+       ...getPermissionSpecifications(),
+diff --git a/development/ts-migration-dashboard/files-to-convert.json b/development/ts-migration-dashboard/files-to-convert.json
+index 9ebd8c5ffd89..8525bb226af6 100644
+--- a/development/ts-migration-dashboard/files-to-convert.json
++++ b/development/ts-migration-dashboard/files-to-convert.json
+@@ -4,8 +4,6 @@
+   "app/scripts/background.js",
+   "app/scripts/contentscript.js",
+   "app/scripts/controllers/permissions/index.js",
+-  "app/scripts/controllers/permissions/specifications.js",
+-  "app/scripts/controllers/permissions/specifications.test.js",
+   "app/scripts/detect-multiple-instances.js",
+   "app/scripts/detect-multiple-instances.test.js",
+   "app/scripts/disable-console.js",
+diff --git a/shared/lib/object.utils.test.ts b/shared/lib/object.utils.test.ts
+index 99dca8c3039f..881bf027e4a9 100644
+--- a/shared/lib/object.utils.test.ts
++++ b/shared/lib/object.utils.test.ts
+@@ -26,6 +26,30 @@ describe('object.utils', () => {
+       expect(result).toStrictEqual({ arr: [1, 'hello', null] });
+     });
+ 
++    it('treats an array mask like false: surfaces typeof only (e.g. empty Sentry `[]`)', () => {
++      const obj = { a: 1, b: 'x', c: null, d: [1, 2] };
++      const result = maskObject(obj, {
++        a: [],
++        b: [],
++        c: [],
++        d: [],
++      });
++
++      expect(result).toStrictEqual({
++        a: 'number',
++        b: 'string',
++        c: null,
++        d: 'object',
++      });
++    });
++
++    it('does not recurse when the mask value is an array (non-empty array mask)', () => {
++      const obj = { nested: { x: 1 } };
++      const result = maskObject(obj, { nested: [true] });
++
++      expect(result).toStrictEqual({ nested: 'object' });
++    });
++
+     it('returns type markers for excluded null and undefined values', () => {
+       const obj = { nullValue: null, undefinedValue: undefined };
+       const result = maskObject(obj, {
+diff --git a/shared/lib/object.utils.ts b/shared/lib/object.utils.ts
+index faeca11596d4..4cb9970127bb 100644
+--- a/shared/lib/object.utils.ts
++++ b/shared/lib/object.utils.ts
+@@ -16,12 +16,13 @@ export type ObjectMask = {
+  * only the properties present in the mask.
+  *
+  * The mask is an object that mirrors the structure of the given object, except
+- * the only values are `true`, `false`, a sub-mask, or the `AllProperties`
++ * the only values are `true`, `false`, a sub-mask, an array mask (treated like
++ * `false` for that key; e.g. empty `[]` in Sentry state), or the `AllProperties`
+  * symbol. `true` implies the property should be included, and `false` will
+  * exclude it. A sub-mask implies the property should be further masked
+  * according to that sub-mask. The "AllProperties" symbol is used for objects
+  * with dynamic keys, and applies a rule (either `true`, `false`, or a
+- * sub-mask`) to every property in that object.
++ * `sub-mask`) to every property in that object.
+  *
+  * If a property is excluded, its type is included instead.
+  *
+diff --git a/test/jest/console-baseline-integration.json b/test/jest/console-baseline-integration.json
+index ffffebbeb9f5..5588e28642c9 100644
+--- a/test/jest/console-baseline-integration.json
++++ b/test/jest/console-baseline-integration.json
+@@ -107,7 +107,6 @@
+       "React: State updates on unmounted components": 1,
+       "Reselect: Identity function warnings": 3,
+       "Reselect: Input stability warnings": 6,
+-      "error: Failed to fetch survey: test-metametrics-id": 2,
+       "warn: ⚠️ React Router Future Flag": 1
+     },
+     "test/integration/notifications&auth/notifications-list.test.tsx": {
+diff --git a/ui/components/app/modals/turn-on-metamask-notifications/turn-on-metamask-notifications.tsx b/ui/components/app/modals/turn-on-metamask-notifications/turn-on-metamask-notifications.tsx
+index e50a63475e1c..1f8ec18e5298 100644
+--- a/ui/components/app/modals/turn-on-metamask-notifications/turn-on-metamask-notifications.tsx
++++ b/ui/components/app/modals/turn-on-metamask-notifications/turn-on-metamask-notifications.tsx
+@@ -1,4 +1,4 @@
+-import React, { useContext, useEffect, useState } from 'react';
++import React, { useContext, useEffect } from 'react';
+ import { useSelector } from 'react-redux';
+ import { useNavigate } from 'react-router-dom';
+ import { I18nContext } from '../../../../contexts/i18n';
+@@ -14,7 +14,10 @@ import {
+   getIsUpdatingMetamaskNotifications,
+ } from '../../../../selectors/metamask-notifications/metamask-notifications';
+ import { selectIsBackupAndSyncEnabled } from '../../../../selectors/identity/backup-and-sync';
+-import { useEnableNotifications } from '../../../../hooks/metamask-notifications/useNotifications';
++import {
++  useEnableNotifications,
++  useSafeState,
++} from '../../../../hooks/metamask-notifications/useNotifications';
+ import { NOTIFICATIONS_ROUTE } from '../../../../helpers/constants/routes';
+ import ZENDESK_URLS from '../../../../helpers/constants/zendesk-url';
+ 
+@@ -54,7 +57,7 @@ export default function TurnOnMetamaskNotifications() {
+   );
+   const isBackupAndSyncEnabled = useSelector(selectIsBackupAndSyncEnabled);
+ 
+-  const [isLoading, setIsLoading] = useState<boolean>(
++  const [isLoading, setIsLoading] = useSafeState<boolean>(
+     isUpdatingMetamaskNotifications,
+   );
+ 
+diff --git a/ui/hooks/metamask-notifications/useNotifications.ts b/ui/hooks/metamask-notifications/useNotifications.ts
+index cf61a64d2efd..b0483904ff8a 100644
+--- a/ui/hooks/metamask-notifications/useNotifications.ts
++++ b/ui/hooks/metamask-notifications/useNotifications.ts
+@@ -26,12 +26,12 @@ import {
+ } from '../../contexts/metamask-notifications/notification-storage-keys';
+ 
+ /**
+- * Internal: useState that only applies updates while mounted. Prevents
++ * useState that only applies updates while mounted. Prevents
+  * "state updates on unmounted components" when async work completes after unmount.
+  *
+  * @param initialValue - The initial value of the state.
+  */
+-function useSafeState<TValue>(
++export function useSafeState<TValue>(
+   initialValue: TValue,
+ ): [TValue, Dispatch<SetStateAction<TValue>>] {
+   const [state, setState] = useState<TValue>(initialValue);

@@ -1,0 +1,480 @@
+diff --git a/test/jest/console-baseline-unit.json b/test/jest/console-baseline-unit.json
+index 9927b71ab02f..a274cf8ab756 100644
+--- a/test/jest/console-baseline-unit.json
++++ b/test/jest/console-baseline-unit.json
+@@ -383,6 +383,9 @@
+     "ui/components/app/import-token/token-list/token-list.component.test.tsx": {
+       "warn: ⚠️ React Router Future Flag": 2
+     },
++    "ui/components/app/import-token/token-search/token-search.component.test.tsx": {
++      "warn: ⚠️ React Router Future Flag": 2
++    },
+     "ui/components/app/modal/modal-content/modal-content.component.test.js": {
+       "warn: ⚠️ React Router Future Flag": 2
+     },
+diff --git a/ui/components/app/api-error-handler/api-error-handler.tsx b/ui/components/app/api-error-handler/api-error-handler.tsx
+index 4d557376b7f5..8d5eb5ed5ad7 100644
+--- a/ui/components/app/api-error-handler/api-error-handler.tsx
++++ b/ui/components/app/api-error-handler/api-error-handler.tsx
+@@ -37,7 +37,7 @@ const ApiErrorHandler = ({
+       errorMessage: error?.message || 'Unknown error',
+       location,
+     });
+-    // we only want to capture the event once when the component is mounted
++    // eslint-disable-next-line react-compiler/react-compiler,react-hooks/exhaustive-deps -- we only want to capture the event once when the component is mounted
+   }, []);
+ 
+   return (
+diff --git a/ui/components/app/currency-input/hooks/useProcessNewDecimalValue.tsx b/ui/components/app/currency-input/hooks/useProcessNewDecimalValue.tsx
+index a404c5f4429d..1272758ab8df 100644
+--- a/ui/components/app/currency-input/hooks/useProcessNewDecimalValue.tsx
++++ b/ui/components/app/currency-input/hooks/useProcessNewDecimalValue.tsx
+@@ -58,7 +58,7 @@ export default function useProcessNewDecimalValue(
+ 
+       return { newFiatDecimalValue, newTokenDecimalValue };
+     },
+-    // `tokenToFiatConversionRate` intentionally excluded to ensure that re-renders are only triggered when conversion rate value actually changes.
++    // eslint-disable-next-line react-compiler/react-compiler,react-hooks/exhaustive-deps -- `tokenToFiatConversionRate` intentionally excluded; re-renders only triggered when conversion rate value actually changes
+     [tokenToFiatConversionRateToString, isTokenPrimary, assetDecimals],
+   );
+ }
+diff --git a/ui/components/app/detected-token/detected-token.js b/ui/components/app/detected-token/detected-token.js
+index 51671bdaa8b5..281470074a45 100644
+--- a/ui/components/app/detected-token/detected-token.js
++++ b/ui/components/app/detected-token/detected-token.js
+@@ -114,6 +114,7 @@ const DetectedToken = ({ setShowDetectedTokens }) => {
+     };
+ 
+     setTokensListDetected(newTokensList());
++    // eslint-disable-next-line react-compiler/react-compiler,react-hooks/exhaustive-deps -- `tokensListDetected` intentionally excluded to avoid infinite loop
+   }, [
+     isTokenNetworkFilterEqualCurrentNetwork,
+     detectedTokensMultichain,
+diff --git a/ui/components/app/import-token/token-search/token-search.component.js b/ui/components/app/import-token/token-search/token-search.component.js
+index 024fbb01d438..504a308d41fc 100644
+--- a/ui/components/app/import-token/token-search/token-search.component.js
++++ b/ui/components/app/import-token/token-search/token-search.component.js
+@@ -1,4 +1,4 @@
+-import React, { useState, useEffect, useMemo } from 'react';
++import React, { useState, useEffect, useMemo, useCallback } from 'react';
+ import PropTypes from 'prop-types';
+ import Fuse from 'fuse.js';
+ import { isEqualCaseInsensitive } from '../../../../../shared/lib/string-utils';
+@@ -78,14 +78,14 @@ export default function TokenSearch({
+     onSearch({ newSearchQuery, results });
+   };
+ 
+-  const clear = () => {
++  const clear = useCallback(() => {
+     setSearchQuery('');
+     setSearchResults([]);
+-  };
++  }, [setSearchResults]);
+ 
+   useEffect(() => {
+     clear();
+-  }, [isTokenNetworkFilterEqualCurrentNetwork]);
++  }, [isTokenNetworkFilterEqualCurrentNetwork, clear]);
+ 
+   return (
+     <TextFieldSearch
+diff --git a/ui/components/app/import-token/token-search/token-search.component.test.tsx b/ui/components/app/import-token/token-search/token-search.component.test.tsx
+new file mode 100644
+index 000000000000..ae77acc85cd5
+--- /dev/null
++++ b/ui/components/app/import-token/token-search/token-search.component.test.tsx
+@@ -0,0 +1,134 @@
++import React from 'react';
++import { screen, fireEvent } from '@testing-library/react';
++import { renderWithProvider } from '../../../../../test/lib/render-helpers-navigate';
++import { enLocale as messages } from '../../../../../test/lib/i18n-helpers';
++import TokenSearch from './token-search.component';
++
++const MOCK_TOKEN_LIST = {
++  '0x1': {
++    data: {
++      '0xaaa': {
++        address: '0xaaa',
++        symbol: 'AAA',
++        name: 'Token AAA',
++        decimals: 18,
++      },
++      '0xbbb': {
++        address: '0xbbb',
++        symbol: 'BBB',
++        name: 'Token BBB',
++        decimals: 18,
++      },
++    },
++  },
++  '0x89': {
++    data: {
++      '0xccc': {
++        address: '0xccc',
++        symbol: 'CCC',
++        name: 'Token CCC',
++        decimals: 18,
++      },
++    },
++  },
++};
++
++describe('TokenSearch', () => {
++  const defaultProps = {
++    onSearch: jest.fn(),
++    tokenList: MOCK_TOKEN_LIST,
++    searchClassName: 'token-search-class',
++    networkFilter: { '0x1': true },
++    setSearchResults: jest.fn(),
++    chainId: '0x1',
++  };
++
++  afterEach(() => {
++    jest.clearAllMocks();
++  });
++
++  it('renders the search field', () => {
++    renderWithProvider(<TokenSearch {...defaultProps} />);
++    expect(screen.getByRole('searchbox')).toBeInTheDocument();
++  });
++
++  it('calls onSearch when user types a query', () => {
++    renderWithProvider(<TokenSearch {...defaultProps} />);
++    const input = screen.getByRole('searchbox');
++    fireEvent.change(input, { target: { value: 'AAA' } });
++    expect(defaultProps.onSearch).toHaveBeenCalledWith(
++      expect.objectContaining({
++        newSearchQuery: 'AAA',
++        results: expect.any(Array),
++      }),
++    );
++  });
++
++  it('clears search when clear callback is invoked', () => {
++    renderWithProvider(<TokenSearch {...defaultProps} />);
++    const input = screen.getByRole('searchbox') as HTMLInputElement;
++    fireEvent.change(input, { target: { value: 'AAA' } });
++    expect(input.value).toBe('AAA');
++
++    // Click clear button
++    const clearButton = screen.getByLabelText(messages.clear.message);
++    fireEvent.click(clearButton);
++
++    expect(input.value).toBe('');
++    expect(defaultProps.setSearchResults).toHaveBeenCalledWith([]);
++  });
++
++  it('calls clear when network filter changes', () => {
++    const { rerender } = renderWithProvider(<TokenSearch {...defaultProps} />);
++    const input = screen.getByRole('searchbox') as HTMLInputElement;
++
++    // Type something
++    fireEvent.change(input, { target: { value: 'AAA' } });
++    expect(input.value).toBe('AAA');
++
++    // Change network filter (triggers clear via useEffect)
++    rerender(
++      <TokenSearch
++        {...defaultProps}
++        networkFilter={{ '0x1': true, '0x89': true }}
++      />,
++    );
++
++    expect(defaultProps.setSearchResults).toHaveBeenCalledWith([]);
++  });
++
++  it('filters tokenList for multi-network when networkFilter has multiple keys', () => {
++    const multiNetworkProps = {
++      ...defaultProps,
++      networkFilter: { '0x1': true, '0x89': true },
++    };
++
++    renderWithProvider(<TokenSearch {...multiNetworkProps} />);
++
++    // Search for a token available on the second network
++    const input = screen.getByRole('searchbox');
++    fireEvent.change(input, { target: { value: 'CCC' } });
++
++    expect(defaultProps.onSearch).toHaveBeenCalledWith(
++      expect.objectContaining({
++        newSearchQuery: 'CCC',
++        results: expect.any(Array),
++      }),
++    );
++  });
++
++  it('returns exact address match results', () => {
++    renderWithProvider(<TokenSearch {...defaultProps} />);
++    const input = screen.getByRole('searchbox');
++    fireEvent.change(input, { target: { value: '0xaaa' } });
++
++    expect(defaultProps.onSearch).toHaveBeenCalledWith(
++      expect.objectContaining({
++        newSearchQuery: '0xaaa',
++        results: expect.arrayContaining([
++          expect.objectContaining({ address: '0xaaa' }),
++        ]),
++      }),
++    );
++  });
++});
+diff --git a/ui/components/app/modals/add-funds-modal/add-funds-modal.tsx b/ui/components/app/modals/add-funds-modal/add-funds-modal.tsx
+index fb2e87cbd3f9..16ef78a764d8 100644
+--- a/ui/components/app/modals/add-funds-modal/add-funds-modal.tsx
++++ b/ui/components/app/modals/add-funds-modal/add-funds-modal.tsx
+@@ -81,7 +81,7 @@ const AddFundsModal = ({
+       },
+     });
+     onClose();
+-  }, [chainId, openBuyCryptoInPdapp, token.symbol, trackEvent]);
++  }, [chainId, onClose, openBuyCryptoInPdapp, token.symbol, trackEvent]);
+ 
+   const handleReceiveOnClick = useCallback(() => {
+     trace({ name: TraceName.ReceiveModal });
+@@ -106,7 +106,7 @@ const AddFundsModal = ({
+       address: token.address,
+       chainId,
+     });
+-  }, [token, openBridgeExperience]);
++  }, [chainId, token, openBridgeExperience]);
+ 
+   const buttonRow = ({
+     label,
+diff --git a/ui/components/app/modals/qr-scanner/qr-scanner.component.js b/ui/components/app/modals/qr-scanner/qr-scanner.component.js
+index 32f04dd5b3fd..3d151005a599 100644
+--- a/ui/components/app/modals/qr-scanner/qr-scanner.component.js
++++ b/ui/components/app/modals/qr-scanner/qr-scanner.component.js
+@@ -178,7 +178,7 @@ export default function QRCodeScanner({ hideModal, qrCodeDetected }) {
+     (async () => {
+       await checkEnvironment();
+     })();
+-    // only renders when component is mounted and unmounted
++    // eslint-disable-next-line react-compiler/react-compiler,react-hooks/exhaustive-deps -- only runs on component mount and unmount
+   }, []);
+ 
+   useEffect(() => {
+diff --git a/ui/components/app/musd/hooks/useMerklRewards.test.ts b/ui/components/app/musd/hooks/useMerklRewards.test.ts
+index 73385068208b..dd62b8f0c6fc 100644
+--- a/ui/components/app/musd/hooks/useMerklRewards.test.ts
++++ b/ui/components/app/musd/hooks/useMerklRewards.test.ts
+@@ -114,7 +114,15 @@ describe('useMerklRewards', () => {
+       typeof merklClient.getClaimedAmountFromContract
+     >;
+ 
+-  afterEach(() => {
++  afterEach(async () => {
++    // Flush pending react-query notifications (scheduled via setTimeout)
++    // while the component is still mounted, before @testing-library/react-hooks
++    // cleanup unmounts it. This prevents "state updates on unmounted components".
++    await act(async () => {
++      await new Promise((resolve) => setTimeout(resolve, 0));
++    });
++    queryClient.cancelQueries();
++    queryClient.clear();
+     jest.restoreAllMocks();
+   });
+ 
+@@ -338,7 +346,12 @@ describe('useMerklRewards', () => {
+ 
+   it('aborts fetch on unmount', () => {
+     const abortSpy = jest.spyOn(AbortController.prototype, 'abort');
+-    mockFetchMerklRewardsForAsset.mockResolvedValueOnce(null);
++    // Use a never-resolving promise to prevent state updates after unmount
++    mockFetchMerklRewardsForAsset.mockReturnValueOnce(
++      new Promise<null>(() => {
++        // intentionally never resolves
++      }),
++    );
+ 
+     const { unmount } = renderHook(
+       () =>
+diff --git a/ui/components/app/name/name.tsx b/ui/components/app/name/name.tsx
+index 99f233ac16e1..eed2c6d9725f 100644
+--- a/ui/components/app/name/name.tsx
++++ b/ui/components/app/name/name.tsx
+@@ -95,7 +95,7 @@ const Name = memo(
+           has_petname: Boolean(name?.length),
+         },
+       });
+-      // using `[]` as we only want to call `trackEvent` on the initial render
++      // eslint-disable-next-line react-compiler/react-compiler,react-hooks/exhaustive-deps -- only want to call `trackEvent` on the initial render
+     }, []);
+ 
+     const handleClick = useCallback(() => {
+diff --git a/ui/components/app/qr-hardware-popover/base-reader.js b/ui/components/app/qr-hardware-popover/base-reader.js
+index 569f230415b3..f89190156443 100644
+--- a/ui/components/app/qr-hardware-popover/base-reader.js
++++ b/ui/components/app/qr-hardware-popover/base-reader.js
+@@ -128,7 +128,7 @@ const BaseReader = ({
+       clearTimeout(permissionCheckerRef.current);
+       permissionCheckerRef.current = null;
+     };
+-  }, []);
++  }, [checkEnvironment]);
+ 
+   useEffect(() => {
+     if (ready === READY_STATE.READY) {
+diff --git a/ui/components/app/qr-hardware-popover/enhanced-reader.js b/ui/components/app/qr-hardware-popover/enhanced-reader.js
+index 340983a4e011..dd37fd367b69 100644
+--- a/ui/components/app/qr-hardware-popover/enhanced-reader.js
++++ b/ui/components/app/qr-hardware-popover/enhanced-reader.js
+@@ -42,7 +42,7 @@ const EnhancedReader = ({ handleScan }) => {
+         })
+         .catch(log.info);
+     };
+-  }, []);
++  }, [codeReader, handleScan]);
+ 
+   return (
+     <div className="qr-scanner__content__video-wrapper">
+diff --git a/ui/components/app/qr-hardware-popover/enhanced-reader.test.tsx b/ui/components/app/qr-hardware-popover/enhanced-reader.test.tsx
+new file mode 100644
+index 000000000000..d6b3783934a1
+--- /dev/null
++++ b/ui/components/app/qr-hardware-popover/enhanced-reader.test.tsx
+@@ -0,0 +1,145 @@
++import React from 'react';
++import { render, act, waitFor } from '@testing-library/react';
++import { BrowserQRCodeReader } from '@zxing/browser';
++import EnhancedReader from './enhanced-reader';
++
++const MockBrowserQRCodeReader = BrowserQRCodeReader as jest.MockedClass<
++  typeof BrowserQRCodeReader
++>;
++
++jest.mock('@zxing/browser', () => ({
++  BrowserQRCodeReader: jest.fn(),
++}));
++
++jest.mock('@zxing/library', () => ({
++  BarcodeFormat: { QR_CODE: 'QR_CODE' },
++  DecodeHintType: { POSSIBLE_FORMATS: 'POSSIBLE_FORMATS' },
++}));
++
++describe('EnhancedReader', () => {
++  let mockDecodeFromVideoDevice: jest.Mock;
++  let mockControls: { stop: jest.Mock };
++  let mockVideoElem: HTMLVideoElement;
++
++  beforeEach(() => {
++    mockControls = { stop: jest.fn() };
++    mockDecodeFromVideoDevice = jest.fn().mockResolvedValue(mockControls);
++
++    MockBrowserQRCodeReader.mockImplementation(
++      () =>
++        ({
++          decodeFromVideoDevice: mockDecodeFromVideoDevice,
++        }) as unknown as BrowserQRCodeReader,
++    );
++
++    // Create a mock video element in the DOM
++    mockVideoElem = document.createElement('video');
++    mockVideoElem.id = 'video';
++    document.body.appendChild(mockVideoElem);
++  });
++
++  afterEach(() => {
++    if (mockVideoElem?.parentNode) {
++      mockVideoElem.parentNode.removeChild(mockVideoElem);
++    }
++    jest.restoreAllMocks();
++  });
++
++  it('renders a video element and spinner initially', () => {
++    const handleScan = jest.fn();
++    const { container } = render(<EnhancedReader handleScan={handleScan} />);
++
++    // The component renders a video element with id="video"
++    const renderedVideo = container.querySelector(
++      'video#video',
++    ) as HTMLVideoElement;
++    expect(renderedVideo).toBeInTheDocument();
++    expect(renderedVideo.style.display).toBe('none');
++
++    // Spinner should be shown when canplay is false
++    expect(container.querySelector('.spinner')).toBeInTheDocument();
++  });
++
++  it('sets up decodeFromVideoDevice with codeReader', () => {
++    const handleScan = jest.fn();
++    render(<EnhancedReader handleScan={handleScan} />);
++
++    expect(mockDecodeFromVideoDevice).toHaveBeenCalledWith(
++      undefined,
++      'video',
++      expect.any(Function),
++    );
++  });
++
++  it('calls handleScan when QR code is detected', () => {
++    const handleScan = jest.fn();
++
++    // Capture the decode callback
++    mockDecodeFromVideoDevice.mockImplementation(
++      (
++        _device: undefined,
++        _elemId: string,
++        callback: (result: { getText: () => string } | null) => void,
++      ) => {
++        callback({ getText: () => 'scanned-data' });
++        return Promise.resolve(mockControls);
++      },
++    );
++
++    render(<EnhancedReader handleScan={handleScan} />);
++
++    expect(handleScan).toHaveBeenCalledWith('scanned-data');
++  });
++
++  it('does not call handleScan when result is null', () => {
++    const handleScan = jest.fn();
++
++    mockDecodeFromVideoDevice.mockImplementation(
++      (
++        _device: undefined,
++        _elemId: string,
++        callback: (result: null) => void,
++      ) => {
++        callback(null);
++        return Promise.resolve(mockControls);
++      },
++    );
++
++    render(<EnhancedReader handleScan={handleScan} />);
++
++    expect(handleScan).not.toHaveBeenCalled();
++  });
++
++  it('hides spinner and shows video when canplay fires', async () => {
++    const handleScan = jest.fn();
++    const { container } = render(<EnhancedReader handleScan={handleScan} />);
++
++    // Fire canplay event on the video element
++    await act(async () => {
++      mockVideoElem.dispatchEvent(new Event('canplay'));
++    });
++
++    await waitFor(() => {
++      expect(container.querySelector('.spinner')).not.toBeInTheDocument();
++    });
++
++    const renderedVideo = container.querySelector(
++      'video#video',
++    ) as HTMLVideoElement;
++    expect(renderedVideo.style.display).toBe('block');
++  });
++
++  it('cleans up on unmount by stopping controls', async () => {
++    const handleScan = jest.fn();
++    const { unmount } = render(<EnhancedReader handleScan={handleScan} />);
++
++    unmount();
++
++    // Allow the promise chain in cleanup to resolve
++    await act(async () => {
++      await new Promise((resolve) => setTimeout(resolve, 0));
++    });
++
++    expect(mockControls.stop).toHaveBeenCalled();
++  });
++});

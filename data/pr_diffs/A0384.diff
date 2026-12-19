@@ -1,0 +1,66 @@
+diff --git a/packages/server/src/sdk/workspace/ai/agents/getAvailableTools.spec.ts b/packages/server/src/sdk/workspace/ai/agents/getAvailableTools.spec.ts
+index cffff90efb69..d9b0e3f89042 100644
+--- a/packages/server/src/sdk/workspace/ai/agents/getAvailableTools.spec.ts
++++ b/packages/server/src/sdk/workspace/ai/agents/getAvailableTools.spec.ts
+@@ -30,6 +30,20 @@ describe("getAvailableToolsMetadata", () => {
+     jest.spyOn(sdk.automations, "fetch").mockResolvedValue([])
+   })
+ 
++  it("does not expose helper tools in metadata", async () => {
++    jest.spyOn(sdk.datasources, "fetch").mockResolvedValue([])
++    jest.spyOn(sdk.queries, "fetch").mockResolvedValue([])
++
++    const tools = await getAvailableToolsMetadata()
++    const helperTools = tools.filter(tool =>
++      ["list_tables", "get_table", "list_automations", "get_automation"].includes(
++        tool.name
++      )
++    )
++
++    expect(helperTools).toHaveLength(0)
++  })
++
+   it("keeps REST queries as REST_QUERY tools", async () => {
+     jest.spyOn(sdk.datasources, "fetch").mockResolvedValue([
+       makeDatasource({
+diff --git a/packages/server/src/sdk/workspace/ai/agents/utils.ts b/packages/server/src/sdk/workspace/ai/agents/utils.ts
+index f3fbba84101a..98a188c12a1a 100644
+--- a/packages/server/src/sdk/workspace/ai/agents/utils.ts
++++ b/packages/server/src/sdk/workspace/ai/agents/utils.ts
+@@ -18,6 +18,16 @@ import {
+ import sdk from "../../.."
+ import { createExaTool, createParallelTool } from "../../../../ai/tools/search"
+ 
++const HELPER_TOOL_NAMES = new Set([
++  "list_tables",
++  "get_table",
++  "list_automations",
++  "get_automation",
++])
++
++const isHelperTool = (tool: Pick<AiToolDefinition, "name">) =>
++  HELPER_TOOL_NAMES.has(tool.name)
++
+ export function toToolMetadata(tool: AiToolDefinition): ToolMetadata {
+   return {
+     name: tool.name,
+@@ -105,7 +115,7 @@ export async function getAvailableToolsMetadata(
+   aiconfigId?: string
+ ): Promise<ToolMetadata[]> {
+   const tools = await getAvailableTools(aiconfigId)
+-  return tools.map(toToolMetadata)
++  return tools.filter(tool => !isHelperTool(tool)).map(toToolMetadata)
+ }
+ 
+ export interface BuildPromptAndToolsOptions {
+@@ -125,7 +135,9 @@ export async function buildPromptAndTools(
+   const allTools = await getAvailableTools(agent.aiconfig)
+   const enabledToolNames = new Set(agent.enabledTools || [])
+   const enabledTools = addHelperTools(
+-    allTools.filter(tool => enabledToolNames.has(tool.name)),
++    allTools.filter(
++      tool => enabledToolNames.has(tool.name) && !isHelperTool(tool)
++    ),
+     allTools
+   )
+ 

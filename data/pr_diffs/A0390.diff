@@ -1,0 +1,223 @@
+diff --git a/src/Constants/ThiefProperties.vala b/src/Constants/ThiefProperties.vala
+index 5d24c29..b06e9c9 100644
+--- a/src/Constants/ThiefProperties.vala
++++ b/src/Constants/ThiefProperties.vala
+@@ -25,7 +25,7 @@ namespace ThiefMD {
+         public const string TAGLINE = _("The Markdown editor worth stealing");
+         public const string THIEF_MARK_CONST = "THIEFMDa63471e6ec1b4f35b7ca635f3ca39a85";
+         public const string THIEF_MARK = "<span id='thiefmark'></span>";
+-        public const string SUPPORTED_IMPORT_FILES = "*.docx;*.odt;*.html;*.tex;*.epub;*.textile;*.html;*.fb2;*.dbk;*.xml;*.opml;*.rst;*.md;*.markdown;*.fountain;*.fou;*.spmd;*.textpack;*.highland;*.fdx";
++        public const string SUPPORTED_IMPORT_FILES = "*.docx;*.odt;*.html;*.tex;*.epub;*.textile;*.html;*.fb2;*.dbk;*.xml;*.opml;*.rst;*.md;*.markdown;*.fountain;*.fou;*.spmd;*.textpack;*.highland;*.fdx;*.bear2bk";
+         public const string SUPPORTED_OPEN_FILES = "*.md;*.markdown;*.fountain;*.fou;*.spmd";
+         public const string VERSION = Build.VERSION;
+         public const Gtk.License LICENSE_TYPE = Gtk.License.GPL_3_0;
+diff --git a/src/Controllers/FileManager.vala b/src/Controllers/FileManager.vala
+index 20a0551..fcb0264 100644
+--- a/src/Controllers/FileManager.vala
++++ b/src/Controllers/FileManager.vala
+@@ -41,6 +41,12 @@ namespace ThiefMD.Controllers.FileManager {
+             return;
+         }
+ 
++        // Bear2bk is a zip of .textbundle folders, one per note
++        if (ext == "bear2bk") {
++            import_bear2bk (file_path, parent);
++            return;
++        }
++
+         // FDX (Final Draft) files get converted to Fountain on import
+         if (ext == "fdx") {
+             import_fdx (file_path, parent);
+@@ -1141,6 +1147,122 @@ namespace ThiefMD.Controllers.FileManager {
+         ThiefApp.get_instance ().library.refresh_dir (parent);
+     }
+ 
++    // Imports notes from a Bear2bk backup file into a library folder.
++    // A .bear2bk is a zip containing one .textbundle per note, each with a text.md inside.
++    public void import_bear2bk (string archive_path, Sheets parent) {
++        File arch_file = File.new_for_path (archive_path);
++        if (!arch_file.query_exists ()) {
++            return;
++        }
++
++        Gee.List<string> importSayings = new Gee.LinkedList<string> ();
++        importSayings.add (_("Stealing from bears..."));
++        importSayings.add (_("Liberating your notes!"));
++        importSayings.add (_("Bear2bk, meet ThiefMD!"));
++
++        Thinking worker = new Thinking (_("Importing Bear Notes"), () => {
++            extract_bear2bk (archive_path, parent.get_sheets_path ());
++        }, importSayings, ThiefApp.get_instance ());
++
++        worker.run ();
++        parent.refresh ();
++        ThiefApp.get_instance ().library.refresh_dir (parent);
++    }
++
++    // Extracts notes and assets from a bear2bk archive into a destination folder.
++    // Each note's text.md lands as <note name>.md; assets go alongside the notes.
++    public void extract_bear2bk (string archive_path, string destination_path) {
++        File arch_file = File.new_for_path (archive_path);
++        if (!arch_file.query_exists ()) {
++            return;
++        }
++
++        try {
++            var archive = new Archive.Read ();
++            throw_on_failure (archive.support_filter_all ());
++            throw_on_failure (archive.support_format_all ());
++            throw_on_failure (archive.open_filename (arch_file.get_path (), 10240));
++
++            unowned Archive.Entry entry;
++            while (archive.next_header (out entry) == Archive.Result.OK) {
++                string pathname = entry.pathname ();
++
++                // Each note lives in a SomeName.textbundle folder.
++                // We want the text.md (or text.markdown) as the note content.
++                if (pathname.contains (".textbundle/text.md") ||
++                    pathname.contains (".textbundle/text.markdown")) {
++                    // Get the note name from the bundle folder name
++                    int bundle_end = pathname.index_of (".textbundle/");
++                    string bundle_path = pathname.substring (0, bundle_end);
++                    int last_sep = bundle_path.last_index_of ("/");
++                    string note_name = (last_sep >= 0) ? bundle_path.substring (last_sep + 1) : bundle_path;
++                    // Skip if the name is empty or tries to escape the destination
++                    if (note_name == "" || note_name.contains ("..") || note_name.contains ("/")) {
++                        archive.read_data_skip ();
++                        continue;
++                    }
++                    string dest_file_name = note_name + ".md";
++
++                    uint8[] buffer = null;
++                    Array<uint8> text_buffer = new Array<uint8> ();
++                    Posix.off_t offset;
++                    while (archive.read_data_block (out buffer, out offset) == Archive.Result.OK) {
++                        if (buffer == null) {
++                            break;
++                        }
++                        text_buffer.append_vals (buffer, buffer.length);
++                    }
++
++                    if (text_buffer.length != 0) {
++                        File dest_file = File.new_for_path (Path.build_filename (destination_path, dest_file_name));
++                        try {
++                            save_file (dest_file, text_buffer.data);
++                        } catch (Error e) {
++                            warning ("Could not save note from bear2bk: %s", e.message);
++                        }
++                    }
++                } else if (pathname.contains (".textbundle/assets/")) {
++                    // Extract assets (images, attachments) alongside the notes
++                    int assets_start = pathname.index_of (".textbundle/assets/") + ".textbundle/assets/".length;
++                    string asset_name = pathname.substring (assets_start);
++                    // Skip directory entries and paths that could escape the destination
++                    if (asset_name == "" || asset_name.has_suffix ("/") ||
++                        asset_name.contains ("..") || asset_name.has_prefix ("/")) {
++                        archive.read_data_skip ();
++                        continue;
++                    }
++
++                    uint8[] buffer = null;
++                    Array<uint8> asset_buffer = new Array<uint8> ();
++                    Posix.off_t offset;
++                    while (archive.read_data_block (out buffer, out offset) == Archive.Result.OK) {
++                        if (buffer == null) {
++                            break;
++                        }
++                        asset_buffer.append_vals (buffer, buffer.length);
++                    }
++
++                    if (asset_buffer.length != 0) {
++                        File dest_file = File.new_for_path (Path.build_filename (destination_path, asset_name));
++                        File dest_parent_dir = dest_file.get_parent ();
++                        try {
++                            if (dest_parent_dir != null && !dest_parent_dir.query_exists ()) {
++                                dest_parent_dir.make_directory_with_parents ();
++                            }
++                            save_file (dest_file, asset_buffer.data);
++                        } catch (Error e) {
++                            warning ("Could not save asset from bear2bk: %s", e.message);
++                        }
++                    }
++                } else {
++                    archive.read_data_skip ();
++                }
++            }
++        } catch (Error e) {
++            warning ("Error importing bear2bk: %s", e.message);
++        }
++    }
++
+     // Export a folder's markdown files as a TextPack (.textpack) archive.
+     // TextBundle spec: https://textbundle.org/spec/
+     public bool export_textpack (string folder_path, string textpack_path) {
+diff --git a/tests/FileManagerTests.vala b/tests/FileManagerTests.vala
+index 22c0a59..8d74bdb 100644
+--- a/tests/FileManagerTests.vala
++++ b/tests/FileManagerTests.vala
+@@ -89,5 +89,64 @@ public class FileManagerTests {
+                 warning ("Could not clean up temp folder: %s", e.message);
+             }
+         });
++
++        Test.add_func ("/thiefmd/bear2bk_import", () => {
++            // Create a tiny bear2bk archive in /tmp for this test
++            string archive_path = Path.build_filename (
++                Environment.get_tmp_dir (),
++                "thiefmd-bear2bk-test.bear2bk"
++            );
++            string dest = Path.build_filename (
++                Environment.get_tmp_dir (),
++                "thiefmd-bear2bk-dest"
++            );
++
++            // Use python3 to build a valid zip/bear2bk archive
++            string script =
++                "import zipfile\n" +
++                "z = zipfile.ZipFile('" + archive_path + "', 'w')\n" +
++                "z.writestr('My First Note.textbundle/text.md', '# Hello World\\n\\nTest note.\\n')\n" +
++                "z.writestr('My First Note.textbundle/assets/image.png', 'PNG')\n" +
++                "z.writestr('Another Note.textbundle/text.md', '# Another Note\\n')\n" +
++                "z.close()\n";
++
++            try {
++                string[] cmd = { "python3", "-c", script };
++                int status;
++                Process.spawn_sync (null, cmd, null, SpawnFlags.SEARCH_PATH, null, null, null, out status);
++            } catch (SpawnError e) {
++                warning ("Could not build bear2bk fixture, skipping: %s", e.message);
++                return;
++            }
++
++            if (!FileUtils.test (archive_path, FileTest.EXISTS)) {
++                warning ("bear2bk fixture not created, skipping test");
++                return;
++            }
++
++            // Make a clean destination directory
++            File dest_dir = File.new_for_path (dest);
++            if (!dest_dir.query_exists ()) {
++                try {
++                    dest_dir.make_directory_with_parents ();
++                } catch (Error e) {
++                    assert_not_reached ();
++                }
++            }
++
++            // extract_bear2bk is the pure extraction helper (testable without Sheets)
++            FileManager.extract_bear2bk (archive_path, dest);
++
++            // Both notes should land as .md files
++            assert (FileUtils.test (Path.build_filename (dest, "My First Note.md"), FileTest.EXISTS));
++            assert (FileUtils.test (Path.build_filename (dest, "Another Note.md"), FileTest.EXISTS));
++
++            // The note content should be readable markdown
++            string note1 = FileManager.get_file_contents (Path.build_filename (dest, "My First Note.md"));
++            assert (note1.contains ("Hello World"));
++
++            // The asset from the first note should be extracted
++            assert (FileUtils.test (Path.build_filename (dest, "image.png"), FileTest.EXISTS));
++        });
+     }
+ }
+\ No newline at end of file

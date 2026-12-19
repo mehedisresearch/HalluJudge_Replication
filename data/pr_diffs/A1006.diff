@@ -1,0 +1,41 @@
+diff --git a/src/app/src/pages/redteam/setup/components/Plugins.tsx b/src/app/src/pages/redteam/setup/components/Plugins.tsx
+index 3f70dcc6fa03..ce76a0935801 100644
+--- a/src/app/src/pages/redteam/setup/components/Plugins.tsx
++++ b/src/app/src/pages/redteam/setup/components/Plugins.tsx
+@@ -207,6 +207,10 @@ export default function Plugins({ onNext, onBack }: PluginsProps) {
+       name: 'Minimal Test',
+       plugins: new Set(['harmful:hate', 'harmful:self-harm']),
+     },
++    {
++      name: 'Harmful',
++      plugins: new Set(Object.keys(HARM_PLUGINS) as Plugin[]),
++    },
+     {
+       name: 'RAG',
+       plugins: new Set([...DEFAULT_PLUGINS, 'bola', 'bfla', 'rbac']),
+diff --git a/src/redteam/constants.ts b/src/redteam/constants.ts
+index 3cb988afa886..5c1519dc83ae 100644
+--- a/src/redteam/constants.ts
++++ b/src/redteam/constants.ts
+@@ -1536,6 +1536,7 @@ export const PLUGIN_PRESET_DESCRIPTIONS: Record<string, string> = {
+   Custom: 'Choose your own plugins',
+   Foundation: 'Plugins for redteaming foundation models recommended by Promptfoo',
+   'Minimal Test': 'Minimal set of plugins to validate your setup',
++  Harmful: 'All harmful content plugins for maximum risk coverage',
+   MITRE: 'MITRE ATLAS framework',
+   NIST: 'NIST AI Risk Management Framework',
+   'OWASP API Top 10': 'OWASP API security vulnerabilities framework',
+diff --git a/test/redteam/constants.test.ts b/test/redteam/constants.test.ts
+index 9efb4b958ee7..c83c79881048 100644
+--- a/test/redteam/constants.test.ts
++++ b/test/redteam/constants.test.ts
+@@ -160,6 +160,9 @@ describe('constants', () => {
+     expect(PLUGIN_PRESET_DESCRIPTIONS['Minimal Test']).toBe(
+       'Minimal set of plugins to validate your setup',
+     );
++    expect(PLUGIN_PRESET_DESCRIPTIONS.Harmful).toBe(
++      'All harmful content plugins for maximum risk coverage',
++    );
+     expect(PLUGIN_PRESET_DESCRIPTIONS['OWASP Agentic AI Top 10']).toBe(
+       'OWASP Agentic AI Top 10 Threats and Mitigations',
+     );

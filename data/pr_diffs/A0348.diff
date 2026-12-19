@@ -1,0 +1,1316 @@
+diff --git a/.claude/skills/troubleshoot-ci-build/README.md b/.claude/skills/troubleshoot-ci-build/README.md
+new file mode 100644
+index 000000000000..2f9bae77fa72
+--- /dev/null
++++ b/.claude/skills/troubleshoot-ci-build/README.md
+@@ -0,0 +1,175 @@
++# CI Troubleshooting Skill
++
++Automated CI failure analysis for the dd-trace-dotnet Azure DevOps pipeline.
++
++## Purpose
++
++This skill helps quickly identify, categorize, and prioritize CI failures by:
++- Fetching build and test results from Azure DevOps
++- Comparing against recent master builds to identify new vs pre-existing failures
++- Categorizing failures (infrastructure, flaky, real)
++- Providing actionable recommendations
++
++## Usage
++
++### Analyze PR Failures
++
++```bash
++/troubleshoot-ci-build pr <PR_NUMBER>
++```
++
++**Example**:
++```bash
++/troubleshoot-ci-build pr 7628
++```
++
++Automatically fetches the PR's CI build, identifies failures, compares with master, and provides a summary.
++
++### Analyze Specific Build
++
++```bash
++/troubleshoot-ci-build build <BUILD_ID>
++```
++
++**Example**:
++```bash
++/troubleshoot-ci-build build 195137
++```
++
++Useful when you have a build ID directly or want to analyze a master/branch build.
++
++### Manual Build Comparison
++
++```bash
++/troubleshoot-ci-build compare <BUILD_ID> <BASELINE_BUILD_ID>
++```
++
++**Example**:
++```bash
++/troubleshoot-ci-build compare 195137 195120
++```
++
++Compare two specific builds to see what changed.
++
++## Output
++
++### Summary View (Default)
++
++The skill provides a summary-first view:
++
++```markdown
++## CI Failure Summary for PR #7628 (Build 195137)
++
++**Status**: ❌ Failed
++
++### Quick Stats
++- Failed jobs: 4
++- Failed tests: 3 unique tests
++- New failures: 1 (not in master)
++
++### Failed Tests
++| Test | Platforms | New? | Category |
++|------|-----------|------|----------|
++| AzureFunctionsTests+IsolatedRuntimeV4.SubmitsTraces | Windows net6-10 | ✅ New | Real |
++| AspNetCore5AsmInitializationSecurityEnabled.TestSecurityInitialization | Linux, Windows | ❌ In master | Flaky? |
++
++### Recommendations
++1. **Investigate**: Azure Functions test (new failure)
++2. **Consider retry**: ASM test (also in master)
++```
++
++### Detailed View (On Request)
++
++Ask for details on a specific failure to get:
++- Full error messages and stack traces
++- Log excerpts around the failure
++- Recent history (when did it start failing?)
++- Similar failures in the same build
++- Related files from the PR diff
++
++## How It Works
++
++1. **Fetch Build Info**: Uses GitHub CLI and Azure DevOps API to get build details
++2. **Parse Logs**: Downloads task logs and extracts test failures
++3. **Compare with Master**: Automatically fetches recent master build for comparison
++4. **Categorize**: Applies pattern matching to categorize failures
++5. **Prioritize**: Highlights new failures that need immediate attention
++
++## Failure Categories
++
++### Infrastructure (Recommend: Retry)
++- Docker rate limiting
++- Network timeouts
++- Disk space issues
++
++### Flaky (Recommend: Retry, May Investigate)
++- Tests that already retried (have `previousAttempts`)
++- Known intermittent issues
++- Stack walking failures on Alpine
++
++### Real (Recommend: Investigate)
++- Test assertions
++- New failures not in master
++- Compilation errors
++- Segmentation faults
++
++## Requirements
++
++- **GitHub CLI** (`gh`) authenticated
++- **Azure DevOps access** (public API, no auth needed for dd-trace-dotnet)
++- **Internet connection** to fetch build data
++
++## Tips
++
++- **New vs Pre-existing**: Focus on "New" failures first - these are likely caused by your PR changes
++- **Flaky Tests**: If a test is also failing in master, consider retrying before investigating
++- **Infrastructure**: Network/rate limiting issues usually resolve with a retry
++- **Log Context**: When investigating, ask for detailed view to see log excerpts
++
++## Examples
++
++### Example 1: Quick PR Check
++
++```bash
++/troubleshoot-ci-build pr 7628
++```
++
++**Result**: Shows 1 new Azure Functions test failure that needs investigation, 2 ASM tests also failing in master (retry recommended).
++
++### Example 2: Deep Dive on Failure
++
++```bash
++/troubleshoot-ci-build pr 7628
++# After summary, ask:
++"Show details for the Azure Functions failure"
++```
++
++**Result**: Full error message, log excerpt, related files, and recommended actions.
++
++### Example 3: Compare Builds
++
++```bash
++/troubleshoot-ci-build compare 195137 195120
++```
++
++**Result**: Shows what tests changed between builds (new failures, new passes, still failing).
++
++## Related Documentation
++
++- [Troubleshooting CI Failures](../../../docs/development/CI/TroubleshootingCIFailures.md) - Manual troubleshooting guide
++- [Run Smoke Tests Locally](../../../docs/development/CI/RunSmokeTestsLocally.md) - Reproducing CI failures locally
++- [Common Failure Patterns](./failure-patterns.md) - Reference for categorization
++
++## Limitations
++
++- Only works for Azure DevOps builds (not AppVeyor or other CI systems)
++- Comparison with master requires recent master build (within last 5 builds)
++- Large logs may be truncated (last 1000 lines)
++- API rate limiting may require retry delays
++
++## Future Enhancements
++
++- Track failure trends over time
++- Link to Datadog traces for failed tests
++- Suggest specific files to check based on failure patterns
++- Auto-create GitHub issues for new failures
+diff --git a/.claude/skills/troubleshoot-ci-build/SKILL.md b/.claude/skills/troubleshoot-ci-build/SKILL.md
+new file mode 100644
+index 000000000000..504d6ea2d96f
+--- /dev/null
++++ b/.claude/skills/troubleshoot-ci-build/SKILL.md
+@@ -0,0 +1,663 @@
++---
++name: troubleshoot-ci-build
++description: Troubleshoot CI failures in dd-trace-dotnet Azure DevOps pipeline. Analyzes build failures, compares with master builds, categorizes failures (infrastructure/flaky/real), and provides actionable recommendations. Use for PR failures or specific build IDs.
++argument-hint: <pr NUMBER | build BUILD_ID | compare BUILD_ID BASELINE_ID>
++disable-model-invocation: true
++user-invocable: true
++allowed-tools: Bash, WebFetch, Write, Bash(az devops invoke *), Bash(az pipelines build list *), Bash(az pipelines build show *), Bash(az pipelines runs artifact list *), Bash(az pipelines runs list *), Bash(az pipelines runs show *)
++---
++
++# Troubleshoot Azure DevOps Builds for dd-trace-dotnet
++
++Troubleshoot Azure DevOps pipeline failures with automated analysis and comparison against master builds.
++
++## Additional Resources
++
++- **[failure-patterns.md](failure-patterns.md)** - Reference guide with known CI failure patterns, categorization rules, and decision trees. Load when you need to categorize a failure type or compare against historical patterns.
++- **[README.md](README.md)** - User-facing documentation with usage examples. Reference when explaining skill capabilities to users.
++
++## Task
++
++You are analyzing CI failures for the dd-trace-dotnet repository.
++
++**Phase 1 - Quick Initial Analysis (DO THIS FIRST)**:
++1. **Fetch build details** - Get build status, branch, commit
++2. **Identify failed tasks** - List which tasks/jobs failed
++3. **Show quick summary** - Present overview to user
++4. **Ask user what to investigate** - Prompt for next steps
++
++**Phase 2 - Deep Analysis (ONLY IF USER REQUESTS)**:
++- Compare with master builds
++- Download and analyze logs (if available)
++- Categorize failures (infrastructure/flaky/real)
++- Provide detailed recommendations
++
++## Arguments
++
++The skill accepts three invocation patterns:
++
++- **`pr <NUMBER>`** - Analyze failures for a GitHub PR
++- **`build <BUILD_ID>`** - Analyze a specific Azure DevOps build
++- **`compare <BUILD_ID> <BASELINE_ID>`** - Compare two builds directly
++
++Arguments are available as: `$ARGUMENTS`
++
++## Implementation Steps
++
++### PHASE 1: Quick Initial Analysis
++
++Perform these steps quickly to give user an overview, then ask what they want to investigate.
++
++#### Step 1: Identify the Build
++
++**For PR analysis** (`pr <NUMBER>`):
++```bash
++gh pr checks $0 --repo DataDog/dd-trace-dotnet --json name,status,detailsUrl,conclusion
++```
++
++Extract the Azure DevOps build ID from `detailsUrl`. The URL format is:
++```
++https://dev.azure.com/datadoghq/dd-trace-dotnet/_build/results?buildId=<BUILD_ID>
++```
++
++**For direct build analysis** (`build <BUILD_ID>`):
++Use the provided build ID directly.
++
++#### Step 2: Fetch Build Details
++
++Get basic build information:
++
++```bash
++# Use scratchpad directory from system prompt for temporary files
++
++az devops invoke \
++  --area build \
++  --resource builds \
++  --route-parameters project=dd-trace-dotnet buildId=$BUILD_ID \
++  --org https://dev.azure.com/datadoghq \
++  --api-version 6.0 \
++  --output json > "<scratchpad-path>/build-$BUILD_ID-details.json"
++
++cat "<scratchpad-path>/build-$BUILD_ID-details.json" | \
++  jq '{id, buildNumber, status, result, sourceBranch, sourceVersion, finishTime}'
++```
++
++#### Step 3: Fetch Build Timeline
++
++Save timeline to file for analysis:
++
++```bash
++# Use scratchpad directory from system prompt for temporary files
++
++az devops invoke \
++  --area build \
++  --resource timeline \
++  --route-parameters project=dd-trace-dotnet buildId=$BUILD_ID \
++  --org https://dev.azure.com/datadoghq \
++  --api-version 6.0 \
++  --output json > "<scratchpad-path>/build-$BUILD_ID-timeline.json"
++```
++
++#### Step 4: Extract Failed Tasks (Quick Summary Only)
++
++Get a quick count and list of failures:
++
++```bash
++# Count failed tasks
++cat "<scratchpad-path>/build-$BUILD_ID-timeline.json" | \
++  jq '[.records[] | select(.result == "failed" and .type == "Task")] | length'
++
++# Get unique failed task names
++cat "<scratchpad-path>/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | .name' | \
++  sort | uniq
++
++# Get failed jobs (shows platforms/variants affected)
++cat "<scratchpad-path>/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Job") | .name'
++```
++
++#### Step 4.5: Extract Specific Failed Tests (If Test Failures)
++
++If the failed tasks are test-related (names containing "test", "IntegrationTests", etc.), extract specific test names from error messages:
++
++```bash
++# Check if failures are test-related (inspect task names)
++cat "<scratchpad-path>/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | .name' | \
++  grep -iE "(test|integration)" && echo "Test failures detected"
++
++# Extract error messages from failed task issues
++cat "<scratchpad-path>/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | .issues[]? | .message' \
++  > "<scratchpad-path>/build-$BUILD_ID-error-messages.txt"
++
++# Parse test names from error messages
++# Look for patterns like:
++# - [FAIL] TestName
++# - Failed TestNamespace.TestClass.TestMethod
++# - Assert.* Failure in TestName
++grep -oE '\[FAIL\] [A-Za-z0-9_.]+\.[A-Za-z0-9_]+' "<scratchpad-path>/build-$BUILD_ID-error-messages.txt" | \
++  sed 's/\[FAIL\] //' | sort | uniq > "<scratchpad-path>/build-$BUILD_ID-failed-tests.txt"
++
++# Alternative pattern: "Failed TestNamespace.TestClass.TestMethod"
++grep -oE 'Failed [A-Za-z0-9_.]+\.[A-Za-z0-9_]+' "<scratchpad-path>/build-$BUILD_ID-error-messages.txt" | \
++  sed 's/Failed //' | sort | uniq >> "<scratchpad-path>/build-$BUILD_ID-failed-tests.txt"
++
++# Deduplicate and display
++sort -u "<scratchpad-path>/build-$BUILD_ID-failed-tests.txt"
++```
++
++**Note**: Error message parsing is best-effort. If patterns don't match, show the raw error messages instead.
++
++#### Step 5: Present Quick Summary & Ask User
++
++Present a concise summary and ask what they want to investigate next.
++
++### PHASE 2: Deep Analysis (Only If Requested)
++
++**DO NOT perform these steps automatically**. Only do them if the user asks for:
++- Comparison with master
++- Log analysis
++- Detailed categorization
++- Specific failure investigation
++
++#### Deep Analysis Steps
++
++**Compare with Master** (if requested):
++
++```bash
++# Find recent master builds
++az devops invoke \
++  --area build \
++  --resource builds \
++  --route-parameters project=dd-trace-dotnet \
++  --org https://dev.azure.com/datadoghq \
++  --api-version 6.0 \
++  --query-parameters branchName=refs/heads/master '$top=10' \
++  --output json > "$SCRATCHPAD/master-builds.json"
++
++# Get most recent succeeded build
++cat "$SCRATCHPAD/master-builds.json" | \
++  jq -r '.value[] | select(.result == "succeeded") | {id, buildNumber, finishTime}' | head -1
++
++# Fetch master timeline
++az devops invoke \
++  --area build \
++  --resource timeline \
++  --route-parameters project=dd-trace-dotnet buildId=$MASTER_BUILD_ID \
++  --org https://dev.azure.com/datadoghq \
++  --api-version 6.0 \
++  --output json > "$SCRATCHPAD/build-$MASTER_BUILD_ID-timeline.json"
++
++# Compare failures
++cat "$SCRATCHPAD/build-$MASTER_BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | .name' | \
++  sort | uniq > "$SCRATCHPAD/master-failures.txt"
++
++cat "$SCRATCHPAD/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | .name' | \
++  sort | uniq > "$SCRATCHPAD/pr-failures.txt"
++
++# New failures (in PR but not in master)
++comm -13 "$SCRATCHPAD/master-failures.txt" "$SCRATCHPAD/pr-failures.txt"
++```
++
++**Download Logs** (if requested):
++
++The timeline data includes direct URLs to logs. Use these URLs instead of the Azure DevOps logs API (which returns HTTP 500):
++
++```bash
++# Extract log URLs for failed tasks
++cat "$SCRATCHPAD/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | {name, log_id: .log.id, log_url: .log.url}'
++
++# Download a specific log by URL (using curl or WebFetch)
++LOG_URL=$(cat "$SCRATCHPAD/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | .log.url' | head -1)
++
++curl -s "$LOG_URL" > "$SCRATCHPAD/build-$BUILD_ID-log.txt"
++
++# Or download all failed task logs
++cat "$SCRATCHPAD/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | .log.url' | \
++  while read -r url; do
++    log_id=$(basename "$url")
++    curl -s "$url" > "$SCRATCHPAD/build-$BUILD_ID-log-$log_id.txt"
++    echo "Downloaded log $log_id"
++  done
++```
++
++**Note**: The log URLs from the timeline work reliably, unlike `az devops invoke --resource logs` which frequently returns HTTP 500.
++
++## Output Format
++
++### Phase 1: Quick Summary (Always Show This First)
++
++```markdown
++# CI Failure Analysis for Build <BUILD_ID>
++
++**Build**: [<BUILD_NUMBER>](https://dev.azure.com/datadoghq/dd-trace-dotnet/_build/results?buildId=<BUILD_ID>)
++**Status**: ❌ Failed
++**Branch**: `<branch_name>`
++**Commit**: `<commit_sha>`
++**Finished**: <timestamp>
++
++## Quick Overview
++
++**Failed Tasks** (<count>):
++- `<task_name_1>`
++- `<task_name_2>`
++- `<task_name_3>`
++...
++
++**Failed Jobs** (<count> platforms affected):
++- `<job_name_1>` (e.g., Test alpine_net8.0_Tracer)
++- `<job_name_2>` (e.g., Win x86_net8.0_Tracer)
++...
++
++**Failed Stages**:
++- integration_tests_linux
++- integration_tests_windows
++...
++
++**Failed Tests** (<count>, if applicable):
++- `TestNamespace.TestClass.TestMethod1`
++- `TestNamespace.TestClass.TestMethod2`
++- `TestNamespace.TestClass.TestMethod3`
++...
++_(Note: List specific test names extracted from error messages, if test failures detected)_
++
++---
++
++## 🔍 What would you like to investigate?
++
++1. **Compare with master** - Check if these failures exist in recent master builds
++2. **View specific logs** - Attempt to download logs for failed tasks (may fail due to API limits)
++3. **Categorize failures** - Analyze failure types (infrastructure/flaky/real)
++4. **Show full analysis** - Run complete analysis with all details
++
++[View build in Azure DevOps](https://dev.azure.com/datadoghq/dd-trace-dotnet/_build/results?buildId=<BUILD_ID>&view=logs)
++```
++
++### Phase 2: Detailed Output (Only If User Requests)
++
++**If user requests comparison with master**:
++```markdown
++## Comparison with Master
++
++**Baseline**: Build <MASTER_BUILD_ID> on `master` (finished <TIME_AGO>) - Status: ✅ Succeeded
++
++**New Failures** (in PR but not in master):
++- `<task_1>`
++- `<task_2>`
++
++**Pre-existing Failures** (also in master):
++- `<task_3>`
++- `<task_4>`
++
++**Analysis**: <brief summary of findings>
++```
++
++**If user requests log analysis**:
++```markdown
++## Log Analysis
++
++Attempted to download logs for failed tasks:
++
++✅ Successfully retrieved:
++- Task: `<name>` (Log ID: <id>)
++  - Error pattern: <brief description>
++
++❌ Failed to retrieve (HTTP 500):
++- Task: `<name>` (Log ID: <id>)
++  - View manually: [Link](https://...)
++```
++
++**If user requests categorization**:
++```markdown
++## Failure Categories
++
++### 🔴 Real Failures (Action: Investigate)
++- `<task>` - <reason>
++
++### 🟡 Flaky Tests (Action: Consider Retry)
++- `<task>` - <reason>
++
++### 🔵 Infrastructure Issues (Action: Retry)
++- `<task>` - <reason>
++```
++
++## Failure Categorization Rules
++
++### 🔴 Real Failures (Action: Investigate)
++**Indicators**:
++- Test assertions: `Expected X but got Y`, `Assert.*failed`
++- New failures not in master baseline
++- Compilation errors: `error CS\d+`, `MSB\d+`
++- Segmentation faults: `SIGSEGV`, `Access Violation`
++- Missing spans: `Expected N spans but got M`
++
++**Pattern examples**:
++```
++[FAIL] TestName
++Expected 21 spans but got 14
++Assert.Equal() Failure
++Expected: True
++Actual:   False
++```
++
++### 🟡 Flaky Tests (Action: Retry, May Investigate)
++**Indicators**:
++- Tests with `previousAttempts > 0` (already auto-retried by CI)
++- Stack walking failures: `Failed to walk N stacks for sampled exception: E_FAIL`
++- Known intermittent tests (reference `failure-patterns.md`)
++- Tests that pass/fail inconsistently across platforms
++
++**Pattern examples**:
++```
++Stack walking failed with E_FAIL
++ThreadAbortException
++Timeout waiting for spans
++```
++
++### 🔵 Infrastructure Failures (Action: Retry)
++**Indicators**:
++- Docker rate limiting: `toomanyrequests`, `pull rate limit exceeded`
++- Network timeouts: `TLS handshake timeout`, `Connection reset by peer`, `ECONNRESET`
++- Execution timeouts: `maximum execution time exceeded`, `Test timeout`
++- Disk space: `No space left on device`, `ENOSPC`
++- Container failures: `docker: Error response from daemon`
++
++**Pattern examples**:
++```
++pull access denied, repository does not exist or may require authentication
++TLS handshake timeout
++Connection reset by peer
++Build failed in XX:XX:XX (timeout)
++```
++
++## API Reference
++
++### Azure DevOps REST API
++
++**Base URL**: `https://dev.azure.com/datadoghq`
++**Project**: `dd-trace-dotnet`
++**Project ID**: `a51c4863-3eb4-4c5d-878a-58b41a049e4e`
++
++**Using az devops invoke**:
++```bash
++az devops invoke \
++  --area <area> \
++  --resource <resource> \
++  --route-parameters project=dd-trace-dotnet [key=value ...] \
++  --org https://dev.azure.com/datadoghq \
++  --api-version 6.0 \
++  [--query-parameters key=value ...]
++```
++
++**Common endpoints**:
++
++**Get Build Details**:
++```bash
++az devops invoke --area build --resource builds \
++  --route-parameters project=dd-trace-dotnet buildId=$BUILD_ID
++```
++
++**Get Build Timeline**:
++```bash
++az devops invoke --area build --resource timeline \
++  --route-parameters project=dd-trace-dotnet buildId=$BUILD_ID
++```
++
++**List Builds** (with query parameters):
++```bash
++az devops invoke --area build --resource builds \
++  --route-parameters project=dd-trace-dotnet \
++  --query-parameters branchName=refs/heads/master \$top=5
++```
++
++**Get Build Logs** (may fail with HTTP 500):
++```bash
++az devops invoke --area build --resource logs \
++  --route-parameters project=dd-trace-dotnet buildId=$BUILD_ID logId=$LOG_ID
++```
++
++### GitHub CLI
++
++**Get PR Checks**:
++```bash
++gh pr checks <PR_NUMBER> --repo DataDog/dd-trace-dotnet \
++  --json name,status,detailsUrl,conclusion
++```
++
++## Windows CLI Pitfalls (Lessons Learned)
++
++### 0. Always Use Scratchpad Directory
++
++**Problem**: Using `/tmp` or `$TEMP` can cause issues on Windows
++
++**Solution**: Always use the scratchpad directory provided in the system prompt
++
++```bash
++# ❌ BAD - Don't hardcode /tmp
++az devops invoke ... > /tmp/timeline.json
++
++# ✅ GOOD - Use scratchpad from system prompt
++SCRATCHPAD="<path provided in system prompt>"
++az devops invoke ... > "$SCRATCHPAD/timeline.json"
++```
++
++### 1. Complex jq Filters Fail on Windows
++
++**Problem**: Complex jq expressions with `!=` or nested filters cause parse errors
++
++**Solution**: Save JSON to file first, then query with simpler filters
++
++```bash
++# ❌ BAD - Complex filter inline (fails on Windows)
++az devops invoke ... | jq '.records[] | select(.issues != null and .issues != [])'
++
++# ✅ GOOD - Save first, then query
++az devops invoke ... --output json > "$SCRATCHPAD/timeline.json"
++cat "$SCRATCHPAD/timeline.json" | jq '.records[] | select(.issues)'
++```
++
++### 2. API 500 Errors for Logs - USE TIMELINE URLs INSTEAD
++
++**Problem**: `az devops invoke --resource logs` frequently returns HTTP 500
++
++**Solution**: Use the log URLs directly from the timeline data instead of the logs API
++
++```bash
++# ❌ BAD - az devops invoke --resource logs returns HTTP 500
++az devops invoke --area build --resource logs \
++  --route-parameters project=dd-trace-dotnet buildId=$BUILD_ID logId=$LOG_ID
++
++# ✅ GOOD - Extract log URL from timeline and use curl
++LOG_URL=$(cat "$SCRATCHPAD/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | .log.url' | head -1)
++curl -s "$LOG_URL" > "$SCRATCHPAD/build-$BUILD_ID-log.txt"
++
++# ✅ GOOD - Or use WebFetch tool
++LOG_URL=$(cat "$SCRATCHPAD/build-$BUILD_ID-timeline.json" | \
++  jq -r '.records[] | select(.result == "failed" and .type == "Task") | .log.url' | head -1)
++# Then use WebFetch with $LOG_URL
++```
++
++The timeline `.log.url` field provides direct URLs that work reliably:
++```
++https://dev.azure.com/datadoghq/<project-id>/_apis/build/builds/<buildId>/logs/<logId>
++```
++
++### 3. Piping to head Causes Errors
++
++**Problem**: `jq ... | head -50` can cause "Invalid argument" errors on Windows
++
++**Solution**: Avoid piping jq to head entirely; let jq output naturally or use first()
++
++```bash
++# ❌ BAD - Causes "Invalid argument" on Windows
++jq '.records[]' | head -50
++
++# ✅ GOOD - Let jq output naturally (it's filtered already)
++jq '.records[] | select(.result == "failed")'
++
++# ✅ GOOD - Use first() if you only need one result
++jq '.records[] | select(.result == "failed") | first'
++
++# ✅ GOOD - Use limit if you need specific count
++jq '[.records[] | select(.result == "failed")] | .[0:10]'
++```
++
++### 4. Query Parameter Escaping
++
++**Problem**: Special characters in query parameters need escaping on Windows
++
++**Solution**: Use single quotes for parameter values containing special chars
++
++```bash
++# ❌ BAD - $top interpreted as shell variable
++--query-parameters branchName=refs/heads/master $top=5
++
++# ✅ GOOD - Quote the parameter
++--query-parameters branchName=refs/heads/master '$top=10'
++```
++
++## Error Handling
++
++### Build Not Found
++- Check if PR has CI runs: `gh pr checks <PR> --repo DataDog/dd-trace-dotnet`
++- Verify build ID is correct
++- Check if build is still queued (not completed)
++
++### Master Comparison Unavailable
++- Show PR results only
++- Warn that comparison could not be performed
++- Suggest manual comparison using web UI
++
++### Logs Too Large or Unavailable
++- **Preferred method**: Extract log URLs from timeline (`.log.url` field) and use `curl` or `WebFetch` to download
++- The `az devops invoke --resource logs` API returns HTTP 500, so avoid it
++- If curl/WebFetch fails, provide Azure DevOps web UI link for manual inspection
++- Check `.issues` field in timeline records for inline error messages (already available without downloading logs)
++- Build warnings in `.issues` are not the same as test failures - filter by `result == "failed"`
++
++### API Rate Limiting
++- Wait and retry after delay
++- Cache timeline data to temporary files
++- Suggest user check web UI if repeated failures
++
++## Supporting Files
++
++Additional resources in this skill directory:
++
++- **[failure-patterns.md](failure-patterns.md)** - Known failure patterns and their classifications
++- **[README.md](README.md)** - User-facing documentation and examples
++
++Reference these files when categorizing failures or looking for known issues.
++
++## Examples
++
++### Example 1: Initial Quick Analysis
++
++**Command**: `/troubleshoot-ci-build build 195272`
++
++**Phase 1 Output** (shown immediately):
++```
++# CI Failure Analysis for Build 195272
++
++**Build**: 20260204-49
++**Status**: ❌ Failed
++**Failed Tasks**: 8
++  - RunWindowsIisTracerIntegrationTests (2 occurrences)
++  - docker-compose run IntegrationTests (Tracer) (2 occurrences)
++  - Run integration tests (Tracer) (2 occurrences)
++  - docker-compose run --no-deps IntegrationTests (2 occurrences)
++
++**Failed Jobs**: 8 platforms
++  - Test alpine_net8.0_Tracer
++  - Test debian_net8.0_Tracer
++  - Win x86_net8.0_Tracer
++  - Win x64_net8.0_Tracer
++  (and 4 more...)
++
++**Failed Tests**: 12
++  - Datadog.Trace.ClrProfiler.IntegrationTests.AspNetCore.AspNetCoreMvcTests.SubmitMetrics
++  - Datadog.Trace.ClrProfiler.IntegrationTests.AspNetCore.AspNetCoreMvcTests.TracingDisabled_DoesNotSubmitTraces
++  - Datadog.Trace.ClrProfiler.IntegrationTests.HttpClientTests.HttpClient_GetAsync_SubmitsTraces
++  - Datadog.Trace.ClrProfiler.IntegrationTests.HttpClientTests.HttpClient_PostAsync_SubmitsTraces
++  (and 8 more...)
++
++What would you like to investigate?
++1. Compare with master
++2. View specific logs
++3. Categorize failures
++4. Show full analysis
++```
++
++**User**: "Compare with master"
++
++**Phase 2 Output** (after user request):
++```
++Comparing with master build 195277 (succeeded)...
++
++All 8 failed tasks are NEW failures (not in master).
++This indicates PR #7806 introduced breaking changes.
++```
++
++### Example 2: PR Analysis
++
++**Command**: `/troubleshoot-ci-build pr 7806`
++
++**Output**:
++```
++Found Azure DevOps build 195272 for PR #7806
++
++[Quick summary as above]
++
++What would you like to investigate?
++```
++
++## Related Documentation
++
++- **CI Troubleshooting Guide**: `docs/development/CI/TroubleshootingCIFailures.md` - Manual troubleshooting steps
++- **Run Tests Locally**: `docs/development/CI/RunSmokeTestsLocally.md` - Reproduce failures locally
++- **Azure DevOps Pipeline**: `.azure-pipelines.yml` - Pipeline configuration
++
++## Key Learnings & Best Practices
++
++### Timeline Record Structure
++
++The Azure DevOps timeline contains a hierarchy:
++- **Stage** → **Phase** → **Job** → **Task**
++- Filter by `type` field: `"Stage"`, `"Phase"`, `"Job"`, or `"Task"`
++- Failed stages/jobs cascade down - focus on Task-level failures for specifics
++- Job `identifier` field reveals platform/variant info (e.g., `integration_tests_linux.Test.Job23`)
++
++### Understanding Test Results
++
++1. **Build warnings vs test failures**:
++   - `.issues` array contains warnings (build warnings, package warnings)
++   - Check `.result == "failed"` for actual failures
++   - Don't confuse build warnings with test failures
++
++2. **Identifying the baseline**:
++   - Most recent **succeeded** master build is best baseline
++   - If master has recent failures, note them separately
++   - Use build timestamps to ensure chronological order
++
++3. **Log download failures**:
++   - Azure DevOps logs API frequently returns HTTP 500
++   - This is a known limitation, not a user error
++   - Always provide web UI links as fallback
++   - The timeline itself contains valuable data even without logs
++
++## Notes
++
++- This skill always runs with `disable-model-invocation: true` - must be invoked manually
++- Requires `gh` CLI authenticated for PR analysis
++- Requires `az` CLI configured (but public API, no auth needed for dd-trace-dotnet)
++- Large builds may take 30-60 seconds to analyze
++- Log downloads are best-effort; may fail due to Azure DevOps API issues
++- Always use scratchpad directory from system prompt, never hardcode /tmp paths
+diff --git a/.claude/skills/troubleshoot-ci-build/failure-patterns.md b/.claude/skills/troubleshoot-ci-build/failure-patterns.md
+new file mode 100644
+index 000000000000..2b84b23dc5b9
+--- /dev/null
++++ b/.claude/skills/troubleshoot-ci-build/failure-patterns.md
+@@ -0,0 +1,460 @@
++# Common CI Failure Patterns
++
++Reference guide for categorizing and troubleshooting common CI failures in dd-trace-dotnet.
++
++## Infrastructure Failures
++
++These are typically transient issues with CI infrastructure, not code problems. **Recommendation: Retry the build.**
++
++### Docker Rate Limiting
++
++**Pattern**:
++```
++toomanyrequests: You have reached your unauthenticated pull rate limit
++denied: requested access to the resource is denied
++```
++
++**Cause**: Docker Hub rate limiting (100 pulls per 6 hours for unauthenticated requests)
++
++**Solution**:
++- Retry after waiting
++- CI should use authenticated pulls (may need configuration)
++
++**Example Build**: 195137 (Azure Functions tests)
++
++---
++
++### Network Issues
++
++**Patterns**:
++```
++TLS handshake timeout
++Connection reset by peer
++ECONNRESET
++EOF
++Error: read ECONNRESET
++curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL
++```
++
++**Cause**: Temporary network connectivity issues between CI and external services
++
++**Solution**: Retry the build
++
++---
++
++### Timeouts
++
++**Patterns**:
++```
++maximum execution time
++The job running on agent ... ran longer than the maximum time
++Test run timed out after 600000 ms
++```
++
++**Cause**: Job exceeded Azure DevOps time limits (often due to slow infrastructure)
++
++**Solution**:
++- Retry the build
++- If persistent, investigate test performance
++
++---
++
++### Disk Space
++
++**Patterns**:
++```
++No space left on device
++ENOSPC
++out of disk space
++```
++
++**Cause**: Build artifacts filled agent disk
++
++**Solution**:
++- Retry (agents are cleaned between builds)
++- Report to infrastructure team if frequent
++
++---
++
++## Flaky Tests
++
++Tests that intermittently fail, often passing on retry. **Recommendation: Retry, then investigate if persistent.**
++
++### Stack Walking Failures (Alpine/musl)
++
++**Pattern**:
++```
++Failed to walk N stacks for sampled exception: E_FAIL
++```
++
++**Cause**: Known issue with stack walking on Alpine Linux (musl libc)
++
++**Affected**: Tests on Alpine containers
++
++**Solution**:
++- Expected occasional failures
++- Retry if blocking PR
++- Track in issue if becoming more frequent
++
++**Tracking Issue**: Check GitHub for related issues
++
++---
++
++### Tests with Previous Attempts
++
++**Pattern**: Timeline shows `previousAttempts > 0`
++
++**Cause**: Azure DevOps already retried the test/job automatically
++
++**Solution**:
++- Likely flaky test
++- Check if it passed on retry
++- If still failing after retries, investigate deeper
++
++---
++
++### ASM Initialization Tests
++
++**Pattern**:
++```
++AspNetCore5AsmInitializationSecurityEnabled.TestSecurityInitialization
++Failed to initialize security
++```
++
++**Cause**: Timing-sensitive initialization, occasionally fails in CI
++
++**Affected**: Multiple platforms (Linux, Windows, various .NET versions)
++
++**Solution**:
++- Check if also failing in master
++- Retry if isolated to PR
++- If persistent across master and PR, may need investigation
++
++**Example Build**: 195137 (failed on both PR and master)
++
++---
++
++## Real Failures
++
++These indicate actual code problems that need investigation. **Recommendation: Investigate before merging.**
++
++### Test Assertion Failures
++
++**Patterns**:
++```
++Expected 21 spans but got 14
++Assert.Equal() Failure
++Expected: True
++Actual:   False
++Xunit.Sdk.EqualException
++```
++
++**Cause**: Test expectations don't match actual behavior
++
++**Solution**:
++- Check if new failure (not in master)
++- Review code changes that might affect the test
++- Debug locally to understand root cause
++
++**Example**:
++- `AzureFunctionsTests+IsolatedRuntimeV4.SubmitsTraces` (Build 195137)
++- Expected 21 spans, got 14 → Missing spans in worker process
++
++---
++
++### Compilation Errors
++
++**Patterns**:
++```
++error CS0103: The name 'X' does not exist in the current context
++error MSB3073: The command "X" exited with code Y
++Build FAILED
++```
++
++**Cause**: Code syntax errors, missing references, build configuration issues
++
++**Solution**:
++- Fix compilation errors
++- Ensure all platforms can build (check TFM-specific code)
++
++---
++
++### Segmentation Faults / Access Violations
++
++**Patterns**:
++```
++SIGSEGV
++Segmentation fault
++Access Violation
++Exception: System.AccessViolationException
++```
++
++**Cause**: Native code crash (profiler, CLR, or native dependencies)
++
++**Solution**:
++- Enable native debugging logs
++- Check for memory corruption, null pointer dereference
++- Review recent native code changes
++
++**Critical**: These often indicate serious bugs, investigate immediately
++
++---
++
++### Missing Dependencies
++
++**Patterns**:
++```
++Could not load file or assembly 'X'
++FileNotFoundException
++DllNotFoundException
++```
++
++**Cause**: Missing NuGet packages, platform-specific libraries, or incorrect deployment
++
++**Solution**:
++- Check package references
++- Verify platform-specific dependencies (Windows vs Linux vs macOS)
++- Ensure native libraries are deployed correctly
++
++---
++
++## Platform-Specific Patterns
++
++### Windows-Only Failures
++
++**Common Causes**:
++- Path separator issues (`\` vs `/`)
++- Case-sensitive file operations
++- Windows-specific APIs or behaviors
++
++**Example Patterns**:
++```
++DirectoryNotFoundException: Could not find path 'C:\...'
++Platform not supported: Unix
++```
++
++---
++
++### Linux-Only Failures
++
++**Common Causes**:
++- File permissions (`chmod` needed)
++- Line ending issues (CRLF vs LF)
++- Docker container isolation
++
++**Example Patterns**:
++```
++Permission denied
++/bin/sh: ./script.sh: Permission denied
++cannot execute binary file
++```
++
++---
++
++### ARM64 Failures
++
++**Common Causes**:
++- Missing ARM64 native binaries
++- Emulation issues
++- Architecture-specific bugs
++
++**Example Patterns**:
++```
++DllNotFoundException: libddwaf
++Could not load native library for ARM64
++```
++
++**Note**: ARM64 support is newer, check if native components are built for ARM64
++
++---
++
++## Framework-Specific Patterns
++
++### .NET Framework (net462) Failures
++
++**Common Causes**:
++- Missing polyfills for newer C# features
++- Framework-specific API differences
++- GAC/assembly resolution issues
++
++**Solution**: Ensure code is compatible with .NET Framework 4.6.2+
++
++---
++
++### .NET 6/7/8 Failures
++
++**Common Causes**:
++- Runtime behavior changes
++- TFM-specific code paths
++- Native dependencies (different CoreCLR versions)
++
++**Solution**: Test locally on specific TFM, check for version-specific issues
++
++---
++
++## Test-Specific Patterns
++
++### Azure Functions Tests
++
++**Common Patterns**:
++```
++Expected N spans but got M
++Worker process did not start
++Function host initialization failed
++```
++
++**Causes**:
++- Span parenting issues (host vs worker process)
++- Initialization timing (worker not ready)
++- Missing instrumentation in worker process
++
++**Files to Check**:
++- `tracer/src/Datadog.AzureFunctions/`
++- `tracer/test/test-applications/azure-functions/`
++
++**Local Testing**: See `docs/development/AzureFunctions.md`
++
++---
++
++### Integration Tests
++
++**Common Patterns**:
++```
++Container failed to start
++Database connection failed
++Expected HTTP 200 but got 500
++```
++
++**Causes**:
++- Docker Compose service not ready
++- Missing environment variables
++- Integration not instrumented correctly
++
++**Files to Check**:
++- `tracer/src/Datadog.Trace/ClrProfiler/AutoInstrumentation/<Library>/`
++- `docker-compose.yml`
++
++---
++
++### Smoke Tests
++
++**Common Patterns**:
++```
++Tracer initialization failed
++No spans received
++Expected tracer log but found none
++```
++
++**Causes**:
++- Profiler not attached
++- Configuration incorrect
++- Tracer not loaded
++
++**Files to Check**:
++- `tracer/test/test-applications/integrations/`
++- Native loader and profiler logs
++
++---
++
++## Categorization Decision Tree
++
++```
++Is the failure in this PR only (not in master)?
++├─ Yes → **Real Failure** (investigate)
++└─ No → Is it an infrastructure issue?
++    ├─ Yes → **Infrastructure** (retry)
++    └─ No → Does it have previousAttempts > 0?
++        ├─ Yes → **Flaky** (retry, monitor)
++        └─ No → Is it a known flaky test?
++            ├─ Yes → **Flaky** (retry, monitor)
++            └─ No → **Pre-existing Real Failure** (investigate, may be blocking)
++```
++
++---
++
++## Quick Reference Table
++
++| Pattern | Category | Action | Priority |
++|---------|----------|--------|----------|
++| `toomanyrequests`, `rate limit` | Infrastructure | Retry | Low |
++| `TLS handshake`, `Connection reset` | Infrastructure | Retry | Low |
++| `maximum execution time` | Infrastructure | Retry | Medium |
++| `Failed to walk N stacks` | Flaky | Retry, monitor | Low |
++| `previousAttempts > 0` | Flaky | Retry | Low |
++| `Expected X but got Y` (new) | Real | Investigate | **High** |
++| `error CS`, `MSB` | Real | Fix code | **High** |
++| `SIGSEGV`, `Access Violation` | Real | Investigate urgently | **Critical** |
++| `Expected X but got Y` (also in master) | Pre-existing | Investigate if blocking | Medium |
++
++---
++
++## When to Investigate vs Retry
++
++### Retry First
++- Infrastructure failures (network, rate limiting, disk)
++- Tests with `previousAttempts > 0`
++- Known flaky tests (Alpine stack walking)
++- Failures also present in recent master builds
++
++### Investigate Immediately
++- **New failures** introduced in the PR (not in master)
++- Compilation errors
++- Segmentation faults / access violations
++- Consistent failures across retries
++
++### Monitor
++- Pre-existing failures also in master (may need separate fix)
++- Flaky tests that are becoming more frequent
++- Platform-specific issues that don't block all platforms
++
++---
++
++## Useful Commands for Investigation
++
++### Get Recent Master Builds
++```bash
++curl -s "https://dev.azure.com/datadoghq/a51c4863-3eb4-4c5d-878a-58b41a049e4e/_apis/build/builds?branchName=refs/heads/master&\$top=5" | jq '.value[] | {id, result, finishTime}'
++```
++
++### Download Specific Test Logs
++```bash
++# Get timeline to find log ID
++curl -s "https://dev.azure.com/datadoghq/.../builds/<BUILD_ID>/timeline" | jq '.records[] | select(.result == "failed")'
++
++# Download log
++curl -s "https://dev.azure.com/datadoghq/.../builds/<BUILD_ID>/logs/<LOG_ID>" > test.log
++```
++
++### Search for Common Patterns
++```bash
++# In downloaded log
++grep -i "\[FAIL\]" test.log
++grep -i "Expected" test.log
++grep -i "error\|exception" test.log -A 5
++```
++
++---
++
++## Historical Context
++
++### Known Issues
++- Alpine stack walking: Ongoing musl libc limitation
++- ARM64 support: Added recently, may have gaps in native binaries
++- ASM initialization: Timing-sensitive, occasionally fails in CI
++
++### Recent Changes
++Track major changes that might introduce new failure patterns:
++- New integrations
++- Runtime updates (.NET 8, 9, etc.)
++- Native profiler changes
++- CI infrastructure updates
++
++---
++
++## Contributing
++
++When you encounter a new failure pattern:
++1. Document the pattern, cause, and solution
++2. Add to this file under appropriate category
++3. Include example build ID and error messages
++4. Update decision tree if needed

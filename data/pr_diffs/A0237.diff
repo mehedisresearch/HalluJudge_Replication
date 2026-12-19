@@ -1,0 +1,298 @@
+diff --git a/app/clients/dropbox/routes/setup/index.js b/app/clients/dropbox/routes/setup/index.js
+index b457c35685b..0169233df0d 100644
+--- a/app/clients/dropbox/routes/setup/index.js
++++ b/app/clients/dropbox/routes/setup/index.js
+@@ -15,6 +15,7 @@ function setup(account, session, callback) {
+ 
+     const client = new redis();
+     const signal = { aborted: false };
++    let abortHandled = false;
+     let cleaned = false;
+     let finished = false;
+ 
+@@ -48,7 +49,9 @@ function setup(account, session, callback) {
+     client.on("message", function (channel, message) {
+       if (message !== "Attempting to disconnect from Dropbox") return;
+       signal.aborted = true;
+-      finish(new Error("Aborted setup"));
++      abortHandled = true;
++      cleanup();
++      done(new Error("Aborted setup"), callback);
+     });
+ 
+     try {
+@@ -80,10 +83,17 @@ function setup(account, session, callback) {
+ 
+       // upload folder contents to dropbox
+       // todo: pass in signal
+-      await resetFromBlot(account.blog.id, folder.status);
++      await resetFromBlot(account.blog.id, folder.status, signal);
+ 
+       if (signal.aborted) return;
+     } catch (err) {
++      if (err && err.name === "AbortError") {
++        folder.status("Dropbox setup aborted");
++        if (abortHandled) return;
++        cleanup();
++        return done(err, callback);
++      }
++
+       folder.status("Error: " + err.message);
+       return finish(err);
+     }
+diff --git a/app/clients/dropbox/sync/reset-from-blot.js b/app/clients/dropbox/sync/reset-from-blot.js
+index 40aac4ad0d7..778b8cfa8c6 100644
+--- a/app/clients/dropbox/sync/reset-from-blot.js
++++ b/app/clients/dropbox/sync/reset-from-blot.js
+@@ -15,32 +15,54 @@ const createClient = promisify((blogID, cb) =>
+   require("../util/createClient")(blogID, (err, ...results) => cb(err, results))
+ );
+ 
+-async function resetFromBlot(blogID, publish) {
++const ABORT_ERROR_MESSAGE = "Dropbox reset aborted";
++
++function abortIfRequested(signal) {
++  if (signal && signal.aborted) {
++    const error = new Error(ABORT_ERROR_MESSAGE);
++    error.name = "AbortError";
++    throw error;
++  }
++}
++
++async function resetFromBlot(blogID, publish, signal) {
+   if (!publish)
+     publish = (...args) => {
+       console.log(clfdate() + " Dropbox:", args.join(" "));
+     };
+ 
++  abortIfRequested(signal);
++
+   // if (signal.aborted) return;
+   // // this could become verify.fromBlot
+   // await uploadAllFiles(account, folder, signal);
+ 
+   // if (signal.aborted) return;
+   // const account = await get(blogID);
++  abortIfRequested(signal);
++
+   const [client, account] = await createClient(blogID);
+ 
++  abortIfRequested(signal);
++
+   let dropboxRoot = "/";
+   const localRoot = localPath(blogID, "/");
+ 
+   // Load the path to the blog folder root position in Dropbox
+   if (account.folder_id) {
++    abortIfRequested(signal);
++
+     const { result } = await client.filesGetMetadata({
+       path: account.folder_id,
+     });
++
++    abortIfRequested(signal);
+     const {  path_display } = result;
+     if (path_display) {
+       dropboxRoot = path_display;
++      abortIfRequested(signal);
+       await set(blogID, { folder: path_display });
++      abortIfRequested(signal);
+     }
+   }
+ 
+@@ -53,6 +75,8 @@ async function resetFromBlot(blogID, publish) {
+   // needs to know about new files and modifications and doesn't
+   // need to know about files that already exist in Dropbox.
+   // Route attributes: scope: files.metadata.read
++  abortIfRequested(signal);
++
+   const {
+     result: { cursor },
+   } = await client.filesListFolderGetLatestCursor({
+@@ -61,20 +85,30 @@ async function resetFromBlot(blogID, publish) {
+     recursive: true,
+   });
+ 
++  abortIfRequested(signal);
++
+   const walk = async (dir) => {
++    abortIfRequested(signal);
++
+     publish("Checking", dir);
+ 
+     const [remoteContents, localContents] = await Promise.all([
+-      remoteReaddir(client, join(dropboxRoot, dir)),
+-      localReaddir(blogID, localRoot, dir),
++      remoteReaddir(client, join(dropboxRoot, dir), signal),
++      localReaddir(blogID, localRoot, dir, signal),
+     ]);
+ 
++    abortIfRequested(signal);
++
+     for (const { name } of remoteContents) {
++      abortIfRequested(signal);
++
+       const path = join(dir, name);
+       if (!localContents.find((localItem) => localItem.name === name)) {
+         publish("Removing", path);
+         try {
++          abortIfRequested(signal);
+           await client.filesDelete({ path: join(dropboxRoot, path) });
++          abortIfRequested(signal);
+         } catch (e) {
+           publish("Failed to remove", path, e.message);
+         }
+@@ -82,29 +116,41 @@ async function resetFromBlot(blogID, publish) {
+     }
+ 
+     for (const localItem of localContents) {
++      abortIfRequested(signal);
++
+       const path = join(dir, localItem.name);
+       const remoteCounterpart = remoteContents.find(
+         (remoteItem) => remoteItem.name === localItem.name
+       );
+ 
+       if (localItem.is_directory) {
++        abortIfRequested(signal);
++
+         if (remoteCounterpart && !remoteCounterpart.is_directory) {
+           publish("Removing", path);
++          abortIfRequested(signal);
+           await client.filesDelete({ path: join(dropboxRoot, path) });
++          abortIfRequested(signal);
+           publish("Creating directory", path);
++          abortIfRequested(signal);
+           await client.filesCreateFolder({
+             path: join(dropboxRoot, path),
+             autorename: false,
+           });
++          abortIfRequested(signal);
+         } else if (!remoteCounterpart) {
+           publish("Creating directory", path);
++          abortIfRequested(signal);
+           await client.filesCreateFolder({
+             path: join(dropboxRoot, path),
+             autorename: false,
+           });
++          abortIfRequested(signal);
+         }
+ 
+         await walk(path);
++
++        abortIfRequested(signal);
+       } else {
+         const identicalOnRemote =
+           remoteCounterpart &&
+@@ -113,22 +159,26 @@ async function resetFromBlot(blogID, publish) {
+         if (remoteCounterpart && !identicalOnRemote) {
+           publish("Transferring", path);
+           try {
++            abortIfRequested(signal);
+             await upload(
+               client,
+               join(localRoot, localItem.path_display),
+               join(dropboxRoot, path)
+             );
++            abortIfRequested(signal);
+           } catch (e) {
+             publish("Failed to transfer", path);
+           }
+         } else if (!remoteCounterpart) {
+           publish("Transferring", path);
+           try {
++            abortIfRequested(signal);
+             await upload(
+               client,
+               join(localRoot, localItem.path_display),
+               join(dropboxRoot, path)
+             );
++            abortIfRequested(signal);
+           } catch (e) {
+             publish("Failed to transfer", path);
+           }
+@@ -139,16 +189,22 @@ async function resetFromBlot(blogID, publish) {
+ 
+   await walk("/");
+ 
++  abortIfRequested(signal);
++
+   // Because we fetch the cursor before making any changes,
+   // we will recieve webhook notifications for the files we
+   // write and then we'll resync them.
+ 
++  abortIfRequested(signal);
++
+   await set(blogID, {
+     error_code: 0,
+     cursor,
+     last_sync: Date.now(),
+   });
+ 
++  abortIfRequested(signal);
++
+   publish("Finished processing folder");
+ 
+   // reset sync cursor
+@@ -190,17 +246,25 @@ async function resetFromBlot(blogID, publish) {
+ //   }
+ // }
+ 
+-const localReaddir = async (blogID, localRoot, dir) => {
++const localReaddir = async (blogID, localRoot, dir, signal) => {
++  abortIfRequested(signal);
++
+   const contents = await fs.readdir(join(localRoot, dir));
+ 
++  abortIfRequested(signal);
++
+   return Promise.all(
+     contents.map(async (name) => {
++      abortIfRequested(signal);
++
+       const pathOnDisk = join(localRoot, dir, name);
+       const [content_hash, stat] = await Promise.all([
+         hashFile(pathOnDisk),
+         fs.stat(pathOnDisk),
+       ]);
+ 
++      abortIfRequested(signal);
++
+       return {
+         name,
+         path_display: join(dir, name),
+@@ -211,7 +275,9 @@ const localReaddir = async (blogID, localRoot, dir) => {
+   );
+ };
+ 
+-const remoteReaddir = async (client, dir) => {
++const remoteReaddir = async (client, dir, signal) => {
++  abortIfRequested(signal);
++
+   let items = [];
+   let cursor;
+   let has_more;
+@@ -220,9 +286,14 @@ const remoteReaddir = async (client, dir) => {
+   if (dir === "/") dir = "";
+ 
+   do {
++    abortIfRequested(signal);
++
+     const { result } = cursor
+       ? await client.filesListFolderContinue({ cursor })
+       : await client.filesListFolder({ path: dir });
++
++    abortIfRequested(signal);
++
+     has_more = result.has_more;
+     cursor = result.cursor;
+     items = items.concat(
+@@ -233,6 +304,8 @@ const remoteReaddir = async (client, dir) => {
+     );
+   } while (has_more);
+ 
++  abortIfRequested(signal);
++
+   return items;
+ };
+ 

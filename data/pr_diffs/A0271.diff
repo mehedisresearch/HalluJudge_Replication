@@ -1,0 +1,426 @@
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/ButtonTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/ButtonTest.java
+new file mode 100644
+index 00000000000..67632794b18
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/ButtonTest.java
+@@ -0,0 +1,96 @@
++package com.codename1.ui;
++
++import com.codename1.test.UITestBase;
++import com.codename1.ui.events.ActionEvent;
++import com.codename1.ui.events.ActionListener;
++import org.junit.jupiter.api.Test;
++
++import java.lang.reflect.Method;
++import java.util.concurrent.atomic.AtomicInteger;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.when;
++
++class ButtonTest extends UITestBase {
++
++    @Test
++    void testSetCommandBindsCommandAndFiresAction() throws Exception {
++        when(implementation.isBuiltinSoundsEnabled()).thenReturn(false);
++        AtomicInteger actionCount = new AtomicInteger();
++        Command cmd = new Command("Go") {
++            @Override
++            public void actionPerformed(ActionEvent evt) {
++                actionCount.incrementAndGet();
++            }
++        };
++
++        Button button = new Button();
++        button.setCommand(cmd);
++
++        assertEquals("Go", button.getText());
++        assertSame(cmd, button.getCommand());
++        assertTrue(button.getListeners().contains(cmd));
++
++        Method fire = Button.class.getDeclaredMethod("fireActionEvent", int.class, int.class);
++        fire.setAccessible(true);
++        fire.invoke(button, 10, 20);
++
++        assertEquals(1, actionCount.get());
++    }
++
++    @Test
++    void testStateChangeListenerReceivesPressedAndReleasedEvents() {
++        when(implementation.isBuiltinSoundsEnabled()).thenReturn(false);
++        Button button = new Button();
++        AtomicInteger stateChanges = new AtomicInteger();
++        ActionListener listener = evt -> stateChanges.incrementAndGet();
++        button.addStateChangeListener(listener);
++
++        button.pressed();
++        assertEquals(Button.STATE_PRESSED, button.getState());
++        button.released();
++        assertEquals(Button.STATE_ROLLOVER, button.getState());
++        button.setReleased();
++        assertEquals(Button.STATE_DEFAULT, button.getState());
++
++        assertEquals(3, stateChanges.get());
++
++        button.removeStateChangeListener(listener);
++        button.pressed();
++        assertEquals(3, stateChanges.get());
++    }
++
++    @Test
++    void testBindStateMirrorsSourceStateUntilUnbound() {
++        when(implementation.isBuiltinSoundsEnabled()).thenReturn(false);
++        Button source = new Button();
++        Button follower = new Button();
++        follower.bindStateTo(source);
++
++        source.pressed();
++        assertEquals(Button.STATE_PRESSED, follower.getState());
++
++        source.setReleased();
++        assertEquals(Button.STATE_DEFAULT, follower.getState());
++
++        follower.unbindStateFrom(source);
++        source.pressed();
++        assertEquals(Button.STATE_DEFAULT, follower.getState());
++    }
++
++    @Test
++    void testRippleDefaultAppliesToNewButtons() {
++        boolean original = Button.isButtonRippleEffectDefault();
++        try {
++            Button.setButtonRippleEffectDefault(true);
++            Button ripple = new Button();
++            assertTrue(ripple.isRippleEffect());
++
++            Button.setButtonRippleEffectDefault(false);
++            Button noRipple = new Button();
++            assertFalse(noRipple.isRippleEffect());
++        } finally {
++            Button.setButtonRippleEffectDefault(original);
++        }
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/CheckBoxTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/CheckBoxTest.java
+new file mode 100644
+index 00000000000..aaab1933fbc
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/CheckBoxTest.java
+@@ -0,0 +1,66 @@
++package com.codename1.ui;
++
++import com.codename1.test.UITestBase;
++import com.codename1.ui.events.ActionListener;
++import com.codename1.ui.plaf.UIManager;
++import org.junit.jupiter.api.Test;
++
++import java.util.Hashtable;
++import java.util.concurrent.atomic.AtomicInteger;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.when;
++
++class CheckBoxTest extends UITestBase {
++
++    @Test
++    void testCreateToggleProducesToggleUiid() {
++        CheckBox checkBox = CheckBox.createToggle("value");
++        assertTrue(checkBox.isToggle());
++        assertEquals("ToggleButton", checkBox.getUIID());
++    }
++
++    @Test
++    void testSelectionChangeNotifiesListenersAndBinding() {
++        CheckBox checkBox = new CheckBox("Accept");
++        AtomicInteger changes = new AtomicInteger();
++        ActionListener listener = evt -> changes.incrementAndGet();
++        checkBox.addChangeListener(listener);
++
++        checkBox.setSelected(true);
++        checkBox.setSelected(true);
++        checkBox.setSelected(false);
++
++        assertEquals(2, changes.get());
++        checkBox.removeChangeListeners(listener);
++
++        checkBox.setBoundPropertyValue("selected", Boolean.TRUE);
++        assertTrue(checkBox.isSelected());
++        assertEquals(Boolean.TRUE, checkBox.getBoundPropertyValue("selected"));
++    }
++
++    @Test
++    void testReleasedTogglesSelection() {
++        when(implementation.isBuiltinSoundsEnabled()).thenReturn(false);
++        CheckBox checkBox = new CheckBox("Notify");
++        assertFalse(checkBox.isSelected());
++
++        checkBox.released(0, 0);
++        assertTrue(checkBox.isSelected());
++
++        checkBox.released(0, 0);
++        assertFalse(checkBox.isSelected());
++    }
++
++    @Test
++    void testThemeConstantControlsOppositeSide() {
++        Hashtable<String, Object> theme = new Hashtable<String, Object>();
++        theme.put("@checkBoxOppositeSideBool", "true");
++        UIManager.getInstance().setThemeProps(theme);
++
++        CheckBox checkBox = new CheckBox("Align");
++        checkBox.refreshTheme(false);
++
++        assertTrue(checkBox.isOppositeSide());
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/ComboBoxTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/ComboBoxTest.java
+new file mode 100644
+index 00000000000..c8ca853674e
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/ComboBoxTest.java
+@@ -0,0 +1,95 @@
++package com.codename1.ui;
++
++import com.codename1.test.UITestBase;
++import com.codename1.ui.Component;
++import com.codename1.ui.Image;
++import com.codename1.ui.list.DefaultListCellRenderer;
++import com.codename1.ui.list.DefaultListModel;
++import com.codename1.ui.list.ListModel;
++import com.codename1.ui.plaf.UIManager;
++import org.junit.jupiter.api.Test;
++
++import java.util.Hashtable;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class ComboBoxTest extends UITestBase {
++
++    @Test
++    void testDefaultRendererUiidsAreApplied() {
++        ComboBox<String> comboBox = new ComboBox<String>("A", "B");
++        assertEquals("ComboBox", comboBox.getUIID());
++
++        DefaultListCellRenderer renderer = (DefaultListCellRenderer) comboBox.getRenderer();
++        assertEquals("ComboBoxItem", renderer.getUIID());
++        Component focus = renderer.getListFocusComponent(comboBox);
++        assertNotNull(focus);
++        assertEquals("ComboBoxFocus", focus.getUIID());
++    }
++
++    @Test
++    void testSetUiidPropagatesToRendererComponents() {
++        ComboBox<String> comboBox = new ComboBox<String>("One", "Two");
++        comboBox.setUIID("MyCombo");
++
++        DefaultListCellRenderer renderer = (DefaultListCellRenderer) comboBox.getRenderer();
++        assertEquals("MyComboItem", renderer.getUIID());
++        Component focus = renderer.getListFocusComponent(comboBox);
++        assertNotNull(focus);
++        assertEquals("MyComboFocus", focus.getUIID());
++    }
++
++    @Test
++    void testStaticDefaultsImpactNewInstances() {
++        boolean originalInclude = ComboBox.isDefaultIncludeSelectCancel();
++        boolean originalSpinner = ComboBox.isDefaultActAsSpinnerDialog();
++        try {
++            ComboBox.setDefaultIncludeSelectCancel(false);
++            ComboBox.setDefaultActAsSpinnerDialog(true);
++
++            ComboBox<String> comboBox = new ComboBox<String>();
++            assertFalse(comboBox.isIncludeSelectCancel());
++            assertTrue(comboBox.isActAsSpinnerDialog());
++        } finally {
++            ComboBox.setDefaultIncludeSelectCancel(originalInclude);
++            ComboBox.setDefaultActAsSpinnerDialog(originalSpinner);
++        }
++    }
++
++    @Test
++    void testCreatePopupListUsesPopupUiidsWhenThemeRequests() {
++        Hashtable<String, Object> theme = new Hashtable<String, Object>();
++        theme.put("@otherPopupRendererBool", "true");
++        UIManager.getInstance().setThemeProps(theme);
++
++        ExposedComboBox<String> comboBox = new ExposedComboBox<String>(new DefaultListModel<String>("X", "Y"));
++        com.codename1.ui.List<String> popupList = comboBox.createPopupListPublic();
++
++        assertEquals("ComboBoxList", popupList.getUIID());
++        DefaultListCellRenderer renderer = (DefaultListCellRenderer) popupList.getRenderer();
++        assertEquals("PopupItem", renderer.getUIID());
++        assertEquals("PopupFocus", renderer.getListFocusComponent(popupList).getUIID());
++    }
++
++    @Test
++    void testMutableFlagsCanBeAdjustedPerInstance() {
++        ComboBox<String> comboBox = new ComboBox<String>();
++        comboBox.setIncludeSelectCancel(false);
++        comboBox.setActAsSpinnerDialog(true);
++        comboBox.setComboBoxImage(Image.createImage(5, 5));
++
++        assertFalse(comboBox.isIncludeSelectCancel());
++        assertTrue(comboBox.isActAsSpinnerDialog());
++        assertNotNull(comboBox.getComboBoxImage());
++    }
++
++    private static class ExposedComboBox<T> extends ComboBox<T> {
++        ExposedComboBox(ListModel<T> model) {
++            super(model);
++        }
++
++        com.codename1.ui.List<T> createPopupListPublic() {
++            return super.createPopupList();
++        }
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/LabelTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/LabelTest.java
+new file mode 100644
+index 00000000000..74df8e612fb
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/LabelTest.java
+@@ -0,0 +1,70 @@
++package com.codename1.ui;
++
++import com.codename1.test.UITestBase;
++import com.codename1.ui.plaf.UIManager;
++import org.junit.jupiter.api.Test;
++
++import java.util.HashMap;
++import java.util.Map;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class LabelTest extends UITestBase {
++
++    @Test
++    void testTextPositionValidation() {
++        Label label = new Label();
++        label.setTextPosition(Label.RIGHT);
++        assertThrows(IllegalArgumentException.class, () -> label.setTextPosition(999));
++    }
++
++    @Test
++    void testBadgeConfigurationCreatesStyleComponent() {
++        Label label = new Label();
++        assertNull(label.getBadgeStyleComponent());
++
++        label.setBadgeText("9");
++        label.setBadgeUIID("CustomBadge");
++
++        assertEquals("9", label.getBadgeText());
++        assertNotNull(label.getBadgeStyleComponent());
++        assertEquals("CustomBadge", label.getBadgeStyleComponent().getUIID());
++    }
++
++    @Test
++    void testLocalizationCanBeDisabledPerLabel() {
++        Map<String, String> bundle = new HashMap<String, String>();
++        bundle.put("key", "Localized");
++        UIManager.getInstance().setBundle(bundle);
++
++        Label localized = new Label();
++        localized.setText("key");
++        assertEquals("Localized", localized.getText());
++
++        Label raw = new Label();
++        raw.setShouldLocalize(false);
++        raw.setText("key");
++        assertEquals("key", raw.getText());
++    }
++
++    @Test
++    void testMaskGapAndShiftSettingsPersist() {
++        Label label = new Label();
++        Object mask = new Object();
++        label.setMask(mask);
++        label.setMaskName("rounded");
++        label.setGap(7);
++        label.setEndsWith3Points(false);
++        label.setShiftMillimeters(5);
++        label.setShiftMillimeters(2.5f);
++        label.setShowEvenIfBlank(true);
++
++        assertSame(mask, label.getMask());
++        assertEquals("rounded", label.getMaskName());
++        assertEquals(7, label.getGap());
++        assertFalse(label.isEndsWith3Points());
++        assertEquals(5, label.getShiftMillimeters());
++        assertEquals(2.5f, label.getShiftMillimetersF(), 0.0001f);
++        assertTrue(label.isShowEvenIfBlank());
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/RadioButtonTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/RadioButtonTest.java
+new file mode 100644
+index 00000000000..5ae27281185
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/RadioButtonTest.java
+@@ -0,0 +1,69 @@
++package com.codename1.ui;
++
++import com.codename1.test.UITestBase;
++import com.codename1.ui.events.ActionListener;
++import com.codename1.ui.plaf.UIManager;
++import org.junit.jupiter.api.Test;
++
++import java.util.Hashtable;
++import java.util.concurrent.atomic.AtomicInteger;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.when;
++
++class RadioButtonTest extends UITestBase {
++
++    @Test
++    void testCreateToggleAddsToGroupAndSetsToggleUiid() {
++        ButtonGroup group = new ButtonGroup();
++        RadioButton radio = RadioButton.createToggle("Choice", group);
++
++        assertEquals(1, group.getButtonCount());
++        assertTrue(radio.isToggle());
++        assertEquals("ToggleButton", radio.getUIID());
++    }
++
++    @Test
++    void testSelectionChangeNotifiesListeners() {
++        RadioButton radio = new RadioButton("Pick me");
++        AtomicInteger changes = new AtomicInteger();
++        ActionListener listener = evt -> changes.incrementAndGet();
++        radio.addChangeListener(listener);
++
++        radio.setSelected(true);
++        radio.setSelected(true);
++        radio.setSelected(false);
++
++        assertEquals(2, changes.get());
++        radio.removeChangeListeners(listener);
++        radio.setSelected(true);
++        assertEquals(2, changes.get());
++    }
++
++    @Test
++    void testReleasedHonorsUnselectAllowedFlag() {
++        when(implementation.isBuiltinSoundsEnabled()).thenReturn(false);
++        RadioButton radio = new RadioButton("Option");
++        radio.setSelected(true);
++        radio.setUnselectAllowed(false);
++
++        radio.released(0, 0);
++        assertTrue(radio.isSelected());
++
++        radio.setUnselectAllowed(true);
++        radio.released(0, 0);
++        assertFalse(radio.isSelected());
++    }
++
++    @Test
++    void testThemeConstantControlsOppositeSide() {
++        Hashtable<String, Object> theme = new Hashtable<String, Object>();
++        theme.put("@radioOppositeSideBool", "true");
++        UIManager.getInstance().setThemeProps(theme);
++
++        RadioButton radio = new RadioButton("Side");
++        radio.refreshTheme(false);
++
++        assertTrue(radio.isOppositeSide());
++    }
++}

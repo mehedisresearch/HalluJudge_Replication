@@ -1,0 +1,45 @@
+diff --git a/app/models/provider/openai.rb b/app/models/provider/openai.rb
+index 154b2d02e61..a90166eb5ee 100644
+--- a/app/models/provider/openai.rb
++++ b/app/models/provider/openai.rb
+@@ -538,7 +538,7 @@ def record_llm_usage(family:, model:, operation:, usage: nil, error: nil)
+ 
+       # For error cases, record with zero tokens
+       if error.present?
+-        Rails.logger.info("Recording failed LLM usage - Error: #{error.message}")
++        Rails.logger.info("Recording failed LLM usage - Error: #{error&.message}")
+ 
+         # Extract HTTP status code if available from the error
+         http_status_code = extract_http_status_code(error)
+@@ -553,7 +553,7 @@ def record_llm_usage(family:, model:, operation:, usage: nil, error: nil)
+           total_tokens: 0,
+           estimated_cost: nil,
+           metadata: {
+-            error: error.message,
++            error: error&.message,
+             http_status_code: http_status_code
+           }
+         )
+diff --git a/app/models/provider/openai/concerns/usage_recorder.rb b/app/models/provider/openai/concerns/usage_recorder.rb
+index 55f94f05291..108b3840f52 100644
+--- a/app/models/provider/openai/concerns/usage_recorder.rb
++++ b/app/models/provider/openai/concerns/usage_recorder.rb
+@@ -47,15 +47,15 @@ def record_usage(model_name, usage_data, operation:, metadata: {})
+ 
+     # Records failed LLM usage for a family with error details
+     def record_usage_error(model_name, operation:, error:, metadata: {})
+-      return unless family
++      return unless family && error
+ 
+-      Rails.logger.info("Recording failed LLM usage - Operation: #{operation}, Error: #{error.message}")
++      Rails.logger.info("Recording failed LLM usage - Operation: #{operation}, Error: #{error&.message}")
+ 
+       # Extract HTTP status code if available from the error
+       http_status_code = extract_http_status_code(error)
+ 
+       error_metadata = metadata.merge(
+-        error: error.message,
++        error: error&.message,
+         http_status_code: http_status_code
+       )
+ 

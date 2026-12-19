@@ -1,0 +1,1075 @@
+diff --git a/internal-packages/workflow-designer-ui/src/header/ui/trigger-input-dialog.tsx b/internal-packages/workflow-designer-ui/src/header/ui/trigger-input-dialog.tsx
+index 22d1669df7..5890dc8778 100644
+--- a/internal-packages/workflow-designer-ui/src/header/ui/trigger-input-dialog.tsx
++++ b/internal-packages/workflow-designer-ui/src/header/ui/trigger-input-dialog.tsx
+@@ -1,10 +1,9 @@
+ import type {
+-	FlowTrigger,
+ 	Generation,
+-	GenerationInput,
++	ParameterItem,
+ 	TriggerNode,
+ } from "@giselle-sdk/data-type";
+-import type { TriggerProvider, githubTriggers } from "@giselle-sdk/flow";
++import type { githubTriggers } from "@giselle-sdk/flow";
+ import { useGenerationRunnerSystem } from "@giselle-sdk/giselle-engine/react";
+ import { buildWorkflowFromNode } from "@giselle-sdk/workflow-utils";
+ import { clsx } from "clsx/lite";
+@@ -20,7 +19,6 @@ import {
+ } from "react";
+ import type { z } from "zod";
+ import { useTrigger } from "../../hooks/use-trigger";
+-import { triggerNodeDefaultName } from "../../utils";
+ 
+ export function Button({
+ 	leftIcon: LeftIcon,
+@@ -271,14 +269,36 @@ export function TriggerInputDialog({
+ 			const generations: Generation[] = [];
+ 			flow.jobs.map((job) =>
+ 				job.operations.map((operation) => {
+-					const generationInputs: GenerationInput[] = [];
++					const parameterItems: ParameterItem[] = [];
+ 					if (operation.node.content.type === "trigger") {
+ 						const formData = new FormData(e.currentTarget);
+-						for (const [key, value] of formData.entries()) {
+-							generationInputs.push({
+-								name: key,
+-								value: value.toString(),
+-							});
++						for (const input of inputs) {
++							const formDataEntryValue = formData.get(input.name);
++							if (typeof formDataEntryValue === "string") {
++								switch (input.type) {
++									case "text":
++									case "multiline-text":
++										parameterItems.push({
++											type: "string",
++											name: input.name,
++											value: formDataEntryValue,
++										});
++										break;
++									case "number":
++										parameterItems.push({
++											type: "number",
++											name: input.name,
++											value: Number.parseInt(formDataEntryValue),
++										});
++										break;
++									default: {
++										const _exhaustiveCheck: never = input.type;
++										throw new Error(
++											`Unhandled input type: ${_exhaustiveCheck}`,
++										);
++									}
++								}
++							}
+ 						}
+ 					}
+ 					generations.push(
+@@ -287,7 +307,10 @@ export function TriggerInputDialog({
+ 								type: "workspace",
+ 								id: data.id,
+ 							},
+-							inputs: generationInputs,
++							inputs:
++								parameterItems.length > 0
++									? [{ type: "parameters", items: parameterItems }]
++									: [],
+ 							...operation.generationTemplate,
+ 						}),
+ 					);
+@@ -309,7 +332,7 @@ export function TriggerInputDialog({
+ 				);
+ 			}
+ 		},
+-		[node.id, data, createGeneration, startGeneration],
++		[node.id, data, createGeneration, startGeneration, inputs],
+ 	);
+ 
+ 	if (isLoading || trigger === undefined) {
+diff --git a/packages/data-mod/src/index.ts b/packages/data-mod/src/index.ts
+index 028e50629e..640a1dd4cb 100644
+--- a/packages/data-mod/src/index.ts
++++ b/packages/data-mod/src/index.ts
+@@ -28,7 +28,6 @@ export function parseAndMod<T extends ZodSchema>(
+ 	}
+ 
+ 	if (prevError?.toString() === parseResult.error.toString()) {
+-		console.log(JSON.stringify(data));
+ 		throw parseResult.error;
+ 	}
+ 
+diff --git a/packages/data-type/package.json b/packages/data-type/package.json
+index 5bc6da9362..7799982049 100644
+--- a/packages/data-type/package.json
++++ b/packages/data-type/package.json
+@@ -22,6 +22,7 @@
+ 		}
+ 	},
+ 	"devDependencies": {
++		"@giselle-sdk/github-tool": "workspace:^",
+ 		"@giselle-sdk/utils": "workspace:*",
+ 		"@giselle/giselle-sdk-tsconfig": "workspace:*",
+ 		"tsup": "catalog:",
+diff --git a/packages/data-type/src/generation/context.ts b/packages/data-type/src/generation/context.ts
+index 644f37e3d2..3b4f434379 100644
+--- a/packages/data-type/src/generation/context.ts
++++ b/packages/data-type/src/generation/context.ts
+@@ -1,6 +1,7 @@
++import type { WebhookEvent } from "@giselle-sdk/github-tool";
+ import { z } from "zod";
+ import { Connection } from "../connection";
+-import { Node, NodeBase, NodeId, OperationNode } from "../node";
++import { Node, NodeBase, OperationNode } from "../node";
+ import { RunId } from "../run";
+ import { WorkspaceId } from "../workspace";
+ 
+@@ -39,11 +40,43 @@ export const GenerationOrigin = z.discriminatedUnion("type", [
+ ]);
+ export type GenerationOrigin = z.infer<typeof GenerationOrigin>;
+ 
+-export const GenerationInput = z.object({
++export const StringParameterItem = z.object({
+ 	name: z.string(),
++	type: z.literal("string"),
+ 	value: z.string(),
+ });
+-export type GenerationInput = z.infer<typeof GenerationInput>;
++export type StringParameterItem = z.infer<typeof StringParameterItem>;
++
++export const NumberParameterItem = z.object({
++	name: z.string(),
++	type: z.literal("number"),
++	value: z.number(),
++});
++export type NumberParameterItem = z.infer<typeof NumberParameterItem>;
++
++export const ParameterItem = z.discriminatedUnion("type", [
++	StringParameterItem,
++	NumberParameterItem,
++]);
++export type ParameterItem = z.infer<typeof ParameterItem>;
++
++export const ParametersInput = z.object({
++	type: z.literal("parameters"),
++	items: z.array(ParameterItem),
++});
++export type ParametersInput = z.infer<typeof ParametersInput>;
++
++export const GitHubWebhookEventInput = z.object({
++	type: z.literal("github-webhook-event"),
++	webhookEvent: z.custom<WebhookEvent>(),
++});
++export type PayloadInput = z.infer<typeof GitHubWebhookEventInput>;
++
++export const GenerationContextInput = z.discriminatedUnion("type", [
++	ParametersInput,
++	GitHubWebhookEventInput,
++]);
++export type GenerationContextInput = z.infer<typeof GenerationContextInput>;
+ 
+ export const GenerationContext = z.object({
+ 	operationNode: OperationNode,
+@@ -51,7 +84,7 @@ export const GenerationContext = z.object({
+ 	sourceNodes: z.array(Node),
+ 	origin: GenerationOrigin,
+ 	inputs: z
+-		.array(GenerationInput)
++		.array(GenerationContextInput)
+ 		.optional()
+ 		.describe(
+ 			"Inputs from node connections are represented in sourceNodes, while this represents inputs from the external environment. Mainly used with Trigger nodes.",
+@@ -67,6 +100,6 @@ export const GenerationContextLike = z.object({
+ 	sourceNodes: z.array(z.any()),
+ 	connections: z.array(z.any()).default([]),
+ 	origin: GenerationOrigin,
+-	inputs: z.array(GenerationInput).optional(),
++	inputs: z.array(GenerationContextInput).optional(),
+ });
+ export type GenerationContextLike = z.infer<typeof GenerationContextLike>;
+diff --git a/packages/giselle-engine/src/core/flows/resolve-trigger.ts b/packages/giselle-engine/src/core/flows/resolve-trigger.ts
+index ed2558ff74..fc75c840f6 100644
+--- a/packages/giselle-engine/src/core/flows/resolve-trigger.ts
++++ b/packages/giselle-engine/src/core/flows/resolve-trigger.ts
+@@ -1,7 +1,7 @@
+ import {
+ 	type CompletedGeneration,
+ 	GenerationContext,
+-	type GenerationInput,
++	type GenerationContextInput,
+ 	type GenerationOutput,
+ 	type QueuedGeneration,
+ 	isTriggerNode,
+@@ -13,15 +13,13 @@ import {
+ 	setGenerationIndex,
+ 	setNodeGenerationIndex,
+ } from "../generations/utils";
+-import { buildTriggerInputs } from "../github/trigger-utils";
++import { resolveTrigger as resolveGitHubTrigger } from "../github/trigger-utils";
+ import type { GiselleEngineContext } from "../types";
+ import { getFlowTrigger } from "./utils";
+ 
+ export async function resolveTrigger(args: {
+ 	context: GiselleEngineContext;
+ 	generation: QueuedGeneration;
+-	/** @todo Make this more generic. Should use GenerationContextInput. */
+-	githubWebhookEvent?: unknown;
+ }) {
+ 	const operationNode = args.generation.context.operationNode;
+ 	if (!isTriggerNode(operationNode)) {
+@@ -37,51 +35,54 @@ export async function resolveTrigger(args: {
+ 
+ 	const generationContext = GenerationContext.parse(args.generation.context);
+ 
+-	let githubWebhookInputs: GenerationInput[] | null = null;
+-	if (
+-		args.githubWebhookEvent !== undefined &&
+-		isWebhookEvent(args.githubWebhookEvent) &&
+-		triggerData.configuration.provider === "github"
+-	) {
+-		githubWebhookInputs = buildTriggerInputs({
+-			githubTrigger: githubTriggers[triggerData.configuration.event.id],
+-			trigger: triggerData,
+-			webhookEvent: args.githubWebhookEvent,
+-		});
+-	}
+-
+ 	const outputs: GenerationOutput[] = [];
+ 	switch (triggerData.configuration.provider) {
+ 		case "github": {
+-			const trigger = githubTriggers[triggerData.configuration.event.id];
+-			const inputsToUse = githubWebhookInputs ?? generationContext.inputs ?? [];
+-			for (const payload of trigger.event.payloads.keyof().options) {
+-				const input = inputsToUse.find((i) => i.name === payload);
+-				if (input === undefined) {
+-					continue;
+-				}
+-				const output = operationNode.outputs.find(
+-					(output) => output.accessor === payload,
+-				);
+-				if (output === undefined) {
+-					continue;
+-				}
+-				outputs.push({
+-					type: "generated-text",
+-					outputId: output.id,
+-					content: input.value,
++			const githubWebhookEventInput = generationContext.inputs?.find(
++				(input) => input.type === "github-webhook-event",
++			);
++			if (githubWebhookEventInput === undefined) {
++				throw new Error("Missing github-webhook-event input");
++			}
++			if (triggerData.configuration.provider !== "github") {
++				throw new Error("Invalid provider");
++			}
++			for (const output of operationNode.outputs) {
++				const resolveOutput = resolveGitHubTrigger({
++					output,
++					githubTrigger: githubTriggers[triggerData.configuration.event.id],
++					trigger: triggerData,
++					webhookEvent: githubWebhookEventInput.webhookEvent,
+ 				});
++				if (resolveOutput !== null) {
++					outputs.push(resolveOutput);
++				}
+ 			}
+ 			break;
+ 		}
+-		case "manual": {
++		case "manual":
+ 			for (const parameter of triggerData.configuration.event.parameters) {
+-				const input = generationContext.inputs?.find(
+-					(input) => input.name === parameter.id,
++				let parameterValue: string | undefined;
++
++				// Find parameter in ParametersInput
++				const parametersInput = generationContext.inputs?.find(
++					(i): i is GenerationContextInput & { type: "parameters" } =>
++						i.type === "parameters",
+ 				);
+-				if (input === undefined) {
++
++				if (parametersInput) {
++					const parameterItem = parametersInput.items.find(
++						(item) => item.name === parameter.id,
++					);
++					if (parameterItem) {
++						parameterValue = parameterItem.value.toString();
++					}
++				}
++
++				if (parameterValue === undefined) {
+ 					continue;
+ 				}
++
+ 				const output = operationNode.outputs.find(
+ 					(output) => output.accessor === parameter.id,
+ 				);
+@@ -92,11 +93,10 @@ export async function resolveTrigger(args: {
+ 				outputs.push({
+ 					type: "generated-text",
+ 					outputId: output.id,
+-					content: input.value,
++					content: parameterValue,
+ 				});
+ 			}
+ 			break;
+-		}
+ 		default: {
+ 			const _exhaustiveCheck: never = triggerData.configuration;
+ 			throw new Error(`Unhandled provider: ${_exhaustiveCheck}`);
+diff --git a/packages/giselle-engine/src/core/flows/run-flow.ts b/packages/giselle-engine/src/core/flows/run-flow.ts
+index 0830fbc2a1..0f52848802 100644
+--- a/packages/giselle-engine/src/core/flows/run-flow.ts
++++ b/packages/giselle-engine/src/core/flows/run-flow.ts
+@@ -1,7 +1,7 @@
+ import {
+ 	type FlowTriggerId,
++	type GenerationContextInput,
+ 	GenerationId,
+-	type GenerationInput,
+ 	type QueuedGeneration,
+ 	RunId,
+ } from "@giselle-sdk/data-type";
+@@ -17,8 +17,7 @@ import { getFlowTrigger } from "./utils";
+ export async function runFlow(args: {
+ 	triggerId: FlowTriggerId;
+ 	context: GiselleEngineContext;
+-	triggerInputs?: GenerationInput[];
+-	payload?: unknown;
++	triggerInputs?: GenerationContextInput[];
+ }) {
+ 	const trigger = await getFlowTrigger({
+ 		storage: args.context.storage,
+@@ -90,7 +89,6 @@ export async function runFlow(args: {
+ 						await resolveTrigger({
+ 							context: args.context,
+ 							generation,
+-							githubWebhookEvent: args.payload,
+ 						});
+ 						break;
+ 					default: {
+diff --git a/packages/giselle-engine/src/core/generations/get-generation.ts b/packages/giselle-engine/src/core/generations/get-generation.ts
+index 69bc2fbb0a..8e9da0faec 100644
+--- a/packages/giselle-engine/src/core/generations/get-generation.ts
++++ b/packages/giselle-engine/src/core/generations/get-generation.ts
+@@ -9,5 +9,8 @@ export async function getGeneration(args: {
+ 	return await getGenerationInternal({
+ 		storage: args.context.storage,
+ 		generationId: args.generationId,
++		options: {
++			bypassingCache: true,
++		},
+ 	});
+ }
+diff --git a/packages/giselle-engine/src/core/github/event-handlers.ts b/packages/giselle-engine/src/core/github/event-handlers.ts
+index 069ff5edb2..21bff29f2b 100644
+--- a/packages/giselle-engine/src/core/github/event-handlers.ts
++++ b/packages/giselle-engine/src/core/github/event-handlers.ts
+@@ -265,7 +265,12 @@ export async function processEvent<TEventName extends WebhookEventName>(
+ 			await deps.runFlow({
+ 				context: args.context,
+ 				triggerId: args.trigger.id,
+-				payload: args.event,
++				triggerInputs: [
++					{
++						type: "github-webhook-event",
++						webhookEvent: args.event,
++					},
++				],
+ 			});
+ 			return true;
+ 		}
+diff --git a/packages/giselle-engine/src/core/github/handle-webhook.ts b/packages/giselle-engine/src/core/github/handle-webhook.ts
+index e8645c6144..f143e35c3e 100644
+--- a/packages/giselle-engine/src/core/github/handle-webhook.ts
++++ b/packages/giselle-engine/src/core/github/handle-webhook.ts
+@@ -181,7 +181,6 @@ async function runRepositoryTrigger(args: {
+ 		runFlow({
+ 			context: args.context,
+ 			triggerId: args.trigger.id,
+-			payload: args.githubEvent,
+ 		}),
+ 	]);
+ }
+diff --git a/packages/giselle-engine/src/core/github/trigger-utils.ts b/packages/giselle-engine/src/core/github/trigger-utils.ts
+index b00eb9e067..1ff9108f63 100644
+--- a/packages/giselle-engine/src/core/github/trigger-utils.ts
++++ b/packages/giselle-engine/src/core/github/trigger-utils.ts
+@@ -1,4 +1,9 @@
+-import type { FlowTrigger, GenerationInput } from "@giselle-sdk/data-type";
++import type {
++	FlowTrigger,
++	GenerationContextInput,
++	GenerationOutput,
++	Output,
++} from "@giselle-sdk/data-type";
+ import type { githubTriggers } from "@giselle-sdk/flow";
+ import {
+ 	type WebhookEvent,
+@@ -8,109 +13,126 @@ import {
+ import { type GitHubEvent, GitHubEventType } from "./events";
+ import { parseCommand } from "./utils";
+ 
+-interface BuildTriggerInputsArgs {
++interface ResolveTriggerArgs {
++	output: Output;
+ 	githubTrigger: (typeof githubTriggers)[keyof typeof githubTriggers];
+ 	trigger: FlowTrigger;
+ 	webhookEvent: WebhookEvent;
+ }
+-export function buildTriggerInputs(
+-	args: BuildTriggerInputsArgs,
+-): GenerationInput[] | null {
+-	const inputs: GenerationInput[] = [
+-		...buildIssueCreatedInputs(args),
+-		...buildIssueClosedInputs(args),
+-		...buildIssueCommentInputs(args),
+-		...buildPullRequestOpenedInputs(args),
+-		...buildPullRequestReadyForReviewInputs(args),
+-		...buildPullRequestClosedInputs(args),
+-		...buildPullRequestCommentInputs(args),
+-	];
+-
+-	return inputs.length > 0 ? inputs : null;
++export function resolveTrigger(args: ResolveTriggerArgs) {
++	return (
++		resolveIssueCreatedTrigger(args) ||
++		resolveIssueClosedTrigger(args) ||
++		resolveIssueCommentTrigger(args) ||
++		resolvePullRequestOpenedTrigger(args) ||
++		resolvePullRequestReadyForReviewTrigger(args) ||
++		resolvePullRequestClosedTrigger(args) ||
++		resolvePullRequestCommentTrigger(args)
++	);
+ }
+ 
+-function buildIssueCreatedInputs(args: BuildTriggerInputsArgs) {
++function resolveIssueCreatedTrigger(args: ResolveTriggerArgs) {
+ 	if (
+ 		!ensureWebhookEvent(args.webhookEvent, "issues.opened") ||
+ 		args.githubTrigger.event.id !== "github.issue.created"
+ 	) {
+-		return [];
++		return null;
+ 	}
+-	const inputs: GenerationInput[] = [];
+ 	for (const payload of args.githubTrigger.event.payloads.keyof().options) {
+ 		switch (payload) {
+ 			case "title":
+-				inputs.push({
+-					name: "title",
+-					value: args.webhookEvent.data.payload.issue.title,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.title,
++				} satisfies GenerationOutput;
+ 			case "body":
+-				inputs.push({
+-					name: "body",
+-					value: args.webhookEvent.data.payload.issue.body ?? "",
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.body ?? "",
++				} satisfies GenerationOutput;
+ 			case "issueNumber":
+-				inputs.push({
+-					name: "issueNumber",
+-					value: args.webhookEvent.data.payload.issue.number.toString(),
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.number.toString(),
++				} satisfies GenerationOutput;
+ 			default: {
+ 				const _exhaustiveCheck: never = payload;
+ 				throw new Error(`Unhandled payload id: ${_exhaustiveCheck}`);
+ 			}
+ 		}
+ 	}
+-	return inputs;
++	return null;
+ }
+ 
+-function buildIssueClosedInputs(args: BuildTriggerInputsArgs) {
++function resolveIssueClosedTrigger(
++	args: ResolveTriggerArgs,
++): GenerationOutput | null {
+ 	if (
+ 		!ensureWebhookEvent(args.webhookEvent, "issues.closed") ||
+ 		args.githubTrigger.event.id !== "github.issue.closed"
+ 	) {
+-		return [];
++		return null;
+ 	}
+ 
+-	const inputs: GenerationInput[] = [];
+ 	for (const payload of args.githubTrigger.event.payloads.keyof().options) {
+ 		switch (payload) {
+ 			case "title":
+-				inputs.push({
+-					name: "title",
+-					value: args.webhookEvent.data.payload.issue.title,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.title,
++				} satisfies GenerationOutput;
+ 			case "body":
+-				inputs.push({
+-					name: "body",
+-					value: args.webhookEvent.data.payload.issue.body ?? "",
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.body ?? "",
++				} satisfies GenerationOutput;
+ 			case "issueNumber":
+-				inputs.push({
+-					name: "issueNumber",
+-					value: args.webhookEvent.data.payload.issue.number.toString(),
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.number.toString(),
++				} satisfies GenerationOutput;
+ 			default: {
+ 				const _exhaustiveCheck: never = payload;
+ 				throw new Error(`Unhandled payload id: ${_exhaustiveCheck}`);
+ 			}
+ 		}
+ 	}
+-	return inputs;
++	return null;
+ }
+ 
+-function buildIssueCommentInputs(args: BuildTriggerInputsArgs) {
++function resolveIssueCommentTrigger(
++	args: ResolveTriggerArgs,
++): GenerationOutput | null {
+ 	if (
+ 		!ensureWebhookEvent(args.webhookEvent, "issue_comment.created") ||
+ 		args.trigger.configuration.event.id !== "github.issue_comment.created" ||
+ 		args.githubTrigger.event.id !== "github.issue_comment.created"
+ 	) {
+-		return [];
++		return null;
+ 	}
+ 
+ 	const command = parseCommand(args.webhookEvent.data.payload.comment.body);
+@@ -118,189 +140,246 @@ function buildIssueCommentInputs(args: BuildTriggerInputsArgs) {
+ 		command === null ||
+ 		command.callsign !== args.trigger.configuration.event.conditions.callsign
+ 	) {
+-		return [];
++		return null;
+ 	}
+ 
+-	const inputs: GenerationInput[] = [];
++	console.log(args.githubTrigger.event.payloads.keyof().options);
+ 	for (const payload of args.githubTrigger.event.payloads.keyof().options) {
++		console.log(payload);
+ 		switch (payload) {
+ 			case "body":
+-				inputs.push({
+-					name: "body",
+-					value: command.content,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: command.content,
++				} satisfies GenerationOutput;
+ 			case "issueBody":
+-				inputs.push({
+-					name: "issueBody",
+-					value: args.webhookEvent.data.payload.issue.body ?? "",
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.body ?? "",
++				} satisfies GenerationOutput;
+ 			case "issueNumber":
+-				inputs.push({
+-					name: "issueNumber",
+-					value: args.webhookEvent.data.payload.issue.number.toString(),
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.number.toString(),
++				} satisfies GenerationOutput;
+ 			case "issueTitle":
+-				inputs.push({
+-					name: "issueTitle",
+-					value: args.webhookEvent.data.payload.issue.title,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.title,
++				} satisfies GenerationOutput;
+ 			default: {
+ 				const _exhaustiveCheck: never = payload;
+ 				throw new Error(`Unhandled payload id: ${_exhaustiveCheck}`);
+ 			}
+ 		}
+ 	}
+-	return inputs;
++	return null;
+ }
+ 
+-function buildPullRequestOpenedInputs(args: BuildTriggerInputsArgs) {
++function resolvePullRequestOpenedTrigger(
++	args: ResolveTriggerArgs,
++): GenerationOutput | null {
+ 	if (
+ 		!ensureWebhookEvent(args.webhookEvent, "pull_request.opened") ||
+ 		args.githubTrigger.event.id !== "github.pull_request.opened"
+ 	) {
+-		return [];
++		return null;
+ 	}
+ 
+-	const inputs: GenerationInput[] = [];
+ 	for (const payload of args.githubTrigger.event.payloads.keyof().options) {
+ 		switch (payload) {
+ 			case "title":
+-				inputs.push({
+-					name: "title",
+-					value: args.webhookEvent.data.payload.pull_request.title,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.pull_request.title,
++				} satisfies GenerationOutput;
+ 			case "body":
+-				inputs.push({
+-					name: "body",
+-					value: args.webhookEvent.data.payload.pull_request.body ?? "",
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.pull_request.body ?? "",
++				} satisfies GenerationOutput;
+ 			case "number":
+-				inputs.push({
+-					name: "number",
+-					value: args.webhookEvent.data.payload.pull_request.number.toString(),
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content:
++						args.webhookEvent.data.payload.pull_request.number.toString(),
++				} satisfies GenerationOutput;
+ 			case "pullRequestUrl":
+-				inputs.push({
+-					name: "pullRequestUrl",
+-					value: args.webhookEvent.data.payload.pull_request.html_url,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.pull_request.html_url,
++				} satisfies GenerationOutput;
+ 			default: {
+ 				const _exhaustiveCheck: never = payload;
+ 				throw new Error(`Unhandled payload id: ${_exhaustiveCheck}`);
+ 			}
+ 		}
+ 	}
+-	return inputs;
++	return null;
+ }
+ 
+-function buildPullRequestReadyForReviewInputs(args: BuildTriggerInputsArgs) {
++function resolvePullRequestReadyForReviewTrigger(
++	args: ResolveTriggerArgs,
++): GenerationOutput | null {
+ 	if (
+ 		!ensureWebhookEvent(args.webhookEvent, "pull_request.ready_for_review") ||
+ 		args.githubTrigger.event.id !== "github.pull_request.ready_for_review"
+ 	) {
+-		return [];
++		return null;
+ 	}
+ 
+-	const inputs: GenerationInput[] = [];
+ 	for (const payload of args.githubTrigger.event.payloads.keyof().options) {
+ 		switch (payload) {
+ 			case "title":
+-				inputs.push({
+-					name: "title",
+-					value: args.webhookEvent.data.payload.pull_request.title,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.pull_request.title,
++				} satisfies GenerationOutput;
+ 			case "body":
+-				inputs.push({
+-					name: "body",
+-					value: args.webhookEvent.data.payload.pull_request.body ?? "",
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.pull_request.body ?? "",
++				} satisfies GenerationOutput;
+ 			case "number":
+-				inputs.push({
+-					name: "number",
+-					value: args.webhookEvent.data.payload.pull_request.number.toString(),
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content:
++						args.webhookEvent.data.payload.pull_request.number.toString(),
++				} satisfies GenerationOutput;
+ 			case "pullRequestUrl":
+-				inputs.push({
+-					name: "pullRequestUrl",
+-					value: args.webhookEvent.data.payload.pull_request.html_url,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.pull_request.html_url,
++				} satisfies GenerationOutput;
+ 			default: {
+ 				const _exhaustiveCheck: never = payload;
+ 				throw new Error(`Unhandled payload id: ${_exhaustiveCheck}`);
+ 			}
+ 		}
+ 	}
+-	return inputs;
++	return null;
+ }
+ 
+-function buildPullRequestClosedInputs(args: BuildTriggerInputsArgs) {
++function resolvePullRequestClosedTrigger(
++	args: ResolveTriggerArgs,
++): GenerationOutput | null {
+ 	if (
+ 		!ensureWebhookEvent(args.webhookEvent, "pull_request.closed") ||
+ 		args.githubTrigger.event.id !== "github.pull_request.closed"
+ 	) {
+-		return [];
++		return null;
+ 	}
+ 
+-	const inputs: GenerationInput[] = [];
+ 	for (const payload of args.githubTrigger.event.payloads.keyof().options) {
+ 		switch (payload) {
+ 			case "title":
+-				inputs.push({
+-					name: "title",
+-					value: args.webhookEvent.data.payload.pull_request.title,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.pull_request.title,
++				} satisfies GenerationOutput;
+ 			case "body":
+-				inputs.push({
+-					name: "body",
+-					value: args.webhookEvent.data.payload.pull_request.body ?? "",
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.pull_request.body ?? "",
++				} satisfies GenerationOutput;
+ 			case "number":
+-				inputs.push({
+-					name: "number",
+-					value: args.webhookEvent.data.payload.pull_request.number.toString(),
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content:
++						args.webhookEvent.data.payload.pull_request.number.toString(),
++				} satisfies GenerationOutput;
+ 			case "pullRequestUrl":
+-				inputs.push({
+-					name: "pullRequestUrl",
+-					value: args.webhookEvent.data.payload.pull_request.html_url,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.pull_request.html_url,
++				} satisfies GenerationOutput;
+ 			default: {
+ 				const _exhaustiveCheck: never = payload;
+ 				throw new Error(`Unhandled payload id: ${_exhaustiveCheck}`);
+ 			}
+ 		}
+ 	}
+-	return inputs;
++	return null;
+ }
+ 
+-function buildPullRequestCommentInputs(args: BuildTriggerInputsArgs) {
++function resolvePullRequestCommentTrigger(
++	args: ResolveTriggerArgs,
++): GenerationOutput | null {
+ 	if (
+ 		!ensureWebhookEvent(args.webhookEvent, "issue_comment.created") ||
+ 		args.trigger.configuration.event.id !==
+ 			"github.pull_request_comment.created" ||
+ 		args.githubTrigger.event.id !== "github.pull_request_comment.created"
+ 	) {
+-		return [];
++		return null;
+ 	}
+ 
+ 	if (args.webhookEvent.data.payload.issue?.pull_request === null) {
+-		return [];
++		return null;
+ 	}
+ 
+ 	const command = parseCommand(args.webhookEvent.data.payload.comment.body);
+@@ -308,41 +387,52 @@ function buildPullRequestCommentInputs(args: BuildTriggerInputsArgs) {
+ 		command === null ||
+ 		command.callsign !== args.trigger.configuration.event.conditions.callsign
+ 	) {
+-		return [];
++		return null;
+ 	}
+ 
+-	const inputs: GenerationInput[] = [];
+ 	for (const payload of args.githubTrigger.event.payloads.keyof().options) {
+ 		switch (payload) {
+ 			case "body":
+-				inputs.push({
+-					name: "body",
+-					value: command.content,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: command.content,
++				} satisfies GenerationOutput;
+ 			case "issueBody":
+-				inputs.push({
+-					name: "issueBody",
+-					value: args.webhookEvent.data.payload.issue.body ?? "",
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.body ?? "",
++				} satisfies GenerationOutput;
+ 			case "issueNumber":
+-				inputs.push({
+-					name: "issueNumber",
+-					value: args.webhookEvent.data.payload.issue.number.toString(),
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.number.toString(),
++				} satisfies GenerationOutput;
+ 			case "issueTitle":
+-				inputs.push({
+-					name: "issueTitle",
+-					value: args.webhookEvent.data.payload.issue.title,
+-				});
+-				break;
++				if (args.output.accessor !== payload) {
++					continue;
++				}
++				return {
++					type: "generated-text",
++					outputId: args.output.id,
++					content: args.webhookEvent.data.payload.issue.title,
++				} satisfies GenerationOutput;
+ 			default: {
+ 				const _exhaustiveCheck: never = payload;
+ 				throw new Error(`Unhandled payload id: ${_exhaustiveCheck}`);
+ 			}
+ 		}
+ 	}
+-	return inputs;
++	return null;
+ }
+diff --git a/packages/giselle-engine/src/core/index.ts b/packages/giselle-engine/src/core/index.ts
+index 5aa8a926ac..f822b47609 100644
+--- a/packages/giselle-engine/src/core/index.ts
++++ b/packages/giselle-engine/src/core/index.ts
+@@ -4,8 +4,8 @@ import type {
+ 	FlowTrigger,
+ 	FlowTriggerId,
+ 	Generation,
++	GenerationContextInput,
+ 	GenerationId,
+-	GenerationInput,
+ 	GenerationOrigin,
+ 	NodeId,
+ 	OverrideNode,
+@@ -225,8 +225,7 @@ export function GiselleEngine(config: GiselleEngineConfig) {
+ 		}) => executeAction({ ...args, context }),
+ 		runFlow: async (args: {
+ 			triggerId: FlowTriggerId;
+-			triggerInputs?: GenerationInput[];
+-			payload?: unknown;
++			triggerInputs?: GenerationContextInput[];
+ 		}) => runFlow({ ...args, context }),
+ 		handleGitHubWebhookV2: async (args: { request: Request }) =>
+ 			handleGitHubWebhookV2({ ...args, context }),
+diff --git a/packages/giselle-engine/src/http/router.ts b/packages/giselle-engine/src/http/router.ts
+index 65bb7edc68..b6669554ea 100644
+--- a/packages/giselle-engine/src/http/router.ts
++++ b/packages/giselle-engine/src/http/router.ts
+@@ -4,8 +4,8 @@ import {
+ 	FlowTrigger,
+ 	FlowTriggerId,
+ 	Generation,
++	GenerationContextInput,
+ 	GenerationId,
+-	GenerationInput,
+ 	GenerationOrigin,
+ 	NodeId,
+ 	OverrideNode,
+@@ -302,8 +302,7 @@ export const createJsonRouters = {
+ 		createHandler({
+ 			input: z.object({
+ 				triggerId: FlowTriggerId.schema,
+-				triggerInputs: z.array(GenerationInput).optional(),
+-				payload: z.unknown().optional(),
++				triggerInputs: z.array(GenerationContextInput).optional(),
+ 			}),
+ 			handler: async ({ input }) => {
+ 				await giselleEngine.runFlow(input);
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 613a63a3fc..bb0f98f3f7 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -832,6 +832,9 @@ importers:
+         specifier: 'catalog:'
+         version: 3.24.1
+     devDependencies:
++      '@giselle-sdk/github-tool':
++        specifier: workspace:^
++        version: link:../github-tool
+       '@giselle-sdk/utils':
+         specifier: workspace:*
+         version: link:../utils

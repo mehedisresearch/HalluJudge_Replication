@@ -1,0 +1,659 @@
+diff --git a/src/NuGetTrends.Data.Tests/ClickHouseMigrationRunnerTests.cs b/src/NuGetTrends.Data.Tests/ClickHouseMigrationRunnerTests.cs
+new file mode 100644
+index 00000000..02fee52e
+--- /dev/null
++++ b/src/NuGetTrends.Data.Tests/ClickHouseMigrationRunnerTests.cs
+@@ -0,0 +1,102 @@
++using FluentAssertions;
++using Microsoft.Extensions.Logging.Abstractions;
++using NuGetTrends.Data.ClickHouse;
++using NuGetTrends.Data.Tests.Infrastructure;
++using Xunit;
++
++namespace NuGetTrends.Data.Tests;
++
++/// <summary>
++/// Tests for ClickHouse migration runner to ensure migrations are tracked and applied correctly.
++/// </summary>
++[Collection("ClickHouse")]
++public class ClickHouseMigrationRunnerTests : IAsyncLifetime
++{
++    private readonly ClickHouseFixture _fixture;
++
++    public ClickHouseMigrationRunnerTests(ClickHouseFixture fixture)
++    {
++        _fixture = fixture;
++    }
++
++    public Task InitializeAsync() => Task.CompletedTask;
++
++    public Task DisposeAsync() => Task.CompletedTask;
++
++    [Fact]
++    public async Task RunMigrationsAsync_CreatesTrackingTable()
++    {
++        // Arrange
++        var runner = new ClickHouseMigrationRunner(
++            _fixture.AdminConnectionString,
++            NullLogger<ClickHouseMigrationRunner>.Instance);
++
++        // Act
++        await runner.RunMigrationsAsync();
++
++        // Assert - tracking table should exist
++        var tableExists = await _fixture.TableExistsAsync("nugettrends.clickhouse_migrations");
++        tableExists.Should().BeTrue("the migration tracking table should be created");
++    }
++
++    [Fact]
++    public async Task RunMigrationsAsync_TracksAppliedMigrations()
++    {
++        // Arrange
++        var runner = new ClickHouseMigrationRunner(
++            _fixture.AdminConnectionString,
++            NullLogger<ClickHouseMigrationRunner>.Instance);
++
++        // Act
++        await runner.RunMigrationsAsync();
++
++        // Assert - all migration files should be tracked
++        var appliedMigrations = await _fixture.GetAppliedMigrationsAsync();
++        appliedMigrations.Should().NotBeEmpty("migrations should be tracked");
++        appliedMigrations.Should().Contain(m => m.StartsWith("2025-12-26-01-init.sql"), 
++            "the init migration should be tracked");
++    }
++
++    [Fact]
++    public async Task RunMigrationsAsync_IsIdempotent()
++    {
++        // Arrange
++        var runner = new ClickHouseMigrationRunner(
++            _fixture.AdminConnectionString,
++            NullLogger<ClickHouseMigrationRunner>.Instance);
++
++        // Act - run migrations twice
++        await runner.RunMigrationsAsync();
++        var firstRunMigrations = await _fixture.GetAppliedMigrationsAsync();
++
++        await runner.RunMigrationsAsync();
++        var secondRunMigrations = await _fixture.GetAppliedMigrationsAsync();
++
++        // Assert - should have same migrations after second run (no duplicates)
++        secondRunMigrations.Should().BeEquivalentTo(firstRunMigrations,
++            "running migrations multiple times should be idempotent");
++    }
++
++    [Fact]
++    public async Task RunMigrationsAsync_AppliesAllRequiredTables()
++    {
++        // Arrange
++        var runner = new ClickHouseMigrationRunner(
++            _fixture.AdminConnectionString,
++            NullLogger<ClickHouseMigrationRunner>.Instance);
++
++        // Act
++        await runner.RunMigrationsAsync();
++
++        // Assert - key tables should exist
++        var dailyDownloadsExists = await _fixture.TableExistsAsync("nugettrends.daily_downloads");
++        var weeklyDownloadsExists = await _fixture.TableExistsAsync("nugettrends.weekly_downloads");
++        var trendingSnapshotExists = await _fixture.TableExistsAsync("nugettrends.trending_packages_snapshot");
++        var packageFirstSeenExists = await _fixture.TableExistsAsync("nugettrends.package_first_seen");
++
++        dailyDownloadsExists.Should().BeTrue("daily_downloads table should exist");
++        weeklyDownloadsExists.Should().BeTrue("weekly_downloads table should exist");
++        trendingSnapshotExists.Should().BeTrue("trending_packages_snapshot table should exist");
++        packageFirstSeenExists.Should().BeTrue("package_first_seen table should exist");
++    }
++}
+diff --git a/src/NuGetTrends.Data.Tests/ClickHouseServiceTests.cs b/src/NuGetTrends.Data.Tests/ClickHouseServiceTests.cs
+index 068a7122..c47bc0a9 100644
+--- a/src/NuGetTrends.Data.Tests/ClickHouseServiceTests.cs
++++ b/src/NuGetTrends.Data.Tests/ClickHouseServiceTests.cs
+@@ -16,7 +16,7 @@ public ClickHouseServiceTests(ClickHouseFixture fixture)
+     {
+         _fixture = fixture;
+         var connectionInfo = ClickHouseConnectionInfo.Parse(fixture.ConnectionString);
+-        _sut = new ClickHouseService(fixture.ConnectionString, NullLogger<ClickHouseService>.Instance, connectionInfo);
++        _sut = new ClickHouseService(fixture.ConnectionString, NullLogger<ClickHouseService>.Instance, connectionInfo, null);
+     }
+ 
+     public async Task InitializeAsync()
+diff --git a/src/NuGetTrends.Data.Tests/Infrastructure/ClickHouseFixture.cs b/src/NuGetTrends.Data.Tests/Infrastructure/ClickHouseFixture.cs
+index 4b29aead..be1ccc45 100644
+--- a/src/NuGetTrends.Data.Tests/Infrastructure/ClickHouseFixture.cs
++++ b/src/NuGetTrends.Data.Tests/Infrastructure/ClickHouseFixture.cs
+@@ -33,6 +33,11 @@ public ClickHouseFixture()
+     /// </summary>
+     public string ConnectionString => $"Host={_container.Hostname};Port={_container.GetMappedPublicPort(8123)};Database={DatabaseName};Username={Username};Password={Password}";
+ 
++    /// <summary>
++    /// Connection string without the database, for admin operations.
++    /// </summary>
++    public string AdminConnectionString => $"Host={_container.Hostname};Port={_container.GetMappedPublicPort(8123)};Username={Username};Password={Password}";
++
+     public async Task InitializeAsync()
+     {
+         await _container.StartAsync();
+@@ -44,11 +49,6 @@ public async Task DisposeAsync()
+         await _container.DisposeAsync();
+     }
+ 
+-    /// <summary>
+-    /// Connection string without the database, for admin operations.
+-    /// </summary>
+-    private string AdminConnectionString => $"Host={_container.Hostname};Port={_container.GetMappedPublicPort(8123)};Username={Username};Password={Password}";
+-
+     /// <summary>
+     /// Resets all tables by dropping and recreating them.
+     /// Call this at the start of each test for isolation.
+@@ -259,6 +259,51 @@ private static List<string> GetMigrationScripts([CallerFilePath] string callerFi
+ 
+         return sqlFiles.Select(File.ReadAllText).ToList();
+     }
++
++    /// <summary>
++    /// Checks if a table exists in ClickHouse.
++    /// </summary>
++    public async Task<bool> TableExistsAsync(string tableName)
++    {
++        await using var connection = new ClickHouseConnection(AdminConnectionString);
++        await connection.OpenAsync();
++
++        await using var cmd = connection.CreateCommand();
++        cmd.CommandText = "SELECT count() FROM system.tables WHERE database = {database:String} AND name = {table:String}";
++        
++        var dbParam = cmd.CreateParameter();
++        dbParam.ParameterName = "database";
++        dbParam.Value = tableName.Contains('.') ? tableName.Split('.')[0] : DatabaseName;
++        cmd.Parameters.Add(dbParam);
++
++        var tableParam = cmd.CreateParameter();
++        tableParam.ParameterName = "table";
++        tableParam.Value = tableName.Contains('.') ? tableName.Split('.')[1] : tableName;
++        cmd.Parameters.Add(tableParam);
++
++        var result = await cmd.ExecuteScalarAsync();
++        return Convert.ToInt32(result) > 0;
++    }
++
++    /// <summary>
++    /// Gets the list of applied migrations from the tracking table.
++    /// </summary>
++    public async Task<List<string>> GetAppliedMigrationsAsync()
++    {
++        await using var connection = new ClickHouseConnection(AdminConnectionString);
++        await connection.OpenAsync();
++
++        await using var cmd = connection.CreateCommand();
++        cmd.CommandText = "SELECT migration_name FROM nugettrends.clickhouse_migrations ORDER BY migration_name";
++
++        var migrations = new List<string>();
++        await using var reader = await cmd.ExecuteReaderAsync();
++        while (await reader.ReadAsync())
++        {
++            migrations.Add(reader.GetString(0));
++        }
++        return migrations;
++    }
+ }
+ 
+ /// <summary>
+diff --git a/src/NuGetTrends.Data.Tests/PackageCaseSensitivityTests.cs b/src/NuGetTrends.Data.Tests/PackageCaseSensitivityTests.cs
+index 8d9374bf..0c1c7dcf 100644
+--- a/src/NuGetTrends.Data.Tests/PackageCaseSensitivityTests.cs
++++ b/src/NuGetTrends.Data.Tests/PackageCaseSensitivityTests.cs
+@@ -22,7 +22,7 @@ public PackageCaseSensitivityTests(ClickHouseFixture fixture)
+     {
+         _fixture = fixture;
+         var connectionInfo = ClickHouseConnectionInfo.Parse(fixture.ConnectionString);
+-        _sut = new ClickHouseService(fixture.ConnectionString, NullLogger<ClickHouseService>.Instance, connectionInfo);
++        _sut = new ClickHouseService(fixture.ConnectionString, NullLogger<ClickHouseService>.Instance, connectionInfo, null);
+     }
+ 
+     public async Task InitializeAsync()
+diff --git a/src/NuGetTrends.Data/ClickHouse/ClickHouseMigrationRunner.cs b/src/NuGetTrends.Data/ClickHouse/ClickHouseMigrationRunner.cs
+new file mode 100644
+index 00000000..e6394755
+--- /dev/null
++++ b/src/NuGetTrends.Data/ClickHouse/ClickHouseMigrationRunner.cs
+@@ -0,0 +1,218 @@
++using System.Reflection;
++using System.Runtime.CompilerServices;
++using ClickHouse.Driver.ADO;
++using Microsoft.Extensions.Logging;
++
++namespace NuGetTrends.Data.ClickHouse;
++
++/// <summary>
++/// Manages ClickHouse schema migrations by tracking applied migrations and running new ones.
++/// Similar to EF Core migrations but for ClickHouse SQL scripts.
++/// </summary>
++public class ClickHouseMigrationRunner
++{
++    private readonly string _connectionString;
++    private readonly ILogger<ClickHouseMigrationRunner> _logger;
++
++    public ClickHouseMigrationRunner(
++        string connectionString,
++        ILogger<ClickHouseMigrationRunner> logger)
++    {
++        _connectionString = connectionString;
++        _logger = logger;
++    }
++
++    /// <summary>
++    /// Runs all pending migrations from the migrations directory.
++    /// Creates the migration tracking table if it doesn't exist.
++    /// </summary>
++    public async Task RunMigrationsAsync(CancellationToken ct = default)
++    {
++        await using var connection = new ClickHouseConnection(_connectionString);
++        await connection.OpenAsync(ct);
++
++        // Create the migration tracking table if it doesn't exist
++        await EnsureMigrationTableExistsAsync(connection, ct);
++
++        // Get list of migration scripts
++        var migrationScripts = GetMigrationScripts();
++        var appliedMigrations = await GetAppliedMigrationsAsync(connection, ct);
++
++        var pendingMigrations = migrationScripts
++            .Where(m => !appliedMigrations.Contains(m.Name))
++            .ToList();
++
++        if (pendingMigrations.Count == 0)
++        {
++            _logger.LogInformation("No pending ClickHouse migrations to apply");
++            return;
++        }
++
++        _logger.LogInformation("Found {Count} pending ClickHouse migrations to apply", pendingMigrations.Count);
++
++        foreach (var migration in pendingMigrations)
++        {
++            _logger.LogInformation("Applying ClickHouse migration: {MigrationName}", migration.Name);
++            await ApplyMigrationAsync(connection, migration, ct);
++            _logger.LogInformation("Successfully applied ClickHouse migration: {MigrationName}", migration.Name);
++        }
++
++        _logger.LogInformation("All ClickHouse migrations applied successfully");
++    }
++
++    /// <summary>
++    /// Creates the migration tracking table in ClickHouse if it doesn't exist.
++    /// </summary>
++    private async Task EnsureMigrationTableExistsAsync(
++        ClickHouseConnection connection,
++        CancellationToken ct)
++    {
++        const string createTableSql = """
++            CREATE TABLE IF NOT EXISTS nugettrends.clickhouse_migrations
++            (
++                migration_name String,
++                applied_at DateTime DEFAULT now()
++            )
++            ENGINE = MergeTree()
++            ORDER BY (migration_name)
++            """;
++
++        await using var cmd = connection.CreateCommand();
++        cmd.CommandText = createTableSql;
++        await cmd.ExecuteNonQueryAsync(ct);
++    }
++
++    /// <summary>
++    /// Gets the list of already applied migrations from the tracking table.
++    /// </summary>
++    private async Task<HashSet<string>> GetAppliedMigrationsAsync(
++        ClickHouseConnection connection,
++        CancellationToken ct)
++    {
++        const string query = "SELECT migration_name FROM nugettrends.clickhouse_migrations";
++
++        await using var cmd = connection.CreateCommand();
++        cmd.CommandText = query;
++
++        var appliedMigrations = new HashSet<string>(StringComparer.Ordinal);
++        await using var reader = await cmd.ExecuteReaderAsync(ct);
++
++        while (await reader.ReadAsync(ct))
++        {
++            appliedMigrations.Add(reader.GetString(0));
++        }
++
++        return appliedMigrations;
++    }
++
++    /// <summary>
++    /// Applies a single migration by executing its SQL statements and recording it as applied.
++    /// </summary>
++    /// <remarks>
++    /// Splits statements by semicolons. This is a simple approach that works for most ClickHouse
++    /// migrations but does not handle semicolons within string literals or comments.
++    /// If your migration contains semicolons in strings, use the ClickHouse string escape syntax
++    /// or split the statement manually.
++    /// </remarks>
++    private async Task ApplyMigrationAsync(
++        ClickHouseConnection connection,
++        (string Name, string Content) migration,
++        CancellationToken ct)
++    {
++        // Split on semicolons to handle multiple statements per file
++        var statements = migration.Content.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
++
++        foreach (var statement in statements)
++        {
++            // Skip empty statements or comment-only statements
++            var trimmed = statement.Trim();
++            if (string.IsNullOrWhiteSpace(trimmed))
++            {
++                continue;
++            }
++
++            // Check if it's a comment-only block (all lines start with --)
++            var lines = trimmed.Split('\n', StringSplitOptions.RemoveEmptyEntries);
++            var hasNonCommentLine = lines.Any(line =>
++            {
++                var l = line.Trim();
++                return !string.IsNullOrEmpty(l) && !l.StartsWith("--");
++            });
++
++            if (!hasNonCommentLine)
++            {
++                continue;
++            }
++
++            await using var cmd = connection.CreateCommand();
++            cmd.CommandText = trimmed;
++            await cmd.ExecuteNonQueryAsync(ct);
++        }
++
++        // Record the migration as applied
++        await RecordMigrationAsync(connection, migration.Name, ct);
++    }
++
++    /// <summary>
++    /// Records a migration as applied in the tracking table.
++    /// </summary>
++    private async Task RecordMigrationAsync(
++        ClickHouseConnection connection,
++        string migrationName,
++        CancellationToken ct)
++    {
++        const string insertSql = "INSERT INTO nugettrends.clickhouse_migrations (migration_name) VALUES ({migrationName:String})";
++
++        await using var cmd = connection.CreateCommand();
++        cmd.CommandText = insertSql;
++
++        var param = cmd.CreateParameter();
++        param.ParameterName = "migrationName";
++        param.Value = migrationName;
++        cmd.Parameters.Add(param);
++
++        await cmd.ExecuteNonQueryAsync(ct);
++    }
++
++    /// <summary>
++    /// Gets all migration scripts from embedded resources, ordered by filename.
++    /// Migration SQL files are embedded in the assembly at build time.
++    /// </summary>
++    private List<(string Name, string Content)> GetMigrationScripts()
++    {
++        var assembly = typeof(ClickHouseMigrationRunner).Assembly;
++        var resourcePrefix = "NuGetTrends.Data.ClickHouse.migrations.";
++        
++        // Get all embedded resource names that are SQL files in the migrations folder
++        var migrationResources = assembly.GetManifestResourceNames()
++            .Where(name => name.StartsWith(resourcePrefix) && name.EndsWith(".sql"))
++            .OrderBy(name => name, StringComparer.Ordinal)
++            .ToList();
++
++        if (migrationResources.Count == 0)
++        {
++            throw new InvalidOperationException(
++                "No embedded .sql migration files found. " +
++                "Ensure migration SQL files are marked as EmbeddedResource in NuGetTrends.Data.csproj");
++        }
++
++        var migrations = new List<(string Name, string Content)>();
++        foreach (var resourceName in migrationResources)
++        {
++            // Extract filename from resource name (e.g., "NuGetTrends.Data.ClickHouse.migrations.2025-12-26-01-init.sql" -> "2025-12-26-01-init.sql")
++            var fileName = resourceName.Substring(resourcePrefix.Length);
++            
++            using var stream = assembly.GetManifestResourceStream(resourceName);
++            if (stream == null)
++            {
++                throw new InvalidOperationException($"Failed to read embedded resource: {resourceName}");
++            }
++
++            using var reader = new StreamReader(stream);
++            var content = reader.ReadToEnd();
++            migrations.Add((fileName, content));
++        }
++
++        return migrations;
++    }
++}
+diff --git a/src/NuGetTrends.Data/ClickHouse/ClickHouseService.cs b/src/NuGetTrends.Data/ClickHouse/ClickHouseService.cs
+index 95496842..1f30e523 100644
+--- a/src/NuGetTrends.Data/ClickHouse/ClickHouseService.cs
++++ b/src/NuGetTrends.Data/ClickHouse/ClickHouseService.cs
+@@ -3,6 +3,7 @@
+ using ClickHouse.Driver.ADO;
+ using ClickHouse.Driver.Copy;
+ using Microsoft.Extensions.Logging;
++using Microsoft.Extensions.Logging.Abstractions;
+ 
+ namespace NuGetTrends.Data.ClickHouse;
+ 
+@@ -118,15 +119,18 @@ public class ClickHouseService : IClickHouseService
+     private readonly string _connectionString;
+     private readonly ILogger<ClickHouseService> _logger;
+     private readonly ClickHouseConnectionInfo _connectionInfo;
++    private readonly ILoggerFactory? _loggerFactory;
+ 
+     public ClickHouseService(
+         string connectionString,
+         ILogger<ClickHouseService> logger,
+-        ClickHouseConnectionInfo connectionInfo)
++        ClickHouseConnectionInfo connectionInfo,
++        ILoggerFactory? loggerFactory = null)
+     {
+         _connectionString = connectionString;
+         _logger = logger;
+         _connectionInfo = connectionInfo;
++        _loggerFactory = loggerFactory;
+     }
+ 
+     public async Task InsertDailyDownloadsAsync(
+@@ -616,6 +620,19 @@ AND package_id NOT IN (SELECT package_id FROM package_first_seen)
+         }
+     }
+ 
++    public async Task RunMigrationsAsync(CancellationToken ct = default)
++    {
++        _logger.LogInformation("Starting ClickHouse migrations");
++
++        var migrationLogger = _loggerFactory?.CreateLogger<ClickHouseMigrationRunner>() 
++            ?? NullLogger<ClickHouseMigrationRunner>.Instance;
++        var migrationRunner = new ClickHouseMigrationRunner(_connectionString, migrationLogger);
++
++        await migrationRunner.RunMigrationsAsync(ct);
++
++        _logger.LogInformation("ClickHouse migrations completed");
++    }
++
+     /// <summary>
+     /// Starts a database span following Sentry's Queries module conventions.
+     /// Includes query source attributes for the Sentry Queries module.
+diff --git a/src/NuGetTrends.Data/ClickHouse/IClickHouseService.cs b/src/NuGetTrends.Data/ClickHouse/IClickHouseService.cs
+index 67ecc3f9..bfc2404b 100644
+--- a/src/NuGetTrends.Data/ClickHouse/IClickHouseService.cs
++++ b/src/NuGetTrends.Data/ClickHouse/IClickHouseService.cs
+@@ -109,4 +109,13 @@ Task<int> InsertTrendingPackagesSnapshotAsync(
+     Task<int> UpdatePackageFirstSeenAsync(
+         CancellationToken ct = default,
+         ISpan? parentSpan = null);
++
++    /// <summary>
++    /// Runs all pending ClickHouse migrations from .sql files.
++    /// Creates a migration tracking table and only runs migrations that haven't been applied yet.
++    /// This is called automatically on scheduler startup.
++    /// </summary>
++    /// <param name="ct">Cancellation token</param>
++    /// <returns>A task representing the async operation</returns>
++    Task RunMigrationsAsync(CancellationToken ct = default);
+ }
+diff --git a/src/NuGetTrends.Data/ClickHouse/migrations/README.md b/src/NuGetTrends.Data/ClickHouse/migrations/README.md
+new file mode 100644
+index 00000000..a9b2454a
+--- /dev/null
++++ b/src/NuGetTrends.Data/ClickHouse/migrations/README.md
+@@ -0,0 +1,48 @@
++# ClickHouse Migrations
++
++This directory contains SQL migration scripts for ClickHouse schema changes.
++
++## How It Works
++
++The ClickHouse migration system works similarly to Entity Framework migrations:
++
++1. **Migration Files**: SQL files in this directory are embedded as resources and executed in alphabetical order by filename
++2. **Tracking**: Applied migrations are tracked in the `clickhouse_migrations` table
++3. **Automatic Execution**: Migrations run automatically when the Scheduler starts (see `Startup.cs`)
++4. **Idempotent**: Running migrations multiple times is safe - only new migrations are applied
++
++## File Naming Convention
++
++Migrations should be named with the following pattern:
++```
++YYYY-MM-DD-NN-description.sql
++```
++
++Examples:
++- `2025-12-26-01-init.sql`
++- `2026-01-03-01-weekly-downloads-mv.sql`
++- `2026-02-07-01-add-enrichment-to-trending-snapshot.sql`
++
++The date and sequence number (NN) ensure proper ordering.
++
++## Creating a New Migration
++
++1. Create a new `.sql` file in this directory following the naming convention
++2. Write your SQL statements (CREATE TABLE, ALTER TABLE, etc.)
++3. Use `IF NOT EXISTS` or `IF EXISTS` clauses to make migrations idempotent
++4. The file is automatically embedded as a resource during build (see `NuGetTrends.Data.csproj`)
++5. Test locally by restarting the Scheduler - it will automatically apply the new migration
++
++## Migration Tracking
++
++The `clickhouse_migrations` table stores:
++- `migration_name`: Name of the SQL file that was executed
++- `applied_at`: Timestamp when the migration was applied
++
++## Implementation Details
++
++- **Embedded Resources**: SQL files are embedded in the assembly at build time for Docker deployment
++- **Runner**: `ClickHouseMigrationRunner.cs` handles migration execution
++- **Service**: Exposed via `IClickHouseService.RunMigrationsAsync()`
++- **Startup**: Called in `Scheduler/Startup.cs` after EF Core migrations
++- **Tests**: See `ClickHouseMigrationRunnerTests.cs` for test coverage
+diff --git a/src/NuGetTrends.Data/NuGetTrends.Data.csproj b/src/NuGetTrends.Data/NuGetTrends.Data.csproj
+index cf5a4cf8..08441f2c 100644
+--- a/src/NuGetTrends.Data/NuGetTrends.Data.csproj
++++ b/src/NuGetTrends.Data/NuGetTrends.Data.csproj
+@@ -18,4 +18,8 @@
+     <PackageReference Include="Sentry" />
+   </ItemGroup>
+ 
++  <ItemGroup>
++    <EmbeddedResource Include="ClickHouse\migrations\*.sql" />
++  </ItemGroup>
++
+ </Project>
+diff --git a/src/NuGetTrends.IntegrationTests/Infrastructure/IntegrationTestFixture.cs b/src/NuGetTrends.IntegrationTests/Infrastructure/IntegrationTestFixture.cs
+index 0f2ed3ef..31ef7ef7 100644
+--- a/src/NuGetTrends.IntegrationTests/Infrastructure/IntegrationTestFixture.cs
++++ b/src/NuGetTrends.IntegrationTests/Infrastructure/IntegrationTestFixture.cs
+@@ -148,7 +148,8 @@ public IClickHouseService CreateClickHouseService()
+         return new ClickHouseService(
+             ClickHouseConnectionString,
+             NullLogger<ClickHouseService>.Instance,
+-            connectionInfo);
++            connectionInfo,
++            null);
+     }
+ 
+     /// <summary>
+diff --git a/src/NuGetTrends.IntegrationTests/Infrastructure/NuGetTrendsWebApplicationFactory.cs b/src/NuGetTrends.IntegrationTests/Infrastructure/NuGetTrendsWebApplicationFactory.cs
+index 00aab49a..a245fc24 100644
+--- a/src/NuGetTrends.IntegrationTests/Infrastructure/NuGetTrendsWebApplicationFactory.cs
++++ b/src/NuGetTrends.IntegrationTests/Infrastructure/NuGetTrendsWebApplicationFactory.cs
+@@ -69,7 +69,8 @@ protected override void ConfigureWebHost(IWebHostBuilder builder)
+                 new ClickHouseService(
+                     _fixture.ClickHouseConnectionString,
+                     NullLogger<ClickHouseService>.Instance,
+-                    connectionInfo));
++                    connectionInfo,
++                    null));
+         });
+     }
+ }
+diff --git a/src/NuGetTrends.Scheduler/Startup.cs b/src/NuGetTrends.Scheduler/Startup.cs
+index 2e628de4..07011966 100644
+--- a/src/NuGetTrends.Scheduler/Startup.cs
++++ b/src/NuGetTrends.Scheduler/Startup.cs
+@@ -55,7 +55,8 @@ public void ConfigureServices(IServiceCollection services)
+             connString = ClickHouseConnectionInfo.NormalizeConnectionString(connString);
+             var logger = sp.GetRequiredService<ILogger<ClickHouseService>>();
+             var connectionInfo = sp.GetRequiredService<ClickHouseConnectionInfo>();
+-            return new ClickHouseService(connString, logger, connectionInfo);
++            var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
++            return new ClickHouseService(connString, logger, connectionInfo, loggerFactory);
+         });
+ 
+         // RabbitMQ connection factory - supports both Aspire service discovery and manual config
+@@ -207,6 +208,27 @@ public void Configure(IApplicationBuilder app)
+             SentrySdk.FlushAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+         }
+ 
++        // Run ClickHouse migrations on startup
++        var clickHouseMigrationTransaction = SentrySdk.StartTransaction("clickhouse-migrate", "db.migrate");
++        SentrySdk.ConfigureScope(s => s.Transaction = clickHouseMigrationTransaction);
++        try
++        {
++            using var chScope = app.ApplicationServices.CreateScope();
++            var clickHouseService = chScope.ServiceProvider.GetRequiredService<IClickHouseService>();
++            
++            clickHouseService.RunMigrationsAsync().GetAwaiter().GetResult();
++            clickHouseMigrationTransaction.Finish(SpanStatus.Ok);
++        }
++        catch (Exception e)
++        {
++            clickHouseMigrationTransaction.Finish(e);
++            throw;
++        }
++        finally
++        {
++            SentrySdk.FlushAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
++        }
++
+         // Seed sample data for local development (idempotent - checks if data exists)
+         if (hostingEnvironment.IsDevelopment())
+         {
+diff --git a/src/NuGetTrends.Web/Program.cs b/src/NuGetTrends.Web/Program.cs
+index 5c12ec56..940f0065 100644
+--- a/src/NuGetTrends.Web/Program.cs
++++ b/src/NuGetTrends.Web/Program.cs
+@@ -138,7 +138,8 @@
+          connString = ClickHouseConnectionInfo.NormalizeConnectionString(connString);
+          var logger = sp.GetRequiredService<ILogger<ClickHouseService>>();
+          var connectionInfo = sp.GetRequiredService<ClickHouseConnectionInfo>();
+-         return new ClickHouseService(connString, logger, connectionInfo);
++         var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
++         return new ClickHouseService(connString, logger, connectionInfo, loggerFactory);
+      });
+ 
+      // Add caching services

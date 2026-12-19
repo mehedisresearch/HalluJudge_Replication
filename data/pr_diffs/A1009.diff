@@ -1,0 +1,390 @@
+diff --git a/app/lib/operately_web/api.ex b/app/lib/operately_web/api.ex
+index 1c22ba7bc2..d08adb1d0e 100644
+--- a/app/lib/operately_web/api.ex
++++ b/app/lib/operately_web/api.ex
+@@ -94,6 +94,7 @@ defmodule OperatelyWeb.Api do
+     mutation(:update_title, OperatelyWeb.Api.ProjectMilestones.UpdateTitle)
+     mutation(:update_due_date, OperatelyWeb.Api.ProjectMilestones.UpdateDueDate)
+     mutation(:update_description, OperatelyWeb.Api.ProjectMilestones.UpdateDescription)
++    mutation(:update_ordering, OperatelyWeb.Api.ProjectMilestones.UpdateOrdering)
+     mutation(:delete, OperatelyWeb.Api.ProjectMilestones.Delete)
+   end
+ 
+diff --git a/app/lib/operately_web/api/project_milestones.ex b/app/lib/operately_web/api/project_milestones.ex
+index cef4fc835d..a2837beaf1 100644
+--- a/app/lib/operately_web/api/project_milestones.ex
++++ b/app/lib/operately_web/api/project_milestones.ex
+@@ -2,7 +2,7 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+   alias __MODULE__.SharedMultiSteps, as: Steps
+   alias OperatelyWeb.Api.Serializer
+ 
+-   defmodule ListTasks do
++  defmodule ListTasks do
+     use TurboConnect.Query
+ 
+     inputs do
+@@ -51,7 +51,7 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+           project_id: changes.project.id,
+           milestone_id: changes.milestone.id,
+           old_title: changes.milestone.title,
+-          new_title: changes.updated_milestone.title,
++          new_title: changes.updated_milestone.title
+         }
+       end)
+       |> Steps.commit()
+@@ -121,8 +121,9 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+           project_id: changes.project.id,
+           milestone_id: changes.milestone.id,
+           milestone_name: changes.milestone.title,
+-          old_due_date: changes.milestone.timeframe && changes.milestone.timeframe.contextual_end_date,
+-          new_due_date: inputs.due_date,
++          old_due_date:
++            changes.milestone.timeframe && changes.milestone.timeframe.contextual_end_date,
++          new_due_date: inputs.due_date
+         }
+       end)
+       |> Steps.commit()
+@@ -154,7 +155,7 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+           space_id: changes.project.group_id,
+           project_id: changes.project.id,
+           milestone_id: changes.milestone.id,
+-          milestone_name: changes.milestone.title,
++          milestone_name: changes.milestone.title
+         }
+       end)
+       |> Steps.delete_milestone()
+@@ -165,10 +166,38 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+     end
+   end
+ 
++  defmodule UpdateOrdering do
++    use TurboConnect.Mutation
++
++    inputs do
++      field :project_id, :id, null: false
++      field :ordering_state, list_of(:string), null: false
++    end
++
++    outputs do
++      field :project, :project
++    end
++
++    def call(conn, inputs) do
++      conn
++      |> Steps.start_transaction()
++      |> Steps.find_project(inputs.project_id)
++      |> Steps.check_project_permissions(:can_edit_timeline)
++      |> Steps.validate_ordering_state(inputs.ordering_state)
++      |> Steps.update_project_ordering_state()
++      |> Steps.commit()
++      |> Steps.respond(fn changes ->
++        %{project: Serializer.serialize(changes.updated_project, level: :full)}
++      end)
++    end
++  end
++
+   defmodule SharedMultiSteps do
+     import Ecto.Query, only: [from: 2]
+     require Logger
+     alias Operately.Projects.OrderingState
++    alias Operately.Repo
++    alias OperatelyWeb.Paths
+ 
+     def start_transaction(conn) do
+       Ecto.Multi.new()
+@@ -178,6 +207,18 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+       end)
+     end
+ 
++    def find_project(multi, project_id) do
++      Ecto.Multi.run(multi, :project, fn _repo, %{me: me} ->
++        case Operately.Projects.Project.get(me,
++               id: project_id,
++               opts: [preload: [:access_context, :milestones]]
++             ) do
++          {:ok, project} -> {:ok, project}
++          {:error, _} -> {:error, {:not_found, "Project not found"}}
++        end
++      end)
++    end
++
+     def find_milestone(multi, milestone_id) do
+       Ecto.Multi.run(multi, :milestone, fn _repo, %{me: me} ->
+         case Operately.Projects.Milestone.get(me, id: milestone_id, opts: [preload: [:project]]) do
+@@ -196,6 +237,49 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+       end)
+     end
+ 
++    def check_project_permissions(multi, permission) do
++      Ecto.Multi.run(multi, :permissions, fn _repo, %{project: project} ->
++        Operately.Projects.Permissions.check(project.request_info.access_level, permission)
++      end)
++    end
++
++    def validate_ordering_state(multi, ordering_state) do
++      Ecto.Multi.run(multi, :validated_ordering_state, fn _repo, %{project: project} ->
++        project = ensure_project_milestones_loaded(project)
++
++        project_ids = milestone_short_ids(project)
++        provided_ids = dedupe_preserving_order(ordering_state)
++
++        case Enum.reject(provided_ids, &(&1 in project_ids)) do
++          [] ->
++            existing_ids =
++              project.milestones_ordering_state
++              |> OrderingState.load()
++              |> Enum.filter(&(&1 in project_ids))
++
++            completed_state =
++              provided_ids
++              |> append_missing(existing_ids)
++              |> append_missing(project_ids)
++
++            {:ok, completed_state}
++
++          _invalid ->
++            {:error, {:bad_request, "Some milestone IDs do not belong to this project"}}
++        end
++      end)
++    end
++
++    def update_project_ordering_state(multi) do
++      Ecto.Multi.run(multi, :updated_project, fn _repo,
++                                                 %{
++                                                   project: project,
++                                                   validated_ordering_state: ordering_state
++                                                 } ->
++        Operately.Projects.update_project(project, %{milestones_ordering_state: ordering_state})
++      end)
++    end
++
+     def update_milestone_title(multi, new_title) do
+       Ecto.Multi.run(multi, :validate_title, fn _repo, _changes ->
+         if String.trim(new_title) == "" do
+@@ -278,7 +362,9 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+ 
+     def save_activity(multi, activity_type, callback) do
+       Ecto.Multi.merge(multi, fn changes ->
+-        Operately.Activities.insert_sync(Ecto.Multi.new(), changes.me.id, activity_type, fn _ -> callback.(changes) end)
++        Operately.Activities.insert_sync(Ecto.Multi.new(), changes.me.id, activity_type, fn _ ->
++          callback.(changes)
++        end)
+       end)
+     end
+ 
+@@ -303,14 +389,57 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+       case result do
+         {:ok, changes} ->
+           project = Operately.Repo.preload(changes.milestone.project, :champion)
+-          OperatelyWeb.Api.Subscriptions.AssignmentsCount.broadcast(person_id: project.champion.id)
+ 
+-        _result -> :ok
++          OperatelyWeb.Api.Subscriptions.AssignmentsCount.broadcast(
++            person_id: project.champion.id
++          )
++
++        _result ->
++          :ok
+       end
+ 
+       result
+     end
+ 
++    defp ensure_project_milestones_loaded(project) do
++      case project.milestones do
++        %Ecto.Association.NotLoaded{} -> Repo.preload(project, :milestones)
++        _ -> project
++      end
++    end
++
++    defp milestone_short_ids(project) do
++      project
++      |> ensure_project_milestones_loaded()
++      |> Map.get(:milestones, [])
++      |> Enum.map(&Paths.milestone_id/1)
++    end
++
++    defp dedupe_preserving_order(nil), do: []
++
++    defp dedupe_preserving_order(ids) do
++      {reversed, _} =
++        Enum.reduce(ids, {[], MapSet.new()}, fn id, {acc, seen} ->
++          if MapSet.member?(seen, id) do
++            {acc, seen}
++          else
++            {[id | acc], MapSet.put(seen, id)}
++          end
++        end)
++
++      Enum.reverse(reversed)
++    end
++
++    defp append_missing(base, candidates) do
++      Enum.reduce(candidates, base, fn id, acc ->
++        if id in acc do
++          acc
++        else
++          acc ++ [id]
++        end
++      end)
++    end
++
+     defp handle_error(reason) do
+       case reason do
+         {:error, _failed_operation, {:not_found, message}, _changes} ->
+@@ -322,6 +451,9 @@ defmodule OperatelyWeb.Api.ProjectMilestones do
+         {:error, _failed_operation, :forbidden, _changes} ->
+           {:error, :forbidden}
+ 
++        {:error, _failed_operation, {:bad_request, message}, _changes} when is_binary(message) ->
++          {:error, :bad_request, message}
++
+         {:error, :validate_title, message, _changes} when is_binary(message) ->
+           {:error, :bad_request, message}
+ 
+diff --git a/app/lib/operately_web/api/serializers/project.ex b/app/lib/operately_web/api/serializers/project.ex
+index 4e08ab7b35..473533ce22 100644
+--- a/app/lib/operately_web/api/serializers/project.ex
++++ b/app/lib/operately_web/api/serializers/project.ex
+@@ -27,6 +27,8 @@ defimpl OperatelyWeb.Api.Serializable, for: Operately.Projects.Project do
+       reviewer: OperatelyWeb.Api.Serializer.serialize(project.reviewer),
+       goal: OperatelyWeb.Api.Serializer.serialize(project.goal),
+       milestones: OperatelyWeb.Api.Serializer.serialize(project.milestones),
++      milestones_ordering_state:
++        Operately.Projects.OrderingState.load(project.milestones_ordering_state),
+       contributors: OperatelyWeb.Api.Serializer.serialize(sort_contribs(exclude_suspended(project))),
+       last_check_in: OperatelyWeb.Api.Serializer.serialize(project.last_check_in),
+       next_milestone: OperatelyWeb.Api.Serializer.serialize(project.next_milestone),
+diff --git a/app/lib/operately_web/api/types.ex b/app/lib/operately_web/api/types.ex
+index f457572bc5..17d18fce43 100644
+--- a/app/lib/operately_web/api/types.ex
++++ b/app/lib/operately_web/api/types.ex
+@@ -467,6 +467,7 @@ defmodule OperatelyWeb.Api.Types do
+     field? :access_levels, :access_levels, null: true
+     field? :potential_subscribers, list_of(:subscriber), null: true
+     field? :notifications, list_of(:notification), null: true
++    field? :milestones_ordering_state, list_of(:string), null: true
+   end
+ 
+   object :project_children_count do
+diff --git a/app/test/operately_web/api/project_milestones_test.exs b/app/test/operately_web/api/project_milestones_test.exs
+index 42ae74b93b..1fd6264881 100644
+--- a/app/test/operately_web/api/project_milestones_test.exs
++++ b/app/test/operately_web/api/project_milestones_test.exs
+@@ -886,6 +886,116 @@ defmodule OperatelyWeb.Api.ProjectMilestonesTest do
+     end
+   end
+ 
++  describe "update ordering" do
++    setup ctx do
++      ctx
++      |> Factory.add_project_milestone(:milestone2, :project)
++      |> Factory.add_project_milestone(:milestone3, :project)
++    end
++
++    test "it requires authentication", ctx do
++      assert {401, _} = mutation(ctx.conn, [:project_milestones, :update_ordering], %{})
++    end
++
++    test "it requires a project_id", ctx do
++      ctx = Factory.log_in_person(ctx, :creator)
++
++      assert {400, res} =
++               mutation(ctx.conn, [:project_milestones, :update_ordering], %{ordering_state: []})
++
++      assert res.message == "Missing required fields: project_id"
++    end
++
++    test "it returns not found for non-existent project", ctx do
++      ctx = Factory.log_in_person(ctx, :creator)
++
++      fake_project = %Operately.Projects.Project{id: Ecto.UUID.generate(), name: "Missing"}
++
++      assert {404, _} =
++               mutation(ctx.conn, [:project_milestones, :update_ordering], %{
++                 project_id: Paths.project_id(fake_project),
++                 ordering_state: []
++               })
++    end
++
++    test "it returns forbidden for members without edit access", ctx do
++      ctx =
++        ctx
++        |> Factory.edit_project_company_members_access(:project, :no_access)
++        |> Factory.edit_project_space_members_access(:project, :view_access)
++        |> Factory.log_in_person(:space_member)
++
++      assert {403, _} =
++               mutation(ctx.conn, [:project_milestones, :update_ordering], %{
++                 project_id: Paths.project_id(ctx.project),
++                 ordering_state: []
++               })
++    end
++
++    test "it rejects milestones from other projects", ctx do
++      ctx =
++        ctx
++        |> Factory.add_project(:other_project, :engineering)
++        |> Factory.add_project_milestone(:other_milestone, :other_project)
++        |> Factory.log_in_person(:creator)
++
++      assert {400, res} =
++               mutation(ctx.conn, [:project_milestones, :update_ordering], %{
++                 project_id: Paths.project_id(ctx.project),
++                 ordering_state: [
++                   Paths.milestone_id(ctx.milestone),
++                   Paths.milestone_id(ctx.other_milestone)
++                 ]
++               })
++
++      assert res.message == "Some milestone IDs do not belong to this project"
++    end
++
++    test "it appends missing milestone ids when saving", ctx do
++      ctx = Factory.log_in_person(ctx, :creator)
++
++      partial_state = [Paths.milestone_id(ctx.milestone3)]
++
++      assert {200, res} =
++               mutation(ctx.conn, [:project_milestones, :update_ordering], %{
++                 project_id: Paths.project_id(ctx.project),
++                 ordering_state: partial_state
++               })
++
++      project_after = Repo.reload(ctx.project)
++
++      expected_order = [
++        Paths.milestone_id(ctx.milestone3),
++        Paths.milestone_id(ctx.milestone),
++        Paths.milestone_id(ctx.milestone2)
++      ]
++
++      assert project_after.milestones_ordering_state == expected_order
++      assert res.project.milestonesOrderingState == expected_order
++    end
++
++    test "it reorders milestones and returns updated ordering", ctx do
++      ctx = Factory.log_in_person(ctx, :creator)
++
++      new_order = [
++        Paths.milestone_id(ctx.milestone2),
++        Paths.milestone_id(ctx.milestone3),
++        Paths.milestone_id(ctx.milestone)
++      ]
++
++      assert {200, res} =
++               mutation(ctx.conn, [:project_milestones, :update_ordering], %{
++                 project_id: Paths.project_id(ctx.project),
++                 ordering_state: new_order
++               })
++
++      project_after = Repo.reload(ctx.project)
++
++      assert project_after.milestones_ordering_state == new_order
++      assert res.project.milestonesOrderingState == new_order
++    end
++  end
++
+   describe "delete" do
+     test "it requires authentication", ctx do
+       assert {401, _} = mutation(ctx.conn, [:project_milestones, :delete], %{})

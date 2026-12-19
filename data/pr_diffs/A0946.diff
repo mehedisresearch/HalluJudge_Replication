@@ -1,0 +1,425 @@
+diff --git a/.github/workflows/README.md b/.github/workflows/README.md
+index b279d180a4..ba3893f4c7 100644
+--- a/.github/workflows/README.md
++++ b/.github/workflows/README.md
+@@ -4,25 +4,47 @@ This directory contains GitHub Actions workflows for the Jaeger project. The wor
+ 
+ ## Architecture Overview
+ 
+-The CI system uses a **3-Tier Sequential Pipeline** orchestrated by `ci-orchestrator.yml`. This design ensures that expensive checks (builds, E2E tests) only run after cheaper checks (linting, unit tests) have passed, saving resources and providing faster feedback.
++The CI system uses a **Forked DAG (Directed Acyclic Graph)** orchestrated by `ci-orchestrator.yml`. The orchestrator supports two execution paths based on the context of the run:
++
++- **Sequential path (~30m)**: Default for external contributors. Tier 1 must pass before Tier 2, and Tier 2 must pass before Tier 3. Provides fail-fast behavior that saves resources when linting or unit tests fail.
++- **Parallel path (~10m)**: For trusted maintainers, merge queue, and main branch builds. All three tiers start simultaneously after a setup step.
+ 
+ ### CI Orchestrator
+ 
+-The main entry point for PR and branch CI is **`ci-orchestrator.yml`**, which coordinates all CI checks in three tiers:
++The main entry point for PR and branch CI is **`ci-orchestrator.yml`**, which:
++1. Runs a **`setup`** job to determine the execution mode (parallel or sequential)
++2. Triggers either the sequential or parallel path based on the result
++
++#### Setup Job: Execution Mode Detection
++
++The `setup` job determines whether to use parallel execution based on these **OR** conditions:
++
++| Condition | Rationale |
++|-----------|-----------|
++| Push to `main` branch | Already merged, fully trusted |
++| `merge_group` event | Merge Queue entry, high confidence |
++| PR author is an org member (`MEMBER` or `OWNER`) | Trusted maintainer |
++| PR actor is `dependabot[bot]` or `renovate[bot]` | Dependency automation bots |
++| PR has the `ci:parallel` label | Explicit opt-in |
++
++#### Stage Workflows (DRY Encapsulation)
+ 
+-#### Tier 1: Cheap Checks (Linters & Static Analysis)
+-These run first and in parallel:
++Each stage is encapsulated in a reusable "stage" workflow:
++
++- **ci-orchestrator-stage1.yml** - Stage 1 workflows (Linters only — fast fail-fast gate)
++- **ci-orchestrator-stage2.yml** - Stage 2 workflows (Unit Tests)
++- **ci-orchestrator-stage3.yml** - Stage 3 workflows (Docker, E2E, Binaries, Static Analysis)
++
++This avoids duplication: both the sequential and parallel paths call the same stage workflows.
++
++#### Stage 1: Fast Gate (Linters only)
+ - **ci-lint-checks.yaml** - Go linting, DCO checks, generated files validation, shell script linting
+-- **codeql.yml** - Security scanning with CodeQL
+-- **dependency-review.yml** - Dependency vulnerability checks
+-- **fossa.yml** - License compliance scanning
+ 
+-#### Tier 2: Unit Tests
+-Runs only if Tier 1 passes:
++#### Stage 2: Unit Tests
+ - **ci-unit-tests.yml** - Full unit test suite with coverage
+ 
+-#### Tier 3: Expensive Checks
+-Runs only if Tier 2 passes, executes in parallel:
++#### Stage 3: Expensive Checks & Static Analysis
++Executes in parallel within the stage:
+ - **ci-build-binaries.yml** - Multi-platform binary builds
+ - **ci-docker-build.yml** - Docker images for all components
+ - **ci-docker-all-in-one.yml** - All-in-one Docker image
+@@ -30,13 +52,43 @@ Runs only if Tier 2 passes, executes in parallel:
+ - **ci-e2e-all.yml** - E2E test suite orchestrator (calls individual E2E workflows)
+ - **ci-e2e-spm.yml** - Service Performance Monitoring tests
+ - **ci-e2e-tailsampling.yml** - Tail sampling processor tests
++- **codeql.yml** - Security scanning with CodeQL
++- **dependency-review.yml** - Dependency vulnerability checks
++- **fossa.yml** - License compliance scanning
+ 
+ #### Gatekeeper Job
+ The orchestrator includes a final **`ci-success`** job that:
+-- Waits for all Tier 3 jobs to complete
+-- Reports overall CI status
++- Runs after all stage jobs (regardless of which path was taken)
++- Determines which path was used and validates its results
+ - Should be used as the required status check in GitHub branch protection rules
+ 
++### Execution Flow Diagram
++
++```
++                         ┌─────────┐
++                         │  setup  │
++                         └────┬────┘
++              parallel=false  │  parallel=true
++           ┌──────────────────┴──────────────────┐
++           │  Sequential Path                     │  Parallel Path
++           │                                      │
++      ┌────▼──────┐                  ┌────────────┼────────────┐
++      │ stage1-seq│                  │            │            │
++      └────┬──────┘             ┌────▼───┐  ┌────▼───┐  ┌────▼───┐
++           │                    │stage1- │  │stage2- │  │stage3- │
++      ┌────▼──────┐             │  fast  │  │  fast  │  │  fast  │
++      │ stage2-seq│             └────┬───┘  └────┬───┘  └────┬───┘
++      └────┬──────┘                  │            │           │
++           │                         └────────────┴───────────┘
++      ┌────▼──────┐                              │
++      │ stage3-seq│                              │
++      └────┬──────┘                              │
++           └──────────────────┬──────────────────┘
++                         ┌────▼────┐
++                         │ci-success│
++                         └─────────┘
++```
++
+ ### Concurrency Control
+ 
+ The orchestrator manages concurrency centrally:
+@@ -116,16 +168,9 @@ Individual workflows can still be triggered manually via the GitHub Actions UI f
+ 
+ ## Benefits
+ 
+-1. **Fail-Fast**: Expensive checks only run after cheaper ones pass
+-2. **Resource Optimization**: Saves ~60-70% of CI time on PRs with basic issues
+-3. **Simplified Branch Protection**: Single status check instead of 10+
+-4. **Better Concurrency**: Centralized cancel-in-progress logic
+-5. **Maintainability**: Individual workflows remain decoupled and testable
+-
+-## Migration Notes
+-
+-This architecture was introduced to address high CI resource usage from concurrent workflow execution. The change:
+-- Preserves all existing workflow logic
+-- Maintains all security and quality checks
+-- Reduces redundant work through sequential tiering
+-- Provides faster feedback for common issues (linting, unit tests)
++1. **Reduced Feedback Loop**: Trusted contributors get ~10m feedback instead of ~30m
++2. **Fail-Fast for External Contributors**: Expensive checks only run after cheaper ones pass, saving resources
++3. **Simplified Branch Protection**: Single `ci-success` check represents the entire CI pipeline
++4. **Centralized Concurrency Control**: Single kill-switch via `cancel-in-progress: true`
++5. **DRY Stage Workflows**: Both execution paths reuse the same stage-tier-*.yml workflows
++6. **Maintainability**: Individual child workflows remain decoupled and independently testable
+diff --git a/.github/workflows/ci-orchestrator-stage1.yml b/.github/workflows/ci-orchestrator-stage1.yml
+new file mode 100644
+index 0000000000..ccc5f8399e
+--- /dev/null
++++ b/.github/workflows/ci-orchestrator-stage1.yml
+@@ -0,0 +1,9 @@
++name: "CI Orchestrator: Stage 1 (Linters)"
++
++on:
++  workflow_call:
++
++jobs:
++  lint-checks:
++    uses: ./.github/workflows/ci-lint-checks.yaml
++    secrets: inherit
+diff --git a/.github/workflows/ci-orchestrator-stage2.yml b/.github/workflows/ci-orchestrator-stage2.yml
+new file mode 100644
+index 0000000000..7d4f260543
+--- /dev/null
++++ b/.github/workflows/ci-orchestrator-stage2.yml
+@@ -0,0 +1,9 @@
++name: "CI Orchestrator: Stage 2 (Unit Tests)"
++
++on:
++  workflow_call:
++
++jobs:
++  unit-tests:
++    uses: ./.github/workflows/ci-unit-tests.yml
++    secrets: inherit
+diff --git a/.github/workflows/ci-orchestrator-stage3.yml b/.github/workflows/ci-orchestrator-stage3.yml
+new file mode 100644
+index 0000000000..889c052630
+--- /dev/null
++++ b/.github/workflows/ci-orchestrator-stage3.yml
+@@ -0,0 +1,37 @@
++name: "CI Orchestrator: Stage 3 (Docker, E2E, Binaries, Static Analysis)"
++
++on:
++  workflow_call:
++
++jobs:
++  build-binaries:
++    uses: ./.github/workflows/ci-build-binaries.yml
++    secrets: inherit
++
++  docker-build:
++    uses: ./.github/workflows/ci-docker-build.yml
++    secrets: inherit
++
++  docker-all-in-one:
++    uses: ./.github/workflows/ci-docker-all-in-one.yml
++    secrets: inherit
++
++  docker-hotrod:
++    uses: ./.github/workflows/ci-docker-hotrod.yml
++    secrets: inherit
++
++  e2e-tests:
++    uses: ./.github/workflows/ci-e2e-all.yml
++    secrets: inherit
++
++  codeql:
++    uses: ./.github/workflows/codeql.yml
++    secrets: inherit
++
++  dependency-review:
++    uses: ./.github/workflows/dependency-review.yml
++    secrets: inherit
++
++  fossa:
++    uses: ./.github/workflows/fossa.yml
++    secrets: inherit
+diff --git a/.github/workflows/ci-orchestrator.yml b/.github/workflows/ci-orchestrator.yml
+index 7770f2c733..c13e89ccef 100644
+--- a/.github/workflows/ci-orchestrator.yml
++++ b/.github/workflows/ci-orchestrator.yml
+@@ -17,108 +17,138 @@ permissions: write-all
+ 
+ jobs:
+   # ============================================================================
+-  # TIER 1: Cheap Checks (Linters, Static Analysis)
++  # SETUP: Determine execution mode (sequential vs parallel)
++  # Parallel mode is used for trusted actors to reduce feedback loop from ~30m to ~10m.
+   # ============================================================================
+-  lint-checks:
+-    uses: ./.github/workflows/ci-lint-checks.yaml
+-    secrets: inherit
+-
+-  codeql:
+-    uses: ./.github/workflows/codeql.yml
+-    secrets: inherit
+-
+-  dependency-review:
+-    uses: ./.github/workflows/dependency-review.yml
+-    secrets: inherit
+-
+-  fossa:
+-    uses: ./.github/workflows/fossa.yml
+-    secrets: inherit
+-
+-  tier-1-complete:
+-    if: always()
+-    needs: [lint-checks, codeql, dependency-review, fossa]
++  setup:
+     runs-on: ubuntu-latest
++    outputs:
++      parallel: ${{ steps.mode.outputs.parallel }}
+     steps:
+-      - name: Check Tier 1 Status
+-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
++      - name: Determine execution mode
++        id: mode
+         run: |
+-          echo "❌ One or more Tier 1 jobs failed or were cancelled."
+-          exit 1
++          PARALLEL=false
++
++          # Parallel for push to main
++          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
++            echo "Parallel: push to main"
++            PARALLEL=true
++          fi
++
++          # Parallel for merge queue
++          if [[ "${{ github.event_name }}" == "merge_group" ]]; then
++            echo "Parallel: merge_group event"
++            PARALLEL=true
++          fi
++
++          # PR-specific checks (author_association, labels, and actor are only meaningful on pull_request events)
++          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
++            # Parallel for org members (MEMBER or OWNER author_association)
++            if [[ "${{ github.event.pull_request.author_association }}" == "MEMBER" || \
++                  "${{ github.event.pull_request.author_association }}" == "OWNER" ]]; then
++              echo "Parallel: org member (${{ github.event.pull_request.author_association }})"
++              PARALLEL=true
++            fi
++
++            # Parallel for known bots (dependency update automation)
++            if [[ "${{ github.actor }}" == "dependabot[bot]" || "${{ github.actor }}" == "renovate[bot]" ]]; then
++              echo "Parallel: bot actor (${{ github.actor }})"
++              PARALLEL=true
++            fi
++
++            # Parallel if the ci:parallel label is applied to the PR
++            if [[ "${{ contains(github.event.pull_request.labels.*.name, 'ci:parallel') }}" == "true" ]]; then
++              echo "Parallel: ci:parallel label"
++              PARALLEL=true
++            fi
++          fi
++
++          echo "parallel=$PARALLEL" >> "$GITHUB_OUTPUT"
++          echo "Execution mode: parallel=$PARALLEL"
+ 
+   # ============================================================================
+-  # TIER 2: Unit Tests (Depends on Tier 1)
++  # SEQUENTIAL PATH (~30m): Default for external contributors.
++  # Stage 2 waits for Stage 1; Stage 3 waits for Stage 2.
++  # Active when parallel == false.
+   # ============================================================================
+-  unit-tests:
+-    needs: [lint-checks]
+-    uses: ./.github/workflows/ci-unit-tests.yml
++  stage1-seq:
++    needs: [setup]
++    if: ${{ needs.setup.outputs.parallel == 'false' }}
++    uses: ./.github/workflows/ci-orchestrator-stage1.yml
+     secrets: inherit
+ 
+-  tier-2-complete:
+-    if: always()
+-    needs: [unit-tests]
+-    runs-on: ubuntu-latest
+-    steps:
+-      - name: Check Tier 2 Status
+-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+-        run: |
+-          echo "❌ Tier 2 job failed or was cancelled."
+-          exit 1
+-
+-  # ============================================================================
+-  # TIER 3: Expensive Checks (E2E, Builds, Docker) - Depends on Tier 2
+-  # ============================================================================
+-  
+-  # Binary builds
+-  build-binaries:
+-    needs: [unit-tests]
+-    uses: ./.github/workflows/ci-build-binaries.yml
++  stage2-seq:
++    needs: [setup, stage1-seq]
++    if: ${{ needs.setup.outputs.parallel == 'false' }}
++    uses: ./.github/workflows/ci-orchestrator-stage2.yml
+     secrets: inherit
+ 
+-  # Docker images
+-  docker-build:
+-    needs: [unit-tests]
+-    uses: ./.github/workflows/ci-docker-build.yml
++  stage3-seq:
++    needs: [setup, stage2-seq]
++    if: ${{ needs.setup.outputs.parallel == 'false' }}
++    uses: ./.github/workflows/ci-orchestrator-stage3.yml
+     secrets: inherit
+ 
+-  docker-all-in-one:
+-    needs: [unit-tests]
+-    uses: ./.github/workflows/ci-docker-all-in-one.yml
++  # ============================================================================
++  # PARALLEL PATH (~10m): For trusted maintainers, merge queue, and main branch.
++  # All stages start simultaneously after setup.
++  # Active when parallel == true.
++  # ============================================================================
++  stage1-fast:
++    needs: [setup]
++    if: ${{ needs.setup.outputs.parallel == 'true' }}
++    uses: ./.github/workflows/ci-orchestrator-stage1.yml
+     secrets: inherit
+ 
+-  docker-hotrod:
+-    needs: [unit-tests]
+-    uses: ./.github/workflows/ci-docker-hotrod.yml
++  stage2-fast:
++    needs: [setup]
++    if: ${{ needs.setup.outputs.parallel == 'true' }}
++    uses: ./.github/workflows/ci-orchestrator-stage2.yml
+     secrets: inherit
+ 
+-  # E2E tests
+-  e2e-tests:
+-    needs: [unit-tests]
+-    uses: ./.github/workflows/ci-e2e-all.yml
++  stage3-fast:
++    needs: [setup]
++    if: ${{ needs.setup.outputs.parallel == 'true' }}
++    uses: ./.github/workflows/ci-orchestrator-stage3.yml
+     secrets: inherit
+ 
+-  tier-3-complete:
+-    if: always()
+-    needs: [build-binaries, docker-build, docker-all-in-one, docker-hotrod, e2e-tests]
+-    runs-on: ubuntu-latest
+-    steps:
+-      - name: Check Tier 3 Status
+-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+-        run: |
+-          echo "❌ One or more Tier 3 jobs failed or were cancelled."
+-          exit 1
+-
+   # ============================================================================
+-  # FINAL GATEKEEPER: Use this job for Branch Protection
++  # FINAL GATEKEEPER: Use this job for Branch Protection.
++  # Validates whichever execution path was taken (sequential or parallel).
+   # ============================================================================
+   ci-success:
+     name: All CI Checks Passed
+     runs-on: ubuntu-latest
+     if: always()
+-    needs: [tier-1-complete, tier-2-complete, tier-3-complete]
++    needs: [setup, stage1-seq, stage2-seq, stage3-seq, stage1-fast, stage2-fast, stage3-fast]
+     steps:
+-      - name: Check Overall Status
+-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
++      - name: Check setup status
++        if: ${{ needs.setup.result != 'success' }}
+         run: |
+-          echo "❌ One or more upstream jobs failed or were cancelled."
++          echo "❌ Setup job failed or was cancelled."
+           exit 1
++
++      - name: Check sequential path
++        if: ${{ needs.setup.outputs.parallel == 'false' }}
++        run: |
++          S1="${{ needs.stage1-seq.result }}"
++          S2="${{ needs.stage2-seq.result }}"
++          S3="${{ needs.stage3-seq.result }}"
++          if [[ "$S1" != "success" || "$S2" != "success" || "$S3" != "success" ]]; then
++            echo "❌ CI failed on sequential path. Stage 1: $S1, Stage 2: $S2, Stage 3: $S3"
++            exit 1
++          fi
++          echo "✅ CI passed on sequential path."
++
++      - name: Check parallel path
++        if: ${{ needs.setup.outputs.parallel == 'true' }}
++        run: |
++          S1="${{ needs.stage1-fast.result }}"
++          S2="${{ needs.stage2-fast.result }}"
++          S3="${{ needs.stage3-fast.result }}"
++          if [[ "$S1" != "success" || "$S2" != "success" || "$S3" != "success" ]]; then
++            echo "❌ CI failed on parallel path. Stage 1: $S1, Stage 2: $S2, Stage 3: $S3"
++            exit 1
++          fi
++          echo "✅ CI passed on parallel path."

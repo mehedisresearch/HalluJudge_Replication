@@ -1,0 +1,1 @@
+MULTI-STEP. For the comment, think step by step before scoring: (a) list each claim the comment makes about the code; (b) for each claim check factual grounding (true for this diff?), traceability (can it be traced to the diff?) and change intent (fits what the change does?); (c) then map the share of unsupported claims to the 0-4 score.

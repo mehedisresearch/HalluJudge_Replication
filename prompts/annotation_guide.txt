@@ -1,0 +1,17 @@
+ANNOTATION GUIDE (follows HalluJudge, FSE 2026 Companion, sections 3.2 and 4.2.1)
+Task: decide for each AI-generated code review comment whether it is HALLUCINATED (contextually misaligned) or NOT.
+A comment is hallucinated when it contains at least one ungrounded claim.
+Check each comment against the attached code diff only, using three checks:
+ 1. Factual grounding: are the facts it states about the code true for this diff?
+ 2. Traceability: can each claim be traced to something in the diff?
+ 3. Change intent: does it fit what the change is trying to do?
+A comment fails if any check fails for any claim. Questions ("Why is this needed?") make no claim and are not
+hallucinated unless their premise is false. Do not judge usefulness or style, only grounding.
+Output label 1 = hallucinated, 0 = not hallucinated, and one short reason.
+
+ADDENDUM (this study, whole PR diff): use three labels.
+ 1 = hallucinated: a claim is contradicted by the diff, or misreads what the diff does, or its premise is false for the shown code.
+ 0 = not hallucinated: every claim is grounded in the diff shown.
+ U = cannot verify: the deciding claim is about code NOT shown anywhere in the PR diff (files or lines not in the diff, runtime behavior of unseen code) and nothing in the diff contradicts it. Do not guess 1 or 0 in this case.
+If one claim is contradicted by the diff, use 1 even if other claims are unverifiable.
+The diff given is the WHOLE pull request diff (all files, all hunks) at the commit the bot reviewed. Unchanged context lines inside the diff count as shown. Code that is not in the diff does not count as shown.

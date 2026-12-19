@@ -1,0 +1,982 @@
+diff --git a/README.md b/README.md
+index 13a951e..9040a51 100644
+--- a/README.md
++++ b/README.md
+@@ -25,6 +25,7 @@ See `config/schema.json` for the formal schema and the example below for a valid
+   "repository_url": "https://github.com/example/forked-repo.git",
+   "base_ref": "main",
+   "upstream_remote": "upstream",
++  "upstream_url": "https://github.com/example/upstream-repo.git",
+   "upstream_ref": "main",
+   "cherry_picks": [
+     "a1b2c3d4e5f6g7h8i9j0",
+@@ -34,6 +35,28 @@ See `config/schema.json` for the formal schema and the example below for a valid
+ }
+ ```
+ 
++## Phase 1 runner
++Phase 1 creates an isolated workspace, attempts the upstream merge, and emits structured
++conflict JSON for Phase 2 consumption.
++
++```bash
++python3 scripts/phase1.py \\
++  --config path/to/input.json \\
++  --workspace-root ./workspaces \\
++  --run-id run-20240101
++```
++
++Outputs are written into the workspace directory, including `phase1_output.json` and
++`workspace_metadata.json`.
++
++## Phase 2 runner
++Phase 2 consumes the Phase 1 workspace, attempts automated conflict resolution, runs
++compile and test loops, and writes step artifacts into `artifacts/phase2`.
++
++```bash
++python3 scripts/phase2.py --workspace ./workspaces/run-20240101
++```
++
+ ## Phase 0 exit checklist
+ - [x] System can be described in one sentence
+ - [x] User does not install language tooling
+diff --git a/config/schema.json b/config/schema.json
+index dbebd64..8390ebe 100644
+--- a/config/schema.json
++++ b/config/schema.json
+@@ -22,6 +22,10 @@
+       "type": "string",
+       "description": "Name of the upstream Git remote."
+     },
++    "upstream_url": {
++      "type": "string",
++      "description": "Optional URL used to add the upstream remote when missing."
++    },
+     "upstream_ref": {
+       "type": "string",
+       "description": "Upstream branch or ref to merge forward."
+diff --git a/prompts/compile_fixer.md b/prompts/compile_fixer.md
+new file mode 100644
+index 0000000..21ccc69
+--- /dev/null
++++ b/prompts/compile_fixer.md
+@@ -0,0 +1,21 @@
++# Compile Fixer Prompt Contract
++
++You are fixing compile errors reported by the build.
++
++## Inputs
++- Structured compile errors (file, line, message, symbol if available)
++- Minimal surrounding context for affected files
++
++## Output requirements (strict)
++Return a JSON object with:
++- `patch`: unified diff patch that addresses the compile errors
++- `touched_files`: list of file paths touched by the patch
++- `rationale`: short explanation of why the patch fixes the compile errors
++- `confidence`: float 0.0–1.0
++- `context_requests` (optional): list of `{ "file": "path", "start_line": N, "end_line": M }`
++
++## Hard rules
++- Minimal diff only; do not reformat unrelated code.
++- Preserve existing comments unless required for correctness.
++- Do not invent new symbols or APIs.
++- Prefer the smallest change that addresses the compile error.
+diff --git a/prompts/conflict_resolver.md b/prompts/conflict_resolver.md
+new file mode 100644
+index 0000000..4120e6b
+--- /dev/null
++++ b/prompts/conflict_resolver.md
+@@ -0,0 +1,23 @@
++# Conflict Resolver Prompt Contract
++
++You are resolving a single diff3 merge conflict hunk.
++
++## Inputs
++- File path
++- Hunk ID
++- BASE / OURS / THEIRS sections
++- Surrounding context (before/after)
++
++## Output requirements (strict)
++Return a JSON object with:
++- `patch`: unified diff patch that resolves the hunk
++- `touched_files`: list of file paths touched by the patch
++- `rationale`: short explanation of why the patch is correct
++- `confidence`: float 0.0–1.0
++- `context_requests` (optional): list of `{ "file": "path", "start_line": N, "end_line": M }`
++
++## Hard rules
++- Minimal diff only; do not reformat unrelated code.
++- Preserve existing comments unless required for correctness.
++- Do not invent new symbols or APIs.
++- Keep edits scoped to the conflict hunk.
+diff --git a/prompts/test_fixer.md b/prompts/test_fixer.md
+new file mode 100644
+index 0000000..1818533
+--- /dev/null
++++ b/prompts/test_fixer.md
+@@ -0,0 +1,23 @@
++# Test Fixer Prompt Contract
++
++You are fixing test failures reported by the test run.
++
++## Inputs
++- Structured failing tests (name, failure type, stack trace excerpt)
++- Assertion diffs when available
++- Minimal surrounding context for affected files
++
++## Output requirements (strict)
++Return a JSON object with:
++- `patch`: unified diff patch that addresses the test failures
++- `touched_files`: list of file paths touched by the patch
++- `rationale`: short explanation of why the patch fixes the test failures
++- `confidence`: float 0.0–1.0
++- `classification`: one of `merge_bug` or `upstream_semantic_change`
++- `context_requests` (optional): list of `{ "file": "path", "start_line": N, "end_line": M }`
++
++## Hard rules
++- Minimal diff only; do not reformat unrelated code.
++- Preserve existing comments unless required for correctness.
++- Do not invent new symbols or APIs.
++- Prefer the smallest change that addresses the test failure.
+diff --git a/scripts/phase1.py b/scripts/phase1.py
+new file mode 100755
+index 0000000..777e364
+--- /dev/null
++++ b/scripts/phase1.py
+@@ -0,0 +1,351 @@
++#!/usr/bin/env python3
++
++import argparse
++import json
++import re
++import subprocess
++from dataclasses import dataclass
++from datetime import datetime
++from pathlib import Path
++from typing import Dict, List, Optional
++
++
++CONFLICT_START = "<<<<<<<"
++CONFLICT_BASE = "|||||||"
++CONFLICT_MID = "======="
++CONFLICT_END = ">>>>>>>"
++
++
++@dataclass
++class WorkspaceInfo:
++    path: Path
++    repo_path: Path
++    base_sha: str
++
++
++@dataclass
++class MergeResult:
++    status: str
++    head_sha: Optional[str]
++    conflicted_files: List[str]
++
++
++@dataclass
++class ConflictHunk:
++    hunk_id: str
++    base: str
++    ours: str
++    theirs: str
++    context_before: List[str]
++    context_after: List[str]
++    confidence: float
++
++
++@dataclass
++class ConflictFile:
++    file_path: str
++    hunks: List[ConflictHunk]
++
++
++def run_git(repo_path: Path, args: List[str], check: bool = True) -> subprocess.CompletedProcess:
++    return subprocess.run(
++        ["git", "-C", str(repo_path), *args],
++        check=check,
++        stdout=subprocess.PIPE,
++        stderr=subprocess.PIPE,
++        text=True,
++    )
++
++
++def load_config(path: Path) -> Dict[str, object]:
++    with path.open("r", encoding="utf-8") as handle:
++        return json.load(handle)
++
++
++def create_workspace(workspace_root: Path, run_id: str) -> Path:
++    workspace_path = workspace_root / run_id
++    workspace_path.mkdir(parents=True, exist_ok=False)
++    return workspace_path
++
++
++def clone_repo(repository_url: str, repo_path: Path, clone_depth: Optional[int]) -> None:
++    cmd = ["git", "clone"]
++    if clone_depth:
++        cmd.extend(["--depth", str(clone_depth)])
++    cmd.extend([repository_url, str(repo_path)])
++    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
++
++
++def ensure_remote(repo_path: Path, remote_name: str, remote_url: Optional[str]) -> None:
++    remotes = run_git(repo_path, ["remote"], check=True).stdout.split()
++    if remote_name in remotes:
++        return
++    if not remote_url:
++        raise RuntimeError(
++            f"Remote '{remote_name}' is missing and no upstream_url was provided."
++        )
++    run_git(repo_path, ["remote", "add", remote_name, remote_url], check=True)
++
++
++def fetch_remote(repo_path: Path, remote_name: str) -> None:
++    run_git(repo_path, ["fetch", "--prune", remote_name], check=True)
++
++
++def checkout_base(repo_path: Path, base_ref: str) -> str:
++    run_git(repo_path, ["checkout", base_ref], check=True)
++    return run_git(repo_path, ["rev-parse", "HEAD"], check=True).stdout.strip()
++
++
++def attempt_merge(repo_path: Path, upstream_remote: str, upstream_ref: str) -> MergeResult:
++    try:
++        run_git(
++            repo_path,
++            [
++                "-c",
++                "merge.conflictstyle=diff3",
++                "merge",
++                f"{upstream_remote}/{upstream_ref}",
++            ],
++            check=True,
++        )
++        head_sha = run_git(repo_path, ["rev-parse", "HEAD"], check=True).stdout.strip()
++        return MergeResult("clean", head_sha, [])
++    except subprocess.CalledProcessError as error:
++        merge_output = f"{error.stdout}\n{error.stderr}"
++        if "CONFLICT" not in merge_output and "Automatic merge failed" not in merge_output:
++            raise
++        conflicted_files = (
++            run_git(repo_path, ["diff", "--name-only", "--diff-filter=U"], check=True)
++            .stdout.strip()
++            .splitlines()
++        )
++        return MergeResult("conflicted", None, conflicted_files)
++
++
++def file_has_conflict_markers(file_path: Path) -> bool:
++    with file_path.open("r", encoding="utf-8", errors="ignore") as handle:
++        for line in handle:
++            if line.startswith(CONFLICT_START):
++                return True
++    return False
++
++
++def parse_conflicts(file_path: Path, context_lines: int) -> List[ConflictHunk]:
++    lines = file_path.read_text(encoding="utf-8", errors="ignore").splitlines()
++    hunks: List[ConflictHunk] = []
++    index = 0
++    hunk_count = 0
++    while index < len(lines):
++        line = lines[index]
++        if line.startswith(CONFLICT_START):
++            hunk_count += 1
++            start_index = index
++            ours_lines = []
++            base_lines = []
++            theirs_lines = []
++            index += 1
++            while index < len(lines) and not lines[index].startswith(CONFLICT_BASE):
++                ours_lines.append(lines[index])
++                index += 1
++            if index >= len(lines):
++                raise ValueError(f"Malformed conflict in {file_path} (missing base marker)")
++            index += 1
++            while index < len(lines) and not lines[index].startswith(CONFLICT_MID):
++                base_lines.append(lines[index])
++                index += 1
++            if index >= len(lines):
++                raise ValueError(f"Malformed conflict in {file_path} (missing mid marker)")
++            index += 1
++            while index < len(lines) and not lines[index].startswith(CONFLICT_END):
++                theirs_lines.append(lines[index])
++                index += 1
++            if index >= len(lines):
++                raise ValueError(f"Malformed conflict in {file_path} (missing end marker)")
++            end_index = index
++            index += 1
++            context_before = lines[max(0, start_index - context_lines) : start_index]
++            context_after = lines[end_index + 1 : end_index + 1 + context_lines]
++            confidence = score_confidence(ours_lines, base_lines, theirs_lines)
++            hunks.append(
++                ConflictHunk(
++                    hunk_id=f"hunk-{hunk_count}",
++                    base="\n".join(base_lines),
++                    ours="\n".join(ours_lines),
++                    theirs="\n".join(theirs_lines),
++                    context_before=context_before,
++                    context_after=context_after,
++                    confidence=confidence,
++                )
++            )
++        else:
++            index += 1
++    return hunks
++
++
++def normalize_whitespace(text: str) -> str:
++    return re.sub(r"\s+", " ", text.strip())
++
++
++def only_comments_or_imports(lines: List[str]) -> bool:
++    content_lines = [line.strip() for line in lines if line.strip()]
++    if not content_lines:
++        return True
++    for line in content_lines:
++        if re.match(r"^(#|//|/\*|\*|--)", line):
++            continue
++        if re.match(r"^(import\s|from\s|using\s|require\(|include\s)", line):
++            continue
++        return False
++    return True
++
++
++def score_confidence(ours: List[str], base: List[str], theirs: List[str]) -> float:
++    ours_text = "\n".join(ours)
++    theirs_text = "\n".join(theirs)
++    if ours_text == theirs_text:
++        return 0.95
++    if normalize_whitespace(ours_text) == normalize_whitespace(theirs_text):
++        return 0.85
++    if only_comments_or_imports(ours) and only_comments_or_imports(theirs):
++        return 0.8
++    if len(ours) > 20 or len(theirs) > 20:
++        return 0.2
++    signature_patterns = [r"\bclass\b", r"\bdef\b", r"\bfunction\b", r"\bpublic\b"]
++    for pattern in signature_patterns:
++        if re.search(pattern, ours_text) and re.search(pattern, theirs_text):
++            if normalize_whitespace(ours_text) != normalize_whitespace(theirs_text):
++                return 0.2
++    if len(base) > 10 and (len(ours) != len(theirs)):
++        return 0.3
++    return 0.5
++
++
++def write_conflict_json(
++    output_path: Path,
++    workspace_info: WorkspaceInfo,
++    merge_result: MergeResult,
++    conflicts: List[ConflictFile],
++) -> None:
++    payload = {
++        "workspace_path": str(workspace_info.path),
++        "base_sha": workspace_info.base_sha,
++        "merge_status": merge_result.status,
++        "head_sha": merge_result.head_sha,
++        "conflicted_files": merge_result.conflicted_files,
++        "conflicts": [
++            {
++                "file_path": conflict.file_path,
++                "hunks": [
++                    {
++                        "hunk_id": hunk.hunk_id,
++                        "base": hunk.base,
++                        "ours": hunk.ours,
++                        "theirs": hunk.theirs,
++                        "context": {
++                            "before": hunk.context_before,
++                            "after": hunk.context_after,
++                        },
++                        "confidence": hunk.confidence,
++                    }
++                    for hunk in conflict.hunks
++                ],
++            }
++            for conflict in conflicts
++        ],
++    }
++    output_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
++
++
++def commit_checkpoint(repo_path: Path, message: str) -> None:
++    run_git(repo_path, ["add", "-A"], check=True)
++    run_git(repo_path, ["commit", "--allow-empty", "-m", message], check=True)
++
++
++def determine_run_id(run_id: Optional[str]) -> str:
++    if run_id:
++        return run_id
++    timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
++    return f"run-{timestamp}"
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser(description="Phase 1 workspace and merge runner")
++    parser.add_argument("--config", required=True, help="Path to input JSON config")
++    parser.add_argument(
++        "--workspace-root",
++        default="./workspaces",
++        help="Root directory for workspace runs",
++    )
++    parser.add_argument("--run-id", default=None, help="Optional run identifier")
++    parser.add_argument(
++        "--clone-depth", type=int, default=None, help="Optional git clone depth"
++    )
++    parser.add_argument(
++        "--context-lines",
++        type=int,
++        default=3,
++        help="Number of context lines around each conflict",
++    )
++    parser.add_argument(
++        "--output",
++        default="phase1_output.json",
++        help="Filename for phase1 JSON output",
++    )
++
++    args = parser.parse_args()
++
++    config = load_config(Path(args.config))
++    repository_url = str(config["repository_url"])
++    base_ref = str(config["base_ref"])
++    upstream_remote = str(config["upstream_remote"])
++    upstream_ref = str(config["upstream_ref"])
++    upstream_url = config.get("upstream_url")
++
++    workspace_root = Path(args.workspace_root).resolve()
++    workspace_root.mkdir(parents=True, exist_ok=True)
++    run_id = determine_run_id(args.run_id)
++    workspace_path = create_workspace(workspace_root, run_id)
++    repo_path = workspace_path / "repo"
++
++    clone_repo(repository_url, repo_path, args.clone_depth)
++    run_git(repo_path, ["fetch", "--all", "--prune"], check=True)
++
++    ensure_remote(repo_path, upstream_remote, upstream_url)
++    fetch_remote(repo_path, upstream_remote)
++
++    base_sha = checkout_base(repo_path, base_ref)
++    workspace_info = WorkspaceInfo(path=workspace_path, repo_path=repo_path, base_sha=base_sha)
++
++    merge_result = attempt_merge(repo_path, upstream_remote, upstream_ref)
++
++    conflicts: List[ConflictFile] = []
++    if merge_result.status == "conflicted":
++        if not merge_result.conflicted_files:
++            raise RuntimeError("Merge reported conflicts but no conflict markers were found.")
++        for file_path in merge_result.conflicted_files:
++            full_path = repo_path / file_path
++            if not file_has_conflict_markers(full_path):
++                raise RuntimeError(
++                    f"Merge reported conflict in {file_path} but no conflict markers were found."
++                )
++            hunks = parse_conflicts(full_path, args.context_lines)
++            conflicts.append(ConflictFile(file_path=file_path, hunks=hunks))
++
++    output_path = workspace_path / args.output
++    write_conflict_json(output_path, workspace_info, merge_result, conflicts)
++
++    commit_checkpoint(repo_path, "Checkpoint after upstream merge attempt")
++
++    metadata_path = workspace_path / "workspace_metadata.json"
++    metadata = {
++        "workspace_path": str(workspace_info.path),
++        "repo_path": str(workspace_info.repo_path),
++        "base_sha": workspace_info.base_sha,
++        "merge_status": merge_result.status,
++        "conflict_output": str(output_path),
++    }
++    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/phase2.py b/scripts/phase2.py
+new file mode 100755
+index 0000000..02c8fdd
+--- /dev/null
++++ b/scripts/phase2.py
+@@ -0,0 +1,478 @@
++#!/usr/bin/env python3
++
++import argparse
++import json
++import re
++import subprocess
++from dataclasses import dataclass
++from datetime import datetime
++from pathlib import Path
++from typing import Dict, List, Optional, Tuple
++
++CONFLICT_START = "<<<<<<<"
++CONFLICT_BASE = "|||||||"
++CONFLICT_MID = "======="
++CONFLICT_END = ">>>>>>>"
++
++DEFAULT_CONFLICT_BUDGET_PER_FILE = 3
++DEFAULT_COMPILE_ITERATIONS = 5
++DEFAULT_TEST_ITERATIONS = 3
++MAX_TOUCHED_FILES = 50
++MAX_CHANGED_LINES = 2000
++
++
++@dataclass
++class ConflictHunk:
++    hunk_id: str
++    base: str
++    ours: str
++    theirs: str
++    context_before: List[str]
++    context_after: List[str]
++    confidence: float
++
++
++@dataclass
++class ConflictFile:
++    file_path: str
++    hunks: List[ConflictHunk]
++
++
++@dataclass
++class StepResult:
++    status: str
++    reason: Optional[str] = None
++
++
++def run_cmd(args: List[str], cwd: Path, check: bool = True) -> subprocess.CompletedProcess:
++    return subprocess.run(
++        args,
++        cwd=str(cwd),
++        check=check,
++        stdout=subprocess.PIPE,
++        stderr=subprocess.PIPE,
++        text=True,
++    )
++
++
++def run_git(repo_path: Path, args: List[str], check: bool = True) -> subprocess.CompletedProcess:
++    return run_cmd(["git", *args], cwd=repo_path, check=check)
++
++
++def load_json(path: Path) -> Dict[str, object]:
++    with path.open("r", encoding="utf-8") as handle:
++        return json.load(handle)
++
++
++def write_json(path: Path, payload: Dict[str, object]) -> None:
++    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
++
++
++def parse_conflicts(payload: Dict[str, object]) -> List[ConflictFile]:
++    conflicts: List[ConflictFile] = []
++    for conflict in payload.get("conflicts", []):
++        hunks = []
++        for hunk in conflict.get("hunks", []):
++            context = hunk.get("context", {})
++            hunks.append(
++                ConflictHunk(
++                    hunk_id=str(hunk["hunk_id"]),
++                    base=str(hunk.get("base", "")),
++                    ours=str(hunk.get("ours", "")),
++                    theirs=str(hunk.get("theirs", "")),
++                    context_before=list(context.get("before", [])),
++                    context_after=list(context.get("after", [])),
++                    confidence=float(hunk.get("confidence", 0.0)),
++                )
++            )
++        conflicts.append(ConflictFile(file_path=str(conflict["file_path"]), hunks=hunks))
++    return conflicts
++
++
++def normalize_whitespace(text: str) -> str:
++    return re.sub(r"\s+", " ", text.strip())
++
++
++def resolve_hunk(hunk: ConflictHunk) -> Tuple[str, float, str]:
++    ours_text = hunk.ours
++    theirs_text = hunk.theirs
++    if ours_text == theirs_text:
++        return ours_text, 0.95, "identical"
++    if normalize_whitespace(ours_text) == normalize_whitespace(theirs_text):
++        return ours_text, 0.85, "whitespace"
++    if hunk.confidence >= 0.8:
++        return ours_text, hunk.confidence, "high-confidence-ours"
++    return ours_text, max(0.4, hunk.confidence), "default-ours"
++
++
++def apply_conflict_resolution(
++    repo_path: Path,
++    conflict_file: ConflictFile,
++    step_dir: Path,
++    per_file_budget: int,
++) -> StepResult:
++    file_path = repo_path / conflict_file.file_path
++    if not file_path.exists():
++        return StepResult("failed", f"Missing file {conflict_file.file_path}")
++
++    lines = file_path.read_text(encoding="utf-8", errors="ignore").splitlines()
++    new_lines: List[str] = []
++    index = 0
++    hunk_index = 0
++    attempts = 0
++
++    while index < len(lines):
++        line = lines[index]
++        if line.startswith(CONFLICT_START):
++            if hunk_index >= len(conflict_file.hunks):
++                return StepResult("failed", f"Hunk mismatch in {conflict_file.file_path}")
++            hunk = conflict_file.hunks[hunk_index]
++            hunk_index += 1
++            attempts += 1
++            if attempts > per_file_budget * len(conflict_file.hunks):
++                return StepResult("failed", "conflict resolution budget exceeded")
++            index += 1
++            ours_lines: List[str] = []
++            base_lines: List[str] = []
++            theirs_lines: List[str] = []
++            while index < len(lines) and not lines[index].startswith(CONFLICT_BASE):
++                ours_lines.append(lines[index])
++                index += 1
++            if index >= len(lines):
++                return StepResult("failed", "malformed conflict (missing base)")
++            index += 1
++            while index < len(lines) and not lines[index].startswith(CONFLICT_MID):
++                base_lines.append(lines[index])
++                index += 1
++            if index >= len(lines):
++                return StepResult("failed", "malformed conflict (missing mid)")
++            index += 1
++            while index < len(lines) and not lines[index].startswith(CONFLICT_END):
++                theirs_lines.append(lines[index])
++                index += 1
++            if index >= len(lines):
++                return StepResult("failed", "malformed conflict (missing end)")
++            index += 1
++
++            resolved_text, resolved_confidence, reason = resolve_hunk(hunk)
++            resolved_lines = resolved_text.split("\n") if resolved_text else []
++            new_lines.extend(resolved_lines)
++
++            decision = {
++                "file": conflict_file.file_path,
++                "hunk_id": hunk.hunk_id,
++                "resolution": reason,
++                "confidence": resolved_confidence,
++                "base": hunk.base,
++                "ours": hunk.ours,
++                "theirs": hunk.theirs,
++            }
++            decision_path = step_dir / f"conflict_{conflict_file.file_path.replace('/', '_')}_{hunk.hunk_id}.json"
++            write_json(decision_path, decision)
++        else:
++            new_lines.append(line)
++            index += 1
++
++    file_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
++    return StepResult("ok")
++
++
++def file_has_conflict_markers(file_path: Path) -> bool:
++    with file_path.open("r", encoding="utf-8", errors="ignore") as handle:
++        for line in handle:
++            if line.startswith(CONFLICT_START):
++                return True
++    return False
++
++
++def ensure_clean_conflicts(repo_path: Path, conflict_files: List[ConflictFile]) -> StepResult:
++    for conflict in conflict_files:
++        file_path = repo_path / conflict.file_path
++        if file_path.exists() and file_has_conflict_markers(file_path):
++            return StepResult("failed", f"conflict markers remain in {conflict.file_path}")
++    return StepResult("ok")
++
++
++def commit_checkpoint(repo_path: Path, message: str) -> None:
++    run_git(repo_path, ["add", "-A"], check=True)
++    run_git(repo_path, ["commit", "--allow-empty", "-m", message], check=True)
++
++
++def collect_diff_stats(repo_path: Path) -> Tuple[int, int]:
++    result = run_git(repo_path, ["diff", "--numstat"], check=True)
++    touched_files = 0
++    changed_lines = 0
++    for line in result.stdout.strip().splitlines():
++        parts = line.split("\t")
++        if len(parts) < 3:
++            continue
++        added = 0 if parts[0] == "-" else int(parts[0])
++        deleted = 0 if parts[1] == "-" else int(parts[1])
++        touched_files += 1
++        changed_lines += added + deleted
++    return touched_files, changed_lines
++
++
++def enforce_safety_bounds(repo_path: Path) -> StepResult:
++    touched_files, changed_lines = collect_diff_stats(repo_path)
++    if touched_files > MAX_TOUCHED_FILES:
++        return StepResult("failed", "touched files limit exceeded")
++    if changed_lines > MAX_CHANGED_LINES:
++        return StepResult("failed", "changed lines limit exceeded")
++    return StepResult("ok")
++
++
++def run_compile(repo_path: Path) -> subprocess.CompletedProcess:
++    return run_cmd(["./gradlew", "compileJava"], cwd=repo_path, check=False)
++
++
++def parse_compile_errors(output: str) -> List[Dict[str, str]]:
++    errors: List[Dict[str, str]] = []
++    pattern = re.compile(r"^(.*\.java):(\d+):\s+error:\s+(.*)$")
++    for line in output.splitlines():
++        match = pattern.match(line.strip())
++        if match:
++            errors.append(
++                {
++                    "file": match.group(1),
++                    "line": match.group(2),
++                    "message": match.group(3),
++                }
++            )
++    return errors
++
++
++def run_tests(repo_path: Path, test_task: Optional[str]) -> subprocess.CompletedProcess:
++    task = test_task or "test"
++    return run_cmd(["./gradlew", task], cwd=repo_path, check=False)
++
++
++def parse_test_failures(output: str) -> List[Dict[str, str]]:
++    failures: List[Dict[str, str]] = []
++    for line in output.splitlines():
++        if line.startswith("FAILED"):
++            failures.append({"test": line.strip(), "details": ""})
++    return failures
++
++
++def write_step_artifacts(step_dir: Path, payload: Dict[str, object]) -> None:
++    step_dir.mkdir(parents=True, exist_ok=True)
++    write_json(step_dir / "summary.json", payload)
++
++
++def apply_agent_patch(repo_path: Path, patch_path: Path) -> StepResult:
++    if not patch_path.exists():
++        return StepResult("failed", f"missing patch {patch_path}")
++    patch = patch_path.read_text(encoding="utf-8")
++    if not patch.strip():
++        return StepResult("failed", "empty patch")
++    try:
++        run_git(repo_path, ["apply", patch_path.as_posix()], check=True)
++    except subprocess.CalledProcessError as error:
++        return StepResult("failed", f"patch apply failed: {error.stderr.strip()}")
++    return StepResult("ok")
++
++
++def resolve_conflicts(
++    repo_path: Path,
++    conflict_files: List[ConflictFile],
++    artifacts_dir: Path,
++    per_file_budget: int,
++) -> StepResult:
++    step_index = 1
++    for conflict_file in conflict_files:
++        step_dir = artifacts_dir / f"conflict_step_{step_index}"
++        step_dir.mkdir(parents=True, exist_ok=True)
++        result = apply_conflict_resolution(repo_path, conflict_file, step_dir, per_file_budget)
++        if result.status != "ok":
++            write_step_artifacts(
++                step_dir,
++                {"status": "failed", "reason": result.reason, "file": conflict_file.file_path},
++            )
++            return result
++        safety = enforce_safety_bounds(repo_path)
++        if safety.status != "ok":
++            write_step_artifacts(step_dir, {"status": "failed", "reason": safety.reason})
++            return safety
++        commit_checkpoint(repo_path, f"merge-agent: resolve conflicts step {step_index}")
++        write_step_artifacts(step_dir, {"status": "ok", "file": conflict_file.file_path})
++        step_index += 1
++
++    return ensure_clean_conflicts(repo_path, conflict_files)
++
++
++def compile_loop(
++    repo_path: Path,
++    artifacts_dir: Path,
++    max_iterations: int,
++) -> StepResult:
++    previous_error_count: Optional[int] = None
++    stagnation = 0
++    for iteration in range(1, max_iterations + 1):
++        step_dir = artifacts_dir / f"compile_step_{iteration}"
++        result = run_compile(repo_path)
++        output = f"{result.stdout}\n{result.stderr}"
++        errors = parse_compile_errors(output)
++        write_step_artifacts(
++            step_dir,
++            {
++                "status": "ok" if result.returncode == 0 else "failed",
++                "returncode": result.returncode,
++                "errors": errors,
++            },
++        )
++        (step_dir / "stdout.txt").write_text(result.stdout, encoding="utf-8")
++        (step_dir / "stderr.txt").write_text(result.stderr, encoding="utf-8")
++
++        if result.returncode == 0:
++            return StepResult("ok")
++
++        error_count = len(errors)
++        if previous_error_count is not None and error_count >= previous_error_count:
++            stagnation += 1
++        else:
++            stagnation = 0
++        previous_error_count = error_count
++        if stagnation >= 2:
++            return StepResult("failed", "compile errors stagnated")
++
++        patch_path = step_dir / "patch.diff"
++        patch_result = apply_agent_patch(repo_path, patch_path)
++        if patch_result.status != "ok":
++            return StepResult("failed", "compile fix patch missing")
++
++        safety = enforce_safety_bounds(repo_path)
++        if safety.status != "ok":
++            return safety
++        commit_checkpoint(repo_path, f"merge-agent: compile fix step {iteration}")
++
++    return StepResult("failed", "compile iteration budget exceeded")
++
++
++def test_loop(
++    repo_path: Path,
++    artifacts_dir: Path,
++    max_iterations: int,
++    test_task: Optional[str],
++) -> StepResult:
++    previous_failure_count: Optional[int] = None
++    stagnation = 0
++    for iteration in range(1, max_iterations + 1):
++        step_dir = artifacts_dir / f"test_step_{iteration}"
++        result = run_tests(repo_path, test_task)
++        output = f"{result.stdout}\n{result.stderr}"
++        failures = parse_test_failures(output)
++        write_step_artifacts(
++            step_dir,
++            {
++                "status": "ok" if result.returncode == 0 else "failed",
++                "returncode": result.returncode,
++                "failures": failures,
++            },
++        )
++        (step_dir / "stdout.txt").write_text(result.stdout, encoding="utf-8")
++        (step_dir / "stderr.txt").write_text(result.stderr, encoding="utf-8")
++
++        if result.returncode == 0:
++            return StepResult("ok")
++
++        failure_count = len(failures)
++        if previous_failure_count is not None and failure_count >= previous_failure_count:
++            stagnation += 1
++        else:
++            stagnation = 0
++        previous_failure_count = failure_count
++        if stagnation >= 2:
++            return StepResult("failed", "test failures stagnated")
++
++        patch_path = step_dir / "patch.diff"
++        patch_result = apply_agent_patch(repo_path, patch_path)
++        if patch_result.status != "ok":
++            return StepResult("failed", "test fix patch missing")
++
++        safety = enforce_safety_bounds(repo_path)
++        if safety.status != "ok":
++            return safety
++        commit_checkpoint(repo_path, f"merge-agent: test fix step {iteration}")
++
++    return StepResult("failed", "test iteration budget exceeded")
++
++
++def load_workspace_metadata(workspace_path: Path) -> Dict[str, object]:
++    metadata_path = workspace_path / "workspace_metadata.json"
++    if not metadata_path.exists():
++        raise RuntimeError(f"Missing workspace metadata at {metadata_path}")
++    return load_json(metadata_path)
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser(description="Phase 2 automated resolution loop")
++    parser.add_argument(
++        "--workspace",
++        required=True,
++        help="Path to the Phase 1 workspace containing workspace_metadata.json",
++    )
++    parser.add_argument(
++        "--conflict-budget-per-file",
++        type=int,
++        default=DEFAULT_CONFLICT_BUDGET_PER_FILE,
++    )
++    parser.add_argument(
++        "--compile-iterations",
++        type=int,
++        default=DEFAULT_COMPILE_ITERATIONS,
++    )
++    parser.add_argument(
++        "--test-iterations",
++        type=int,
++        default=DEFAULT_TEST_ITERATIONS,
++    )
++    parser.add_argument(
++        "--test-task",
++        default=None,
++        help="Optional Gradle test task to run",
++    )
++
++    args = parser.parse_args()
++
++    workspace_path = Path(args.workspace).resolve()
++    metadata = load_workspace_metadata(workspace_path)
++    repo_path = Path(metadata["repo_path"]).resolve()
++    conflict_output = Path(metadata["conflict_output"]).resolve()
++
++    phase1_payload = load_json(conflict_output)
++    conflict_files = parse_conflicts(phase1_payload)
++
++    artifacts_dir = workspace_path / "artifacts" / "phase2"
++    artifacts_dir.mkdir(parents=True, exist_ok=True)
++
++    phase2_summary = {
++        "started_at": datetime.utcnow().isoformat() + "Z",
++        "conflicts": len(conflict_files),
++    }
++
++    if conflict_files:
++        conflict_result = resolve_conflicts(
++            repo_path, conflict_files, artifacts_dir, args.conflict_budget_per_file
++        )
++        phase2_summary["conflict_resolution"] = conflict_result.__dict__
++        if conflict_result.status != "ok":
++            write_json(artifacts_dir / "phase2_summary.json", phase2_summary)
++            return
++
++    compile_result = compile_loop(repo_path, artifacts_dir, args.compile_iterations)
++    phase2_summary["compile"] = compile_result.__dict__
++    if compile_result.status != "ok":
++        write_json(artifacts_dir / "phase2_summary.json", phase2_summary)
++        return
++
++    test_result = test_loop(
++        repo_path, artifacts_dir, args.test_iterations, args.test_task
++    )
++    phase2_summary["tests"] = test_result.__dict__
++
++    write_json(artifacts_dir / "phase2_summary.json", phase2_summary)
++
++
++if __name__ == "__main__":
++    main()

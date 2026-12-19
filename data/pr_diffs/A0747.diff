@@ -1,0 +1,264 @@
+diff --git a/shared/lib/asset-utils.ts b/shared/lib/asset-utils.ts
+index 4261c1b21301..ace8443a4252 100644
+--- a/shared/lib/asset-utils.ts
++++ b/shared/lib/asset-utils.ts
+@@ -77,7 +77,7 @@ export const toAssetId = (
+  * @returns The image url for the asset
+  */
+ export const getAssetImageUrl = (
+-  assetId: CaipAssetType | string,
++  assetId: CaipAssetType | Hex | string,
+   chainId: CaipChainId | Hex,
+ ) => {
+   const assetIdInCaip = toAssetId(assetId, chainId);
+diff --git a/ui/components/app/assets/asset-list/cells/asset-cell-badge.tsx b/ui/components/app/assets/asset-list/cells/asset-cell-badge.tsx
+index 404421d76404..f0c7a38522bb 100644
+--- a/ui/components/app/assets/asset-list/cells/asset-cell-badge.tsx
++++ b/ui/components/app/assets/asset-list/cells/asset-cell-badge.tsx
+@@ -1,6 +1,6 @@
+ import React from 'react';
+ import { useSelector } from 'react-redux';
+-import { Hex } from '@metamask/utils';
++import { CaipAssetType, Hex } from '@metamask/utils';
+ import { BackgroundColor } from '../../../../../helpers/constants/design-system';
+ import {
+   AvatarNetwork,
+@@ -11,22 +11,53 @@ import {
+ import { getNativeCurrencyForChain } from '../../../../../selectors';
+ import { getImageForChainId } from '../../../../../selectors/multichain';
+ import { getNetworkConfigurationsByChainId } from '../../../../../../shared/modules/selectors/networks';
+-import { isEvmChainId } from '../../../../../../shared/lib/asset-utils';
++import {
++  getAssetImageUrl,
++  isEvmChainId,
++} from '../../../../../../shared/lib/asset-utils';
+ 
+ type AssetCellBadgeProps = {
+   chainId: `0x${string}` | `${string}:${string}`;
+   isNative?: boolean;
+   tokenImage: string;
+   symbol: string;
++  assetId?: CaipAssetType | Hex;
++};
++
++export const getAvatarTokenSrc = (
++  opts: Pick<
++    AssetCellBadgeProps,
++    'chainId' | 'isNative' | 'tokenImage' | 'assetId'
++  >,
++): string => {
++  try {
++    const isEvm = isEvmChainId(opts.chainId);
++    if (isEvm && opts.isNative) {
++      return getNativeCurrencyForChain(opts.chainId);
++    }
++
++    if (!opts.tokenImage && opts.assetId && !opts.isNative) {
++      return getAssetImageUrl(opts.assetId, opts.chainId) ?? '';
++    }
++
++    return opts.tokenImage;
++  } catch (error) {
++    console.error('getAvatarTokenSrc - failed to get avatar token src', error);
++  }
++
++  return opts.tokenImage;
+ };
+ 
+ export const AssetCellBadge = React.memo(
+-  ({ chainId, isNative, tokenImage, symbol }: AssetCellBadgeProps) => {
+-    const isEvm = isEvmChainId(chainId);
++  ({ chainId, isNative, tokenImage, symbol, assetId }: AssetCellBadgeProps) => {
+     const allNetworks = useSelector(getNetworkConfigurationsByChainId);
+ 
+-    const avatarTokenSrc =
+-      isEvm && isNative ? getNativeCurrencyForChain(chainId) : tokenImage;
++    const avatarTokenSrc = getAvatarTokenSrc({
++      chainId,
++      isNative,
++      tokenImage,
++      assetId,
++    });
+     const badgeWrapperSrc = getImageForChainId(chainId) ?? undefined;
+ 
+     return (
+diff --git a/ui/components/app/assets/token-cell/token-cell.tsx b/ui/components/app/assets/token-cell/token-cell.tsx
+index dfac5dd2532c..06d0a864c336 100644
+--- a/ui/components/app/assets/token-cell/token-cell.tsx
++++ b/ui/components/app/assets/token-cell/token-cell.tsx
+@@ -81,7 +81,15 @@ export default function TokenCell({
+     <>
+       <GenericAssetCellLayout
+         onClick={showScamWarningModal ? undefined : onClick}
+-        badge={<AssetCellBadge {...displayToken} />}
++        badge={
++          <AssetCellBadge
++            chainId={token.chainId}
++            isNative={token.isNative}
++            tokenImage={displayToken.tokenImage}
++            symbol={token.symbol}
++            assetId={token.assetId}
++          />
++        }
+         headerLeftDisplay={<TokenCellTitle token={displayToken} />}
+         headerRightDisplay={
+           <TokenCellSecondaryDisplay
+diff --git a/ui/components/app/assets/types.ts b/ui/components/app/assets/types.ts
+index f81be8055e7f..fa1865599076 100644
+--- a/ui/components/app/assets/types.ts
++++ b/ui/components/app/assets/types.ts
+@@ -20,6 +20,7 @@ export type BaseToken = {
+   decimals: number;
+   chainId: Hex;
+   isNative?: boolean;
++  assetId?: CaipAssetType | Hex;
+ };
+ 
+ // type created for non-evm tokens
+@@ -30,6 +31,7 @@ export type NonEvmBaseToken = {
+   decimals: number;
+   chainId: CaipChainId;
+   isNative?: boolean;
++  assetId?: CaipAssetType;
+ };
+ 
+ // Token type with optional aggregators
+diff --git a/ui/pages/asset/components/__snapshots__/asset-page.test.tsx.snap b/ui/pages/asset/components/__snapshots__/asset-page.test.tsx.snap
+index d5d0c6c6c858..223c1503072d 100644
+--- a/ui/pages/asset/components/__snapshots__/asset-page.test.tsx.snap
++++ b/ui/pages/asset/components/__snapshots__/asset-page.test.tsx.snap
+@@ -614,7 +614,11 @@ exports[`AssetPage should render an ERC20 asset without prices 1`] = `
+             <div
+               class="mm-box mm-text mm-avatar-base mm-avatar-base--size-md mm-avatar-token mm-text--body-sm mm-text--text-transform-uppercase mm-box--display-flex mm-box--justify-content-center mm-box--align-items-center mm-box--color-text-default mm-box--background-color-background-section mm-box--rounded-full"
+             >
+-              T
++              <img
++                alt="static-logo"
++                class="mm-avatar-token__token-image"
++                src="https://static.cx.metamask.io/api/v2/tokenIcons/assets/eip155/1/erc20/0x309375769e79382befdec5bdab51063aebdc4936.png"
++              />
+             </div>
+             <div
+               class="mm-box mm-badge-wrapper__badge-container mm-badge-wrapper__badge-container--rectangular-bottom-right"
+@@ -1058,7 +1062,11 @@ exports[`AssetPage should render an ERC20 token with prices 1`] = `
+             <div
+               class="mm-box mm-text mm-avatar-base mm-avatar-base--size-md mm-avatar-token mm-text--body-sm mm-text--text-transform-uppercase mm-box--display-flex mm-box--justify-content-center mm-box--align-items-center mm-box--color-text-default mm-box--background-color-background-section mm-box--rounded-full"
+             >
+-              T
++              <img
++                alt="static-logo"
++                class="mm-avatar-token__token-image"
++                src="https://static.cx.metamask.io/api/v2/tokenIcons/assets/eip155/1/erc20/0xe4246b1ac0ba6839d9efa41a8a30ae3007185f55.png"
++              />
+             </div>
+             <div
+               class="mm-box mm-badge-wrapper__badge-container mm-badge-wrapper__badge-container--rectangular-bottom-right"
+diff --git a/ui/pages/asset/components/asset-page.tsx b/ui/pages/asset/components/asset-page.tsx
+index 4ea29d3297c1..fd1fd301996d 100644
+--- a/ui/pages/asset/components/asset-page.tsx
++++ b/ui/pages/asset/components/asset-page.tsx
+@@ -309,6 +309,7 @@ const AssetPage = ({
+           balance,
+           secondary: balance ? Number(balance) : 0,
+           accountType: bip44Asset?.accountType,
++          assetId: bip44Asset?.assetId ?? assetId,
+         }
+       : {
+           ...mutichainTokenWithFiatAmount,
+diff --git a/ui/pages/confirmations/components/UI/asset/asset.tsx b/ui/pages/confirmations/components/UI/asset/asset.tsx
+index 1d770580e99d..01da0798d24f 100644
+--- a/ui/pages/confirmations/components/UI/asset/asset.tsx
++++ b/ui/pages/confirmations/components/UI/asset/asset.tsx
+@@ -1,5 +1,6 @@
+ import React from 'react';
+ import { KeyringAccountType } from '@metamask/keyring-api';
++import { Hex } from '@metamask/utils';
+ import {
+   AvatarToken,
+   AvatarNetwork,
+@@ -26,6 +27,7 @@ import { useNftImageUrl } from '../../../hooks/useNftImageUrl';
+ import { accountTypeLabel } from '../../../constants/network';
+ import { useFormatters } from '../../../../../hooks/useFormatters';
+ import { AccountTypeLabel } from '../account-type-label';
++import { getAvatarTokenSrc } from '../../../../../components/app/assets/asset-list/cells/asset-cell-badge';
+ 
+ type AssetProps = {
+   asset: AssetType;
+@@ -118,12 +120,30 @@ const NftAsset = ({ asset, onClick, isSelected }: AssetProps) => {
+ 
+ const TokenAsset = ({ asset, onClick, isSelected }: AssetProps) => {
+   const tokenData = asset;
+-  const { chainId, image, name, balance, symbol = '', fiat } = tokenData;
++  const {
++    chainId,
++    image,
++    name,
++    balance,
++    symbol = '',
++    fiat,
++    assetId,
++    isNative,
++  } = tokenData;
+   const { formatCurrencyWithMinThreshold, formatTokenQuantity } =
+     useFormatters();
+ 
+   const typeLabel = accountTypeLabel[asset.accountType as KeyringAccountType];
+ 
++  const assetImage = chainId
++    ? getAvatarTokenSrc({
++        chainId: chainId as Hex,
++        isNative,
++        tokenImage: image ?? '',
++        assetId: assetId as Hex | undefined,
++      })
++    : (image ?? '');
++
+   return (
+     <Box
+       alignItems={AlignItems.center}
+@@ -155,7 +175,7 @@ const TokenAsset = ({ asset, onClick, isSelected }: AssetProps) => {
+         >
+           <AvatarToken
+             size={AvatarTokenSize.Md}
+-            src={image}
++            src={assetImage}
+             name={symbol}
+             showHalo={false}
+           />
+diff --git a/ui/pages/confirmations/components/UI/send-hero/send-hero.tsx b/ui/pages/confirmations/components/UI/send-hero/send-hero.tsx
+index e058f19c5409..265bf492bfa6 100644
+--- a/ui/pages/confirmations/components/UI/send-hero/send-hero.tsx
++++ b/ui/pages/confirmations/components/UI/send-hero/send-hero.tsx
+@@ -25,6 +25,7 @@ import {
+ import { Asset, NFT_STANDARDS } from '../../../types/send';
+ import { useNftImageUrl } from '../../../hooks/useNftImageUrl';
+ import { useChainNetworkNameAndImageMap } from '../../../hooks/useChainNetworkNameAndImage';
++import { getAssetImageUrl } from '../../../../../../shared/lib/asset-utils';
+ 
+ const NFTHero = ({ asset }: { asset: Asset }) => {
+   const nftData = asset;
+@@ -135,7 +136,11 @@ const TokenHero = ({ asset }: { asset: Asset }) => {
+       >
+         <AvatarToken
+           size={AvatarTokenSize.Xl}
+-          src={image || nativeTokenImage}
++          src={
++            image ||
++            nativeTokenImage ||
++            (asset.assetId && getAssetImageUrl(asset.assetId, chainId as Hex))
++          }
+           name={symbol}
+           showHalo={false}
+         />
+diff --git a/ui/selectors/assets.ts b/ui/selectors/assets.ts
+index 631ab4287f16..2c234bf4a9b0 100644
+--- a/ui/selectors/assets.ts
++++ b/ui/selectors/assets.ts
+@@ -254,6 +254,7 @@ export const getTokenBalancesEvm = createDeepEqualSelector(
+             tokensWithBalance.push({
+               ...token,
+               address: token.address as CaipAssetType,
++              assetId: token.assetId as CaipAssetType | undefined,
+               balance,
+               tokenFiatAmount,
+               chainId: chainId as CaipChainId,

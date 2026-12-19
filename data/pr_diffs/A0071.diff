@@ -1,0 +1,106 @@
+diff --git a/data/graph.js b/data/graph.js
+index 78f3912666..b1638f6c03 100644
+--- a/data/graph.js
++++ b/data/graph.js
+@@ -114,10 +114,7 @@ var OTGraph = {
+         });
+ 
+         // Throttle updates to chart: use requestAnimationFrame with throttling
+-        if (this.updateTimer) clearInterval(this.updateTimer);
+-        this.updateTimer = setInterval(() => {
+-            requestAnimationFrame(() => this.updateChart());
+-        }, this.updateInterval);
++        this.startTimer();
+     },
+ 
+     setTimeWindow: function(minutes) {
+@@ -127,16 +124,47 @@ var OTGraph = {
+         this.updateChart();
+     },
+ 
++    cleanup: function() {
++        // Clear the update timer to prevent memory leaks
++        if (this.updateTimer) {
++            clearInterval(this.updateTimer);
++            this.updateTimer = null;
++        }
++        this.running = false;
++    },
++
++    startTimer: function() {
++        // Start the update timer (or restart if already running)
++        if (this.updateTimer) clearInterval(this.updateTimer);
++        this.running = true;
++        this.updateTimer = setInterval(() => {
++            requestAnimationFrame(() => this.updateChart());
++        }, this.updateInterval);
++    },
++
++    destroy: function() {
++        // Full cleanup: stop updates and dispose chart
++        this.cleanup();
++        if (this.chart) {
++            this.chart.dispose();
++            this.chart = null;
++        }
++    },
++
+     setTheme: function(newTheme) {
+         if (this.currentTheme === newTheme) return;
+         this.currentTheme = newTheme;
+         
+         if (this.chart) {
++            // Clean up timer before disposing chart
++            this.cleanup();
+             this.chart.dispose();
+             var container = document.getElementById('otGraphCanvas');
+             this.chart = echarts.init(container, newTheme);
+             this.updateOption();
+             this.resize();
++            // Restart the update timer after re-initialization
++            this.startTimer();
+         }
+     },
+ 
+diff --git a/data/index.js b/data/index.js
+index 363fa2bebc..a428aaf4e4 100644
+--- a/data/index.js
++++ b/data/index.js
+@@ -29,6 +29,13 @@ window.onfocus = function () {
+   }
+ };
+ 
++window.onbeforeunload = function() {
++  // Clean up the graph before the page unloads to prevent memory leaks
++  if (typeof OTGraph !== 'undefined' && OTGraph.cleanup) {
++    OTGraph.cleanup();
++  }
++};
++
+ 
+ var tid = 0;
+ var timeupdate = setInterval(function () { refreshDevTime(); }, 1000); //delay is in milliseconds
+@@ -1536,13 +1543,22 @@ function openLogTab(evt, tabName) {
+   for (i = 0; i < tablinks.length; i++) {
+     tablinks[i].classList.remove('active');
+   }
++  
++  // Clean up the Graph tab when switching away from it
++  if (currentTab === 'Graph' && tabName !== 'Graph' && typeof OTGraph !== 'undefined') {
++      if (OTGraph.cleanup) OTGraph.cleanup();
++  }
++  
+   document.getElementById(tabName).classList.add('active');
+   evt.currentTarget.classList.add('active');
+   currentTab = tabName;
+   if (currentTab === 'Statistics') {
+       updateStatisticsDisplay();
+   } else if (currentTab === 'Graph' && typeof OTGraph !== 'undefined') {
+-      // Ensure the chart resizes when the tab becomes visible
++      // Restart the graph when the tab becomes visible
++      if (OTGraph.chart && OTGraph.startTimer) {
++          OTGraph.startTimer();
++      }
+       if (OTGraph.resize) OTGraph.resize();
+   }
+ }

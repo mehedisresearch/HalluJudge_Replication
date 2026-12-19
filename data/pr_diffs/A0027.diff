@@ -1,0 +1,489 @@
+diff --git a/assets/l10n/en/printer.yaml b/assets/l10n/en/printer.yaml
+index 0bef17b55..7dd68d06b 100644
+--- a/assets/l10n/en/printer.yaml
++++ b/assets/l10n/en/printer.yaml
+@@ -71,6 +71,15 @@ name:
+ autoConn:
+   label: Auto-Connect
+   helper: Automatically connect when entering the order page
++typeSelect:
++  title: Select Printer Type
++  hint: Unable to confirm the device model, please select manually
++  name:
++  - catPrinter: Portable Mini Printer
++    catPrinter2: Portable Mini Printer 2
++    xPrinter58: XPrinter 58 Series
++    xPrinter76: XPrinter 76 Series
++    xPrinter80: XPrinter 80 Series
+ meta:
+   connected: Connected
+   exist: Existing, cannot add
+@@ -108,6 +117,5 @@ info:
+ supported:
+   title: Supported Printers
+   name:
+-  - xPrinter: XPrinter
+-    epsonPrinter: Epson
++  - xPrinter58: XPrinter
+     catPrinter: Portable Mini Printer
+diff --git a/assets/l10n/zh/printer.yaml b/assets/l10n/zh/printer.yaml
+index b22da38a4..9cc7559cd 100644
+--- a/assets/l10n/zh/printer.yaml
++++ b/assets/l10n/zh/printer.yaml
+@@ -62,6 +62,15 @@ name:
+ autoConn:
+   label: 自動連線
+   helper: 當進入訂單頁時自動連線
++typeSelect:
++  title: 選擇出單機類型
++  hint: 無法確認裝置的型號，請手動選擇
++  name:
++  - catPrinter: 迷你口袋打印機
++    catPrinter2: 迷你口袋打印機 2
++    xPrinter58: 芯燁 58 系列
++    xPrinter76: 芯燁 76 系列
++    xPrinter80: 芯燁 80 系列
+ meta:
+   connected: 已連線
+   exist: 已建立，無法新增
+@@ -99,6 +108,5 @@ info:
+ supported:
+   title: 支援的出單機
+   name:
+-  - xPrinter: 芯燁 XPrinter
+-    epsonPrinter: 愛普生 Epson
++  - xPrinter58: 芯燁 XPrinter
+     catPrinter: 迷你口袋打印機
+diff --git a/lib/app.dart b/lib/app.dart
+index a145a8e2c..65c13eeb0 100644
+--- a/lib/app.dart
++++ b/lib/app.dart
+@@ -13,6 +13,7 @@ import 'settings/settings_provider.dart';
+ import 'settings/theme_setting.dart';
+ import 'translator.dart';
+ 
++// ignore: use_key_in_widget_constructors
+ class App extends StatelessWidget {
+   static final routeObserver = RouteObserver<ModalRoute<void>>();
+ 
+@@ -23,8 +24,6 @@ class App extends StatelessWidget {
+   // singleton be avoid recreate after hot reload.
+   static RouterConfig<Object>? router;
+ 
+-  const App({super.key});
+-
+   // This widget is the root of your application.
+   @override
+   Widget build(BuildContext context) {
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index 73a7ff853..c2d523338 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -256,6 +256,9 @@
+   },
+   "printerAutoConnLabel": "Auto-Connect",
+   "printerAutoConnHelper": "Automatically connect when entering the order page",
++  "printerTypeSelectTitle": "Select Printer Type",
++  "printerTypeSelectHint": "Unable to confirm the device model, please select manually",
++  "printerTypeSelectName": "{name, select, catPrinter{Portable Mini Printer} catPrinter2{Portable Mini Printer 2} xPrinter58{XPrinter 58 Series} xPrinter76{XPrinter 76 Series} xPrinter80{XPrinter 80 Series} other{UNKNOWN}}",
+   "printerMetaConnected": "Connected",
+   "printerMetaExist": "Existing, cannot add",
+   "printerMetaHelper": "Enable Bluetooth and keep the printer nearby",
+@@ -283,7 +286,7 @@
+   "printerInfoSignal": "Signal",
+   "printerInfoStatus": "Status",
+   "printerSupportedTitle": "Supported Printers",
+-  "printerSupportedName": "{name, select, xPrinter{XPrinter} epson{Epson} catPrinter{Portable Mini Printer} other{UNKNOWN}}",
++  "printerSupportedName": "{name, select, xPrinter58{XPrinter} catPrinter{Portable Mini Printer} other{UNKNOWN}}",
+   "transitTitle": "Data Transfer",
+   "transitDescription": "Importing and Exporting Store Information and Orders",
+   "transitDescriptionCsv": "Commas Separate Values, lightweight to export and import data, compatible with most software.",
+diff --git a/lib/l10n/app_zh.arb b/lib/l10n/app_zh.arb
+index 75a24ae1a..50d46f414 100644
+--- a/lib/l10n/app_zh.arb
++++ b/lib/l10n/app_zh.arb
+@@ -256,6 +256,9 @@
+   },
+   "printerAutoConnLabel": "自動連線",
+   "printerAutoConnHelper": "當進入訂單頁時自動連線",
++  "printerTypeSelectTitle": "選擇出單機類型",
++  "printerTypeSelectHint": "無法確認裝置的型號，請手動選擇",
++  "printerTypeSelectName": "{name, select, catPrinter{迷你口袋打印機} catPrinter2{迷你口袋打印機 2} xPrinter58{芯燁 58 系列} xPrinter76{芯燁 76 系列} xPrinter80{芯燁 80 系列} other{UNKNOWN}}",
+   "printerMetaConnected": "已連線",
+   "printerMetaExist": "已建立，無法新增",
+   "printerMetaHelper": "打開藍牙並確保出單機就在你旁邊",
+@@ -283,7 +286,7 @@
+   "printerInfoSignal": "訊號強度",
+   "printerInfoStatus": "狀態",
+   "printerSupportedTitle": "支援的出單機",
+-  "printerSupportedName": "{name, select, xPrinter{芯燁 XPrinter} epson{愛普生 Epson} catPrinter{迷你口袋打印機} other{UNKNOWN}}",
++  "printerSupportedName": "{name, select, xPrinter58{芯燁 XPrinter} catPrinter{迷你口袋打印機} other{UNKNOWN}}",
+   "transitTitle": "資料轉移",
+   "transitDescription": "匯入、匯出店家資訊和訂單",
+   "transitDescriptionCsv": "用逗號分隔的列表，輕量級的匯出和匯入資料，幾乎兼容所有軟體。",
+diff --git a/lib/models/printer.dart b/lib/models/printer.dart
+index 99c2addfd..212a354f5 100644
+--- a/lib/models/printer.dart
++++ b/lib/models/printer.dart
+@@ -298,15 +298,17 @@ class PrinterObject extends ModelObject<Printer> {
+ enum PrinterProvider {
+   catPrinter(bt.CatPrinter(feedPaperByteSize: 1)),
+   catPrinter2(bt.CatPrinter(feedPaperByteSize: 2)),
+-  epsonPrinter(
+-    bt.EpsonPrinter(),
+-    link: 'https://epson.com/Support/Point-of-Sale/Thermal-Printers/sh/s530',
+-  ),
+-  xPrinter(
++  // epsonPrinter(
++  //   bt.EpsonPrinter(),
++  //   link: 'https://epson.com/Support/Point-of-Sale/Thermal-Printers/sh/s530',
++  // ),
++  xPrinter58(
+     bt.XPrinter(),
+     link: 'https://www.xprinter.net/',
+     markers: ['XP-58', 'XP-76', 'XP-80'],
+-  );
++  ),
++  xPrinter76(bt.XPrinter(widthMM: 76, widthBits: 528)),
++  xPrinter80(bt.XPrinter(widthMM: 80, widthBits: 560));
+ 
+   final PrinterManufactory manufactory;
+   final String? link;
+diff --git a/lib/ui/printer/printer_modal.dart b/lib/ui/printer/printer_modal.dart
+index 14373606b..12a52f102 100644
+--- a/lib/ui/printer/printer_modal.dart
++++ b/lib/ui/printer/printer_modal.dart
+@@ -1,11 +1,12 @@
+ import 'dart:async';
+ 
++import 'package:flutter/foundation.dart';
+ import 'package:flutter/material.dart';
+ import 'package:go_router/go_router.dart';
+-import 'package:possystem/components/linkify.dart';
+ import 'package:possystem/components/meta_block.dart';
+ import 'package:possystem/components/scaffold/item_modal.dart';
+ import 'package:possystem/components/style/hint_text.dart';
++import 'package:possystem/components/style/pop_button.dart';
+ import 'package:possystem/components/style/snackbar.dart';
+ import 'package:possystem/constants/constant.dart';
+ import 'package:possystem/helpers/logger.dart';
+@@ -36,7 +37,6 @@ class _PrinterModalState extends State<PrinterModal> with ItemModal<PrinterModal
+ 
+   // field variable
+   bool autoConnect = false;
+-  // PrinterProvider? provider;
+   final nameController = TextEditingController(text: '');
+   final nameFocusNode = FocusNode();
+ 
+@@ -45,6 +45,7 @@ class _PrinterModalState extends State<PrinterModal> with ItemModal<PrinterModal
+ 
+   @override
+   List<Widget> buildFormFields() {
++    // Scan result
+     if (printer == null) {
+       if (searched.isEmpty) {
+         return [
+@@ -69,6 +70,7 @@ class _PrinterModalState extends State<PrinterModal> with ItemModal<PrinterModal
+       ];
+     }
+ 
++    // Selected printer
+     return [
+       if (widget.isNew)
+         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+@@ -104,7 +106,7 @@ class _PrinterModalState extends State<PrinterModal> with ItemModal<PrinterModal
+   Widget _buildDeviceTile(BluetoothDevice device) {
+     final exist = Printers.instance.hasAddress(device.address);
+     return ListTile(
+-      title: Text(device.name),
++      title: Text(device.name == '' ? '<unknown>' : device.name),
+       subtitle: MetaBlock.withString(context, [
+         if (device.connected) S.printerMetaConnected,
+         if (exist) S.printerMetaExist,
+@@ -163,6 +165,11 @@ class _PrinterModalState extends State<PrinterModal> with ItemModal<PrinterModal
+       'printer_modal_scan',
+     ).listen((devices) {
+       if (mounted) {
++        // if there has any device scanned, demo device will be replaced.
++        if (kDebugMode && devices.isEmpty) {
++          devices.add(BluetoothDevice.demo());
++        }
++
+         setState(() {
+           searched = devices;
+         });
+@@ -196,19 +203,21 @@ class _PrinterModalState extends State<PrinterModal> with ItemModal<PrinterModal
+   }
+ 
+   Future<void> selectDevice(BluetoothDevice device) async {
+-    final provider = PrinterProvider.tryGuess(device.name);
++    var provider = PrinterProvider.tryGuess(device.name);
+     if (provider == null) {
+-      Log.ger('invalid_printer', {'device': device.name});
+-      showMoreInfoSnackBar(
+-        S.printerErrorNotSupportTitle,
+-        Linkify.fromString(S.printerErrorNotSupportContent),
+-        key: scaffoldMessengerKey,
+-      );
+-      return;
++      final selected = await _ManualTypeSelection.show(context, device);
++      if (selected == null) {
++        // user cancel
++        return;
++      }
++
++      Log.out('manual select device: ${device.name} provider: ${selected.name}', 'printer_modal_select');
++      provider = selected;
++    } else {
++      Log.out('auto select device: ${device.name} provider: ${provider.name}', 'printer_modal_select');
+     }
+ 
+     // advertise name is the default name
+-    Log.ger('select_printer', {'device': device.name, 'provider': provider.name});
+     nameController.text = device.name;
+     printer = Printer(
+       name: device.name,
+@@ -217,7 +226,7 @@ class _PrinterModalState extends State<PrinterModal> with ItemModal<PrinterModal
+     );
+ 
+     scanDone();
+-    await Bluetooth.instance.stopScan();
++    Bluetooth.instance.stopScan();
+   }
+ 
+   @override
+@@ -255,3 +264,60 @@ class _PrinterModalState extends State<PrinterModal> with ItemModal<PrinterModal
+     );
+   }
+ }
++
++class _ManualTypeSelection extends StatefulWidget {
++  final BluetoothDevice device;
++
++  const _ManualTypeSelection({super.key, required this.device});
++
++  static Future<PrinterProvider?> show(BuildContext context, BluetoothDevice device) async {
++    final key = GlobalKey<_ManualTypeSelectionState>();
++    return showAdaptiveDialog<PrinterProvider>(
++      context: context,
++      builder: (context) => AlertDialog.adaptive(
++        title: Text(S.printerTypeSelectTitle),
++        scrollable: true,
++        content: Column(children: [
++          HintText(S.printerTypeSelectHint),
++          const SizedBox(height: kInternalSpacing),
++          _ManualTypeSelection(key: key, device: device),
++        ]),
++        actions: [
++          PopButton(title: MaterialLocalizations.of(context).cancelButtonLabel),
++          TextButton(
++            onPressed: () => Navigator.of(context).pop(key.currentState?.selected),
++            child: Text(MaterialLocalizations.of(context).okButtonLabel),
++          ),
++        ],
++      ),
++    );
++  }
++
++  @override
++  State<_ManualTypeSelection> createState() => _ManualTypeSelectionState();
++}
++
++class _ManualTypeSelectionState extends State<_ManualTypeSelection> {
++  PrinterProvider? selected;
++
++  @override
++  Widget build(BuildContext context) {
++    return RadioGroup<PrinterProvider>(
++      groupValue: selected,
++      onChanged: (PrinterProvider? value) {
++        if (value != null) {
++          setState(() {
++            selected = value;
++          });
++        }
++      },
++      child: Column(children: [
++        for (final provider in PrinterProvider.values)
++          RadioListTile(
++            value: provider,
++            title: Text(S.printerTypeSelectName(provider.name)),
++          ),
++      ]),
++    );
++  }
++}
+diff --git a/lib/ui/printer/printer_page.dart b/lib/ui/printer/printer_page.dart
+index 2fe209776..96608f75f 100644
+--- a/lib/ui/printer/printer_page.dart
++++ b/lib/ui/printer/printer_page.dart
+@@ -235,7 +235,7 @@ VoidCallback _showSupportedPrinters(BuildContext context) {
+         builder: (context) => ResponsiveDialog(
+           title: Text(S.printerSupportedTitle),
+           content: Column(children: [
+-            for (final printer in [PrinterProvider.catPrinter, PrinterProvider.xPrinter])
++            for (final printer in [PrinterProvider.catPrinter, PrinterProvider.xPrinter58])
+               ListTile(
+                 key: Key('printer.supported.${printer.name}'),
+                 title: Text(S.printerSupportedName(printer.name)),
+diff --git a/lib/ui/printer/widgets/printer_view.dart b/lib/ui/printer/widgets/printer_view.dart
+index 432bde2d9..c48a3442a 100644
+--- a/lib/ui/printer/widgets/printer_view.dart
++++ b/lib/ui/printer/widgets/printer_view.dart
+@@ -70,7 +70,7 @@ class _PrinterViewState extends State<PrinterView> {
+       child: _wrapWithInkWell(Column(
+         children: [
+           ListTile(
+-            title: Text(widget.printer.name),
++            title: Text(widget.printer.name == '' ? '<unknown>' : widget.printer.name),
+             leading: const Icon(Icons.bluetooth_connected),
+             subtitle: Text(S.printerStatusSuccess),
+             trailing: widget.trailing,
+@@ -120,7 +120,7 @@ class _PrinterViewState extends State<PrinterView> {
+       child: _wrapWithInkWell(Column(
+         children: [
+           ListTile(
+-            title: Text(widget.printer.name),
++            title: Text(widget.printer.name == '' ? '<unknown>' : widget.printer.name),
+             leading: const Icon(Icons.bluetooth_disabled),
+             subtitle: HintText(S.printerStatusStandby),
+             trailing: widget.trailing,
+diff --git a/pubspec.lock b/pubspec.lock
+index 0784ecd85..f4871145e 100644
+--- a/pubspec.lock
++++ b/pubspec.lock
+@@ -986,8 +986,8 @@ packages:
+     dependency: "direct main"
+     description:
+       path: "."
+-      ref: "2025.09.25-01"
+-      resolved-ref: dd59134303890aa49e99ccb396a5eed7c7c683f7
++      ref: "2025.09.27-01"
++      resolved-ref: a6dbd9c4c8e1ae83776eea88ad8a3fd5dd9c2539
+       url: "https://github.com/evan361425/flutter-pos-packages"
+     source: git
+     version: "0.0.1"
+diff --git a/pubspec.yaml b/pubspec.yaml
+index 8057deb23..22b91dcb4 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -34,7 +34,7 @@ dependencies:
+   packages:
+     git:
+       url: https://github.com/evan361425/flutter-pos-packages
+-      ref: 2025.09.25-01
++      ref: 2025.09.27-01
+ 
+   # google services
+   googleapis: ^14.0.0
+diff --git a/test/ui/cashier/cashier_view_test.dart b/test/ui/cashier/cashier_view_test.dart
+index 79a28ba58..58015989e 100644
+--- a/test/ui/cashier/cashier_view_test.dart
++++ b/test/ui/cashier/cashier_view_test.dart
+@@ -63,6 +63,7 @@ void main() {
+       expect(Cashier.instance.at(0).count, 15);
+       expect(Cashier.instance.at(1).count, 4);
+       expect(Cashier.instance.favoriteItems.first.hashCode, 0);
++      expect('${Cashier.instance.favoriteItems.first.item.source}', 'CashierChangeEntryObject(unit: 5, count: 1)');
+     });
+ 
+     testWidgets('should not show surplus if not initialized', (tester) async {
+diff --git a/test/ui/printer/printer_page_test.dart b/test/ui/printer/printer_page_test.dart
+index cf298d7fa..0eb0c37b4 100644
+--- a/test/ui/printer/printer_page_test.dart
++++ b/test/ui/printer/printer_page_test.dart
+@@ -35,7 +35,7 @@ void main() {
+       final notSupport = MockBluetoothDevice();
+       final existAndConnected = MockBluetoothDevice();
+       final device = MockBluetoothDevice();
+-      final controller = StreamController<List<BluetoothDevice>>();
++      var controller = StreamController<List<BluetoothDevice>>();
+       when(blue.startScan()).thenAnswer((_) => controller.stream);
+       when(blue.stopScan()).thenAnswer((_) => Future.value());
+       when(storage.set(any, any)).thenAnswer((_) => Future.value());
+@@ -58,14 +58,17 @@ void main() {
+ 
+       expect(find.text(S.printerScanIng), findsOneWidget);
+ 
+-      controller.add([notSupport, existAndConnected, device]);
++      controller.add([]);
+       await tester.pump();
+ 
+-      // tap not support
+-      await tester.tap(find.text('unknown'));
+-      await tester.pump(const Duration(milliseconds: 10));
++      // show not select
++      await tester.tap(find.byKey(const Key('modal.save')));
++      await tester.pump(const Duration(milliseconds: 30));
++      await tester.pump(const Duration(milliseconds: 30));
++      await tester.pump(const Duration(milliseconds: 30));
++      expect(find.text(S.printerErrorNotSelect), findsOneWidget);
+ 
+-      expect(find.text(S.printerErrorNotSupportTitle), findsOneWidget);
++      // not found dialog
+ 
+       // show not found more dialog
+       await tester.tap(find.text(S.printerScanNotFound));
+@@ -73,18 +76,28 @@ void main() {
+       await tester.tapAt(const Offset(10, 10));
+       await tester.pump(const Duration(milliseconds: 10));
+ 
+-      // show not select
+-      await tester.tap(find.byKey(const Key('modal.save')));
+-      await tester.pump(const Duration(milliseconds: 30));
+-      await tester.pump(const Duration(milliseconds: 30));
+-      await tester.pump(const Duration(milliseconds: 30));
+-      expect(find.text(S.printerErrorNotSelect), findsOneWidget);
++      // tap not support device
++      await tester.tap(find.text('<unknown>'));
++      await tester.pump(const Duration(milliseconds: 10));
++      await tester.tap(find.text('Cancel'));
++      await tester.pump();
+ 
+-      // scan error
+-      await controller.close();
++      await tester.tap(find.text('<unknown>'));
++      await tester.pump(const Duration(milliseconds: 10));
++      await tester.tap(find.text(S.printerTypeSelectName(PrinterProvider.catPrinter.name)));
++      await tester.pump();
++      await tester.tap(find.text('OK'));
+       await tester.pump();
+ 
+-      // tap device
++      // Continue with the rest of the test - scanning and selecting known devices
++      controller = StreamController<List<BluetoothDevice>>();
++      controller.add([notSupport, existAndConnected, device]);
++      when(blue.startScan()).thenAnswer((_) => controller.stream);
++
++      await tester.tap(find.text(S.printerScanRetry));
++      await tester.pump();
++      await controller.close();
++      await tester.pump();
+       await tester.tap(find.text('MX11'));
+       await tester.pumpAndSettle();
+ 
+@@ -103,7 +116,7 @@ void main() {
+           return map['name'] == 'MX11' &&
+               map['address'] == 'address3' &&
+               map['autoConnect'] == true &&
+-              map['provider'] == 1 &&
++              map['provider'] == 1 && // cat printer
+               map.keys.length == 4;
+         })),
+       )).called(1);
+@@ -251,13 +264,13 @@ void main() {
+       await tester.pumpAndSettle();
+ 
+       expect(find.text(S.printerSupportedName(PrinterProvider.catPrinter.name)), findsOneWidget);
+-      expect(find.text(S.printerSupportedName(PrinterProvider.xPrinter.name)), findsOneWidget);
++      expect(find.text(S.printerSupportedName(PrinterProvider.xPrinter58.name)), findsOneWidget);
+ 
+       await tester.tap(find.text(S.printerSupportedName(PrinterProvider.catPrinter.name)));
+       await tester.pumpAndSettle();
+       expect(Launcher.lastUrl, equals('https://www.google.com/search?q=Portable Mini Printer'));
+ 
+-      await tester.tap(find.text(S.printerSupportedName(PrinterProvider.xPrinter.name)));
++      await tester.tap(find.text(S.printerSupportedName(PrinterProvider.xPrinter58.name)));
+       await tester.pumpAndSettle();
+       expect(Launcher.lastUrl, equals('https://www.xprinter.net/'));
+     });

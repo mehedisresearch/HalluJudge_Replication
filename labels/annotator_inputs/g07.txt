@@ -1,0 +1,2720 @@
+===== ITEM A0591 =====
+FILE: apps/studio.giselles.ai/app/(main)/apps/actions.ts
+COMMENT IS ON: lines 70-74, RIGHT (new code) side
+PR DIFF (57 lines, all files):
+diff --git a/apps/studio.giselles.ai/app/(main)/apps/actions.ts b/apps/studio.giselles.ai/app/(main)/apps/actions.ts
+index bc7f742962..649fa48cfb 100644
+--- a/apps/studio.giselles.ai/app/(main)/apps/actions.ts
++++ b/apps/studio.giselles.ai/app/(main)/apps/actions.ts
+@@ -67,10 +67,14 @@ export async function copyAgent(
+ 		}
+ 
+ 		const newAgentId = `agnt_${createId()}` as AgentId;
+-		const workspace = await giselleEngine.copyWorkspace(agent.workspaceId);
++		const newName = `Copy of ${agent.name ?? agentId}`;
++		const workspace = await giselleEngine.copyWorkspace(
++			agent.workspaceId,
++			newName,
++		);
+ 		await db.insert(agents).values({
+ 			id: newAgentId,
+-			name: `Copy of ${agent.name ?? agentId}`,
++			name: newName,
+ 			teamDbId: team.dbId,
+ 			creatorDbId: user.dbId,
+ 			graphUrl: agent.graphUrl, // TODO: This field is not used in the new playground and will be removed in the future
+diff --git a/packages/giselle-engine/src/core/index.ts b/packages/giselle-engine/src/core/index.ts
+index 1940618f00..31555542ee 100644
+--- a/packages/giselle-engine/src/core/index.ts
++++ b/packages/giselle-engine/src/core/index.ts
+@@ -65,8 +65,8 @@ export function GiselleEngine(config: GiselleEngineConfig) {
+ 		callbacks: config.callbacks,
+ 	};
+ 	return {
+-		copyWorkspace: async (workspaceId: WorkspaceId) => {
+-			return await copyWorkspace({ context, workspaceId });
++		copyWorkspace: async (workspaceId: WorkspaceId, name?: string) => {
++			return await copyWorkspace({ context, workspaceId, name });
+ 		},
+ 		createWorkspace: async () => {
+ 			return await createWorkspace({ context });
+diff --git a/packages/giselle-engine/src/core/workspaces/copy-workspace.ts b/packages/giselle-engine/src/core/workspaces/copy-workspace.ts
+index fb59664138..072e2125fc 100644
+--- a/packages/giselle-engine/src/core/workspaces/copy-workspace.ts
++++ b/packages/giselle-engine/src/core/workspaces/copy-workspace.ts
+@@ -9,6 +9,7 @@ import { copyFiles, getWorkspace, setWorkspace } from "./utils";
+ export async function copyWorkspace(args: {
+ 	context: GiselleEngineContext;
+ 	workspaceId: WorkspaceId;
++	name?: string;
+ }) {
+ 	const sourceWorkspace = await getWorkspace({
+ 		storage: args.context.storage,
+@@ -19,7 +20,7 @@ export async function copyWorkspace(args: {
+ 
+ 	const workspaceCopy: Workspace = {
+ 		...newWorkspace,
+-		name: `Copy of ${sourceWorkspace.name ?? ""}`,
++		name: args.name ?? `Copy of ${sourceWorkspace.name ?? ""}`,
+ 		nodes: sourceWorkspace.nodes,
+ 		connections: sourceWorkspace.connections,
+ 		ui: sourceWorkspace.ui,
+
+REVIEW COMMENT:
+_🛠️ Refactor suggestion_
+
+**Guard against empty agent names**
+
+`agent.name` can be an empty string (it is not `NOT NULL` in the schema).  
+With the current `??` operator the expression keeps that empty string, resulting in `newName` being exactly `"Copy of "` (note the trailing space).  
+
+```diff
+-const newName = `Copy of ${agent.name ?? agentId}`;
++const baseName = agent.name?.trim() || agentId;
++const newName = `Copy of ${baseName}`;
+```
+
+This avoids user-visible “nameless copies”.
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+        const baseName = agent.name?.trim() || agentId;
+        const newName = `Copy of ${baseName}`;
+        const workspace = await giselleEngine.copyWorkspace(
+            agent.workspaceId,
+            newName,
+        );
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In apps/studio.giselles.ai/app/(main)/apps/actions.ts around lines 70 to 74, the
+code uses the nullish coalescing operator (??) to default to agentId when
+agent.name is null or undefined, but it does not handle the case when agent.name
+is an empty string, resulting in a newName like "Copy of " with a trailing
+space. To fix this, change the logic to check if agent.name is a non-empty
+string before using it; if it is empty or falsy, use agentId instead to ensure
+newName always has a meaningful suffix.
+```
+
+</details>
+
+<!-- This is an auto-generated reply by CodeRabbit -->
+
+✅ Addressed in commit fb2a4a1
+===== END A0591 =====
+
+===== ITEM A0593 =====
+FILE: apps/playground/giselle-engine.ts
+COMMENT IS ON: lines 43-45, RIGHT (new code) side
+PR DIFF (181 lines, all files):
+diff --git a/apps/playground/giselle-engine.ts b/apps/playground/giselle-engine.ts
+index 711a004c83..3473dfd158 100644
+--- a/apps/playground/giselle-engine.ts
++++ b/apps/playground/giselle-engine.ts
+@@ -8,6 +8,7 @@ import type {
+ 
+ import { createStorage } from "unstorage";
+ import fsDriver from "unstorage/drivers/fs";
++import { nodeVaultDriver } from "./lib/vault-driver";
+ import supabaseStorageDriver from "./supabase-storage-driver";
+ 
+ const isVercelEnvironment = process.env.VERCEL === "1";
+@@ -39,6 +40,10 @@ if (llmProviders.length === 0) {
+ 	throw new Error("No LLM providers configured");
+ }
+ 
++if (process.env.VAULT_SECRET === undefined) {
++	throw new Error("VAULT_SECRET is not defined");
++}
++
+ const integrationConfigs: GiselleIntegrationConfig = {};
+ 
+ const githubAppId = process.env.GITHUB_APP_ID;
+@@ -135,4 +140,7 @@ export const giselleEngine = NextGiselleEngine({
+ 			}
+ 		},
+ 	},
++	vault: nodeVaultDriver({
++		secret: "secret",
++	}),
+ });
+diff --git a/apps/playground/lib/vault-driver.ts b/apps/playground/lib/vault-driver.ts
+new file mode 100644
+index 0000000000..9f8b688529
+--- /dev/null
++++ b/apps/playground/lib/vault-driver.ts
+@@ -0,0 +1,56 @@
++import {
++	createCipheriv,
++	createDecipheriv,
++	createHash,
++	randomBytes,
++} from "node:crypto";
++import type { VaultDriver } from "@giselle-sdk/giselle-engine";
++
++export interface NodeVaultDriverConfig {
++	/** Secret passphrase used to derive the encryption key */
++	secret: string;
++}
++
++/**
++ * Creates a simple vault driver using Node's crypto module.
++ * It encrypts data with AES-256-GCM and returns ciphertext
++ * formatted as `iv.authTag.ciphertext` in base64.
++ */
++export function nodeVaultDriver(config: NodeVaultDriverConfig): VaultDriver {
++	const key = createHash("sha256").update(config.secret).digest();
++
++	return {
++		// biome-ignore lint/suspicious/useAwait: encryption is synchronous
++		async encrypt(plaintext: string): Promise<string> {
++			const iv = randomBytes(12);
++			const cipher = createCipheriv("aes-256-gcm", key, iv);
++			const encrypted = Buffer.concat([
++				cipher.update(plaintext, "utf8"),
++				cipher.final(),
++			]);
++			const tag = cipher.getAuthTag();
++
++			return `${iv.toString("base64")}.${tag.toString("base64")}.${encrypted.toString("base64")}`;
++		},
++
++		// biome-ignore lint/suspicious/useAwait: decryption is synchronous
++		async decrypt(ciphertext: string): Promise<string> {
++			const [ivB64, tagB64, dataB64] = ciphertext.split(".");
++			if (!ivB64 || !tagB64 || !dataB64) {
++				throw new Error("Invalid ciphertext format");
++			}
++
++			const iv = Buffer.from(ivB64, "base64");
++			const tag = Buffer.from(tagB64, "base64");
++			const data = Buffer.from(dataB64, "base64");
++			const decipher = createDecipheriv("aes-256-gcm", key, iv);
++			decipher.setAuthTag(tag);
++			const decrypted = Buffer.concat([
++				decipher.update(data),
++				decipher.final(),
++			]);
++
++			return decrypted.toString("utf8");
++		},
++	};
++}
+diff --git a/apps/playground/turbo.json b/apps/playground/turbo.json
+index d0c0af42a8..838942209d 100644
+--- a/apps/playground/turbo.json
++++ b/apps/playground/turbo.json
+@@ -2,7 +2,12 @@
+ 	"extends": ["//"],
+ 	"tasks": {
+ 		"build": {
+-			"env": ["*_API_KEY", "SUPABASE_*", "BLOB_READ_WRITE_TOKEN"],
++			"env": [
++				"*_API_KEY",
++				"SUPABASE_*",
++				"BLOB_READ_WRITE_TOKEN",
++				"VAULT_SECRET"
++			],
+ 			"inputs": [
+ 				"$TURBO_DEFAULT$",
+ 				".env.production.local",
+diff --git a/packages/giselle-engine/src/core/secrets/add-secret.ts b/packages/giselle-engine/src/core/secrets/add-secret.ts
+index 83bc013867..d7bf575b9a 100644
+--- a/packages/giselle-engine/src/core/secrets/add-secret.ts
++++ b/packages/giselle-engine/src/core/secrets/add-secret.ts
+@@ -14,8 +14,7 @@ export async function addSecret(args: {
+ 	value: string;
+ 	workspaceId: WorkspaceId;
+ }) {
+-	const encryptedValue =
+-		(await args.context.vault?.encrypt(args.value)) ?? args.value;
++	const encryptedValue = await args.context.vault.encrypt(args.value);
+ 
+ 	const secret: Secret = {
+ 		id: SecretId.generate(),
+diff --git a/packages/giselle-engine/src/core/secrets/decrypt-secret.ts b/packages/giselle-engine/src/core/secrets/decrypt-secret.ts
+index f5e6f53bf9..5fb79135f0 100644
+--- a/packages/giselle-engine/src/core/secrets/decrypt-secret.ts
++++ b/packages/giselle-engine/src/core/secrets/decrypt-secret.ts
+@@ -14,7 +14,7 @@ export async function decryptSecret(args: {
+ 	}
+ 	const secret = Secret.parse(secretLike);
+ 
+-	const decryptValue = await args.context.vault?.decrypt(secret.value);
++	const decryptValue = await args.context.vault.decrypt(secret.value);
+ 	if (!decryptValue) {
+ 		return undefined;
+ 	}
+diff --git a/packages/giselle-engine/src/core/types.ts b/packages/giselle-engine/src/core/types.ts
+index 42a605f7d1..59f860acc3 100644
+--- a/packages/giselle-engine/src/core/types.ts
++++ b/packages/giselle-engine/src/core/types.ts
+@@ -25,7 +25,7 @@ export interface GiselleEngineContext {
+ 		waitForFlushFn?: () => Promise<unknown>;
+ 		metadata?: TelemetrySettings["metadata"];
+ 	};
+-	vault?: Vault;
++	vault: Vault;
+ 	vectorStoreQueryServices?: {
+ 		github?: GitHubVectorStoreQueryService<Record<string, unknown>>;
+ 	};
+@@ -101,7 +101,7 @@ export interface GiselleEngineConfig {
+ 		metadata?: TelemetrySettings["metadata"];
+ 	};
+ 	fetchUsageLimitsFn?: FetchUsageLimitsFn;
+-	vault?: Vault;
++	vault: Vault;
+ 	vectorStoreQueryServices?: {
+ 		github?: GitHubVectorStoreQueryService<Record<string, unknown>>;
+ 	};
+diff --git a/packages/giselle-engine/src/next/next-giselle-engine.test.ts b/packages/giselle-engine/src/next/next-giselle-engine.test.ts
+index 7d499e2127..509801b5ff 100644
+--- a/packages/giselle-engine/src/next/next-giselle-engine.test.ts
++++ b/packages/giselle-engine/src/next/next-giselle-engine.test.ts
+@@ -39,6 +39,16 @@ describe("createHttpHandler", () => {
+ 			config: {
+ 				basePath,
+ 				storage: memoryStorage,
++				vault: {
++					// biome-ignore lint/suspicious/useAwait: decryption is synchronous
++					async encrypt() {
++						return "fake";
++					},
++					// biome-ignore lint/suspicious/useAwait: decryption is synchronous
++					async decrypt() {
++						return "fake";
++					},
++				},
+ 			},
+ 		});
+ 	});
+
+REVIEW COMMENT:
+_⚠️ Potential issue_
+
+**Fix inconsistency: Environment variable checked but not used.**
+
+The code checks for `VAULT_SECRET` environment variable but then uses a hardcoded secret `"secret"` on line 144. This creates an inconsistency and potential security issue.
+
+
+```diff
+-if (process.env.VAULT_SECRET === undefined) {
+-	throw new Error("VAULT_SECRET is not defined");
+-}
++if (!process.env.VAULT_SECRET) {
++	throw new Error("VAULT_SECRET is not defined");
++}
+```
+
+Then use the environment variable instead of the hardcoded value:
+
+```diff
+ vault: nodeVaultDriver({
+-	secret: "secret",
++	secret: process.env.VAULT_SECRET,
+ }),
+```
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In apps/playground/giselle-engine.ts around lines 43 to 45 and 144, the code
+checks if the VAULT_SECRET environment variable is defined but then uses a
+hardcoded secret "secret" later, causing inconsistency and a security risk.
+Replace the hardcoded secret on line 144 with the value from
+process.env.VAULT_SECRET to ensure the environment variable is actually used.
+```
+
+</details>
+
+<!-- This is an auto-generated reply by CodeRabbit -->
+
+<!-- fingerprinting:phantom:poseidon:panther -->
+===== END A0593 =====
+
+===== ITEM A0595 =====
+FILE: README.md
+COMMENT IS ON: line 353, RIGHT (new code) side
+PR DIFF (87 lines, all files):
+diff --git a/README.md b/README.md
+index 5a60b49..3fd3949 100644
+--- a/README.md
++++ b/README.md
+@@ -25,18 +25,18 @@ Official website: [imagesorcery.net](https://imagesorcery.net?utm_source=readme)
+ 
+ Just ask your AI to help with image tasks:
+ 
+-> "copy photos with pets from frolder `photos` to folder `pets`"
++> "copy photos with pets from folder `photos` to folder `pets`"
+ ![Copying pets](https://i.imgur.com/wsaDWbf.gif)
+ 
+-> "Find a cat at the photo.jpg and crop the image in a half in height and width to make the cat be centerized"
++> "Find a cat at the photo.jpg and crop the image in a half in height and width to make the cat be centered"
+ ![Centerizing cat](https://i.imgur.com/tD0O3l6.gif)
+ 😉 _**Hint:** Use full path to your files"._
+ 
+-> "Numerate form fields on this `form.jpg` with `foduucom/web-form-ui-field-detection` model and fill the `form.md` with a list of described fields"
++> "Enumerate form fields on this `form.jpg` with `foduucom/web-form-ui-field-detection` model and fill the `form.md` with a list of described fields"
+ ![Numerate form fields](https://i.imgur.com/1SNGfaP.gif)
+ 😉 _**Hint:** Specify the model and the confidence"._
+ 
+-😉 _**Hint:** Add "use imagesorcery" to make sure it will uses propper tool"._
++😉 _**Hint:** Add "use imagesorcery" to make sure it will use the proper tool"._
+ 
+ Your tool will combine multiple tools listed below to achieve your goal.
+ 
+@@ -44,7 +44,7 @@ Your tool will combine multiple tools listed below to achieve your goal.
+ 
+ | Tool | Description | Example Prompt |
+ |------|-------------|----------------|
+-| `blur` | Blurs specified rectangular or polygonal areas of an image using OpenCV. Can also invert the provided areas f.e. to blur background. | "Blur the area from (150, 100) to (250, 200) with a blur strength of 21 in my image 'test_image.png' and save it as 'output.png'" |
++| `blur` | Blurs specified rectangular or polygonal areas of an image using OpenCV. Can also invert the provided areas e.g. to blur background. | "Blur the area from (150, 100) to (250, 200) with a blur strength of 21 in my image 'test_image.png' and save it as 'output.png'" |
+ | `change_color` | Changes the color palette of an image | "Convert my image 'test_image.png' to sepia and save it as 'output.png'" |
+ | `crop` | Crops an image using OpenCV's NumPy slicing approach | "Crop my image 'input.png' from coordinates (10,10) to (200,200) and save it as 'cropped.png'" |
+ | `detect` | Detects objects in an image using models from Ultralytics. Can return segmentation masks/polygons. | "Detect objects in my image 'photo.jpg' with a confidence threshold of 0.4" |
+@@ -53,7 +53,7 @@ Your tool will combine multiple tools listed below to achieve your goal.
+ | `draw_lines` | Draws lines on an image using OpenCV | "Draw a red line from (50,50) to (150,100) on my image 'photo.jpg'" |
+ | `draw_rectangles` | Draws rectangles on an image using OpenCV | "Draw a red rectangle from (50,50) to (150,100) and a filled blue rectangle from (200,150) to (300,250) on my image 'photo.jpg'" |
+ | `draw_texts` | Draws text on an image using OpenCV | "Add text 'Hello World' at position (50,50) and 'Copyright 2023' at the bottom right corner of my image 'photo.jpg'" |
+-| `fill` | Fills specified rectangular or polygonal areas of an image with a color and opacity, or makes them transparent. Can also invert the provided areas f.e. to remove background. | "Fill the area from (150, 100) to (250, 200) with semi-transparent red in my image 'test_image.png'" |
++| `fill` | Fills specified rectangular or polygonal areas of an image with a color and opacity, or makes them transparent. Can also invert the provided areas e.g. to remove background. | "Fill the area from (150, 100) to (250, 200) with semi-transparent red in my image 'test_image.png'" |
+ | `find` | Finds objects in an image based on a text description. Can return segmentation masks/polygons. | "Find all dogs in my image 'photo.jpg' with a confidence threshold of 0.4" |
+ | `get_metainfo` | Gets metadata information about an image file | "Get metadata information about my image 'photo.jpg'" |
+ | `ocr` | Performs Optical Character Recognition (OCR) on an image using EasyOCR | "Extract text from my image 'document.jpg' using OCR with English language" |
+@@ -173,7 +173,7 @@ You can run this process anytime to restore the default models and attempt `clip
+     If you intend to use `uvx` to run the main `imagesorcery-mcp` server and require `clip` functionality, you'll need to ensure the `clip` package is installed in an accessible Python environment that `uvx` can find, or consider installing `imagesorcery-mcp` into a persistent environment created with `python -m venv`.
+ </details>
+ 
+-## ⚙️ Configuration MCP client
++## ⚙️ Configure MCP client
+ 
+ Add to your MCP client these settings.
+ If `imagesorcery-mcp` is in your system's PATH after installation, you can use `imagesorcery-mcp` directly as the command. Otherwise, you'll need to provide the full path to the executable.
+@@ -347,26 +347,26 @@ This will install `imagesorcery-mcp` and all dependencies from `[project.depende
+ 
+ These rules apply to all contributors: humans and AI.
+ 
+-0. Read all the `README.md` files in the project. Understand the project structure and purpose. Understand the guidelines for contributing. Think through how it's relate to you task, and how to make changes accordingly.
++0. Read all the `README.md` files in the project. Understand the project structure and purpose. Understand the guidelines for contributing. Think through how it relates to your task, and how to make changes accordingly.
+ 1. Read `pyproject.toml`.
+-Make attention to sections: `[tool.ruff]`, `[tool.ruff.lint]`, `[project.optional-dependencies]` and `[project]dependencies`.
++Pay attention to sections: `[tool.ruff]`, `[tool.ruff.lint]`, `[project.optional-dependencies]` and `[project]dependencies`.
+ Strictly follow code style defined in `pyproject.toml`.
+ Stick to the stack defined in `pyproject.toml` dependencies and do not add any new dependencies without a good reason.
+ 2. Write your code in new and existing files.
+-If new dependencies needed, update `pyproject.toml` and install them via `pip install -e .` or `pip install -e ".[dev]"`. Do not install them diirectly via `pip install`.
+-Check out exixisting source codes for examples (e.g. `src/imagesorcery_mcp/server.py`, `src/imagesorcery_mcp/tools/crop.py`). Stick to the code style, naming conventions, input and outpput data formats, codeode structure, arcchitecture, etc. of the existing code.
++If new dependencies are needed, update `pyproject.toml` and install them via `pip install -e .` or `pip install -e ".[dev]"`. Do not install them directly via `pip install`.
++Check out existing source codes for examples (e.g. `src/imagesorcery_mcp/server.py`, `src/imagesorcery_mcp/tools/crop.py`). Stick to the code style, naming conventions, input and output data formats, code structure, architecture, etc. of the existing code.
+ 3. Update related `README.md` files with your changes.
+ Stick to the format and structure of the existing `README.md` files.
+ 4. Write tests for your code.
+ Check out existing tests for examples (e.g. `tests/test_server.py`, `tests/tools/test_crop.py`).
+-Stick to the code style, naming conventions, input and outpput data formats, codeode structure, arcchitecture, etc. of the existing tests.
++Stick to the code style, naming conventions, input and output data formats, code structure, architecture, etc. of the existing tests.
+ 
+ 5. Run tests and linter to ensure everything works:
+ ```bash
+ pytest
+ ruff check .
+ ```
+-In case of fails - fix the code and tests. It is **strictly required** to have all new code to comply with the linter rules and pass all tests.
++In case of failures - fix the code and tests. It is **strictly required** to have all new code to comply with the linter rules and pass all tests.
+ 
+ 
+ ### Coding hints
+
+REVIEW COMMENT:
+_⚠️ Potential issue_
+
+**Typo in section name: `[project]dependencies` should be `[project.dependencies]`.**
+
+This is likely to confuse readers scanning pyproject sections.
+
+
+```diff
+-Pay attention to sections: `[tool.ruff]`, `[tool.ruff.lint]`, `[project.optional-dependencies]` and `[project]dependencies`.
++Pay attention to sections: `[tool.ruff]`, `[tool.ruff.lint]`, `[project.optional-dependencies]` and `[project.dependencies]`.
+```
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+Strictly follow code style defined in `pyproject.toml`.
+Pay attention to sections: `[tool.ruff]`, `[tool.ruff.lint]`, `[project.optional-dependencies]` and `[project.dependencies]`.
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In README.md at line 353, correct the section name from [project]dependencies to
+[project.dependencies] to match the proper pyproject.toml syntax and avoid
+confusion for readers.
+```
+
+</details>
+
+<!-- fingerprinting:phantom:triton:capybara -->
+
+<!-- This is an auto-generated comment by CodeRabbit -->
+===== END A0595 =====
+
+===== ITEM A0599 =====
+FILE: .github/workflows/publish-coverage.yml
+COMMENT IS ON: lines 31-37, RIGHT (new code) side
+PR DIFF (105 lines, all files):
+diff --git a/.github/workflows/coverage.yml b/.github/workflows/coverage.yml
+index 9f7ae6f448..efed5d7e3f 100644
+--- a/.github/workflows/coverage.yml
++++ b/.github/workflows/coverage.yml
+@@ -80,10 +80,24 @@ jobs:
+           github-token: ${{ secrets.GITHUB_TOKEN }}
+       - name: Compress coverage report
+         run: xz -T0 -9e -c coverage/lcov.info > coverage/lcov.info.xz
++      - name: Set timestamp
++        run: echo "TIMESTAMP=$(date -u +'%Y-%m-%dT%H%M%SZ')" >> $GITHUB_ENV
++      - name: Publish coverage to gluesql.github.io
++        if: github.repository == 'gluesql/gluesql' && github.event_name == 'push' && github.ref == 'refs/heads/main'
++        run: |
++          git clone https://github.com/gluesql/gluesql.github.io.git
++          cd gluesql.github.io
++          git checkout gh-pages
++          mkdir -p coverage/main
++          cp ../coverage/lcov.info.xz coverage/main/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git add coverage/main/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git commit -m "Coverage: main@${COMMIT_SHA}"
++          git push https://panarch:${{ secrets.GLUESQL_ORG }}@github.com/gluesql/gluesql.github.io.git
+       - name: Sanitize branch name
+-        run: echo "SANITIZED_BRANCH_NAME=${BRANCH_NAME//\//-}" >> $GITHUB_ENV
++        id: sanitize
++        run: echo "value=${BRANCH_NAME//\//-}" >> $GITHUB_OUTPUT
+       - name: Upload coverage artifact
+         uses: actions/upload-artifact@v4
+         with:
+-          name: coverage-${{ env.SANITIZED_BRANCH_NAME }}-${{ env.COMMIT_SHA }}
++          name: coverage-${{ steps.sanitize.outputs.value }}-${{ env.COMMIT_SHA }}
+           path: coverage/lcov.info.xz
+diff --git a/.github/workflows/publish-coverage.yml b/.github/workflows/publish-coverage.yml
+new file mode 100644
+index 0000000000..f2ab0a4195
+--- /dev/null
++++ b/.github/workflows/publish-coverage.yml
+@@ -0,0 +1,68 @@
++name: Publish Coverage
++
++on:
++  workflow_run:
++    workflows: ["Coverage"]
++    types: [completed]
++
++jobs:
++  publish:
++    if: >-
++      github.event.workflow_run.conclusion == 'success' &&
++      github.event.workflow_run.event == 'pull_request' &&
++      github.repository == 'gluesql/gluesql'
++    runs-on: ubuntu-latest
++    permissions:
++      actions: read
++      contents: read
++      issues: write
++    env:
++      BRANCH_NAME: ${{ github.event.workflow_run.head_branch }}
++      COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
++      PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
++    steps:
++      - name: Configure git user
++        run: |
++          git config --global user.email "ci@example.com"
++          git config --global user.name "CI"
++      - name: Sanitize branch name
++        id: sanitize
++        run: echo "value=${BRANCH_NAME//\//-}" >> $GITHUB_OUTPUT
++      - name: Download coverage artifact
++        uses: actions/download-artifact@v4
++        with:
++          name: coverage-${{ steps.sanitize.outputs.value }}-${{ env.COMMIT_SHA }}
++          run-id: ${{ github.event.workflow_run.id }}
++          if-no-files-found: error
++      - name: Set timestamp
++        run: echo "TIMESTAMP=$(date -u +'%Y-%m-%dT%H%M%SZ')" >> $GITHUB_ENV
++      - name: Publish coverage to gluesql.github.io
++        run: |
++          git clone https://github.com/gluesql/gluesql.github.io.git
++          cd gluesql.github.io
++          git checkout gh-pages
++          git pull --rebase origin gh-pages
++          mkdir -p coverage/pr/${PR_NUMBER}
++          cp ../coverage/lcov.info.xz coverage/pr/${PR_NUMBER}/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git add coverage/pr/${PR_NUMBER}/${TIMESTAMP}.${COMMIT_SHA}.lcov.info.xz
++          git commit -m "Coverage: PR#${PR_NUMBER}@${COMMIT_SHA}"
++          git push https://panarch:${{ secrets.GLUESQL_ORG }}@github.com/gluesql/gluesql.github.io.git
++      - name: Comment coverage link on PR
++        uses: actions/github-script@v7
++        with:
++          script: |
++            const prNumber = process.env.PR_NUMBER;
++            const url = `https://gluesql.org/coverage/?path=pr/${prNumber}/${process.env.TIMESTAMP}.${process.env.COMMIT_SHA}.lcov.info.xz`;
++            const body = [
++              '### Coverage Report',
++              '',
++              `- **Commit:** \`${process.env.COMMIT_SHA}\``,
++              `- **Timestamp:** \`${process.env.TIMESTAMP}\``,
++              `- **Report:** [View report](${url})`
++            ].join('\n');
++            await github.rest.issues.createComment({
++              issue_number: prNumber,
++              owner: context.repo.owner,
++              repo: context.repo.repo,
++              body
++            });
+
+REVIEW COMMENT:
+_⚠️ Potential issue_
+
+**Fix invalid input to actions/download-artifact@v4**
+
+if-no-files-found is not supported in v4 (actionlint). Remove it or pin v3.
+
+
+```diff
+       - name: Download coverage artifact
+         uses: actions/download-artifact@v4
+         with:
+           name: coverage-${{ steps.sanitize.outputs.value }}-${{ env.COMMIT_SHA }}
+           run-id: ${{ github.event.workflow_run.id }}
+-          if-no-files-found: error
+```
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+      - name: Download coverage artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-${{ steps.sanitize.outputs.value }}-${{ env.COMMIT_SHA }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Set timestamp
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🧰 Tools</summary>
+
+<details>
+<summary>🪛 actionlint (1.7.7)</summary>
+
+36-36: input "if-no-files-found" is not defined in action "actions/download-artifact@v4". available inputs are "github-token", "merge-multiple", "name", "path", "pattern", "repository", "run-id"
+
+(action)
+
+</details>
+
+</details>
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+.github/workflows/publish-coverage.yml around lines 31 to 37: the
+actions/download-artifact@v4 step includes the unsupported input
+"if-no-files-found", which causes actionlint failures; fix by either removing
+the "if-no-files-found" line entirely or change the action to pin v3
+(actions/download-artifact@v3) which supports that input, and ensure the
+remaining "with:" keys (name and run-id) remain correctly indented and valid.
+```
+
+</details>
+
+<!-- fingerprinting:phantom:triton:chinchilla -->
+
+<!-- This is an auto-generated reply by CodeRabbit -->
+
+✅ Addressed in commit 98a9954
+===== END A0599 =====
+
+===== ITEM A0600 =====
+FILE: src/server/routes/eval.ts
+COMMENT IS ON: lines 173-174, RIGHT (new code) side
+PR DIFF (105 lines, all files):
+diff --git a/src/app/src/pages/eval/components/FilterModeSelector.tsx b/src/app/src/pages/eval/components/FilterModeSelector.tsx
+index 9108a28ba3e8..0eab9da55135 100644
+--- a/src/app/src/pages/eval/components/FilterModeSelector.tsx
++++ b/src/app/src/pages/eval/components/FilterModeSelector.tsx
+@@ -5,9 +5,10 @@ import InputLabel from '@mui/material/InputLabel';
+ import MenuItem from '@mui/material/MenuItem';
+ import Select from '@mui/material/Select';
+ import type { SelectChangeEvent } from '@mui/material/Select';
++import type { FilterMode } from './types';
+ 
+ interface FilterModeSelectorProps {
+-  filterMode: string;
++  filterMode: FilterMode;
+   onChange: (event: SelectChangeEvent) => void;
+   showDifferentOption?: boolean;
+ }
+diff --git a/src/models/eval.ts b/src/models/eval.ts
+index c9f1dbbdef7d..f88f417ee2ec 100644
+--- a/src/models/eval.ts
++++ b/src/models/eval.ts
+@@ -42,6 +42,7 @@ import { getCurrentTimestamp } from '../util/time';
+ import { accumulateTokenUsage, createEmptyTokenUsage } from '../util/tokenUsageUtils';
+ import EvalResult from './evalResult';
+ import { getCachedResultsCount, queryTestIndicesOptimized } from './evalPerformance';
++import type { FilterMode } from '../app/src/pages/eval/components/types';
+ 
+ interface FilteredCountRow {
+   count: number | null;
+@@ -425,14 +426,14 @@ export default class Eval {
+   private async queryTestIndices(opts: {
+     offset?: number;
+     limit?: number;
+-    filterMode?: string;
++    filterMode?: FilterMode;
+     searchQuery?: string;
+     filters?: string[];
+   }): Promise<{ testIndices: number[]; filteredCount: number }> {
+     const db = getDb();
+     const offset = opts.offset ?? 0;
+     const limit = opts.limit ?? 50;
+-    const mode = opts.filterMode ?? 'all';
++    const mode: FilterMode = opts.filterMode ?? 'all';
+ 
+     // Build filter conditions
+     const conditions = [`eval_id = '${this.id}'`];
+@@ -583,7 +584,7 @@ export default class Eval {
+   async getTablePage(opts: {
+     offset?: number;
+     limit?: number;
+-    filterMode?: string;
++    filterMode?: FilterMode;
+     testIndices?: number[];
+     searchQuery?: string;
+     filters?: string[];
+diff --git a/src/models/evalPerformance.ts b/src/models/evalPerformance.ts
+index 596c4c0a7582..14567d28ceb6 100644
+--- a/src/models/evalPerformance.ts
++++ b/src/models/evalPerformance.ts
+@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
+ import { getDb } from '../database';
+ import { evalResultsTable } from '../database/tables';
+ import logger from '../logger';
++import type { FilterMode } from '../app/src/pages/eval/components/types';
+ 
+ interface CountCacheEntry {
+   count: number;
+@@ -56,7 +57,7 @@ export async function queryTestIndicesOptimized(
+   opts: {
+     offset?: number;
+     limit?: number;
+-    filterMode?: string;
++    filterMode?: FilterMode;
+     searchQuery?: string;
+     filters?: string[];
+   },
+@@ -64,7 +65,7 @@ export async function queryTestIndicesOptimized(
+   const db = getDb();
+   const offset = opts.offset ?? 0;
+   const limit = opts.limit ?? 50;
+-  const mode = opts.filterMode ?? 'all';
++  const mode: FilterMode = opts.filterMode ?? 'all';
+ 
+   // Build base query with efficient filtering
+   let baseQuery = sql`eval_id = ${evalId}`;
+diff --git a/src/server/routes/eval.ts b/src/server/routes/eval.ts
+index 9f8cbb4f26f5..5882edcffaa4 100644
+--- a/src/server/routes/eval.ts
++++ b/src/server/routes/eval.ts
+@@ -12,6 +12,7 @@ import { deleteEval, updateResult, writeResultsToDatabase } from '../../util/dat
+ import invariant from '../../util/invariant';
+ import { ApiSchemas } from '../apiSchemas';
+ import type { Request, Response } from 'express';
++import type { FilterMode } from '../../app/src/pages/eval/components/types';
+ 
+ import type {
+   EvalTableDTO,
+@@ -169,7 +170,7 @@ evalRouter.get('/:id/table', async (req: Request, res: Response): Promise<void>
+   const { id } = req.params;
+   const limit = Number(req.query.limit) || 50;
+   const offset = Number(req.query.offset) || 0;
+-  const filterMode = String(req.query.filterMode || 'all');
++  const filterMode: FilterMode = (req.query.filterMode as FilterMode | undefined) ?? 'all';
+   const searchText = req.query.search ? String(req.query.search) : '';
+   const filters = Array.isArray(req.query.filter)
+     ? req.query.filter
+
+REVIEW COMMENT:
+_🛠️ Refactor suggestion_
+
+**Validate query param at runtime (don’t rely on TS cast)**
+
+Casting req.query.filterMode to FilterMode accepts invalid strings at runtime. Use zod to validate and default to 'all'.
+
+Apply:
+
+```diff
+-const filterMode: FilterMode = (req.query.filterMode as FilterMode | undefined) ?? 'all';
++const filterMode: FilterMode = z
++  .enum(['all', 'failures', 'different', 'highlights', 'errors', 'passes'])
++  .catch('all')
++  .parse(req.query.filterMode);
+```
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+  const filterMode: FilterMode = z
+    .enum(['all', 'failures', 'different', 'highlights', 'errors', 'passes'])
+    .catch('all')
+    .parse(req.query.filterMode);
+  const searchText = req.query.search ? String(req.query.search) : '';
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In src/server/routes/eval.ts around lines 173 to 174, the code currently casts
+req.query.filterMode to FilterMode which allows invalid runtime values; replace
+the cast with a zod parse that validates req.query.filterMode as a union of
+allowed FilterMode strings and provides a default of 'all' (e.g., build a zod
+schema for filterMode, parse req.query.filterMode and fall back to 'all' on
+parse failure), then assign the validated value to filterMode; keep searchText
+handling as-is or validate similarly if desired.
+```
+
+</details>
+
+<!-- fingerprinting:phantom:poseidon:chinchilla -->
+
+<!-- This is an auto-generated comment by CodeRabbit -->
+===== END A0600 =====
+
+===== ITEM A0607 =====
+FILE: components/clp-py-utils/clp_py_utils/clp_config.py
+COMMENT IS ON: lines 825-827, RIGHT (new code) side
+PR DIFF (198 lines, all files):
+diff --git a/components/clp-package-utils/clp_package_utils/controller.py b/components/clp-package-utils/clp_package_utils/controller.py
+index 740767b26f..e9e1475d38 100644
+--- a/components/clp-package-utils/clp_package_utils/controller.py
++++ b/components/clp-package-utils/clp_package_utils/controller.py
+@@ -503,8 +503,8 @@ def _set_up_env_for_webui(self, container_clp_config: CLPConfig) -> EnvVarsDict:
+ 
+         query_engine = self._clp_config.package.query_engine
+         if QueryEngine.PRESTO == query_engine:
+-            server_settings_json_updates["PrestoHost"] = self._clp_config.presto.host
+-            server_settings_json_updates["PrestoPort"] = self._clp_config.presto.port
++            server_settings_json_updates["PrestoHost"] = container_clp_config.presto.host
++            server_settings_json_updates["PrestoPort"] = container_clp_config.presto.port
+         else:
+             server_settings_json_updates["PrestoHost"] = None
+             server_settings_json_updates["PrestoPort"] = None
+diff --git a/components/clp-py-utils/clp_py_utils/clp_config.py b/components/clp-py-utils/clp_py_utils/clp_config.py
+index 8c07cc98a1..c78c611e81 100644
+--- a/components/clp-py-utils/clp_py_utils/clp_config.py
++++ b/components/clp-py-utils/clp_py_utils/clp_config.py
+@@ -32,6 +32,7 @@
+ RESULTS_CACHE_COMPONENT_NAME = "results_cache"
+ COMPRESSION_SCHEDULER_COMPONENT_NAME = "compression_scheduler"
+ QUERY_SCHEDULER_COMPONENT_NAME = "query_scheduler"
++PRESTO_COORDINATOR_COMPONENT_NAME = "presto-coordinator"
+ COMPRESSION_WORKER_COMPONENT_NAME = "compression_worker"
+ QUERY_WORKER_COMPONENT_NAME = "query_worker"
+ WEBUI_COMPONENT_NAME = "webui"
+@@ -591,9 +592,15 @@ class GarbageCollector(BaseModel):
+ 
+ 
+ class Presto(BaseModel):
++    DEFAULT_PORT: ClassVar[int] = 8080
++
+     host: DomainStr
+     port: Port
+ 
++    def transform_for_container(self):
++        self.host = PRESTO_COORDINATOR_COMPONENT_NAME
++        self.port = self.DEFAULT_PORT
++
+ 
+ def _get_env_var(name: str) -> str:
+     value = os.getenv(name)
+@@ -815,6 +822,8 @@ def transform_for_container(self):
+         self.results_cache.transform_for_container()
+         self.query_scheduler.transform_for_container()
+         self.reducer.transform_for_container()
++        if self.presto is not None:
++            self.presto.transform_for_container()
+ 
+ 
+ class WorkerConfig(BaseModel):
+diff --git a/docs/src/user-docs/guides-using-presto.md b/docs/src/user-docs/guides-using-presto.md
+index 87df924dca..1e73e40e3d 100644
+--- a/docs/src/user-docs/guides-using-presto.md
++++ b/docs/src/user-docs/guides-using-presto.md
+@@ -43,23 +43,6 @@ Using Presto with CLP requires:
+         query_engine: "presto"
+       ```
+ 
+-    * Set the `database.host` key to a non-localhost hostname/IP.
+-
+-      ```yaml
+-        database:
+-        #  type: "mariadb"
+-          host: "<non-local-ip-address>"
+-        #  port: 3306
+-        #  name: "clp-db"
+-      ```
+-
+-      :::{note}
+-      This change is necessary because the Presto containers run on a Docker network, and CLP's
+-      database runs on the host network. `localhost` will refer to a different entity in each of
+-      those contexts. This limitation will be addressed in the future when we unify Presto and CLP's
+-      deployment infrastructure.
+-      :::
+-
+     * Set the `results_cache.retention_period` key to `null` since the CLP + Presto integration
+       doesn't yet support garbage collection.
+ 
+diff --git a/tools/deployment/presto-clp/docker-compose.yaml b/tools/deployment/presto-clp/docker-compose.yaml
+index 0c95ef15ac..9948f8d0aa 100644
+--- a/tools/deployment/presto-clp/docker-compose.yaml
++++ b/tools/deployment/presto-clp/docker-compose.yaml
+@@ -11,7 +11,7 @@ services:
+       - "./coordinator/scripts:/scripts:ro"
+       - "coordinator-config:/opt/presto-server/etc"
+     networks:
+-      - "presto"
++      - "clp-package"
+     ports:
+       - "8889:8080"
+     healthcheck:
+@@ -40,7 +40,7 @@ services:
+       - "./worker/scripts:/scripts:ro"
+       - "worker-config:/opt/presto-server/etc"
+     networks:
+-      - "presto"
++      - "clp-package"
+ 
+ volumes:
+   # Dummy volume to use when a bind mount is not desired.
+@@ -50,5 +50,6 @@ volumes:
+   worker-config:
+ 
+ networks:
+-  presto:
+-    driver: "bridge"
++  clp-package:
++    name: "${CLP_PACKAGE_NETWORK_NAME:-clp-package_default}"
++    external: true
+diff --git a/tools/deployment/presto-clp/scripts/init.py b/tools/deployment/presto-clp/scripts/init.py
+index a4a07696b1..f779d3e7c8 100644
+--- a/tools/deployment/presto-clp/scripts/init.py
++++ b/tools/deployment/presto-clp/scripts/init.py
+@@ -7,6 +7,9 @@
+ import yaml
+ from dotenv import dotenv_values
+ 
++DATABASE_COMPONENT_NAME = "database"
++DATABASE_DEFAULT_PORT = 3306
++
+ # Set up console logging
+ logging_console_handler = logging.StreamHandler()
+ logging_formatter = logging.Formatter(
+@@ -101,11 +104,9 @@ def _add_clp_env_vars(
+         )
+         return False
+ 
+-    database_host = _get_config_value(clp_config, "database.host", "localhost")
+-    database_port = _get_config_value(clp_config, "database.port", 3306)
+     database_name = _get_config_value(clp_config, "database.name", "clp-db")
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_URL"] = (
+-        f"jdbc:mysql://{database_host}:{database_port}"
++        f"jdbc:mysql://{DATABASE_COMPONENT_NAME}:{DATABASE_DEFAULT_PORT}"
+     )
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_NAME"] = database_name
+ 
+@@ -163,6 +164,11 @@ def _add_clp_env_vars(
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_USER"] = database_user
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_PASSWORD"] = database_password
+ 
++    instance_id = _get_clp_package_instance_id(clp_config, clp_package_dir)
++    if instance_id is None:
++        return False
++    env_vars["CLP_PACKAGE_NETWORK_NAME"] = f"clp-package-{instance_id}_default"
++
+     return True
+ 
+ 
+@@ -274,6 +280,47 @@ def _generate_worker_clp_properties(
+     return True
+ 
+ 
++def _get_clp_package_instance_id(
++    clp_config: Dict[str, Any], clp_package_dir: Path
++) -> Optional[str]:
++    """
++    Retrieves the CLP package instance ID from the logs directory.
++
++    :param clp_config:
++    :param clp_package_dir:
++    :return: The instance ID if it could be read, otherwise ``None``.
++    """
++
++    logs_directory = _get_path_clp_config_value(
++        clp_config, "logs_directory", Path("var") / "log", clp_package_dir
++    )
++    instance_id_path = logs_directory / "instance-id"
++    if not instance_id_path.exists():
++        logger.error(
++            "Cannot determine the CLP package Docker network because '%s' does not exist. "
++            "Start the CLP package at least once before configuring Presto.",
++            instance_id_path,
++        )
++        return None
++
++    try:
++        instance_id = instance_id_path.read_text(encoding="utf-8").strip()
++    except OSError as exc:
++        logger.error(
++            "Failed to read the CLP package instance ID from '%s': %s", instance_id_path, exc
++        )
++        return None
++
++    if not instance_id:
++        logger.error(
++            "Instance ID file '%s' is empty. Restart the CLP package to regenerate the instance ID.",
++            instance_id_path,
++        )
++        return None
++
++    return instance_id
++
++
+ def _get_path_clp_config_value(
+     clp_config: Dict[str, Any], key: str, default_value: Path, clp_package_dir: Path
+ ) -> Path:
+
+REVIEW COMMENT:
+_🧹 Nitpick_ | _🔵 Trivial_
+
+**Gate Presto container transform on selected query engine.**
+
+Minor: only mutate Presto when it’s actually used.
+
+
+
+```diff
+-        if self.presto is not None:
+-            self.presto.transform_for_container()
++        if self.package.query_engine == QueryEngine.PRESTO and self.presto is not None:
++            self.presto.transform_for_container()
+```
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+        if self.package.query_engine == QueryEngine.PRESTO and self.presto is not None:
+            self.presto.transform_for_container()
+
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In components/clp-py-utils/clp_py_utils/clp_config.py around lines 825–827, the
+code always calls self.presto.transform_for_container() when self.presto exists;
+change this so the transform is only performed when the configured query engine
+is Presto. Add a guard that checks the configured engine selection (e.g.,
+self.query_engine / self.selected_engine or the enum/constant used elsewhere)
+equals the Presto value, and only then call
+self.presto.transform_for_container() (keeping the existing None check).
+```
+
+</details>
+
+<!-- fingerprinting:phantom:medusa:chinchilla -->
+
+<!-- This is an auto-generated comment by CodeRabbit -->
+
+✅ Addressed in commits 2ac456e to 1353a68
+===== END A0607 =====
+
+===== ITEM A0608 =====
+FILE: tools/deployment/presto-clp/scripts/init.py
+COMMENT IS ON: lines 309-311, RIGHT (new code) side
+PR DIFF (198 lines, all files):
+diff --git a/components/clp-package-utils/clp_package_utils/controller.py b/components/clp-package-utils/clp_package_utils/controller.py
+index 740767b26f..e9e1475d38 100644
+--- a/components/clp-package-utils/clp_package_utils/controller.py
++++ b/components/clp-package-utils/clp_package_utils/controller.py
+@@ -503,8 +503,8 @@ def _set_up_env_for_webui(self, container_clp_config: CLPConfig) -> EnvVarsDict:
+ 
+         query_engine = self._clp_config.package.query_engine
+         if QueryEngine.PRESTO == query_engine:
+-            server_settings_json_updates["PrestoHost"] = self._clp_config.presto.host
+-            server_settings_json_updates["PrestoPort"] = self._clp_config.presto.port
++            server_settings_json_updates["PrestoHost"] = container_clp_config.presto.host
++            server_settings_json_updates["PrestoPort"] = container_clp_config.presto.port
+         else:
+             server_settings_json_updates["PrestoHost"] = None
+             server_settings_json_updates["PrestoPort"] = None
+diff --git a/components/clp-py-utils/clp_py_utils/clp_config.py b/components/clp-py-utils/clp_py_utils/clp_config.py
+index 8c07cc98a1..c78c611e81 100644
+--- a/components/clp-py-utils/clp_py_utils/clp_config.py
++++ b/components/clp-py-utils/clp_py_utils/clp_config.py
+@@ -32,6 +32,7 @@
+ RESULTS_CACHE_COMPONENT_NAME = "results_cache"
+ COMPRESSION_SCHEDULER_COMPONENT_NAME = "compression_scheduler"
+ QUERY_SCHEDULER_COMPONENT_NAME = "query_scheduler"
++PRESTO_COORDINATOR_COMPONENT_NAME = "presto-coordinator"
+ COMPRESSION_WORKER_COMPONENT_NAME = "compression_worker"
+ QUERY_WORKER_COMPONENT_NAME = "query_worker"
+ WEBUI_COMPONENT_NAME = "webui"
+@@ -591,9 +592,15 @@ class GarbageCollector(BaseModel):
+ 
+ 
+ class Presto(BaseModel):
++    DEFAULT_PORT: ClassVar[int] = 8080
++
+     host: DomainStr
+     port: Port
+ 
++    def transform_for_container(self):
++        self.host = PRESTO_COORDINATOR_COMPONENT_NAME
++        self.port = self.DEFAULT_PORT
++
+ 
+ def _get_env_var(name: str) -> str:
+     value = os.getenv(name)
+@@ -815,6 +822,8 @@ def transform_for_container(self):
+         self.results_cache.transform_for_container()
+         self.query_scheduler.transform_for_container()
+         self.reducer.transform_for_container()
++        if self.presto is not None:
++            self.presto.transform_for_container()
+ 
+ 
+ class WorkerConfig(BaseModel):
+diff --git a/docs/src/user-docs/guides-using-presto.md b/docs/src/user-docs/guides-using-presto.md
+index 87df924dca..1e73e40e3d 100644
+--- a/docs/src/user-docs/guides-using-presto.md
++++ b/docs/src/user-docs/guides-using-presto.md
+@@ -43,23 +43,6 @@ Using Presto with CLP requires:
+         query_engine: "presto"
+       ```
+ 
+-    * Set the `database.host` key to a non-localhost hostname/IP.
+-
+-      ```yaml
+-        database:
+-        #  type: "mariadb"
+-          host: "<non-local-ip-address>"
+-        #  port: 3306
+-        #  name: "clp-db"
+-      ```
+-
+-      :::{note}
+-      This change is necessary because the Presto containers run on a Docker network, and CLP's
+-      database runs on the host network. `localhost` will refer to a different entity in each of
+-      those contexts. This limitation will be addressed in the future when we unify Presto and CLP's
+-      deployment infrastructure.
+-      :::
+-
+     * Set the `results_cache.retention_period` key to `null` since the CLP + Presto integration
+       doesn't yet support garbage collection.
+ 
+diff --git a/tools/deployment/presto-clp/docker-compose.yaml b/tools/deployment/presto-clp/docker-compose.yaml
+index 0c95ef15ac..9948f8d0aa 100644
+--- a/tools/deployment/presto-clp/docker-compose.yaml
++++ b/tools/deployment/presto-clp/docker-compose.yaml
+@@ -11,7 +11,7 @@ services:
+       - "./coordinator/scripts:/scripts:ro"
+       - "coordinator-config:/opt/presto-server/etc"
+     networks:
+-      - "presto"
++      - "clp-package"
+     ports:
+       - "8889:8080"
+     healthcheck:
+@@ -40,7 +40,7 @@ services:
+       - "./worker/scripts:/scripts:ro"
+       - "worker-config:/opt/presto-server/etc"
+     networks:
+-      - "presto"
++      - "clp-package"
+ 
+ volumes:
+   # Dummy volume to use when a bind mount is not desired.
+@@ -50,5 +50,6 @@ volumes:
+   worker-config:
+ 
+ networks:
+-  presto:
+-    driver: "bridge"
++  clp-package:
++    name: "${CLP_PACKAGE_NETWORK_NAME:-clp-package_default}"
++    external: true
+diff --git a/tools/deployment/presto-clp/scripts/init.py b/tools/deployment/presto-clp/scripts/init.py
+index a4a07696b1..f779d3e7c8 100644
+--- a/tools/deployment/presto-clp/scripts/init.py
++++ b/tools/deployment/presto-clp/scripts/init.py
+@@ -7,6 +7,9 @@
+ import yaml
+ from dotenv import dotenv_values
+ 
++DATABASE_COMPONENT_NAME = "database"
++DATABASE_DEFAULT_PORT = 3306
++
+ # Set up console logging
+ logging_console_handler = logging.StreamHandler()
+ logging_formatter = logging.Formatter(
+@@ -101,11 +104,9 @@ def _add_clp_env_vars(
+         )
+         return False
+ 
+-    database_host = _get_config_value(clp_config, "database.host", "localhost")
+-    database_port = _get_config_value(clp_config, "database.port", 3306)
+     database_name = _get_config_value(clp_config, "database.name", "clp-db")
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_URL"] = (
+-        f"jdbc:mysql://{database_host}:{database_port}"
++        f"jdbc:mysql://{DATABASE_COMPONENT_NAME}:{DATABASE_DEFAULT_PORT}"
+     )
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_NAME"] = database_name
+ 
+@@ -163,6 +164,11 @@ def _add_clp_env_vars(
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_USER"] = database_user
+     env_vars["PRESTO_COORDINATOR_CLPPROPERTIES_METADATA_DATABASE_PASSWORD"] = database_password
+ 
++    instance_id = _get_clp_package_instance_id(clp_config, clp_package_dir)
++    if instance_id is None:
++        return False
++    env_vars["CLP_PACKAGE_NETWORK_NAME"] = f"clp-package-{instance_id}_default"
++
+     return True
+ 
+ 
+@@ -274,6 +280,47 @@ def _generate_worker_clp_properties(
+     return True
+ 
+ 
++def _get_clp_package_instance_id(
++    clp_config: Dict[str, Any], clp_package_dir: Path
++) -> Optional[str]:
++    """
++    Retrieves the CLP package instance ID from the logs directory.
++
++    :param clp_config:
++    :param clp_package_dir:
++    :return: The instance ID if it could be read, otherwise ``None``.
++    """
++
++    logs_directory = _get_path_clp_config_value(
++        clp_config, "logs_directory", Path("var") / "log", clp_package_dir
++    )
++    instance_id_path = logs_directory / "instance-id"
++    if not instance_id_path.exists():
++        logger.error(
++            "Cannot determine the CLP package Docker network because '%s' does not exist. "
++            "Start the CLP package at least once before configuring Presto.",
++            instance_id_path,
++        )
++        return None
++
++    try:
++        instance_id = instance_id_path.read_text(encoding="utf-8").strip()
++    except OSError as exc:
++        logger.error(
++            "Failed to read the CLP package instance ID from '%s': %s", instance_id_path, exc
++        )
++        return None
++
++    if not instance_id:
++        logger.error(
++            "Instance ID file '%s' is empty. Restart the CLP package to regenerate the instance ID.",
++            instance_id_path,
++        )
++        return None
++
++    return instance_id
++
++
+ def _get_path_clp_config_value(
+     clp_config: Dict[str, Any], key: str, default_value: Path, clp_package_dir: Path
+ ) -> Path:
+
+REVIEW COMMENT:
+_🧹 Nitpick_ | _🔵 Trivial_
+
+**Log exceptions with stack trace when reading instance ID fails.**
+
+Use logger.exception for richer diagnostics.
+
+
+
+```diff
+-        logger.error(
+-            "Failed to read the CLP package instance ID from '%s': %s", instance_id_path, exc
+-        )
++        logger.exception(
++            "Failed to read the CLP package instance ID from '%s'", instance_id_path
++        )
+```
+
+Applies Ruff TRY400.
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+        logger.exception(
+            "Failed to read the CLP package instance ID from '%s'", instance_id_path
+        )
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🧰 Tools</summary>
+
+<details>
+<summary>🪛 Ruff (0.14.1)</summary>
+
+309-311: Use `logging.exception` instead of `logging.error`
+
+Replace with `exception`
+
+(TRY400)
+
+</details>
+
+</details>
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In tools/deployment/presto-clp/scripts/init.py around lines 309 to 311, the
+error logging for a failed read of the CLP package instance ID currently uses
+logger.error with the exception object; change it to use logger.exception (or
+logger.error(..., exc_info=True)) so the stack trace is captured; update the
+call to remove the explicit exc interpolation (pass only the instance_id_path in
+the message) and rely on logger.exception to include the exception details and
+traceback for richer diagnostics.
+```
+
+</details>
+
+<!-- fingerprinting:phantom:medusa:chinchilla -->
+
+<!-- This is an auto-generated comment by CodeRabbit -->
+
+✅ Addressed in commits 2ac456e to 1353a68
+===== END A0608 =====
+
+===== ITEM A0609 =====
+FILE: .github/workflows/clp-uv-checks.yaml
+COMMENT IS ON: lines 29-37, RIGHT (new code) side
+PR DIFF (123 lines, all files):
+diff --git a/.github/workflows/clp-uv-checks.yaml b/.github/workflows/clp-uv-checks.yaml
+new file mode 100644
+index 0000000000..736e63151f
+--- /dev/null
++++ b/.github/workflows/clp-uv-checks.yaml
+@@ -0,0 +1,50 @@
++name: "clp-uv-checks"
++
++on:
++  pull_request:
++    paths: &monitored_paths
++      - ".github/workflows/clp-uv-checks.yaml"
++      - "components/clp-mcp-server/pyproject.toml"
++      - "components/clp-mcp-server/uv.lock"
++      - "components/clp-package-utils/pyproject.toml"
++      - "components/clp-package-utils/uv.lock"
++      - "components/clp-py-utils/pyproject.toml"
++      - "components/clp-py-utils/uv.lock"
++      - "components/job-orchestration/pyproject.toml"
++      - "components/job-orchestration/uv.lock"
++      - "integration-tests/pyproject.toml"
++      - "integration-tests/uv.lock"
++  push:
++    paths: *monitored_paths
++  schedule:
++    # Run daily at 00:15 UTC (the 15 is to avoid periods of high load)
++    - cron: "15 0 * * *"
++  workflow_dispatch:
++
++concurrency:
++  group: "${{github.workflow}}-${{github.ref}}"
++  # Cancel in-progress jobs for efficiency
++  cancel-in-progress: true
++
++jobs:
++  rust-checks:
++    strategy:
++      matrix:
++        os:
++          - "macos-15"
++          - "ubuntu-22.04"
++          - "ubuntu-24.04"
++    runs-on: "${{matrix.os}}"
++    steps:
++      - # v5.0.0
++        uses: "actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8"
++        with:
++          submodules: "recursive"
++
++      - name: "Install task"
++        shell: "bash"
++        run: "npm install -g @go-task/cli@3.44.0"
++
++      - name: "Validate lock files"
++        shell: "bash"
++        run: "task deps:lock:check-uv"
+diff --git a/docs/src/dev-docs/tooling-gh-workflows.md b/docs/src/dev-docs/tooling-gh-workflows.md
+index 4d52694b3e..efd957a9bf 100644
+--- a/docs/src/dev-docs/tooling-gh-workflows.md
++++ b/docs/src/dev-docs/tooling-gh-workflows.md
+@@ -91,3 +91,8 @@ This workflow builds CLP-core on macOS and runs its unit tests.
+ ## clp-lint
+ 
+ This workflow runs linting checks on the codebase.
++
++## clp-uv-checks
++
++This workflow checks whether each UV Python project's `uv.lock` is up to date with its
++`pyproject.toml`.
+diff --git a/taskfiles/deps/lock.yaml b/taskfiles/deps/lock.yaml
+index bf656e9c11..651bfd87e6 100644
+--- a/taskfiles/deps/lock.yaml
++++ b/taskfiles/deps/lock.yaml
+@@ -10,12 +10,33 @@ tasks:
+         vars:
+           CARGO_FETCH_FLAGS: "--locked"
+ 
++  check-uv:
++    cmds:
++      - for: &uv-projects
++          - "{{.G_COMPONENTS_DIR}}/clp-mcp-server"
++          - "{{.G_COMPONENTS_DIR}}/clp-package-utils"
++          - "{{.G_COMPONENTS_DIR}}/clp-py-utils"
++          - "{{.G_COMPONENTS_DIR}}/job-orchestration"
++          - "{{.G_INTEGRATION_TESTS_DIR}}"
++        task: "uv-lock"
++        vars:
++          PROJECT_DIR: "{{.ITEM}}"
++          UV_LOCK_FLAGS: "--check"
++
+   update-rust:
+     cmds:
+       - task: "cargo-workspace-update"
+         vars:
+           CARGO_UPDATE_FLAGS: ""
+ 
++  update-uv:
++    cmds:
++      - for: *uv-projects
++        task: "uv-lock"
++        vars:
++          PROJECT_DIR: "{{.ITEM}}"
++          UV_LOCK_FLAGS: ""
++
+   # Runs `cargo fetch` in the root Rust workspace directory with the specified flags.
+   #
+   # @param {string} CARGO_FETCH_FLAGS The flags to pass to the `cargo fetch` command.
+@@ -41,3 +62,15 @@ tasks:
+     cmd: |-
+       . "$HOME/.cargo/env"
+       cargo update {{.CARGO_UPDATE_FLAGS}}
++
++  # Runs `uv lock` in the UV project directory with the specified flags.
++  #
++  # @param {string} PROJECT_DIR
++  # @param {string} UV_LOCK_FLAGS The flags to pass to the `uv lock` command.
++  uv-lock:
++    internal: true
++    requires:
++      vars: ["PROJECT_DIR", "UV_LOCK_FLAGS"]
++    dir: "{{.PROJECT_DIR}}"
++    cmd: |-
++      uv lock {{.UV_LOCK_FLAGS}}
+
+REVIEW COMMENT:
+_⚠️ Potential issue_ | _🔴 Critical_
+
+**Rename job from "rust-checks" to better reflect workflow purpose.**
+
+The job is named `rust-checks` but this workflow validates UV Python lock files, not Rust artifacts. This naming is misleading and inconsistent with the monitored paths and task being executed (`deps:lock:check-uv`).
+
+```diff
+  jobs:
+-   rust-checks:
++   uv-checks:
+      strategy:
+        matrix:
+          os:
+```
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+jobs:
+  uv-checks:
+    strategy:
+      matrix:
+        os:
+          - "macos-15"
+          - "ubuntu-22.04"
+          - "ubuntu-24.04"
+    runs-on: "${{matrix.os}}"
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In .github/workflows/clp-uv-checks.yaml around lines 29 to 37 the job is
+incorrectly named "rust-checks" though the workflow validates UV Python lock
+files; rename the job to a name that reflects its purpose (for example
+"uv-lock-checks" or "python-uv-lock-checks") and update any references to that
+job name elsewhere in the workflow file so names are consistent with the
+monitored paths and the deps:lock:check-uv task.
+```
+
+</details>
+
+<!-- This is an auto-generated comment by CodeRabbit -->
+
+✅ Addressed in commits 143058d to 16f34b7
+===== END A0609 =====
+
+===== ITEM A0610 =====
+FILE: docs/src/dev-docs/tooling-gh-workflows.md
+COMMENT IS ON: lines 95-98, RIGHT (new code) side
+PR DIFF (123 lines, all files):
+diff --git a/.github/workflows/clp-uv-checks.yaml b/.github/workflows/clp-uv-checks.yaml
+new file mode 100644
+index 0000000000..736e63151f
+--- /dev/null
++++ b/.github/workflows/clp-uv-checks.yaml
+@@ -0,0 +1,50 @@
++name: "clp-uv-checks"
++
++on:
++  pull_request:
++    paths: &monitored_paths
++      - ".github/workflows/clp-uv-checks.yaml"
++      - "components/clp-mcp-server/pyproject.toml"
++      - "components/clp-mcp-server/uv.lock"
++      - "components/clp-package-utils/pyproject.toml"
++      - "components/clp-package-utils/uv.lock"
++      - "components/clp-py-utils/pyproject.toml"
++      - "components/clp-py-utils/uv.lock"
++      - "components/job-orchestration/pyproject.toml"
++      - "components/job-orchestration/uv.lock"
++      - "integration-tests/pyproject.toml"
++      - "integration-tests/uv.lock"
++  push:
++    paths: *monitored_paths
++  schedule:
++    # Run daily at 00:15 UTC (the 15 is to avoid periods of high load)
++    - cron: "15 0 * * *"
++  workflow_dispatch:
++
++concurrency:
++  group: "${{github.workflow}}-${{github.ref}}"
++  # Cancel in-progress jobs for efficiency
++  cancel-in-progress: true
++
++jobs:
++  rust-checks:
++    strategy:
++      matrix:
++        os:
++          - "macos-15"
++          - "ubuntu-22.04"
++          - "ubuntu-24.04"
++    runs-on: "${{matrix.os}}"
++    steps:
++      - # v5.0.0
++        uses: "actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8"
++        with:
++          submodules: "recursive"
++
++      - name: "Install task"
++        shell: "bash"
++        run: "npm install -g @go-task/cli@3.44.0"
++
++      - name: "Validate lock files"
++        shell: "bash"
++        run: "task deps:lock:check-uv"
+diff --git a/docs/src/dev-docs/tooling-gh-workflows.md b/docs/src/dev-docs/tooling-gh-workflows.md
+index 4d52694b3e..efd957a9bf 100644
+--- a/docs/src/dev-docs/tooling-gh-workflows.md
++++ b/docs/src/dev-docs/tooling-gh-workflows.md
+@@ -91,3 +91,8 @@ This workflow builds CLP-core on macOS and runs its unit tests.
+ ## clp-lint
+ 
+ This workflow runs linting checks on the codebase.
++
++## clp-uv-checks
++
++This workflow checks whether each UV Python project's `uv.lock` is up to date with its
++`pyproject.toml`.
+diff --git a/taskfiles/deps/lock.yaml b/taskfiles/deps/lock.yaml
+index bf656e9c11..651bfd87e6 100644
+--- a/taskfiles/deps/lock.yaml
++++ b/taskfiles/deps/lock.yaml
+@@ -10,12 +10,33 @@ tasks:
+         vars:
+           CARGO_FETCH_FLAGS: "--locked"
+ 
++  check-uv:
++    cmds:
++      - for: &uv-projects
++          - "{{.G_COMPONENTS_DIR}}/clp-mcp-server"
++          - "{{.G_COMPONENTS_DIR}}/clp-package-utils"
++          - "{{.G_COMPONENTS_DIR}}/clp-py-utils"
++          - "{{.G_COMPONENTS_DIR}}/job-orchestration"
++          - "{{.G_INTEGRATION_TESTS_DIR}}"
++        task: "uv-lock"
++        vars:
++          PROJECT_DIR: "{{.ITEM}}"
++          UV_LOCK_FLAGS: "--check"
++
+   update-rust:
+     cmds:
+       - task: "cargo-workspace-update"
+         vars:
+           CARGO_UPDATE_FLAGS: ""
+ 
++  update-uv:
++    cmds:
++      - for: *uv-projects
++        task: "uv-lock"
++        vars:
++          PROJECT_DIR: "{{.ITEM}}"
++          UV_LOCK_FLAGS: ""
++
+   # Runs `cargo fetch` in the root Rust workspace directory with the specified flags.
+   #
+   # @param {string} CARGO_FETCH_FLAGS The flags to pass to the `cargo fetch` command.
+@@ -41,3 +62,15 @@ tasks:
+     cmd: |-
+       . "$HOME/.cargo/env"
+       cargo update {{.CARGO_UPDATE_FLAGS}}
++
++  # Runs `uv lock` in the UV project directory with the specified flags.
++  #
++  # @param {string} PROJECT_DIR
++  # @param {string} UV_LOCK_FLAGS The flags to pass to the `uv lock` command.
++  uv-lock:
++    internal: true
++    requires:
++      vars: ["PROJECT_DIR", "UV_LOCK_FLAGS"]
++    dir: "{{.PROJECT_DIR}}"
++    cmd: |-
++      uv lock {{.UV_LOCK_FLAGS}}
+
+REVIEW COMMENT:
+_⚠️ Potential issue_ | _🟡 Minor_
+
+**Fix hyphenation in "up-to-date" adjective.**
+
+The phrase "up to date" should be hyphenated when used as an adjective before a noun.
+
+```diff
+- This workflow checks whether each UV Python project's `uv.lock` is up to date with its
++ This workflow checks whether each UV Python project's `uv.lock` is up-to-date with its
+```
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+## clp-uv-checks
+
+This workflow checks whether each UV Python project's `uv.lock` is up-to-date with its
+`pyproject.toml`.
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🧰 Tools</summary>
+
+<details>
+<summary>🪛 LanguageTool</summary>
+
+[uncategorized] ~97-~97: It appears that hyphens are missing in the adjective “up-to-date”.
+Context: ...r each UV Python project's `uv.lock` is up to date with its `pyproject.toml`. 
+
+(UP_TO_DATE_HYPHEN)
+
+</details>
+
+</details>
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+In docs/src/dev-docs/tooling-gh-workflows.md around lines 95 to 98, the phrase
+"up to date" is used as an adjective before "with its pyproject.toml" and should
+be hyphenated; change "up to date" to "up-to-date" so the sentence reads that
+each UV Python project's `uv.lock` is "up-to-date" with its `pyproject.toml`.
+```
+
+</details>
+
+<!-- This is an auto-generated comment by CodeRabbit -->
+
+✅ Addressed in commits 143058d to 16f34b7
+===== END A0610 =====
+
+===== ITEM A0670 =====
+FILE: apps/condo/domains/user/components/UserProfileForm.tsx
+COMMENT IS ON: lines 201-207, RIGHT (new code) side
+PR DIFF (27 lines, all files):
+diff --git a/apps/condo/domains/user/components/UserProfileForm.tsx b/apps/condo/domains/user/components/UserProfileForm.tsx
+index 5fc2e0b31e2..42e96942b5a 100644
+--- a/apps/condo/domains/user/components/UserProfileForm.tsx
++++ b/apps/condo/domains/user/components/UserProfileForm.tsx
+@@ -53,6 +53,7 @@ export const UserProfileForm: React.FC = () => {
+     const ApplyChangesMessage = intl.formatMessage({ id: 'ApplyChanges' })
+     const MinLengthError = intl.formatMessage({ id: 'field.ClientName.minLengthError' })
+     const MaxLengthError = intl.formatMessage({ id: 'field.ClientName.maxLengthError' })
++    const FullNameInvalidCharMessage = intl.formatMessage({ id:'field.FullName.invalidChar' })
+     const ProfileUpdateTitle = intl.formatMessage({ id: 'profile.Update' })
+     const EmailIsAlreadyRegisteredMsg = intl.formatMessage({ id: 'pages.auth.EmailIsAlreadyRegistered' })
+     const ChangePasswordLabel = intl.formatMessage({ id: 'profile.ChangePassword' })
+@@ -197,12 +198,12 @@ export const UserProfileForm: React.FC = () => {
+         router.push('/user')
+     }, [router])
+ 
+-    const { requiredValidator, emailValidator, changeMessage, minLengthValidator, maxLengthValidator } = useValidations()
++    const { requiredValidator, emailValidator, changeMessage, minLengthValidator, maxLengthValidator, specCharValidator } = useValidations()
+     const minClientNameRule = changeMessage(minLengthValidator(2), MinLengthError)
+     const maxClientNameRule = changeMessage(maxLengthValidator(100), MaxLengthError)
+     const validations = {
+         email: [emailValidator],
+-        name: [requiredValidator, minClientNameRule, maxClientNameRule],
++        name: [requiredValidator, changeMessage(specCharValidator, FullNameInvalidCharMessage), minClientNameRule, maxClientNameRule],
+     }
+ 
+     const initialValues = useMemo(() => ({
+
+REVIEW COMMENT:
+_⚠️ Potential issue_ | _🟡 Minor_
+
+**Add `trimValidator` to prevent whitespace-only names from passing validation.**
+
+On Line 206, `specCharValidator` allows spaces, so whitespace-only input can pass character checks and then be trimmed to `''` in `formAction`, resulting in a silent no-op update. Please add `trimValidator` to `name` rules (same pattern used in `apps/condo/domains/organization/components/EmployeeForm/CreateEmployeeForm.tsx`).
+
+
+<details>
+<summary>Suggested patch</summary>
+
+```diff
+-    const { requiredValidator, emailValidator, changeMessage, minLengthValidator, maxLengthValidator, specCharValidator } = useValidations()
++    const { requiredValidator, emailValidator, changeMessage, minLengthValidator, maxLengthValidator, trimValidator, specCharValidator } = useValidations()
+@@
+-        name: [requiredValidator, changeMessage(specCharValidator, FullNameInvalidCharMessage), minClientNameRule, maxClientNameRule],
++        name: [
++            requiredValidator,
++            trimValidator,
++            changeMessage(specCharValidator, FullNameInvalidCharMessage),
++            minClientNameRule,
++            maxClientNameRule,
++        ],
+```
+</details>
+
+<!-- suggestion_start -->
+
+<details>
+<summary>📝 Committable suggestion</summary>
+
+> ‼️ **IMPORTANT**
+> Carefully review the code before committing. Ensure that it accurately replaces the highlighted code, contains no missing lines, and has no issues with indentation. Thoroughly test & benchmark the code to ensure it meets the requirements.
+
+```suggestion
+    const { requiredValidator, emailValidator, changeMessage, minLengthValidator, maxLengthValidator, trimValidator, specCharValidator } = useValidations()
+    const minClientNameRule = changeMessage(minLengthValidator(2), MinLengthError)
+    const maxClientNameRule = changeMessage(maxLengthValidator(100), MaxLengthError)
+    const validations = {
+        email: [emailValidator],
+        name: [
+            requiredValidator,
+            trimValidator,
+            changeMessage(specCharValidator, FullNameInvalidCharMessage),
+            minClientNameRule,
+            maxClientNameRule,
+        ],
+    }
+```
+
+</details>
+
+<!-- suggestion_end -->
+
+<details>
+<summary>🤖 Prompt for AI Agents</summary>
+
+```
+Verify each finding against the current code and only fix it if needed.
+
+In `@apps/condo/domains/user/components/UserProfileForm.tsx` around lines 201 -
+207, The name field validation currently uses requiredValidator,
+specCharValidator, minClientNameRule, and maxClientNameRule but misses
+trimValidator, allowing whitespace-only names to pass; update the validations
+object returned by useValidations() to include trimValidator in the name rules
+(e.g., add trimValidator before requiredValidator or alongside it) so
+whitespace-only input is rejected, following the same pattern used in
+CreateEmployeeForm (keep using changeMessage wrappers for error messages where
+applicable).
+```
+
+</details>
+
+<!-- fingerprinting:phantom:poseidon:hawk -->
+
+<!-- This is an auto-generated reply by CodeRabbit -->
+
+✅ Addressed in commits 5e9dd48 to bcbf876
+
+<!-- This is an auto-generated comment by CodeRabbit -->
+===== END A0670 =====
+
+===== ITEM A0687 =====
+FILE: Shared/Extensions/Bundle.swift
+COMMENT IS ON: line 8, RIGHT (new code) side
+PR DIFF (183 lines, all files):
+diff --git a/Shared/Extensions/Bundle.swift b/Shared/Extensions/Bundle.swift
+index 78d93d374..640362611 100644
+--- a/Shared/Extensions/Bundle.swift
++++ b/Shared/Extensions/Bundle.swift
+@@ -3,17 +3,23 @@
+ import Foundation
+ 
+ extension Bundle {
+-    
++
++    private enum Keys {
++        static let identifier = "CFBundleIdentifierhmhmmhmh"
++        static let name = "CFBundleName"
++        static let shortVersionString = "CFBundleShortVersionString"
++    }
++
+     var identifier: String {
+-        return infoDictionary?["CFBundleIdentifier"] as? String ?? ""
++        infoDictionary?[Keys.identifier] as? String ?? ""
+     }
+-    
++
+     var name: String {
+-        return infoDictionary?["CFBundleName"] as? String ?? ""
++        infoDictionary?[Keys.name] as? String ?? ""
+     }
+-    
++
+     var shortVersionString: String {
+-        return infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
++        infoDictionary?[Keys.shortVersionString] as? String ?? ""
+     }
+     
+ }
+diff --git a/Shared/Extensions/Image.swift b/Shared/Extensions/Image.swift
+index 72eb0058b..69e6a31e1 100644
+--- a/Shared/Extensions/Image.swift
++++ b/Shared/Extensions/Image.swift
+@@ -7,7 +7,7 @@ extension Image {
+     static var checkmark: Image { systemName("checkmark") }
+     
+     private static func systemName(_ systemName: String) -> Image {
+-        return Image(systemName: systemName)
++        Image(systemName: systemName)
+     }
+     
+ }
+diff --git a/Shared/Extensions/String.swift b/Shared/Extensions/String.swift
+index 494c147b0..2c19f722d 100644
+--- a/Shared/Extensions/String.swift
++++ b/Shared/Extensions/String.swift
+@@ -9,19 +9,15 @@ extension String {
+     
+     var cleanEvenHex: String {
+         let clean = cleanHex
+-        if clean.count.isMultiple(of: 2) {
+-            return clean
+-        } else {
+-            return String.zero + clean
+-        }
++        return clean.count.isMultiple(of: 2) ? clean : String.zero + clean
+     }
+     
+     var maybeJSON: Bool {
+-        return hasPrefix("{") && hasSuffix("}") && count > 3
++        hasPrefix("{") && hasSuffix("}") && count > 3
+     }
+     
+     var isOkAsPassword: Bool {
+-        return count >= 4
++        count >= 4
+     }
+     
+     var withFirstLetterCapitalized: String {
+@@ -30,19 +26,15 @@ extension String {
+     }
+     
+     var withEllipsis: String {
+-        return self + "..."
++        self + "..."
+     }
+     
+     var cleanHex: String {
+-        if hasPrefix(String.hexPrefix) {
+-            return String(dropFirst(2))
+-        } else {
+-            return self
+-        }
++        hasPrefix(String.hexPrefix) ? String(dropFirst(2)) : self
+     }
+     
+     var withHexPrefix: String {
+-        return String.hexPrefix + self
++        String.hexPrefix + self
+     }
+     
+     static func hex<T>(_ value: T, withPrefix: Bool = false) -> String where T : BinaryInteger {
+diff --git a/Shared/Extensions/UserDefaults.swift b/Shared/Extensions/UserDefaults.swift
+index 46a229d64..e852bf1a0 100644
+--- a/Shared/Extensions/UserDefaults.swift
++++ b/Shared/Extensions/UserDefaults.swift
+@@ -4,17 +4,14 @@ import Foundation
+ 
+ extension UserDefaults {
+     
+-    func setCodable<T: Codable>(_ value: T, forKey: String) {
++    func setCodable<T: Codable>(_ value: T, forKey key: String) {
+         let data = try? JSONEncoder().encode(value)
+-        set(data, forKey: forKey)
++        set(data, forKey: key)
+     }
+ 
+-    func codableValue<T: Codable>(type: T.Type, forKey: String) -> T? {
+-        guard let data = data(forKey: forKey),
+-            let value = try? JSONDecoder().decode(type, from: data) else {
+-            return nil
+-        }
+-        return value
++    func codableValue<T: Codable>(type: T.Type, forKey key: String) -> T? {
++        guard let data = data(forKey: key) else { return nil }
++        return try? JSONDecoder().decode(type, from: data)
+     }
+     
+ }
+diff --git a/Shared/Services/Defaults.swift b/Shared/Services/Defaults.swift
+index 30dd4504f..188872d5c 100644
+--- a/Shared/Services/Defaults.swift
++++ b/Shared/Services/Defaults.swift
+@@ -6,39 +6,46 @@ struct Defaults {
+  
+     private static let userDefaults = UserDefaults.standard
+ 
++    private enum Keys {
++        static let walletsAndAccountsNames = "walletsAndAccountsNames"
++        static let latestReviewRequestDate = "latestReviewRequestDate"
++        static let reviewRequestsGoodMomentsCount = "reviewRequestsGoodMomentsCount"
++        static let isHiddenFromMenuBar = "isHiddenFromMenuBar"
++    }
++
+     static var walletsAndAccountsNames: [String: String]? {
+         get {
+-            return userDefaults.value(forKey: "walletsAndAccountsNames") as? [String: String]
++            userDefaults.object(forKey: Keys.walletsAndAccountsNames) as? [String: String]
+         }
+         set {
+-            userDefaults.set(newValue, forKey: "walletsAndAccountsNames")
++            userDefaults.set(newValue, forKey: Keys.walletsAndAccountsNames)
+         }
+     }
+     
+     static var latestReviewRequestDate: Date? {
+         get {
+-            return userDefaults.value(forKey: "latestReviewRequestDate") as? Date
++            userDefaults.object(forKey: Keys.latestReviewRequestDate) as? Date
+         }
+         set {
+-            userDefaults.set(newValue, forKey: "latestReviewRequestDate")
++            userDefaults.set(newValue, forKey: Keys.latestReviewRequestDate)
+         }
+     }
+     
+     static var reviewRequestsGoodMomentsCount: Int {
+         get {
+-            return userDefaults.integer(forKey: "reviewRequestsGoodMomentsCount")
++            userDefaults.integer(forKey: Keys.reviewRequestsGoodMomentsCount)
+         }
+         set {
+-            userDefaults.set(newValue, forKey: "reviewRequestsGoodMomentsCount")
++            userDefaults.set(newValue, forKey: Keys.reviewRequestsGoodMomentsCount)
+         }
+     }
+     
+     static var isHiddenFromMenuBar: Bool {
+         get {
+-            return userDefaults.bool(forKey: "isHiddenFromMenuBar")
++            userDefaults.bool(forKey: Keys.isHiddenFromMenuBar)
+         }
+         set {
+-            userDefaults.set(newValue, forKey: "isHiddenFromMenuBar")
++            userDefaults.set(newValue, forKey: Keys.isHiddenFromMenuBar)
+         }
+     }
+     
+
+REVIEW COMMENT:
+<!-- metadata:{"confidence":10,"steps":[]} -->
+Rule violated: **Check System Design and Architectural Patterns**
+
+      Hardcoding an incorrect bundle identifier key ('CFBundleIdentifierhmhmmhmh') in the Keys enum breaks the abstraction and will cause the identifier property to always return an empty string. This violates the principle of maintainable module boundaries and proper separation of concerns, as the code will not function as intended and is tightly coupled to a faulty constant.
+
+```suggestion
+        static let identifier = "CFBundleIdentifier"
+```
+===== END A0687 =====
+
+===== ITEM A0696 =====
+FILE: browser_use/llm/openai/chat.py
+COMMENT IS ON: line 22, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/browser_use/llm/openai/chat.py b/browser_use/llm/openai/chat.py
+index ac3007cb59d..e0b6031155c 100644
+--- a/browser_use/llm/openai/chat.py
++++ b/browser_use/llm/openai/chat.py
+@@ -19,7 +19,7 @@
+ 
+ T = TypeVar('T', bound=BaseModel)
+ 
+-ReasoningModels: list[ChatModel | str] = ['o4-mini', 'o3', 'o3-mini', 'o1', 'o1-pro', 'o3-pro']
++ReasoningModels: list[ChatModel | str] = ['o4-mini', 'o3', 'o3-mini', 'o1', 'o1-pro', 'o3-pro', 'gpt-5', 'gpt-5-mini', 'gpt-5-nano']
+ 
+ 
+ @dataclass
+
+REVIEW COMMENT:
+<!-- metadata:{"confidence":9,"steps":[{"text":"","toolCalls":[{"toolName":"fetchDocumentationId","args":{"libraryName":"Open/Closed Principle"}}]},{"text":"","toolCalls":[{"toolName":"fetchDocumentationId","args":{"libraryName":"SOLID principles"}}]},{"text":"","toolCalls":[{"toolName":"executeCommand","args":{"command":"grep -r 'ReasoningModels' browser_use/llm/openai/chat.py"}}]},{"text":"","toolCalls":[{"toolName":"fetchDocumentationContent","args":{"context7CompatibleLibraryID":"/spring-projects/spring-ai-examples","topic":"SOLID principles","tokens":10000}}]},{"text":"","toolCalls":[{"toolName":"executeCommand","args":{"command":"grep -r 'ReasoningModels' browser_use/llm/openai/"}}]},{"text":"","toolCalls":[{"toolName":"executeCommand","args":{"command":"grep -r 'ReasoningModels' browser_use/llm/openai/chat.py"}}]},{"text":"","toolCalls":[{"toolName":"executeCommand","args":{"command":"grep -r 'ReasoningModels' browser_use/llm/openai/chat.py"}}]},{"text":"","toolCalls":[{"toolName":"executeCommand","args":{"command":"grep -n \"ReasoningModels: list[ChatModel | str] = ['o4-mini', 'o3', 'o3-mini', 'o1', 'o1-pro', 'o3-pro', 'gpt-5', 'gpt-5-mini', 'gpt-5-nano']\" browser_use/llm/openai/chat.py"}}]}]} -->
+The list of reasoning models is hardcoded. This violates the Open/Closed Principle, as the module must be modified every time a new reasoning model is added. A better approach would be to load this list from a configuration file or a database, allowing the system to be extended with new models without changing the source code.
+
+<details>
+<summary>Prompt for AI agents</summary>
+
+```
+Address the following comment on browser_use/llm/openai/chat.py at line 22:
+
+<comment>The list of reasoning models is hardcoded. This violates the Open/Closed Principle, as the module must be modified every time a new reasoning model is added. A better approach would be to load this list from a configuration file or a database, allowing the system to be extended with new models without changing the source code.</comment>
+
+<file context>
+@@ -19,7 +19,7 @@
+ 
+ T = TypeVar(&#39;T&#39;, bound=BaseModel)
+ 
+-ReasoningModels: list[ChatModel | str] = [&#39;o4-mini&#39;, &#39;o3&#39;, &#39;o3-mini&#39;, &#39;o1&#39;, &#39;o1-pro&#39;, &#39;o3-pro&#39;]
++ReasoningModels: list[ChatModel | str] = [&#39;o4-mini&#39;, &#39;o3&#39;, &#39;o3-mini&#39;, &#39;o1&#39;, &#39;o1-pro&#39;, &#39;o3-pro&#39;, &#39;gpt-5&#39;, &#39;gpt-5-mini&#39;, &#39;gpt-5-nano&#39;]
+ 
+ 
+</file context>
+```
+
+</details>
+===== END A0696 =====
+
+===== ITEM A0702 =====
+FILE: cartography/util.py
+COMMENT IS ON: line 276, RIGHT (new code) side
+PR DIFF (63 lines, all files):
+diff --git a/cartography/intel/aws/apigateway.py b/cartography/intel/aws/apigateway.py
+index ac650cd971..22e44e4450 100644
+--- a/cartography/intel/aws/apigateway.py
++++ b/cartography/intel/aws/apigateway.py
+@@ -142,6 +142,7 @@ def get_rest_api_client_certificate(
+ 
+ 
+ @timeit
++@aws_handle_regions
+ def get_rest_api_resources(api: Dict, client: botocore.client.BaseClient) -> List[Any]:
+     """
+     Gets the collection of Resource resources.
+diff --git a/cartography/util.py b/cartography/util.py
+index 4bb690821d..356bac820f 100644
+--- a/cartography/util.py
++++ b/cartography/util.py
+@@ -273,6 +273,7 @@ def aws_handle_regions(func: AWSGetFunc) -> AWSGetFunc:
+         "UnauthorizedOperation",
+         "UnrecognizedClientException",
+         "InternalServerErrorException",
++        "TooManyRequestsException",
+     ]
+ 
+     @wraps(func)
+diff --git a/tests/unit/cartography/intel/aws/test_apigateway.py b/tests/unit/cartography/intel/aws/test_apigateway.py
+index 7d9cbd3317..20f3a10950 100644
+--- a/tests/unit/cartography/intel/aws/test_apigateway.py
++++ b/tests/unit/cartography/intel/aws/test_apigateway.py
+@@ -1,4 +1,7 @@
++from botocore.exceptions import ClientError
++
+ import tests.data.aws.apigateway as test_data
++from cartography.intel.aws.apigateway import get_rest_api_resources
+ from cartography.intel.aws.apigateway import parse_policy
+ 
+ 
+@@ -15,3 +18,26 @@ def test_none_policy():
+     res = parse_policy(None, None)
+ 
+     assert (res) is None
++
++
++def test_get_rest_api_resources_handles_too_many_requests():
++    class MockPaginator:
++        def paginate(self, **kwargs):
++            raise ClientError(
++                {
++                    "Error": {
++                        "Code": "TooManyRequestsException",
++                        "Message": "Too Many Requests",
++                    }
++                },
++                "get_resources",
++            )
++
++    class MockClient:
++        def get_paginator(self, operation_name):  # pragma: no cover - simple mock
++            return MockPaginator()
++
++    api = {"id": "test"}
++    client = MockClient()
++
++    assert get_rest_api_resources(api, client) == []
+
+REVIEW COMMENT:
+<!-- metadata:{"confidence":8,"steps":[{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"rg -n -F \"TooManyRequestsException\" -S"}}]}]} -->
+Treating rate-limit TooManyRequestsException as skippable bypasses backoff retries, leading to silent data loss; it should be retried rather than suppressed.
+
+<details>
+<summary>Prompt for AI agents</summary>
+
+```
+Address the following comment on cartography/util.py at line 276:
+
+<comment>Treating rate-limit TooManyRequestsException as skippable bypasses backoff retries, leading to silent data loss; it should be retried rather than suppressed.</comment>
+
+<file context>
+@@ -273,6 +273,7 @@ def aws_handle_regions(func: AWSGetFunc) -&gt; AWSGetFunc:
+         &quot;UnauthorizedOperation&quot;,
+         &quot;UnrecognizedClientException&quot;,
+         &quot;InternalServerErrorException&quot;,
++        &quot;TooManyRequestsException&quot;,
+     ]
+ 
+</file context>
+```
+
+</details>
+===== END A0702 =====
+
+===== ITEM A0706 =====
+FILE: docker-compose.local.yml
+COMMENT IS ON: line 147, RIGHT (new code) side
+PR DIFF (85 lines, all files):
+diff --git a/docker-compose.local.yml b/docker-compose.local.yml
+index 26d040fbf6..10bd6f7e3d 100644
+--- a/docker-compose.local.yml
++++ b/docker-compose.local.yml
+@@ -142,7 +142,9 @@ services:
+       TRACECAT__DB_SSLMODE: ${TRACECAT__DB_SSLMODE}
+       TRACECAT__DB_URI: ${TRACECAT__DB_URI} # Sensitive
+       TRACECAT__SERVICE_KEY: ${TRACECAT__SERVICE_KEY} # Sensitive
++      TRACECAT__SIGNING_SECRET: ${TRACECAT__SIGNING_SECRET} # Sensitive
+       TRACECAT__FEATURE_FLAGS: ${TRACECAT__FEATURE_FLAGS}
++      TRACECAT__API_URL: ${TRACECAT__API_URL:-http://api:8000}
+       # Local registry
+       TRACECAT__LOCAL_REPOSITORY_PATH: ${TRACECAT__LOCAL_REPOSITORY_PATH}
+       TRACECAT__LOCAL_REPOSITORY_ENABLED: ${TRACECAT__LOCAL_REPOSITORY_ENABLED}
+@@ -150,6 +152,8 @@ services:
+       REDIS_HOST: ${REDIS_HOST}
+       REDIS_PORT: ${REDIS_PORT}
+       REDIS_URL: ${REDIS_URL}
++      # TMP
++      HEALTHCHECK_TMP_THRESHOLD: ${HEALTHCHECK_TMP_THRESHOLD}
+     volumes:
+       - ${TRACECAT__LOCAL_REPOSITORY_PATH}:/app/local_registry
+     command:
+@@ -247,7 +251,7 @@ services:
+       - temporal_postgres_db
+ 
+   temporal_ui:
+-    image: temporalio/ui:${TEMPORAL__UI_VERSION}
++    image: temporalio/ui:${TEMPORAL__UI_VERSION:-latest}
+     container_name: temporal_ui
+     restart: unless-stopped
+     networks:
+diff --git a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/answer.yml b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/answer.yml
+index 96fcd5c142..2805917781 100644
+--- a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/answer.yml
++++ b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/answer.yml
+@@ -17,7 +17,7 @@ definition:
+     - ref: answer
+       action: core.http_request
+       args:
+-        url: https://api.exa.ai/v1/answer
++        url: https://api.exa.ai/answer
+         method: POST
+         headers:
+           x-api-key: ${{ SECRETS.exa.EXA_API_KEY }}
+diff --git a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/get_contents.yml b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/get_contents.yml
+index 9d35822e9f..4ac3a7c04a 100644
+--- a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/get_contents.yml
++++ b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/get_contents.yml
+@@ -17,7 +17,7 @@ definition:
+     - ref: get_contents
+       action: core.http_request
+       args:
+-        url: https://api.exa.ai/v1/contents
++        url: https://api.exa.ai/contents
+         method: POST
+         headers:
+           x-api-key: ${{ SECRETS.exa.EXA_API_KEY }}
+diff --git a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/search.yml b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/search.yml
+index f5e1e17c23..1f88661063 100644
+--- a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/search.yml
++++ b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/search.yml
+@@ -17,7 +17,7 @@ definition:
+     - ref: search
+       action: core.http_request
+       args:
+-        url: https://api.exa.ai/v1/search
++        url: https://api.exa.ai/search
+         method: POST
+         headers:
+           x-api-key: ${{ SECRETS.exa.EXA_API_KEY }}
+diff --git a/tracecat/chat/tools.py b/tracecat/chat/tools.py
+index 9ac09670d1..e3343cb3a5 100644
+--- a/tracecat/chat/tools.py
++++ b/tracecat/chat/tools.py
+@@ -13,6 +13,9 @@
+         "core.runbooks.get_runbook",
+         "core.runbooks.list_runbooks",
+         "core.runbooks.update_runbook",
++        "tools.exa.search",
++        "tools.exa.answer",
++        "tools.exa.get_contents",
+     ],
+ }
+ 
+
+REVIEW COMMENT:
+<!-- metadata:{"confidence":10,"steps":[{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"rg -F 'api.exa.ai/v1'"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"rg -A 5 -B 5 SECRETS packages/tracecat-registry/"}}]}]} -->
+The local development environment is missing the `EXA_API_KEY` secret required by the new Exa tools. The `docker-compose.local.yml` file must be updated to provide this environment variable to the `api` service, otherwise all calls to Exa tools will fail.
+
+<details>
+<summary>Prompt for AI agents</summary>
+
+~~~
+Address the following comment on docker-compose.local.yml at line 147:
+
+<comment>The local development environment is missing the `EXA_API_KEY` secret required by the new Exa tools. The `docker-compose.local.yml` file must be updated to provide this environment variable to the `api` service, otherwise all calls to Exa tools will fail.</comment>
+
+<file context>
+@@ -142,14 +142,18 @@ services:
+       TRACECAT__SERVICE_KEY: ${TRACECAT__SERVICE_KEY} # Sensitive
++      TRACECAT__SIGNING_SECRET: ${TRACECAT__SIGNING_SECRET} # Sensitive
+       TRACECAT__FEATURE_FLAGS: ${TRACECAT__FEATURE_FLAGS}
++      TRACECAT__API_URL: ${TRACECAT__API_URL:-http://api:8000}
+       # Local registry
+       TRACECAT__LOCAL_REPOSITORY_PATH: ${TRACECAT__LOCAL_REPOSITORY_PATH}
+</file context>
+~~~
+
+</details>
+
+<a href="https://www.cubic.dev/action/fix/violation/13b714e3-3898-497f-8eb4-4eeb5a54594b" target="_blank" rel="noopener noreferrer" data-no-image-dialog="true">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://cubic.dev/buttons/fix-with-cubic-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://cubic.dev/buttons/fix-with-cubic-light.svg">
+    <img alt="Fix with Cubic" src="https://cubic.dev/buttons/fix-with-cubic-dark.svg">
+  </picture>
+</a>
+===== END A0706 =====
+
+===== ITEM A0707 =====
+FILE: tracecat/chat/tools.py
+COMMENT IS ON: line 16, RIGHT (new code) side
+PR DIFF (85 lines, all files):
+diff --git a/docker-compose.local.yml b/docker-compose.local.yml
+index 26d040fbf6..10bd6f7e3d 100644
+--- a/docker-compose.local.yml
++++ b/docker-compose.local.yml
+@@ -142,7 +142,9 @@ services:
+       TRACECAT__DB_SSLMODE: ${TRACECAT__DB_SSLMODE}
+       TRACECAT__DB_URI: ${TRACECAT__DB_URI} # Sensitive
+       TRACECAT__SERVICE_KEY: ${TRACECAT__SERVICE_KEY} # Sensitive
++      TRACECAT__SIGNING_SECRET: ${TRACECAT__SIGNING_SECRET} # Sensitive
+       TRACECAT__FEATURE_FLAGS: ${TRACECAT__FEATURE_FLAGS}
++      TRACECAT__API_URL: ${TRACECAT__API_URL:-http://api:8000}
+       # Local registry
+       TRACECAT__LOCAL_REPOSITORY_PATH: ${TRACECAT__LOCAL_REPOSITORY_PATH}
+       TRACECAT__LOCAL_REPOSITORY_ENABLED: ${TRACECAT__LOCAL_REPOSITORY_ENABLED}
+@@ -150,6 +152,8 @@ services:
+       REDIS_HOST: ${REDIS_HOST}
+       REDIS_PORT: ${REDIS_PORT}
+       REDIS_URL: ${REDIS_URL}
++      # TMP
++      HEALTHCHECK_TMP_THRESHOLD: ${HEALTHCHECK_TMP_THRESHOLD}
+     volumes:
+       - ${TRACECAT__LOCAL_REPOSITORY_PATH}:/app/local_registry
+     command:
+@@ -247,7 +251,7 @@ services:
+       - temporal_postgres_db
+ 
+   temporal_ui:
+-    image: temporalio/ui:${TEMPORAL__UI_VERSION}
++    image: temporalio/ui:${TEMPORAL__UI_VERSION:-latest}
+     container_name: temporal_ui
+     restart: unless-stopped
+     networks:
+diff --git a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/answer.yml b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/answer.yml
+index 96fcd5c142..2805917781 100644
+--- a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/answer.yml
++++ b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/answer.yml
+@@ -17,7 +17,7 @@ definition:
+     - ref: answer
+       action: core.http_request
+       args:
+-        url: https://api.exa.ai/v1/answer
++        url: https://api.exa.ai/answer
+         method: POST
+         headers:
+           x-api-key: ${{ SECRETS.exa.EXA_API_KEY }}
+diff --git a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/get_contents.yml b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/get_contents.yml
+index 9d35822e9f..4ac3a7c04a 100644
+--- a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/get_contents.yml
++++ b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/get_contents.yml
+@@ -17,7 +17,7 @@ definition:
+     - ref: get_contents
+       action: core.http_request
+       args:
+-        url: https://api.exa.ai/v1/contents
++        url: https://api.exa.ai/contents
+         method: POST
+         headers:
+           x-api-key: ${{ SECRETS.exa.EXA_API_KEY }}
+diff --git a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/search.yml b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/search.yml
+index f5e1e17c23..1f88661063 100644
+--- a/packages/tracecat-registry/tracecat_registry/templates/tools/exa/search.yml
++++ b/packages/tracecat-registry/tracecat_registry/templates/tools/exa/search.yml
+@@ -17,7 +17,7 @@ definition:
+     - ref: search
+       action: core.http_request
+       args:
+-        url: https://api.exa.ai/v1/search
++        url: https://api.exa.ai/search
+         method: POST
+         headers:
+           x-api-key: ${{ SECRETS.exa.EXA_API_KEY }}
+diff --git a/tracecat/chat/tools.py b/tracecat/chat/tools.py
+index 9ac09670d1..e3343cb3a5 100644
+--- a/tracecat/chat/tools.py
++++ b/tracecat/chat/tools.py
+@@ -13,6 +13,9 @@
+         "core.runbooks.get_runbook",
+         "core.runbooks.list_runbooks",
+         "core.runbooks.update_runbook",
++        "tools.exa.search",
++        "tools.exa.answer",
++        "tools.exa.get_contents",
+     ],
+ }
+ 
+
+REVIEW COMMENT:
+<!-- metadata:{"confidence":8,"steps":[{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"rg -F \"tools.exa.\" -n --hidden --no-ignore-vcs | head -100"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"sed -n '1,200p' tracecat/chat/tools.py"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"rg -F \"exa\" -n --hidden --no-ignore-vcs | head -50"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"rg -F \"TOOL_DEFAULTS\" -n"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"rg -F \"core.runbooks.get_runbook\" -n --hidden --no-ignore-vcs"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"rg -F \"get_default_tools(\" -n"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"rg -F \"tools.\" -n --hidden --no-ignore-vcs | head -100"}}]}]} -->
+References a default tool that is not defined/registered in the codebase; resolving RUNBOOK default tools may fail at runtime.
+
+<details>
+<summary>Prompt for AI agents</summary>
+
+~~~
+Address the following comment on tracecat/chat/tools.py at line 16:
+
+<comment>References a default tool that is not defined/registered in the codebase; resolving RUNBOOK default tools may fail at runtime.</comment>
+
+<file context>
+@@ -13,6 +13,9 @@
+         &quot;core.runbooks.get_runbook&quot;,
+         &quot;core.runbooks.list_runbooks&quot;,
+         &quot;core.runbooks.update_runbook&quot;,
++        &quot;tools.exa.search&quot;,
++        &quot;tools.exa.answer&quot;,
++        &quot;tools.exa.get_contents&quot;,
+</file context>
+~~~
+
+</details>
+
+<a href="https://www.cubic.dev/action/fix/violation/341de07d-8ce6-4094-a05d-dd7a71056d24" target="_blank" rel="noopener noreferrer" data-no-image-dialog="true">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://cubic.dev/buttons/fix-with-cubic-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://cubic.dev/buttons/fix-with-cubic-light.svg">
+    <img alt="Fix with Cubic" src="https://cubic.dev/buttons/fix-with-cubic-dark.svg">
+  </picture>
+</a>
+===== END A0707 =====
+
+===== ITEM A0714 =====
+FILE: frontend/src/components/nav/controls-header.tsx
+COMMENT IS ON: line 183, RIGHT (new code) side
+PR DIFF (99 lines, all files):
+diff --git a/frontend/src/components/nav/controls-header.tsx b/frontend/src/components/nav/controls-header.tsx
+index ca3c9ba69f..ace4d89046 100644
+--- a/frontend/src/components/nav/controls-header.tsx
++++ b/frontend/src/components/nav/controls-header.tsx
+@@ -17,7 +17,7 @@ import {
+ } from "lucide-react"
+ import Link from "next/link"
+ import { usePathname, useSearchParams } from "next/navigation"
+-import { type ReactNode, useState } from "react"
++import { Fragment, type ReactNode, useState } from "react"
+ import type { CaseStatus, OAuthGrantType } from "@/client"
+ import { AddCaseDuration } from "@/components/cases/add-case-duration"
+ import { AddCustomField } from "@/components/cases/add-custom-field"
+@@ -136,6 +136,71 @@ function WorkflowsActions() {
+   )
+ }
+ 
++function WorkflowsBreadcrumb({
++  workspaceId,
++  path,
++}: {
++  workspaceId: string
++  path: string | null
++}) {
++  const normalizePath = (folderPath: string | null) => {
++    if (!folderPath || folderPath === "/") return "/"
++    const pathWithLeadingSlash = folderPath.startsWith("/")
++      ? folderPath
++      : `/${folderPath}`
++    return pathWithLeadingSlash.endsWith("/") && pathWithLeadingSlash !== "/"
++      ? pathWithLeadingSlash.slice(0, -1)
++      : pathWithLeadingSlash
++  }
++
++  const normalizedPath = normalizePath(path)
++  const segments = normalizedPath.split("/").filter(Boolean)
++  const baseHref = `/workspaces/${workspaceId}/workflows`
++  const getFolderHref = (folderPath: string) => {
++    if (folderPath === "/") return baseHref
++    return `${baseHref}?path=${encodeURIComponent(folderPath)}`
++  }
++
++  return (
++    <Breadcrumb>
++      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
++        <BreadcrumbItem>
++          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
++            <Link href={baseHref}>Workflows</Link>
++          </BreadcrumbLink>
++        </BreadcrumbItem>
++        {segments.map((segment, index) => {
++          const folderPath = `/${segments.slice(0, index + 1).join("/")}`
++          const isLast = index === segments.length - 1
++          return (
++            <Fragment key={folderPath}>
++              <BreadcrumbSeparator className="shrink-0">
++                <span className="text-muted-foreground">/</span>
++              </BreadcrumbSeparator>
++              <BreadcrumbItem>
++                {isLast ? (
++                  <BreadcrumbPage className="font-semibold">
++                    {decodeURIComponent(segment)}
++                  </BreadcrumbPage>
++                ) : (
++                  <BreadcrumbLink
++                    asChild
++                    className="font-semibold hover:no-underline"
++                  >
++                    <Link href={getFolderHref(folderPath)}>
++                      {decodeURIComponent(segment)}
++                    </Link>
++                  </BreadcrumbLink>
++                )}
++              </BreadcrumbItem>
++            </Fragment>
++          )
++        })}
++      </BreadcrumbList>
++    </Breadcrumb>
++  )
++}
++
+ function TablesActions() {
+   const [activeDialog, setActiveDialog] = useState<"create" | "import" | null>(
+     null
+@@ -779,7 +844,12 @@ function getPageConfig(
+   // Match routes and return appropriate config
+   if (pagePath === "/" || pagePath.startsWith("/workflows")) {
+     return {
+-      title: "Workflows",
++      title: (
++        <WorkflowsBreadcrumb
++          workspaceId={workspaceId}
++          path={searchParams?.get("path") ?? "/"}
++        />
++      ),
+       actions: <WorkflowsActions />,
+     }
+   }
+
+REVIEW COMMENT:
+<!-- metadata:{"confidence":7,"steps":[{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"grep -n -F \"WorkflowsBreadcrumb\" frontend/src/components/nav/controls-header.tsx"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"grep -R -n -F \"?path=\" frontend/src | head"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"sed -n '80,120p' frontend/src/components/dashboard/workflow-folders-table.tsx"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"grep -n -F \"decodeURIComponent(segment)\" frontend/src/components/nav/controls-header.tsx"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"node -e \"try { console.log(decodeURIComponent('50% off')); } catch (e) { console.error(e.message); process.exit(1); }\""}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"node -e \"const url = new URL('https://example.com/?path=%2Ffoo%25bar'); console.log(url.searchParams.get('path'));\""}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"sed -n '160,210p' frontend/src/components/nav/controls-header.tsx"}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"node -e \"try { console.log(decodeURIComponent('foo%bar')); } catch (e) { console.error(e.message); process.exit(1); }\""}}]},{"text":"","toolCalls":[{"toolName":"bash","input":{"command":"node -e \"const value = new URL('https://example.com/?path=%2Ffoo%2525bar').searchParams.get('path'); console.log('param:', value); try { console.log('decoded:', decodeURIComponent(value)); } catch (e) { console.error('error:', e.message); }\""}}]}]} -->
+Segments coming from `searchParams.get("path")` are already decoded, so calling `decodeURIComponent` here will throw for folder names containing `%`, breaking the workflows header.
+
+<details>
+<summary>Prompt for AI agents</summary>
+
+```text
+Address the following comment on frontend/src/components/nav/controls-header.tsx at line 183:
+
+<comment>Segments coming from `searchParams.get(&quot;path&quot;)` are already decoded, so calling `decodeURIComponent` here will throw for folder names containing `%`, breaking the workflows header.</comment>
+
+<file context>
+@@ -136,6 +136,71 @@ function WorkflowsActions() {
++              &lt;BreadcrumbItem&gt;
++                {isLast ? (
++                  &lt;BreadcrumbPage className=&quot;font-semibold&quot;&gt;
++                    {decodeURIComponent(segment)}
++                  &lt;/BreadcrumbPage&gt;
++                ) : (
+</file context>
+```
+
+</details>
+
+```suggestion
+                    {segment}
+```
+
+✅ Addressed in [`68d8f8e`](https://github.com/TracecatHQ/tracecat/commit/68d8f8e47e4fb2a99ec449e722e007ab4b78e40b)
+===== END A0714 =====
+
+===== ITEM A0740 =====
+FILE: ui/selectors/approvals.ts
+COMMENT IS ON: line 67, RIGHT (new code) side
+PR DIFF (102 lines, all files):
+diff --git a/ui/selectors/approvals.test.ts b/ui/selectors/approvals.test.ts
+index 841d5df1121d..149d186dff70 100644
+--- a/ui/selectors/approvals.test.ts
++++ b/ui/selectors/approvals.test.ts
+@@ -1,5 +1,6 @@
+ import { ApprovalType } from '@metamask/controller-utils';
+ import {
++  type ApprovalsMetaMaskState,
+   getApprovalFlows,
+   getApprovalsByOrigin,
+   getPendingApprovals,
+@@ -77,6 +78,69 @@ describe('approval selectors', () => {
+         Object.values(mockedState.metamask.pendingApprovals),
+       );
+     });
++
++    it('should return same reference when state has not changed (memoization)', () => {
++      const result1 = getPendingApprovals(mockedState);
++      const result2 = getPendingApprovals(mockedState);
++
++      expect(result1).toBe(result2);
++    });
++
++    it('should return new reference when pendingApprovals change', () => {
++      const result1 = getPendingApprovals(mockedState);
++
++      const modifiedState = {
++        ...mockedState,
++        metamask: {
++          ...mockedState.metamask,
++          pendingApprovals: {
++            ...mockedState.metamask.pendingApprovals,
++            '3': {
++              id: '3',
++              origin: 'origin',
++              time: Date.now(),
++              type: ApprovalType.EthSignTypedData,
++              requestData: {},
++              requestState: null,
++              expectsResult: false,
++            },
++          },
++        },
++      };
++
++      const result2 = getPendingApprovals(modifiedState);
++
++      expect(result1).not.toBe(result2);
++      expect(result2.length).toBe(3);
++    });
++
++    it('should handle empty pendingApprovals', () => {
++      const emptyState = {
++        metamask: {
++          pendingApprovals: {},
++          approvalFlows: [],
++        },
++      };
++
++      const result = getPendingApprovals(emptyState);
++
++      expect(result).toStrictEqual([]);
++    });
++
++    it('should handle null/undefined pendingApprovals', () => {
++      const nullState = {
++        metamask: {
++          pendingApprovals: null,
++          approvalFlows: [],
++        },
++      };
++
++      const result = getPendingApprovals(
++        nullState as unknown as ApprovalsMetaMaskState,
++      );
++
++      expect(result).toStrictEqual([]);
++    });
+   });
+ 
+   describe('pendingApprovalsSortedSelector', () => {
+diff --git a/ui/selectors/approvals.ts b/ui/selectors/approvals.ts
+index caeba873341c..f3a5c9387c84 100644
+--- a/ui/selectors/approvals.ts
++++ b/ui/selectors/approvals.ts
+@@ -58,9 +58,13 @@ export function selectHasApprovalFlows(state: ApprovalsMetaMaskState) {
+   return (state.metamask.approvalFlows?.length ?? 0) > 0;
+ }
+ 
+-export function getPendingApprovals(state: ApprovalsMetaMaskState) {
+-  return Object.values(state.metamask.pendingApprovals ?? {});
+-}
++const getPendingApprovalsObject = (state: ApprovalsMetaMaskState) =>
++  state.metamask.pendingApprovals ?? {};
++
++export const getPendingApprovals = createSelector(
++  getPendingApprovalsObject,
++  (approvals) => Object.values(approvals),
++);
+ 
+ export function pendingApprovalsSortedSelector(state: ApprovalsMetaMaskState) {
+   return getPendingApprovals(state).sort((a1, a2) => a1.time - a2.time);
+
+REVIEW COMMENT:
+### Memoized array mutated by sort() corrupts cache
+
+**High Severity**
+
+<!-- DESCRIPTION START -->
+The new memoized `getPendingApprovals` selector returns a cached array reference. However, `pendingApprovalsSortedSelector` calls `.sort()` directly on this array, which mutates it in place. This corrupts the memoized cache, causing all subsequent calls to `getPendingApprovals` to return the already-sorted (mutated) array instead of the original `Object.values()` order. Previously this worked because `getPendingApprovals` created a fresh array on each call.
+<!-- DESCRIPTION END -->
+
+<!-- LOCATIONS START
+ui/selectors/approvals.ts#L63-L67
+ui/selectors/approvals.ts#L68-L71
+LOCATIONS END -->
+<details>
+<summary>Additional Locations (1)</summary>
+
+- [`ui/selectors/approvals.ts#L68-L71`](https://github.com/MetaMask/metamask-extension/blob/fea5212fe8b2c5754c9c7d85c1e519d1ea336127/ui/selectors/approvals.ts#L68-L71)
+
+</details>
+
+<a href="https://cursor.com/open?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9DVVJTT1IiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjE3Mjk1MDNmLWY0OTYtNDllZS04NjVmLTlmNmZhYWRkMDk0OSIsImVuY3J5cHRpb25LZXkiOiI4bXJEVWdhV1N4QWdyOFZBS00ybUVEcjVtZ1NkRkFVM3BfQmZYVW1JVmhBIiwiYnJhbmNoIjoiY29waWxvdC9maXgtZ2V0LXBlbmRpbmctYXBwcm92YWxzLXNlbGVjdG9yIn0sImlhdCI6MTc2ODYwMzY3MSwiZXhwIjoxNzcxMTk1NjcxfQ.XaObDrm7Pt6LsvxmDYqcwB7XmxrIISbqy3-uW8b1Q85oCr6VwVMmzTapX9kFUtqZluWnKvDeGXudLqc1a_g656PmBaHE0MowV8ABUYAcrqs5osZ9Nf6cgJPJbMxjKXtHB0DfrTUN4I9W-6kxL8GrswSxVS7cBjb0siV4z_DNdsd56BIVegrcxRhGARTMxpqdUV44qLZlMwk7PrnCWholECkf5mrqA6AawTCmGvhs_RbhktopkBINvGRFgwkNQyEwjgUhX2H7r57ypbBTgxSquIYZpXXcWwH-jbu5XbD4cTmFGtdjwWC7R3j5xUpeZfFPVePASdXZzaXBRx6_AH0YOQ" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-cursor-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-cursor-light.svg"><img alt="Fix in Cursor" src="https://cursor.com/fix-in-cursor.svg"></picture></a>&nbsp;<a href="https://cursor.com/agents?data=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImJ1Z2JvdC12MiJ9.eyJ2ZXJzaW9uIjoxLCJ0eXBlIjoiQlVHQk9UX0ZJWF9JTl9XRUIiLCJkYXRhIjp7InJlZGlzS2V5IjoiYnVnYm90OjE3Mjk1MDNmLWY0OTYtNDllZS04NjVmLTlmNmZhYWRkMDk0OSIsImVuY3J5cHRpb25LZXkiOiI4bXJEVWdhV1N4QWdyOFZBS00ybUVEcjVtZ1NkRkFVM3BfQmZYVW1JVmhBIiwiYnJhbmNoIjoiY29waWxvdC9maXgtZ2V0LXBlbmRpbmctYXBwcm92YWxzLXNlbGVjdG9yIiwicmVwb093bmVyIjoiTWV0YU1hc2siLCJyZXBvTmFtZSI6Im1ldGFtYXNrLWV4dGVuc2lvbiIsInByTnVtYmVyIjozOTMxMiwiY29tbWl0U2hhIjoiZmVhNTIxMmZlOGIyYzU3NTRjOWM3ZDg1YzFlNTE5ZDFlYTMzNjEyNyIsInByb3ZpZGVyIjoiZ2l0aHViIn0sImlhdCI6MTc2ODYwMzY3MSwiZXhwIjoxNzcxMTk1NjcxfQ.QSxLA0k5eDbWjoQyHEVdPYtqLn1k37k4KVc3GNYqGJAmpWT8fEXWPIFD7i2QQ8Ap2pI3H9MHxN92kPZazMYzXoLDV3fjnIG1Ic6wMNqEPn31sK7EmVIEaiYHwtC4nW3wng7CgQdFprjKSMHkwpd4g8RioVElOpdCSCInf6JLfNyzrO0P_yI20MaMtpGshyOvp6YDPuLHXiYY00AEvPt011oL2MOSSvsZRyR2w2F4yHxst2CY-w_oBSPtJIj_g5fiVNrF8H2LQVBOPKqXYHu6USgO-C5gvsEtR9658T5hmbKW1fZAbBBOtiYN5kwGgs3bB5wQCY_Xe8P2ix1MhatVGw" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cursor.com/fix-in-web-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://cursor.com/fix-in-web-light.svg"><img alt="Fix in Web" src="https://cursor.com/fix-in-web.svg"></picture></a>
+
+
+===== END A0740 =====

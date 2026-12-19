@@ -1,0 +1,2085 @@
+===== ITEM A0813 =====
+FILE: skyvern/forge/sdk/db/models.py
+COMMENT IS ON: line 776, RIGHT (new code) side
+PR DIFF (144 lines, all files):
+diff --git a/alembic/versions/2025_07_30_1931-c21fff1a5fc5_create_skyvern_project.py b/alembic/versions/2025_07_30_1931-c21fff1a5fc5_create_skyvern_project.py
+new file mode 100644
+index 0000000000..7a364db654
+--- /dev/null
++++ b/alembic/versions/2025_07_30_1931-c21fff1a5fc5_create_skyvern_project.py
+@@ -0,0 +1,49 @@
++"""Create skyvern_project table
++
++Revision ID: c21fff1a5fc5
++Revises: 1d0a10ae2a13
++Create Date: 2025-07-30 19:31:00.000000+00:00
++
++"""
++from typing import Sequence, Union
++
++import sqlalchemy as sa
++from alembic import op
++
++# revision identifiers, used by Alembic.
++revision: str = "c21fff1a5fc5"
++down_revision: Union[str, None] = "1d0a10ae2a13"
++branch_labels: Union[str, Sequence[str], None] = None
++depends_on: Union[str, Sequence[str], None] = None
++
++
++def upgrade() -> None:
++    op.create_table(
++        "skyvern_projects",
++        sa.Column("skyvern_project_id", sa.String(), nullable=False),
++        sa.Column("organization_id", sa.String(), nullable=False),
++        sa.Column("artifact_id", sa.String(), nullable=True),
++        sa.Column("structure", sa.JSON(), nullable=True),
++        sa.Column("created_at", sa.DateTime(), nullable=False),
++        sa.Column("modified_at", sa.DateTime(), nullable=False),
++        sa.Column("deleted_at", sa.DateTime(), nullable=True),
++        sa.PrimaryKeyConstraint("skyvern_project_id"),
++    )
++    op.create_index(
++        op.f("ix_skyvern_projects_skyvern_project_id"),
++        "skyvern_projects",
++        ["skyvern_project_id"],
++        unique=False,
++    )
++    op.create_index(
++        op.f("ix_skyvern_projects_organization_id"),
++        "skyvern_projects",
++        ["organization_id"],
++        unique=False,
++    )
++
++
++def downgrade() -> None:
++    op.drop_index(op.f("ix_skyvern_projects_organization_id"), table_name="skyvern_projects")
++    op.drop_index(op.f("ix_skyvern_projects_skyvern_project_id"), table_name="skyvern_projects")
++    op.drop_table("skyvern_projects")
+diff --git a/skyvern/forge/sdk/db/models.py b/skyvern/forge/sdk/db/models.py
+index 5f8577c64b..2db37c422b 100644
+--- a/skyvern/forge/sdk/db/models.py
++++ b/skyvern/forge/sdk/db/models.py
+@@ -767,3 +767,20 @@ class DebugSessionModel(Base):
+     user_id = Column(String, nullable=True)  # comes from identity vendor (Clerk at time of writing)
+     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+     modified_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow, nullable=False)
++
++
++class SkyvernProjectModel(Base):
++    __tablename__ = "skyvern_projects"
++
++    skyvern_project_id = Column(String, primary_key=True)
++    organization_id = Column(String, nullable=False, index=True)
++    artifact_id = Column(String, nullable=True)
++    structure = Column(JSON, nullable=True)
++    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
++    modified_at = Column(
++        DateTime,
++        default=datetime.datetime.utcnow,
++        onupdate=datetime.datetime.utcnow,
++        nullable=False,
++    )
++    deleted_at = Column(DateTime, nullable=True)
+diff --git a/skyvern/forge/sdk/db/utils.py b/skyvern/forge/sdk/db/utils.py
+index 1829de2aaa..172cb60b05 100644
+--- a/skyvern/forge/sdk/db/utils.py
++++ b/skyvern/forge/sdk/db/utils.py
+@@ -23,9 +23,11 @@
+     WorkflowRunModel,
+     WorkflowRunOutputParameterModel,
+     WorkflowRunParameterModel,
++    SkyvernProjectModel,
+ )
+ from skyvern.forge.sdk.models import Step, StepStatus
+ from skyvern.forge.sdk.schemas.organizations import Organization, OrganizationAuthToken
++from skyvern.forge.sdk.schemas.skyvern_projects import SkyvernProject
+ from skyvern.forge.sdk.schemas.tasks import Task, TaskStatus
+ from skyvern.forge.sdk.schemas.workflow_runs import WorkflowRunBlock
+ from skyvern.forge.sdk.workflow.models.block import BlockStatus, BlockType
+@@ -224,6 +226,25 @@ def convert_to_artifact(artifact_model: ArtifactModel, debug_enabled: bool = Fal
+     )
+ 
+ 
++def convert_to_skyvern_project(
++    project_model: SkyvernProjectModel, debug_enabled: bool = False
++) -> SkyvernProject:
++    if debug_enabled:
++        LOG.debug(
++            "Converting SkyvernProjectModel to SkyvernProject",
++            skyvern_project_id=project_model.skyvern_project_id,
++        )
++    return SkyvernProject(
++        skyvern_project_id=project_model.skyvern_project_id,
++        organization_id=project_model.organization_id,
++        artifact_id=project_model.artifact_id,
++        structure=project_model.structure,
++        created_at=project_model.created_at,
++        modified_at=project_model.modified_at,
++        deleted_at=project_model.deleted_at,
++    )
++
++
+ def convert_to_workflow(workflow_model: WorkflowModel, debug_enabled: bool = False) -> Workflow:
+     if debug_enabled:
+         LOG.debug(
+diff --git a/skyvern/forge/sdk/schemas/skyvern_projects.py b/skyvern/forge/sdk/schemas/skyvern_projects.py
+new file mode 100644
+index 0000000000..d39657efc6
+--- /dev/null
++++ b/skyvern/forge/sdk/schemas/skyvern_projects.py
+@@ -0,0 +1,16 @@
++from datetime import datetime
++from typing import Any
++
++from pydantic import BaseModel, ConfigDict
++
++
++class SkyvernProject(BaseModel):
++    model_config = ConfigDict(from_attributes=True)
++
++    skyvern_project_id: str
++    organization_id: str
++    artifact_id: str | None = None
++    structure: dict[str, Any] | None = None
++    created_at: datetime
++    modified_at: datetime
++    deleted_at: datetime | None = None
+
+REVIEW COMMENT:
+Consider adding a ForeignKey constraint for 'organization_id' to enforce referential integrity with the organizations table.
+```suggestion
+    organization_id = Column(String, ForeignKey("organizations.organization_id"), nullable=False, index=True)
+```
+
+===== END A0813 =====
+
+===== ITEM A0814 =====
+FILE: skyvern/forge/sdk/db/models.py
+COMMENT IS ON: line 777, RIGHT (new code) side
+PR DIFF (144 lines, all files):
+diff --git a/alembic/versions/2025_07_30_1931-c21fff1a5fc5_create_skyvern_project.py b/alembic/versions/2025_07_30_1931-c21fff1a5fc5_create_skyvern_project.py
+new file mode 100644
+index 0000000000..7a364db654
+--- /dev/null
++++ b/alembic/versions/2025_07_30_1931-c21fff1a5fc5_create_skyvern_project.py
+@@ -0,0 +1,49 @@
++"""Create skyvern_project table
++
++Revision ID: c21fff1a5fc5
++Revises: 1d0a10ae2a13
++Create Date: 2025-07-30 19:31:00.000000+00:00
++
++"""
++from typing import Sequence, Union
++
++import sqlalchemy as sa
++from alembic import op
++
++# revision identifiers, used by Alembic.
++revision: str = "c21fff1a5fc5"
++down_revision: Union[str, None] = "1d0a10ae2a13"
++branch_labels: Union[str, Sequence[str], None] = None
++depends_on: Union[str, Sequence[str], None] = None
++
++
++def upgrade() -> None:
++    op.create_table(
++        "skyvern_projects",
++        sa.Column("skyvern_project_id", sa.String(), nullable=False),
++        sa.Column("organization_id", sa.String(), nullable=False),
++        sa.Column("artifact_id", sa.String(), nullable=True),
++        sa.Column("structure", sa.JSON(), nullable=True),
++        sa.Column("created_at", sa.DateTime(), nullable=False),
++        sa.Column("modified_at", sa.DateTime(), nullable=False),
++        sa.Column("deleted_at", sa.DateTime(), nullable=True),
++        sa.PrimaryKeyConstraint("skyvern_project_id"),
++    )
++    op.create_index(
++        op.f("ix_skyvern_projects_skyvern_project_id"),
++        "skyvern_projects",
++        ["skyvern_project_id"],
++        unique=False,
++    )
++    op.create_index(
++        op.f("ix_skyvern_projects_organization_id"),
++        "skyvern_projects",
++        ["organization_id"],
++        unique=False,
++    )
++
++
++def downgrade() -> None:
++    op.drop_index(op.f("ix_skyvern_projects_organization_id"), table_name="skyvern_projects")
++    op.drop_index(op.f("ix_skyvern_projects_skyvern_project_id"), table_name="skyvern_projects")
++    op.drop_table("skyvern_projects")
+diff --git a/skyvern/forge/sdk/db/models.py b/skyvern/forge/sdk/db/models.py
+index 5f8577c64b..2db37c422b 100644
+--- a/skyvern/forge/sdk/db/models.py
++++ b/skyvern/forge/sdk/db/models.py
+@@ -767,3 +767,20 @@ class DebugSessionModel(Base):
+     user_id = Column(String, nullable=True)  # comes from identity vendor (Clerk at time of writing)
+     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+     modified_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow, nullable=False)
++
++
++class SkyvernProjectModel(Base):
++    __tablename__ = "skyvern_projects"
++
++    skyvern_project_id = Column(String, primary_key=True)
++    organization_id = Column(String, nullable=False, index=True)
++    artifact_id = Column(String, nullable=True)
++    structure = Column(JSON, nullable=True)
++    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
++    modified_at = Column(
++        DateTime,
++        default=datetime.datetime.utcnow,
++        onupdate=datetime.datetime.utcnow,
++        nullable=False,
++    )
++    deleted_at = Column(DateTime, nullable=True)
+diff --git a/skyvern/forge/sdk/db/utils.py b/skyvern/forge/sdk/db/utils.py
+index 1829de2aaa..172cb60b05 100644
+--- a/skyvern/forge/sdk/db/utils.py
++++ b/skyvern/forge/sdk/db/utils.py
+@@ -23,9 +23,11 @@
+     WorkflowRunModel,
+     WorkflowRunOutputParameterModel,
+     WorkflowRunParameterModel,
++    SkyvernProjectModel,
+ )
+ from skyvern.forge.sdk.models import Step, StepStatus
+ from skyvern.forge.sdk.schemas.organizations import Organization, OrganizationAuthToken
++from skyvern.forge.sdk.schemas.skyvern_projects import SkyvernProject
+ from skyvern.forge.sdk.schemas.tasks import Task, TaskStatus
+ from skyvern.forge.sdk.schemas.workflow_runs import WorkflowRunBlock
+ from skyvern.forge.sdk.workflow.models.block import BlockStatus, BlockType
+@@ -224,6 +226,25 @@ def convert_to_artifact(artifact_model: ArtifactModel, debug_enabled: bool = Fal
+     )
+ 
+ 
++def convert_to_skyvern_project(
++    project_model: SkyvernProjectModel, debug_enabled: bool = False
++) -> SkyvernProject:
++    if debug_enabled:
++        LOG.debug(
++            "Converting SkyvernProjectModel to SkyvernProject",
++            skyvern_project_id=project_model.skyvern_project_id,
++        )
++    return SkyvernProject(
++        skyvern_project_id=project_model.skyvern_project_id,
++        organization_id=project_model.organization_id,
++        artifact_id=project_model.artifact_id,
++        structure=project_model.structure,
++        created_at=project_model.created_at,
++        modified_at=project_model.modified_at,
++        deleted_at=project_model.deleted_at,
++    )
++
++
+ def convert_to_workflow(workflow_model: WorkflowModel, debug_enabled: bool = False) -> Workflow:
+     if debug_enabled:
+         LOG.debug(
+diff --git a/skyvern/forge/sdk/schemas/skyvern_projects.py b/skyvern/forge/sdk/schemas/skyvern_projects.py
+new file mode 100644
+index 0000000000..d39657efc6
+--- /dev/null
++++ b/skyvern/forge/sdk/schemas/skyvern_projects.py
+@@ -0,0 +1,16 @@
++from datetime import datetime
++from typing import Any
++
++from pydantic import BaseModel, ConfigDict
++
++
++class SkyvernProject(BaseModel):
++    model_config = ConfigDict(from_attributes=True)
++
++    skyvern_project_id: str
++    organization_id: str
++    artifact_id: str | None = None
++    structure: dict[str, Any] | None = None
++    created_at: datetime
++    modified_at: datetime
++    deleted_at: datetime | None = None
+
+REVIEW COMMENT:
+If 'artifact_id' is meant to reference the artifacts table, consider adding a ForeignKey constraint.
+```suggestion
+    artifact_id = Column(String, ForeignKey("artifacts.artifact_id"), nullable=True)
+```
+
+===== END A0814 =====
+
+===== ITEM A0833 =====
+FILE: PySubtitle/Formats/AssFileHandler.py
+COMMENT IS ON: lines 81-90, RIGHT (new code) side
+PR DIFF (254 lines, all files):
+diff --git a/PySubtitle/Formats/AssFileHandler.py b/PySubtitle/Formats/AssFileHandler.py
+index 0bb70bd7..6c6ce6a9 100644
+--- a/PySubtitle/Formats/AssFileHandler.py
++++ b/PySubtitle/Formats/AssFileHandler.py
+@@ -58,11 +58,12 @@ def parse_file(self, file_obj: TextIO) -> SubtitleData:
+             # pysubs2 expects file path or string content, so read the file
+             content = file_obj.read()
+             subs = pysubs2.SSAFile.from_string(content)
+-            
++            subtitle_format = getattr(subs, "format", "ass")
++
+             lines = []
+             for index, line in enumerate(subs, 1):
+-                lines.append(self._pysubs2_to_subtitle_line(line, index))
+-            
++                lines.append(self._pysubs2_to_subtitle_line(line, index, subtitle_format))
++
+             # Extract serializable metadata using helper
+             metadata = self._parse_metadata(subs)
+             
+@@ -78,11 +79,12 @@ def parse_string(self, content: str) -> SubtitleData:
+         try:
+             # pysubs2 can load from string
+             subs = pysubs2.SSAFile.from_string(content)
+-            
++            subtitle_format = getattr(subs, "format", "ass")
++
+             lines = []
+             for index, line in enumerate(subs, 1):
+-                lines.append(self._pysubs2_to_subtitle_line(line, index))
+-            
++                lines.append(self._pysubs2_to_subtitle_line(line, index, subtitle_format))
++
+             # Extract serializable metadata using helper
+             metadata = self._parse_metadata(subs)
+             
+@@ -103,12 +105,15 @@ def compose(self, data: SubtitleData) -> str:
+         """
+         # Create pysubs2 SSAFile
+         subs : pysubs2.SSAFile = pysubs2.SSAFile()
+-
+         subs.info["TranslatedBy"] = "LLM-Subtrans"
+ 
++        file_format = data.metadata.get('format', 'ass') if data.metadata else 'ass'
++
+         # Restore metadata using helper
+         if data.metadata:
+             self._build_metadata(subs, data.metadata)
++
++        subs.format = file_format
+         
+         # Convert SubtitleLines to pysubs2 format
+         for line in data.lines:
+@@ -117,10 +122,11 @@ def compose(self, data: SubtitleData) -> str:
+                 subs.append(pysubs2_line)
+         
+         # Return as string
+-        return subs.to_string("ass")
++        return subs.to_string(file_format)
+     
+     
+-    def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int) -> SubtitleLine:
++    def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int,
++                                  subtitle_format: str) -> SubtitleLine:
+         """Convert pysubs2 SSAEvent to SubtitleLine with metadata preservation."""
+         
+         # Convert timing from milliseconds to timedelta
+@@ -134,7 +140,7 @@ def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int)
+         # Create comprehensive metadata from pysubs2 properties
+         # This is "pass-through" - we preserve everything for format fidelity
+         metadata = {
+-            'format': 'ass',
++            'format': subtitle_format,
+             'style': pysubs2_line.style,
+             'layer': pysubs2_line.layer,
+             'name': pysubs2_line.name,
+@@ -205,7 +211,7 @@ def _parse_metadata(self, subs : pysubs2.SSAFile) -> dict:
+         """
+         # Extract serializable metadata from the pysubs2 file
+         metadata = {
+-            'format': 'ass',
++            'format': getattr(subs, 'format', 'ass'),
+             'info': dict(subs.info),  # Script info section
+             'aegisub_project': dict(subs.aegisub_project) if hasattr(subs, 'aegisub_project') else {}
+         }
+@@ -230,6 +236,7 @@ def _build_metadata(self, subs : pysubs2.SSAFile, metadata : dict) -> None:
+         Restore pysubs2 metadata from JSON-serialized format.
+         Converts Color dicts back to pysubs2.Color objects.
+         """
++        subs.format = metadata.get('format', 'ass')
+         # Restore script info from metadata
+         if 'info' in metadata:
+             subs.info.update(metadata['info'])
+@@ -287,14 +294,14 @@ def _extract_whole_line_tags(self, ass_text: str) -> dict:
+             
+             # Only store if we found complex tags
+             if complex_tags:
+-                metadata['ssa_tags_start'] = ''.join(complex_tags)
++                metadata['override_tags_start'] = ''.join(complex_tags)
+         
+         return metadata
+     
+     def _restore_whole_line_tags(self, text: str, metadata: dict) -> str:
+         """Restore whole-line ASS tags from metadata."""
+-        if 'ssa_tags_start' in metadata:
+-            return f"{metadata['ssa_tags_start']}{text}"
++        if 'override_tags_start' in metadata:
++            return f"{metadata['override_tags_start']}{text}"
+         return text
+     
+     def _ass_to_html(self, ass_text: str) -> str:
+diff --git a/PySubtitle/UnitTests/test_AssFileHandler.py b/PySubtitle/UnitTests/test_AssFileHandler.py
+index 486d122e..790c7bc0 100644
+--- a/PySubtitle/UnitTests/test_AssFileHandler.py
++++ b/PySubtitle/UnitTests/test_AssFileHandler.py
+@@ -251,6 +251,29 @@ def test_round_trip_conversion(self):
+             self.assertEqual(original.start, round_trip.start)
+             self.assertEqual(original.end, round_trip.end)
+             self.assertEqual(original.text, round_trip.text)
++
++    def test_detect_ssa_format(self):
++        """Ensure SSA files retain their format information."""
++        log_test_name("AssFileHandler SSA format detection")
++
++        sample_ssa = """[Script Info]
++ScriptType: v4.00
++
++[V4 Styles]
++Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding
++Style: Default,Arial,20,16777215,16777215,16777215,0,-1,0,1,2,2,2,10,10,10,0,0
++
++[Events]
++Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
++Dialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0000,0000,0000,,SSA line"""
++
++        data = self.handler.parse_string(sample_ssa)
++        log_input_expected_result("SSA format", "ssa", data.metadata.get('format'))
++        self.assertEqual(data.metadata.get('format'), 'ssa')
++
++        composed = self.handler.compose(data)
++        log_input_expected_result("Round trip format", True, "ScriptType: v4.00" in composed)
++        self.assertIn("ScriptType: v4.00", composed)
+     
+     def test_subtitle_line_to_pysubs2_time_conversion(self):
+         """Test that _subtitle_line_to_pysubs2 correctly converts timedelta to pysubs2 milliseconds."""
+@@ -419,27 +442,27 @@ def test_comprehensive_ass_tag_preservation(self):
+         # Test complex whole-line tags extraction
+         complex_line = lines[0]
+         log_input_expected_result("Complex tags extracted", "{\\pos(100,200)\\an5\\fs20}", 
+-                                complex_line.metadata.get('ssa_tags_start', ''))
++                                complex_line.metadata.get('override_tags_start', ''))
+         
+         self.assertEqual(complex_line.text, "Complex positioned text")
+-        self.assertIn('ssa_tags_start', complex_line.metadata)
+-        self.assertEqual(complex_line.metadata['ssa_tags_start'], "{\\pos(100,200)\\an5\\fs20}")
++        self.assertIn('override_tags_start', complex_line.metadata)
++        self.assertEqual(complex_line.metadata['override_tags_start'], "{\\pos(100,200)\\an5\\fs20}")
+         
+         # Test multiple tag blocks
+         multi_line = lines[1]
+         log_input_expected_result("Multiple blocks extracted", "{\\pos(50,100)}{\\c&H00FF00&}", 
+-                                multi_line.metadata.get('ssa_tags_start', ''))
++                                multi_line.metadata.get('override_tags_start', ''))
+         
+         self.assertEqual(multi_line.text, "Multiple tag blocks")
+-        self.assertIn('ssa_tags_start', multi_line.metadata)
+-        self.assertEqual(multi_line.metadata['ssa_tags_start'], "{\\pos(50,100)}{\\c&H00FF00&}")
++        self.assertIn('override_tags_start', multi_line.metadata)
++        self.assertEqual(multi_line.metadata['override_tags_start'], "{\\pos(50,100)}{\\c&H00FF00&}")
+         
+         # Test normal text unchanged
+         normal_line = lines[2]
+         log_input_expected_result("Normal text unchanged", "Normal text", normal_line.text)
+         
+         self.assertEqual(normal_line.text, "Normal text")
+-        self.assertNotIn('ssa_tags_start', normal_line.metadata)
++        self.assertNotIn('override_tags_start', normal_line.metadata)
+         
+         # Test inline tags preserved
+         inline_line = lines[3]
+@@ -450,7 +473,7 @@ def test_comprehensive_ass_tag_preservation(self):
+             
+             self.assertIn("{\\c&H0000FF&}", inline_line.text)
+             self.assertIn("{\\c}", inline_line.text)
+-            self.assertNotIn('ssa_tags_start', inline_line.metadata)
++            self.assertNotIn('override_tags_start', inline_line.metadata)
+         
+         # Test mixed HTML and inline ASS tags
+         mixed_line = lines[4]
+@@ -458,7 +481,7 @@ def test_comprehensive_ass_tag_preservation(self):
+                                 "<i>Italic with <b>bold</b> inside</i>", mixed_line.text)
+         
+         self.assertEqual(mixed_line.text, "<i>Italic with <b>bold</b> inside</i>")
+-        self.assertNotIn('ssa_tags_start', mixed_line.metadata)
++        self.assertNotIn('override_tags_start', mixed_line.metadata)
+         
+         # Test round-trip preservation
+         composed_ass = self.handler.compose(data)
+@@ -477,10 +500,10 @@ def test_comprehensive_ass_tag_preservation(self):
+         # Verify round-trip preservation of metadata
+         rt_complex = round_trip_lines[0]
+         log_input_expected_result("Round-trip metadata preserved", True, 
+-                                rt_complex.metadata.get('ssa_tags_start', '') == "{\\pos(100,200)\\an5\\fs20}")
++                                rt_complex.metadata.get('override_tags_start', '') == "{\\pos(100,200)\\an5\\fs20}")
+         
+         self.assertEqual(rt_complex.text, "Complex positioned text")
+-        self.assertEqual(rt_complex.metadata.get('ssa_tags_start', ''), "{\\pos(100,200)\\an5\\fs20}")
++        self.assertEqual(rt_complex.metadata.get('override_tags_start', ''), "{\\pos(100,200)\\an5\\fs20}")
+     
+     def test_tag_extraction_functions(self):
+         """Test ASS tag extraction and restoration functions."""
+@@ -489,11 +512,11 @@ def test_tag_extraction_functions(self):
+         # Test extraction function
+         extraction_cases = [
+             # Single tag block
+-            ("{\\pos(100,200)}Text here", {"ssa_tags_start": "{\\pos(100,200)}"}),
++            ("{\\pos(100,200)}Text here", {"override_tags_start": "{\\pos(100,200)}"}),
+             # Multiple consecutive tags
+-            ("{\\pos(100,200)\\an5\\fs20}Text", {"ssa_tags_start": "{\\pos(100,200)\\an5\\fs20}"}),
++            ("{\\pos(100,200)\\an5\\fs20}Text", {"override_tags_start": "{\\pos(100,200)\\an5\\fs20}"}),
+             # Multiple tag blocks
+-            ("{\\pos(50,100)}{\\c&H00FF00&}Text", {"ssa_tags_start": "{\\pos(50,100)}{\\c&H00FF00&}"}),
++            ("{\\pos(50,100)}{\\c&H00FF00&}Text", {"override_tags_start": "{\\pos(50,100)}{\\c&H00FF00&}"}),
+             # No whole-line tags
+             ("Normal text", {}),
+             # Inline tags only
+@@ -509,9 +532,9 @@ def test_tag_extraction_functions(self):
+         # Test restoration function
+         restoration_cases = [
+             # Restore single tag
+-            ("Text", {"ssa_tags_start": "{\\pos(100,200)}"}, "{\\pos(100,200)}Text"),
++            ("Text", {"override_tags_start": "{\\pos(100,200)}"}, "{\\pos(100,200)}Text"),
+             # Restore complex tags
+-            ("Text", {"ssa_tags_start": "{\\pos(100,200)\\an5\\fs20}"}, "{\\pos(100,200)\\an5\\fs20}Text"),
++            ("Text", {"override_tags_start": "{\\pos(100,200)\\an5\\fs20}"}, "{\\pos(100,200)\\an5\\fs20}Text"),
+             # No metadata
+             ("Text", {}, "Text"),
+             # Other metadata present
+@@ -591,13 +614,13 @@ def test_composite_tags_with_basic_formatting(self):
+         italic_line = lines[0]
+         log_input_expected_result("Composite italic in GUI", "<i>Italic positioned text</i>", italic_line.text)
+         self.assertEqual(italic_line.text, "<i>Italic positioned text</i>")
+-        self.assertEqual(italic_line.metadata.get('ssa_tags_start'), "{\\pos(100,200)}")
++        self.assertEqual(italic_line.metadata.get('override_tags_start'), "{\\pos(100,200)}")
+         
+         # Verify bold formatting preserved in GUI
+         bold_line = lines[1]
+         log_input_expected_result("Composite bold in GUI", "<b>Green bold text</b>", bold_line.text)
+         self.assertEqual(bold_line.text, "<b>Green bold text</b>")
+-        self.assertEqual(bold_line.metadata.get('ssa_tags_start'), "{\\c&H00FF00&}")
++        self.assertEqual(bold_line.metadata.get('override_tags_start'), "{\\c&H00FF00&}")
+         
+         # Test round-trip - verify both positioning and formatting restored
+         composed = self.handler.compose(data)
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+There is significant code duplication between this method (`parse_string`) and `parse_file`. The logic for parsing the subtitle content is identical. To improve maintainability and adhere to the DRY (Don't Repeat Yourself) principle, I recommend extracting the common logic into a private helper method. This new method would take the string content as input and return `SubtitleData`. Both `parse_file` and `parse_string` could then call this helper method within their respective `try...except` blocks, which would also allow them to keep their specific error messages.
+===== END A0833 =====
+
+===== ITEM A0834 =====
+FILE: PySubtitle/Formats/AssFileHandler.py
+COMMENT IS ON: line 110, RIGHT (new code) side
+PR DIFF (254 lines, all files):
+diff --git a/PySubtitle/Formats/AssFileHandler.py b/PySubtitle/Formats/AssFileHandler.py
+index 0bb70bd7..6c6ce6a9 100644
+--- a/PySubtitle/Formats/AssFileHandler.py
++++ b/PySubtitle/Formats/AssFileHandler.py
+@@ -58,11 +58,12 @@ def parse_file(self, file_obj: TextIO) -> SubtitleData:
+             # pysubs2 expects file path or string content, so read the file
+             content = file_obj.read()
+             subs = pysubs2.SSAFile.from_string(content)
+-            
++            subtitle_format = getattr(subs, "format", "ass")
++
+             lines = []
+             for index, line in enumerate(subs, 1):
+-                lines.append(self._pysubs2_to_subtitle_line(line, index))
+-            
++                lines.append(self._pysubs2_to_subtitle_line(line, index, subtitle_format))
++
+             # Extract serializable metadata using helper
+             metadata = self._parse_metadata(subs)
+             
+@@ -78,11 +79,12 @@ def parse_string(self, content: str) -> SubtitleData:
+         try:
+             # pysubs2 can load from string
+             subs = pysubs2.SSAFile.from_string(content)
+-            
++            subtitle_format = getattr(subs, "format", "ass")
++
+             lines = []
+             for index, line in enumerate(subs, 1):
+-                lines.append(self._pysubs2_to_subtitle_line(line, index))
+-            
++                lines.append(self._pysubs2_to_subtitle_line(line, index, subtitle_format))
++
+             # Extract serializable metadata using helper
+             metadata = self._parse_metadata(subs)
+             
+@@ -103,12 +105,15 @@ def compose(self, data: SubtitleData) -> str:
+         """
+         # Create pysubs2 SSAFile
+         subs : pysubs2.SSAFile = pysubs2.SSAFile()
+-
+         subs.info["TranslatedBy"] = "LLM-Subtrans"
+ 
++        file_format = data.metadata.get('format', 'ass') if data.metadata else 'ass'
++
+         # Restore metadata using helper
+         if data.metadata:
+             self._build_metadata(subs, data.metadata)
++
++        subs.format = file_format
+         
+         # Convert SubtitleLines to pysubs2 format
+         for line in data.lines:
+@@ -117,10 +122,11 @@ def compose(self, data: SubtitleData) -> str:
+                 subs.append(pysubs2_line)
+         
+         # Return as string
+-        return subs.to_string("ass")
++        return subs.to_string(file_format)
+     
+     
+-    def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int) -> SubtitleLine:
++    def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int,
++                                  subtitle_format: str) -> SubtitleLine:
+         """Convert pysubs2 SSAEvent to SubtitleLine with metadata preservation."""
+         
+         # Convert timing from milliseconds to timedelta
+@@ -134,7 +140,7 @@ def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int)
+         # Create comprehensive metadata from pysubs2 properties
+         # This is "pass-through" - we preserve everything for format fidelity
+         metadata = {
+-            'format': 'ass',
++            'format': subtitle_format,
+             'style': pysubs2_line.style,
+             'layer': pysubs2_line.layer,
+             'name': pysubs2_line.name,
+@@ -205,7 +211,7 @@ def _parse_metadata(self, subs : pysubs2.SSAFile) -> dict:
+         """
+         # Extract serializable metadata from the pysubs2 file
+         metadata = {
+-            'format': 'ass',
++            'format': getattr(subs, 'format', 'ass'),
+             'info': dict(subs.info),  # Script info section
+             'aegisub_project': dict(subs.aegisub_project) if hasattr(subs, 'aegisub_project') else {}
+         }
+@@ -230,6 +236,7 @@ def _build_metadata(self, subs : pysubs2.SSAFile, metadata : dict) -> None:
+         Restore pysubs2 metadata from JSON-serialized format.
+         Converts Color dicts back to pysubs2.Color objects.
+         """
++        subs.format = metadata.get('format', 'ass')
+         # Restore script info from metadata
+         if 'info' in metadata:
+             subs.info.update(metadata['info'])
+@@ -287,14 +294,14 @@ def _extract_whole_line_tags(self, ass_text: str) -> dict:
+             
+             # Only store if we found complex tags
+             if complex_tags:
+-                metadata['ssa_tags_start'] = ''.join(complex_tags)
++                metadata['override_tags_start'] = ''.join(complex_tags)
+         
+         return metadata
+     
+     def _restore_whole_line_tags(self, text: str, metadata: dict) -> str:
+         """Restore whole-line ASS tags from metadata."""
+-        if 'ssa_tags_start' in metadata:
+-            return f"{metadata['ssa_tags_start']}{text}"
++        if 'override_tags_start' in metadata:
++            return f"{metadata['override_tags_start']}{text}"
+         return text
+     
+     def _ass_to_html(self, ass_text: str) -> str:
+diff --git a/PySubtitle/UnitTests/test_AssFileHandler.py b/PySubtitle/UnitTests/test_AssFileHandler.py
+index 486d122e..790c7bc0 100644
+--- a/PySubtitle/UnitTests/test_AssFileHandler.py
++++ b/PySubtitle/UnitTests/test_AssFileHandler.py
+@@ -251,6 +251,29 @@ def test_round_trip_conversion(self):
+             self.assertEqual(original.start, round_trip.start)
+             self.assertEqual(original.end, round_trip.end)
+             self.assertEqual(original.text, round_trip.text)
++
++    def test_detect_ssa_format(self):
++        """Ensure SSA files retain their format information."""
++        log_test_name("AssFileHandler SSA format detection")
++
++        sample_ssa = """[Script Info]
++ScriptType: v4.00
++
++[V4 Styles]
++Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding
++Style: Default,Arial,20,16777215,16777215,16777215,0,-1,0,1,2,2,2,10,10,10,0,0
++
++[Events]
++Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
++Dialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0000,0000,0000,,SSA line"""
++
++        data = self.handler.parse_string(sample_ssa)
++        log_input_expected_result("SSA format", "ssa", data.metadata.get('format'))
++        self.assertEqual(data.metadata.get('format'), 'ssa')
++
++        composed = self.handler.compose(data)
++        log_input_expected_result("Round trip format", True, "ScriptType: v4.00" in composed)
++        self.assertIn("ScriptType: v4.00", composed)
+     
+     def test_subtitle_line_to_pysubs2_time_conversion(self):
+         """Test that _subtitle_line_to_pysubs2 correctly converts timedelta to pysubs2 milliseconds."""
+@@ -419,27 +442,27 @@ def test_comprehensive_ass_tag_preservation(self):
+         # Test complex whole-line tags extraction
+         complex_line = lines[0]
+         log_input_expected_result("Complex tags extracted", "{\\pos(100,200)\\an5\\fs20}", 
+-                                complex_line.metadata.get('ssa_tags_start', ''))
++                                complex_line.metadata.get('override_tags_start', ''))
+         
+         self.assertEqual(complex_line.text, "Complex positioned text")
+-        self.assertIn('ssa_tags_start', complex_line.metadata)
+-        self.assertEqual(complex_line.metadata['ssa_tags_start'], "{\\pos(100,200)\\an5\\fs20}")
++        self.assertIn('override_tags_start', complex_line.metadata)
++        self.assertEqual(complex_line.metadata['override_tags_start'], "{\\pos(100,200)\\an5\\fs20}")
+         
+         # Test multiple tag blocks
+         multi_line = lines[1]
+         log_input_expected_result("Multiple blocks extracted", "{\\pos(50,100)}{\\c&H00FF00&}", 
+-                                multi_line.metadata.get('ssa_tags_start', ''))
++                                multi_line.metadata.get('override_tags_start', ''))
+         
+         self.assertEqual(multi_line.text, "Multiple tag blocks")
+-        self.assertIn('ssa_tags_start', multi_line.metadata)
+-        self.assertEqual(multi_line.metadata['ssa_tags_start'], "{\\pos(50,100)}{\\c&H00FF00&}")
++        self.assertIn('override_tags_start', multi_line.metadata)
++        self.assertEqual(multi_line.metadata['override_tags_start'], "{\\pos(50,100)}{\\c&H00FF00&}")
+         
+         # Test normal text unchanged
+         normal_line = lines[2]
+         log_input_expected_result("Normal text unchanged", "Normal text", normal_line.text)
+         
+         self.assertEqual(normal_line.text, "Normal text")
+-        self.assertNotIn('ssa_tags_start', normal_line.metadata)
++        self.assertNotIn('override_tags_start', normal_line.metadata)
+         
+         # Test inline tags preserved
+         inline_line = lines[3]
+@@ -450,7 +473,7 @@ def test_comprehensive_ass_tag_preservation(self):
+             
+             self.assertIn("{\\c&H0000FF&}", inline_line.text)
+             self.assertIn("{\\c}", inline_line.text)
+-            self.assertNotIn('ssa_tags_start', inline_line.metadata)
++            self.assertNotIn('override_tags_start', inline_line.metadata)
+         
+         # Test mixed HTML and inline ASS tags
+         mixed_line = lines[4]
+@@ -458,7 +481,7 @@ def test_comprehensive_ass_tag_preservation(self):
+                                 "<i>Italic with <b>bold</b> inside</i>", mixed_line.text)
+         
+         self.assertEqual(mixed_line.text, "<i>Italic with <b>bold</b> inside</i>")
+-        self.assertNotIn('ssa_tags_start', mixed_line.metadata)
++        self.assertNotIn('override_tags_start', mixed_line.metadata)
+         
+         # Test round-trip preservation
+         composed_ass = self.handler.compose(data)
+@@ -477,10 +500,10 @@ def test_comprehensive_ass_tag_preservation(self):
+         # Verify round-trip preservation of metadata
+         rt_complex = round_trip_lines[0]
+         log_input_expected_result("Round-trip metadata preserved", True, 
+-                                rt_complex.metadata.get('ssa_tags_start', '') == "{\\pos(100,200)\\an5\\fs20}")
++                                rt_complex.metadata.get('override_tags_start', '') == "{\\pos(100,200)\\an5\\fs20}")
+         
+         self.assertEqual(rt_complex.text, "Complex positioned text")
+-        self.assertEqual(rt_complex.metadata.get('ssa_tags_start', ''), "{\\pos(100,200)\\an5\\fs20}")
++        self.assertEqual(rt_complex.metadata.get('override_tags_start', ''), "{\\pos(100,200)\\an5\\fs20}")
+     
+     def test_tag_extraction_functions(self):
+         """Test ASS tag extraction and restoration functions."""
+@@ -489,11 +512,11 @@ def test_tag_extraction_functions(self):
+         # Test extraction function
+         extraction_cases = [
+             # Single tag block
+-            ("{\\pos(100,200)}Text here", {"ssa_tags_start": "{\\pos(100,200)}"}),
++            ("{\\pos(100,200)}Text here", {"override_tags_start": "{\\pos(100,200)}"}),
+             # Multiple consecutive tags
+-            ("{\\pos(100,200)\\an5\\fs20}Text", {"ssa_tags_start": "{\\pos(100,200)\\an5\\fs20}"}),
++            ("{\\pos(100,200)\\an5\\fs20}Text", {"override_tags_start": "{\\pos(100,200)\\an5\\fs20}"}),
+             # Multiple tag blocks
+-            ("{\\pos(50,100)}{\\c&H00FF00&}Text", {"ssa_tags_start": "{\\pos(50,100)}{\\c&H00FF00&}"}),
++            ("{\\pos(50,100)}{\\c&H00FF00&}Text", {"override_tags_start": "{\\pos(50,100)}{\\c&H00FF00&}"}),
+             # No whole-line tags
+             ("Normal text", {}),
+             # Inline tags only
+@@ -509,9 +532,9 @@ def test_tag_extraction_functions(self):
+         # Test restoration function
+         restoration_cases = [
+             # Restore single tag
+-            ("Text", {"ssa_tags_start": "{\\pos(100,200)}"}, "{\\pos(100,200)}Text"),
++            ("Text", {"override_tags_start": "{\\pos(100,200)}"}, "{\\pos(100,200)}Text"),
+             # Restore complex tags
+-            ("Text", {"ssa_tags_start": "{\\pos(100,200)\\an5\\fs20}"}, "{\\pos(100,200)\\an5\\fs20}Text"),
++            ("Text", {"override_tags_start": "{\\pos(100,200)\\an5\\fs20}"}, "{\\pos(100,200)\\an5\\fs20}Text"),
+             # No metadata
+             ("Text", {}, "Text"),
+             # Other metadata present
+@@ -591,13 +614,13 @@ def test_composite_tags_with_basic_formatting(self):
+         italic_line = lines[0]
+         log_input_expected_result("Composite italic in GUI", "<i>Italic positioned text</i>", italic_line.text)
+         self.assertEqual(italic_line.text, "<i>Italic positioned text</i>")
+-        self.assertEqual(italic_line.metadata.get('ssa_tags_start'), "{\\pos(100,200)}")
++        self.assertEqual(italic_line.metadata.get('override_tags_start'), "{\\pos(100,200)}")
+         
+         # Verify bold formatting preserved in GUI
+         bold_line = lines[1]
+         log_input_expected_result("Composite bold in GUI", "<b>Green bold text</b>", bold_line.text)
+         self.assertEqual(bold_line.text, "<b>Green bold text</b>")
+-        self.assertEqual(bold_line.metadata.get('ssa_tags_start'), "{\\c&H00FF00&}")
++        self.assertEqual(bold_line.metadata.get('override_tags_start'), "{\\c&H00FF00&}")
+         
+         # Test round-trip - verify both positioning and formatting restored
+         composed = self.handler.compose(data)
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The conditional check `if data.metadata` is redundant here. The `SubtitleData` class initializes `self.metadata` to an empty dictionary if it's `None`, so `data.metadata` will always be a dictionary. You can simplify this line.
+
+```suggestion
+        file_format = data.metadata.get('format', 'ass')
+```
+===== END A0834 =====
+
+===== ITEM A0835 =====
+FILE: PySubtitle/Formats/AssFileHandler.py
+COMMENT IS ON: line 214, RIGHT (new code) side
+PR DIFF (254 lines, all files):
+diff --git a/PySubtitle/Formats/AssFileHandler.py b/PySubtitle/Formats/AssFileHandler.py
+index 0bb70bd7..6c6ce6a9 100644
+--- a/PySubtitle/Formats/AssFileHandler.py
++++ b/PySubtitle/Formats/AssFileHandler.py
+@@ -58,11 +58,12 @@ def parse_file(self, file_obj: TextIO) -> SubtitleData:
+             # pysubs2 expects file path or string content, so read the file
+             content = file_obj.read()
+             subs = pysubs2.SSAFile.from_string(content)
+-            
++            subtitle_format = getattr(subs, "format", "ass")
++
+             lines = []
+             for index, line in enumerate(subs, 1):
+-                lines.append(self._pysubs2_to_subtitle_line(line, index))
+-            
++                lines.append(self._pysubs2_to_subtitle_line(line, index, subtitle_format))
++
+             # Extract serializable metadata using helper
+             metadata = self._parse_metadata(subs)
+             
+@@ -78,11 +79,12 @@ def parse_string(self, content: str) -> SubtitleData:
+         try:
+             # pysubs2 can load from string
+             subs = pysubs2.SSAFile.from_string(content)
+-            
++            subtitle_format = getattr(subs, "format", "ass")
++
+             lines = []
+             for index, line in enumerate(subs, 1):
+-                lines.append(self._pysubs2_to_subtitle_line(line, index))
+-            
++                lines.append(self._pysubs2_to_subtitle_line(line, index, subtitle_format))
++
+             # Extract serializable metadata using helper
+             metadata = self._parse_metadata(subs)
+             
+@@ -103,12 +105,15 @@ def compose(self, data: SubtitleData) -> str:
+         """
+         # Create pysubs2 SSAFile
+         subs : pysubs2.SSAFile = pysubs2.SSAFile()
+-
+         subs.info["TranslatedBy"] = "LLM-Subtrans"
+ 
++        file_format = data.metadata.get('format', 'ass') if data.metadata else 'ass'
++
+         # Restore metadata using helper
+         if data.metadata:
+             self._build_metadata(subs, data.metadata)
++
++        subs.format = file_format
+         
+         # Convert SubtitleLines to pysubs2 format
+         for line in data.lines:
+@@ -117,10 +122,11 @@ def compose(self, data: SubtitleData) -> str:
+                 subs.append(pysubs2_line)
+         
+         # Return as string
+-        return subs.to_string("ass")
++        return subs.to_string(file_format)
+     
+     
+-    def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int) -> SubtitleLine:
++    def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int,
++                                  subtitle_format: str) -> SubtitleLine:
+         """Convert pysubs2 SSAEvent to SubtitleLine with metadata preservation."""
+         
+         # Convert timing from milliseconds to timedelta
+@@ -134,7 +140,7 @@ def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int)
+         # Create comprehensive metadata from pysubs2 properties
+         # This is "pass-through" - we preserve everything for format fidelity
+         metadata = {
+-            'format': 'ass',
++            'format': subtitle_format,
+             'style': pysubs2_line.style,
+             'layer': pysubs2_line.layer,
+             'name': pysubs2_line.name,
+@@ -205,7 +211,7 @@ def _parse_metadata(self, subs : pysubs2.SSAFile) -> dict:
+         """
+         # Extract serializable metadata from the pysubs2 file
+         metadata = {
+-            'format': 'ass',
++            'format': getattr(subs, 'format', 'ass'),
+             'info': dict(subs.info),  # Script info section
+             'aegisub_project': dict(subs.aegisub_project) if hasattr(subs, 'aegisub_project') else {}
+         }
+@@ -230,6 +236,7 @@ def _build_metadata(self, subs : pysubs2.SSAFile, metadata : dict) -> None:
+         Restore pysubs2 metadata from JSON-serialized format.
+         Converts Color dicts back to pysubs2.Color objects.
+         """
++        subs.format = metadata.get('format', 'ass')
+         # Restore script info from metadata
+         if 'info' in metadata:
+             subs.info.update(metadata['info'])
+@@ -287,14 +294,14 @@ def _extract_whole_line_tags(self, ass_text: str) -> dict:
+             
+             # Only store if we found complex tags
+             if complex_tags:
+-                metadata['ssa_tags_start'] = ''.join(complex_tags)
++                metadata['override_tags_start'] = ''.join(complex_tags)
+         
+         return metadata
+     
+     def _restore_whole_line_tags(self, text: str, metadata: dict) -> str:
+         """Restore whole-line ASS tags from metadata."""
+-        if 'ssa_tags_start' in metadata:
+-            return f"{metadata['ssa_tags_start']}{text}"
++        if 'override_tags_start' in metadata:
++            return f"{metadata['override_tags_start']}{text}"
+         return text
+     
+     def _ass_to_html(self, ass_text: str) -> str:
+diff --git a/PySubtitle/UnitTests/test_AssFileHandler.py b/PySubtitle/UnitTests/test_AssFileHandler.py
+index 486d122e..790c7bc0 100644
+--- a/PySubtitle/UnitTests/test_AssFileHandler.py
++++ b/PySubtitle/UnitTests/test_AssFileHandler.py
+@@ -251,6 +251,29 @@ def test_round_trip_conversion(self):
+             self.assertEqual(original.start, round_trip.start)
+             self.assertEqual(original.end, round_trip.end)
+             self.assertEqual(original.text, round_trip.text)
++
++    def test_detect_ssa_format(self):
++        """Ensure SSA files retain their format information."""
++        log_test_name("AssFileHandler SSA format detection")
++
++        sample_ssa = """[Script Info]
++ScriptType: v4.00
++
++[V4 Styles]
++Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding
++Style: Default,Arial,20,16777215,16777215,16777215,0,-1,0,1,2,2,2,10,10,10,0,0
++
++[Events]
++Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
++Dialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0000,0000,0000,,SSA line"""
++
++        data = self.handler.parse_string(sample_ssa)
++        log_input_expected_result("SSA format", "ssa", data.metadata.get('format'))
++        self.assertEqual(data.metadata.get('format'), 'ssa')
++
++        composed = self.handler.compose(data)
++        log_input_expected_result("Round trip format", True, "ScriptType: v4.00" in composed)
++        self.assertIn("ScriptType: v4.00", composed)
+     
+     def test_subtitle_line_to_pysubs2_time_conversion(self):
+         """Test that _subtitle_line_to_pysubs2 correctly converts timedelta to pysubs2 milliseconds."""
+@@ -419,27 +442,27 @@ def test_comprehensive_ass_tag_preservation(self):
+         # Test complex whole-line tags extraction
+         complex_line = lines[0]
+         log_input_expected_result("Complex tags extracted", "{\\pos(100,200)\\an5\\fs20}", 
+-                                complex_line.metadata.get('ssa_tags_start', ''))
++                                complex_line.metadata.get('override_tags_start', ''))
+         
+         self.assertEqual(complex_line.text, "Complex positioned text")
+-        self.assertIn('ssa_tags_start', complex_line.metadata)
+-        self.assertEqual(complex_line.metadata['ssa_tags_start'], "{\\pos(100,200)\\an5\\fs20}")
++        self.assertIn('override_tags_start', complex_line.metadata)
++        self.assertEqual(complex_line.metadata['override_tags_start'], "{\\pos(100,200)\\an5\\fs20}")
+         
+         # Test multiple tag blocks
+         multi_line = lines[1]
+         log_input_expected_result("Multiple blocks extracted", "{\\pos(50,100)}{\\c&H00FF00&}", 
+-                                multi_line.metadata.get('ssa_tags_start', ''))
++                                multi_line.metadata.get('override_tags_start', ''))
+         
+         self.assertEqual(multi_line.text, "Multiple tag blocks")
+-        self.assertIn('ssa_tags_start', multi_line.metadata)
+-        self.assertEqual(multi_line.metadata['ssa_tags_start'], "{\\pos(50,100)}{\\c&H00FF00&}")
++        self.assertIn('override_tags_start', multi_line.metadata)
++        self.assertEqual(multi_line.metadata['override_tags_start'], "{\\pos(50,100)}{\\c&H00FF00&}")
+         
+         # Test normal text unchanged
+         normal_line = lines[2]
+         log_input_expected_result("Normal text unchanged", "Normal text", normal_line.text)
+         
+         self.assertEqual(normal_line.text, "Normal text")
+-        self.assertNotIn('ssa_tags_start', normal_line.metadata)
++        self.assertNotIn('override_tags_start', normal_line.metadata)
+         
+         # Test inline tags preserved
+         inline_line = lines[3]
+@@ -450,7 +473,7 @@ def test_comprehensive_ass_tag_preservation(self):
+             
+             self.assertIn("{\\c&H0000FF&}", inline_line.text)
+             self.assertIn("{\\c}", inline_line.text)
+-            self.assertNotIn('ssa_tags_start', inline_line.metadata)
++            self.assertNotIn('override_tags_start', inline_line.metadata)
+         
+         # Test mixed HTML and inline ASS tags
+         mixed_line = lines[4]
+@@ -458,7 +481,7 @@ def test_comprehensive_ass_tag_preservation(self):
+                                 "<i>Italic with <b>bold</b> inside</i>", mixed_line.text)
+         
+         self.assertEqual(mixed_line.text, "<i>Italic with <b>bold</b> inside</i>")
+-        self.assertNotIn('ssa_tags_start', mixed_line.metadata)
++        self.assertNotIn('override_tags_start', mixed_line.metadata)
+         
+         # Test round-trip preservation
+         composed_ass = self.handler.compose(data)
+@@ -477,10 +500,10 @@ def test_comprehensive_ass_tag_preservation(self):
+         # Verify round-trip preservation of metadata
+         rt_complex = round_trip_lines[0]
+         log_input_expected_result("Round-trip metadata preserved", True, 
+-                                rt_complex.metadata.get('ssa_tags_start', '') == "{\\pos(100,200)\\an5\\fs20}")
++                                rt_complex.metadata.get('override_tags_start', '') == "{\\pos(100,200)\\an5\\fs20}")
+         
+         self.assertEqual(rt_complex.text, "Complex positioned text")
+-        self.assertEqual(rt_complex.metadata.get('ssa_tags_start', ''), "{\\pos(100,200)\\an5\\fs20}")
++        self.assertEqual(rt_complex.metadata.get('override_tags_start', ''), "{\\pos(100,200)\\an5\\fs20}")
+     
+     def test_tag_extraction_functions(self):
+         """Test ASS tag extraction and restoration functions."""
+@@ -489,11 +512,11 @@ def test_tag_extraction_functions(self):
+         # Test extraction function
+         extraction_cases = [
+             # Single tag block
+-            ("{\\pos(100,200)}Text here", {"ssa_tags_start": "{\\pos(100,200)}"}),
++            ("{\\pos(100,200)}Text here", {"override_tags_start": "{\\pos(100,200)}"}),
+             # Multiple consecutive tags
+-            ("{\\pos(100,200)\\an5\\fs20}Text", {"ssa_tags_start": "{\\pos(100,200)\\an5\\fs20}"}),
++            ("{\\pos(100,200)\\an5\\fs20}Text", {"override_tags_start": "{\\pos(100,200)\\an5\\fs20}"}),
+             # Multiple tag blocks
+-            ("{\\pos(50,100)}{\\c&H00FF00&}Text", {"ssa_tags_start": "{\\pos(50,100)}{\\c&H00FF00&}"}),
++            ("{\\pos(50,100)}{\\c&H00FF00&}Text", {"override_tags_start": "{\\pos(50,100)}{\\c&H00FF00&}"}),
+             # No whole-line tags
+             ("Normal text", {}),
+             # Inline tags only
+@@ -509,9 +532,9 @@ def test_tag_extraction_functions(self):
+         # Test restoration function
+         restoration_cases = [
+             # Restore single tag
+-            ("Text", {"ssa_tags_start": "{\\pos(100,200)}"}, "{\\pos(100,200)}Text"),
++            ("Text", {"override_tags_start": "{\\pos(100,200)}"}, "{\\pos(100,200)}Text"),
+             # Restore complex tags
+-            ("Text", {"ssa_tags_start": "{\\pos(100,200)\\an5\\fs20}"}, "{\\pos(100,200)\\an5\\fs20}Text"),
++            ("Text", {"override_tags_start": "{\\pos(100,200)\\an5\\fs20}"}, "{\\pos(100,200)\\an5\\fs20}Text"),
+             # No metadata
+             ("Text", {}, "Text"),
+             # Other metadata present
+@@ -591,13 +614,13 @@ def test_composite_tags_with_basic_formatting(self):
+         italic_line = lines[0]
+         log_input_expected_result("Composite italic in GUI", "<i>Italic positioned text</i>", italic_line.text)
+         self.assertEqual(italic_line.text, "<i>Italic positioned text</i>")
+-        self.assertEqual(italic_line.metadata.get('ssa_tags_start'), "{\\pos(100,200)}")
++        self.assertEqual(italic_line.metadata.get('override_tags_start'), "{\\pos(100,200)}")
+         
+         # Verify bold formatting preserved in GUI
+         bold_line = lines[1]
+         log_input_expected_result("Composite bold in GUI", "<b>Green bold text</b>", bold_line.text)
+         self.assertEqual(bold_line.text, "<b>Green bold text</b>")
+-        self.assertEqual(bold_line.metadata.get('ssa_tags_start'), "{\\c&H00FF00&}")
++        self.assertEqual(bold_line.metadata.get('override_tags_start'), "{\\c&H00FF00&}")
+         
+         # Test round-trip - verify both positioning and formatting restored
+         composed = self.handler.compose(data)
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The subtitle format is already detected in `parse_file` and `parse_string` and stored in the `subtitle_format` variable. Instead of detecting it again here with `getattr`, you could pass `subtitle_format` as an argument to `_parse_metadata`. This would avoid redundant logic and make the data flow clearer.
+
+You would need to update:
+1. The method signature to `_parse_metadata(self, subs: pysubs2.SSAFile, subtitle_format: str) -> dict`.
+2. The call sites in `parse_file` and `parse_string` to `self._parse_metadata(subs, subtitle_format)`.
+3. This line to simply use the passed `subtitle_format` variable.
+===== END A0835 =====
+
+===== ITEM A0836 =====
+FILE: PySubtitle/Formats/AssFileHandler.py
+COMMENT IS ON: line 239, RIGHT (new code) side
+PR DIFF (254 lines, all files):
+diff --git a/PySubtitle/Formats/AssFileHandler.py b/PySubtitle/Formats/AssFileHandler.py
+index 0bb70bd7..6c6ce6a9 100644
+--- a/PySubtitle/Formats/AssFileHandler.py
++++ b/PySubtitle/Formats/AssFileHandler.py
+@@ -58,11 +58,12 @@ def parse_file(self, file_obj: TextIO) -> SubtitleData:
+             # pysubs2 expects file path or string content, so read the file
+             content = file_obj.read()
+             subs = pysubs2.SSAFile.from_string(content)
+-            
++            subtitle_format = getattr(subs, "format", "ass")
++
+             lines = []
+             for index, line in enumerate(subs, 1):
+-                lines.append(self._pysubs2_to_subtitle_line(line, index))
+-            
++                lines.append(self._pysubs2_to_subtitle_line(line, index, subtitle_format))
++
+             # Extract serializable metadata using helper
+             metadata = self._parse_metadata(subs)
+             
+@@ -78,11 +79,12 @@ def parse_string(self, content: str) -> SubtitleData:
+         try:
+             # pysubs2 can load from string
+             subs = pysubs2.SSAFile.from_string(content)
+-            
++            subtitle_format = getattr(subs, "format", "ass")
++
+             lines = []
+             for index, line in enumerate(subs, 1):
+-                lines.append(self._pysubs2_to_subtitle_line(line, index))
+-            
++                lines.append(self._pysubs2_to_subtitle_line(line, index, subtitle_format))
++
+             # Extract serializable metadata using helper
+             metadata = self._parse_metadata(subs)
+             
+@@ -103,12 +105,15 @@ def compose(self, data: SubtitleData) -> str:
+         """
+         # Create pysubs2 SSAFile
+         subs : pysubs2.SSAFile = pysubs2.SSAFile()
+-
+         subs.info["TranslatedBy"] = "LLM-Subtrans"
+ 
++        file_format = data.metadata.get('format', 'ass') if data.metadata else 'ass'
++
+         # Restore metadata using helper
+         if data.metadata:
+             self._build_metadata(subs, data.metadata)
++
++        subs.format = file_format
+         
+         # Convert SubtitleLines to pysubs2 format
+         for line in data.lines:
+@@ -117,10 +122,11 @@ def compose(self, data: SubtitleData) -> str:
+                 subs.append(pysubs2_line)
+         
+         # Return as string
+-        return subs.to_string("ass")
++        return subs.to_string(file_format)
+     
+     
+-    def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int) -> SubtitleLine:
++    def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int,
++                                  subtitle_format: str) -> SubtitleLine:
+         """Convert pysubs2 SSAEvent to SubtitleLine with metadata preservation."""
+         
+         # Convert timing from milliseconds to timedelta
+@@ -134,7 +140,7 @@ def _pysubs2_to_subtitle_line(self, pysubs2_line: pysubs2.SSAEvent, index: int)
+         # Create comprehensive metadata from pysubs2 properties
+         # This is "pass-through" - we preserve everything for format fidelity
+         metadata = {
+-            'format': 'ass',
++            'format': subtitle_format,
+             'style': pysubs2_line.style,
+             'layer': pysubs2_line.layer,
+             'name': pysubs2_line.name,
+@@ -205,7 +211,7 @@ def _parse_metadata(self, subs : pysubs2.SSAFile) -> dict:
+         """
+         # Extract serializable metadata from the pysubs2 file
+         metadata = {
+-            'format': 'ass',
++            'format': getattr(subs, 'format', 'ass'),
+             'info': dict(subs.info),  # Script info section
+             'aegisub_project': dict(subs.aegisub_project) if hasattr(subs, 'aegisub_project') else {}
+         }
+@@ -230,6 +236,7 @@ def _build_metadata(self, subs : pysubs2.SSAFile, metadata : dict) -> None:
+         Restore pysubs2 metadata from JSON-serialized format.
+         Converts Color dicts back to pysubs2.Color objects.
+         """
++        subs.format = metadata.get('format', 'ass')
+         # Restore script info from metadata
+         if 'info' in metadata:
+             subs.info.update(metadata['info'])
+@@ -287,14 +294,14 @@ def _extract_whole_line_tags(self, ass_text: str) -> dict:
+             
+             # Only store if we found complex tags
+             if complex_tags:
+-                metadata['ssa_tags_start'] = ''.join(complex_tags)
++                metadata['override_tags_start'] = ''.join(complex_tags)
+         
+         return metadata
+     
+     def _restore_whole_line_tags(self, text: str, metadata: dict) -> str:
+         """Restore whole-line ASS tags from metadata."""
+-        if 'ssa_tags_start' in metadata:
+-            return f"{metadata['ssa_tags_start']}{text}"
++        if 'override_tags_start' in metadata:
++            return f"{metadata['override_tags_start']}{text}"
+         return text
+     
+     def _ass_to_html(self, ass_text: str) -> str:
+diff --git a/PySubtitle/UnitTests/test_AssFileHandler.py b/PySubtitle/UnitTests/test_AssFileHandler.py
+index 486d122e..790c7bc0 100644
+--- a/PySubtitle/UnitTests/test_AssFileHandler.py
++++ b/PySubtitle/UnitTests/test_AssFileHandler.py
+@@ -251,6 +251,29 @@ def test_round_trip_conversion(self):
+             self.assertEqual(original.start, round_trip.start)
+             self.assertEqual(original.end, round_trip.end)
+             self.assertEqual(original.text, round_trip.text)
++
++    def test_detect_ssa_format(self):
++        """Ensure SSA files retain their format information."""
++        log_test_name("AssFileHandler SSA format detection")
++
++        sample_ssa = """[Script Info]
++ScriptType: v4.00
++
++[V4 Styles]
++Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding
++Style: Default,Arial,20,16777215,16777215,16777215,0,-1,0,1,2,2,2,10,10,10,0,0
++
++[Events]
++Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
++Dialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0000,0000,0000,,SSA line"""
++
++        data = self.handler.parse_string(sample_ssa)
++        log_input_expected_result("SSA format", "ssa", data.metadata.get('format'))
++        self.assertEqual(data.metadata.get('format'), 'ssa')
++
++        composed = self.handler.compose(data)
++        log_input_expected_result("Round trip format", True, "ScriptType: v4.00" in composed)
++        self.assertIn("ScriptType: v4.00", composed)
+     
+     def test_subtitle_line_to_pysubs2_time_conversion(self):
+         """Test that _subtitle_line_to_pysubs2 correctly converts timedelta to pysubs2 milliseconds."""
+@@ -419,27 +442,27 @@ def test_comprehensive_ass_tag_preservation(self):
+         # Test complex whole-line tags extraction
+         complex_line = lines[0]
+         log_input_expected_result("Complex tags extracted", "{\\pos(100,200)\\an5\\fs20}", 
+-                                complex_line.metadata.get('ssa_tags_start', ''))
++                                complex_line.metadata.get('override_tags_start', ''))
+         
+         self.assertEqual(complex_line.text, "Complex positioned text")
+-        self.assertIn('ssa_tags_start', complex_line.metadata)
+-        self.assertEqual(complex_line.metadata['ssa_tags_start'], "{\\pos(100,200)\\an5\\fs20}")
++        self.assertIn('override_tags_start', complex_line.metadata)
++        self.assertEqual(complex_line.metadata['override_tags_start'], "{\\pos(100,200)\\an5\\fs20}")
+         
+         # Test multiple tag blocks
+         multi_line = lines[1]
+         log_input_expected_result("Multiple blocks extracted", "{\\pos(50,100)}{\\c&H00FF00&}", 
+-                                multi_line.metadata.get('ssa_tags_start', ''))
++                                multi_line.metadata.get('override_tags_start', ''))
+         
+         self.assertEqual(multi_line.text, "Multiple tag blocks")
+-        self.assertIn('ssa_tags_start', multi_line.metadata)
+-        self.assertEqual(multi_line.metadata['ssa_tags_start'], "{\\pos(50,100)}{\\c&H00FF00&}")
++        self.assertIn('override_tags_start', multi_line.metadata)
++        self.assertEqual(multi_line.metadata['override_tags_start'], "{\\pos(50,100)}{\\c&H00FF00&}")
+         
+         # Test normal text unchanged
+         normal_line = lines[2]
+         log_input_expected_result("Normal text unchanged", "Normal text", normal_line.text)
+         
+         self.assertEqual(normal_line.text, "Normal text")
+-        self.assertNotIn('ssa_tags_start', normal_line.metadata)
++        self.assertNotIn('override_tags_start', normal_line.metadata)
+         
+         # Test inline tags preserved
+         inline_line = lines[3]
+@@ -450,7 +473,7 @@ def test_comprehensive_ass_tag_preservation(self):
+             
+             self.assertIn("{\\c&H0000FF&}", inline_line.text)
+             self.assertIn("{\\c}", inline_line.text)
+-            self.assertNotIn('ssa_tags_start', inline_line.metadata)
++            self.assertNotIn('override_tags_start', inline_line.metadata)
+         
+         # Test mixed HTML and inline ASS tags
+         mixed_line = lines[4]
+@@ -458,7 +481,7 @@ def test_comprehensive_ass_tag_preservation(self):
+                                 "<i>Italic with <b>bold</b> inside</i>", mixed_line.text)
+         
+         self.assertEqual(mixed_line.text, "<i>Italic with <b>bold</b> inside</i>")
+-        self.assertNotIn('ssa_tags_start', mixed_line.metadata)
++        self.assertNotIn('override_tags_start', mixed_line.metadata)
+         
+         # Test round-trip preservation
+         composed_ass = self.handler.compose(data)
+@@ -477,10 +500,10 @@ def test_comprehensive_ass_tag_preservation(self):
+         # Verify round-trip preservation of metadata
+         rt_complex = round_trip_lines[0]
+         log_input_expected_result("Round-trip metadata preserved", True, 
+-                                rt_complex.metadata.get('ssa_tags_start', '') == "{\\pos(100,200)\\an5\\fs20}")
++                                rt_complex.metadata.get('override_tags_start', '') == "{\\pos(100,200)\\an5\\fs20}")
+         
+         self.assertEqual(rt_complex.text, "Complex positioned text")
+-        self.assertEqual(rt_complex.metadata.get('ssa_tags_start', ''), "{\\pos(100,200)\\an5\\fs20}")
++        self.assertEqual(rt_complex.metadata.get('override_tags_start', ''), "{\\pos(100,200)\\an5\\fs20}")
+     
+     def test_tag_extraction_functions(self):
+         """Test ASS tag extraction and restoration functions."""
+@@ -489,11 +512,11 @@ def test_tag_extraction_functions(self):
+         # Test extraction function
+         extraction_cases = [
+             # Single tag block
+-            ("{\\pos(100,200)}Text here", {"ssa_tags_start": "{\\pos(100,200)}"}),
++            ("{\\pos(100,200)}Text here", {"override_tags_start": "{\\pos(100,200)}"}),
+             # Multiple consecutive tags
+-            ("{\\pos(100,200)\\an5\\fs20}Text", {"ssa_tags_start": "{\\pos(100,200)\\an5\\fs20}"}),
++            ("{\\pos(100,200)\\an5\\fs20}Text", {"override_tags_start": "{\\pos(100,200)\\an5\\fs20}"}),
+             # Multiple tag blocks
+-            ("{\\pos(50,100)}{\\c&H00FF00&}Text", {"ssa_tags_start": "{\\pos(50,100)}{\\c&H00FF00&}"}),
++            ("{\\pos(50,100)}{\\c&H00FF00&}Text", {"override_tags_start": "{\\pos(50,100)}{\\c&H00FF00&}"}),
+             # No whole-line tags
+             ("Normal text", {}),
+             # Inline tags only
+@@ -509,9 +532,9 @@ def test_tag_extraction_functions(self):
+         # Test restoration function
+         restoration_cases = [
+             # Restore single tag
+-            ("Text", {"ssa_tags_start": "{\\pos(100,200)}"}, "{\\pos(100,200)}Text"),
++            ("Text", {"override_tags_start": "{\\pos(100,200)}"}, "{\\pos(100,200)}Text"),
+             # Restore complex tags
+-            ("Text", {"ssa_tags_start": "{\\pos(100,200)\\an5\\fs20}"}, "{\\pos(100,200)\\an5\\fs20}Text"),
++            ("Text", {"override_tags_start": "{\\pos(100,200)\\an5\\fs20}"}, "{\\pos(100,200)\\an5\\fs20}Text"),
+             # No metadata
+             ("Text", {}, "Text"),
+             # Other metadata present
+@@ -591,13 +614,13 @@ def test_composite_tags_with_basic_formatting(self):
+         italic_line = lines[0]
+         log_input_expected_result("Composite italic in GUI", "<i>Italic positioned text</i>", italic_line.text)
+         self.assertEqual(italic_line.text, "<i>Italic positioned text</i>")
+-        self.assertEqual(italic_line.metadata.get('ssa_tags_start'), "{\\pos(100,200)}")
++        self.assertEqual(italic_line.metadata.get('override_tags_start'), "{\\pos(100,200)}")
+         
+         # Verify bold formatting preserved in GUI
+         bold_line = lines[1]
+         log_input_expected_result("Composite bold in GUI", "<b>Green bold text</b>", bold_line.text)
+         self.assertEqual(bold_line.text, "<b>Green bold text</b>")
+-        self.assertEqual(bold_line.metadata.get('ssa_tags_start'), "{\\c&H00FF00&}")
++        self.assertEqual(bold_line.metadata.get('override_tags_start'), "{\\c&H00FF00&}")
+         
+         # Test round-trip - verify both positioning and formatting restored
+         composed = self.handler.compose(data)
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+Setting `subs.format` here is redundant because it's also being set in the `compose` method, which is the only place `_build_metadata` is called. To centralize the responsibility of setting the format and avoid duplication, I recommend removing this line. The `compose` method already handles setting the format correctly, both when metadata is present and when it's not.
+===== END A0836 =====
+
+===== ITEM A0841 =====
+FILE: PySubtitle/UnitTests/test_SubtitleValidator.py
+COMMENT IS ON: line 17, RIGHT (new code) side
+PR DIFF (78 lines, all files):
+diff --git a/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+index f9ef22db..874d62b2 100644
+--- a/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
++++ b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+@@ -184,7 +184,7 @@ def test_DetectFormatAndLoadFileUnicodeError(self, mock_load):
+         log_test_name("DetectFormatAndLoadFileUnicodeError")
+         
+         mock_subs = MagicMock()
+-        mock_subs.file_format = "srt"
++        mock_subs.format = "srt"
+         
+         mock_load.side_effect = [UnicodeDecodeError('utf-8', b'', 0, 1, 'invalid'), mock_subs]
+         
+diff --git a/PySubtitle/UnitTests/test_SubtitleValidator.py b/PySubtitle/UnitTests/test_SubtitleValidator.py
+new file mode 100644
+index 00000000..9b955d95
+--- /dev/null
++++ b/PySubtitle/UnitTests/test_SubtitleValidator.py
+@@ -0,0 +1,59 @@
++import unittest
++
++from PySubtitle.Helpers.Tests import log_input_expected_result, log_test_name
++from PySubtitle.Options import Options
++from PySubtitle.SubtitleBatch import SubtitleBatch
++from PySubtitle.SubtitleLine import SubtitleLine
++from PySubtitle.SubtitleValidator import SubtitleValidator
++from PySubtitle.SubtitleError import (
++    UnmatchedLinesError,
++    EmptyLinesError,
++    LineTooLongError,
++    TooManyNewlinesError,
++    UntranslatedLinesError,
++)
++
++
++class TestSubtitleValidator(unittest.TestCase):
++    def test_ValidateTranslations_empty(self):
++        log_test_name("ValidateTranslationsEmpty")
++        validator = SubtitleValidator(Options())
++        errors = validator.ValidateTranslations([])
++        log_input_expected_result("error_count", 1, len(errors))
++        self.assertEqual(len(errors), 1)
++        log_input_expected_result(errors[0], UntranslatedLinesError, type(errors[0]))
++        self.assertEqual(type(errors[0]), UntranslatedLinesError)
++
++    def test_ValidateTranslations_detects_errors(self):
++        log_test_name("ValidateTranslationsDetectsErrors")
++        options = Options({'max_characters': 10, 'max_newlines': 1})
++        validator = SubtitleValidator(options)
++
++        line_no_number = SubtitleLine({'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'valid'})
++        line_no_text = SubtitleLine({'number': 1, 'start': '00:00:00,000', 'end': '00:00:01,000'})
++        line_too_long = SubtitleLine({'number': 2, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'abcdefghijklmnopqrstuvwxyz'})
++        line_too_many_newlines = SubtitleLine({'number': 3, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'a\nb\nc'})
++
++        errors = validator.ValidateTranslations([line_no_number, line_no_text, line_too_long, line_too_many_newlines])
++        expected_types = [UnmatchedLinesError, EmptyLinesError, LineTooLongError, TooManyNewlinesError]
++        log_input_expected_result("error_count", len(expected_types), len(errors))
++        self.assertEqual(len(errors), len(expected_types))
++        for error_cls in expected_types:
++            err = next((e for e in errors if isinstance(e, error_cls)), None)
++            log_input_expected_result(error_cls.__name__, True, err is not None)
++            self.assertIsNotNone(err)
++
++    def test_ValidateBatch_adds_untranslated_error(self):
++        log_test_name("ValidateBatchAddsUntranslatedError")
++        validator = SubtitleValidator(Options())
++
++        orig1 = SubtitleLine({'number': 1, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'original1'})
++        orig2 = SubtitleLine({'number': 2, 'start': '00:00:01,000', 'end': '00:00:02,000', 'text': 'original2'})
++        trans1 = SubtitleLine({'number': 1, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'translated1'})
++        batch = SubtitleBatch({'originals': [orig1, orig2], 'translated': [trans1]})
++
++        validator.ValidateBatch(batch)
++        log_input_expected_result("error_count", 1, len(batch.errors))
++        self.assertEqual(len(batch.errors), 1)
++        log_input_expected_result(batch.errors[0], UntranslatedLinesError, type(batch.errors[0]))
++        self.assertEqual(type(batch.errors[0]), UntranslatedLinesError)
+
+REVIEW COMMENT:
+![high](https://www.gstatic.com/codereviewagent/high-priority.svg)
+
+The test coverage for `SubtitleValidator.ValidateBatch` could be improved. The `ValidateBatch` method is also responsible for validating the translated lines themselves (by calling `ValidateTranslations`), but there are no tests for this. 
+
+It seems there might be a bug in `SubtitleValidator.ValidateBatch` where it doesn't collect errors from `ValidateTranslations`. Adding a test case for this scenario would improve coverage and help identify this potential issue.
+
+I suggest adding the following test method to your `TestSubtitleValidator` class:
+
+```python
+    def test_ValidateBatch_includes_translation_errors(self):
+        log_test_name("ValidateBatchIncludesTranslationErrors")
+        options = Options({'max_characters': 10})
+        validator = SubtitleValidator(options)
+
+        orig1 = SubtitleLine({'number': 1, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'original1'})
+        orig2 = SubtitleLine({'number': 2, 'start': '00:00:01,000', 'end': '00:00:02,000', 'text': 'original2'})
+        # This translated line is too long
+        trans1 = SubtitleLine({'number': 1, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'this is a very long translated line'})
+        batch = SubtitleBatch({'originals': [orig1, orig2], 'translated': [trans1]})
+
+        validator.ValidateBatch(batch)
+
+        # We expect two errors: LineTooLongError and UntranslatedLinesError
+        self.assertEqual(len(batch.errors), 2)
+        error_types = {type(e) for e in batch.errors}
+        self.assertIn(LineTooLongError, error_types)
+        self.assertIn(UntranslatedLinesError, error_types)
+```
+===== END A0841 =====
+
+===== ITEM A0842 =====
+FILE: PySubtitle/UnitTests/test_SubtitleValidator.py
+COMMENT IS ON: lines 41-44, RIGHT (new code) side
+PR DIFF (78 lines, all files):
+diff --git a/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+index f9ef22db..874d62b2 100644
+--- a/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
++++ b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+@@ -184,7 +184,7 @@ def test_DetectFormatAndLoadFileUnicodeError(self, mock_load):
+         log_test_name("DetectFormatAndLoadFileUnicodeError")
+         
+         mock_subs = MagicMock()
+-        mock_subs.file_format = "srt"
++        mock_subs.format = "srt"
+         
+         mock_load.side_effect = [UnicodeDecodeError('utf-8', b'', 0, 1, 'invalid'), mock_subs]
+         
+diff --git a/PySubtitle/UnitTests/test_SubtitleValidator.py b/PySubtitle/UnitTests/test_SubtitleValidator.py
+new file mode 100644
+index 00000000..9b955d95
+--- /dev/null
++++ b/PySubtitle/UnitTests/test_SubtitleValidator.py
+@@ -0,0 +1,59 @@
++import unittest
++
++from PySubtitle.Helpers.Tests import log_input_expected_result, log_test_name
++from PySubtitle.Options import Options
++from PySubtitle.SubtitleBatch import SubtitleBatch
++from PySubtitle.SubtitleLine import SubtitleLine
++from PySubtitle.SubtitleValidator import SubtitleValidator
++from PySubtitle.SubtitleError import (
++    UnmatchedLinesError,
++    EmptyLinesError,
++    LineTooLongError,
++    TooManyNewlinesError,
++    UntranslatedLinesError,
++)
++
++
++class TestSubtitleValidator(unittest.TestCase):
++    def test_ValidateTranslations_empty(self):
++        log_test_name("ValidateTranslationsEmpty")
++        validator = SubtitleValidator(Options())
++        errors = validator.ValidateTranslations([])
++        log_input_expected_result("error_count", 1, len(errors))
++        self.assertEqual(len(errors), 1)
++        log_input_expected_result(errors[0], UntranslatedLinesError, type(errors[0]))
++        self.assertEqual(type(errors[0]), UntranslatedLinesError)
++
++    def test_ValidateTranslations_detects_errors(self):
++        log_test_name("ValidateTranslationsDetectsErrors")
++        options = Options({'max_characters': 10, 'max_newlines': 1})
++        validator = SubtitleValidator(options)
++
++        line_no_number = SubtitleLine({'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'valid'})
++        line_no_text = SubtitleLine({'number': 1, 'start': '00:00:00,000', 'end': '00:00:01,000'})
++        line_too_long = SubtitleLine({'number': 2, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'abcdefghijklmnopqrstuvwxyz'})
++        line_too_many_newlines = SubtitleLine({'number': 3, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'a\nb\nc'})
++
++        errors = validator.ValidateTranslations([line_no_number, line_no_text, line_too_long, line_too_many_newlines])
++        expected_types = [UnmatchedLinesError, EmptyLinesError, LineTooLongError, TooManyNewlinesError]
++        log_input_expected_result("error_count", len(expected_types), len(errors))
++        self.assertEqual(len(errors), len(expected_types))
++        for error_cls in expected_types:
++            err = next((e for e in errors if isinstance(e, error_cls)), None)
++            log_input_expected_result(error_cls.__name__, True, err is not None)
++            self.assertIsNotNone(err)
++
++    def test_ValidateBatch_adds_untranslated_error(self):
++        log_test_name("ValidateBatchAddsUntranslatedError")
++        validator = SubtitleValidator(Options())
++
++        orig1 = SubtitleLine({'number': 1, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'original1'})
++        orig2 = SubtitleLine({'number': 2, 'start': '00:00:01,000', 'end': '00:00:02,000', 'text': 'original2'})
++        trans1 = SubtitleLine({'number': 1, 'start': '00:00:00,000', 'end': '00:00:01,000', 'text': 'translated1'})
++        batch = SubtitleBatch({'originals': [orig1, orig2], 'translated': [trans1]})
++
++        validator.ValidateBatch(batch)
++        log_input_expected_result("error_count", 1, len(batch.errors))
++        self.assertEqual(len(batch.errors), 1)
++        log_input_expected_result(batch.errors[0], UntranslatedLinesError, type(batch.errors[0]))
++        self.assertEqual(type(batch.errors[0]), UntranslatedLinesError)
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+This loop to check for the presence of each error type is a bit verbose. You can achieve the same result more concisely and robustly by converting the error types to sets and comparing them directly. This also makes the test independent of the order in which errors are returned. The existing `log_input_expected_result` calls can be removed as the set assertion is comprehensive.
+
+```python
+        actual_error_types = {type(e) for e in errors}
+        expected_error_types = set(expected_types)
+        self.assertEqual(actual_error_types, expected_error_types)
+```
+===== END A0842 =====
+
+===== ITEM A0843 =====
+FILE: GuiSubtrans/ViewModel/ViewModel.py
+COMMENT IS ON: line 447, RIGHT (new code) side
+PR DIFF (54 lines, all files):
+diff --git a/GuiSubtrans/ViewModel/ViewModel.py b/GuiSubtrans/ViewModel/ViewModel.py
+index 8ebe4fd4..d6834d0d 100644
+--- a/GuiSubtrans/ViewModel/ViewModel.py
++++ b/GuiSubtrans/ViewModel/ViewModel.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ import logging
+ import os
++from datetime import timedelta
+ from collections.abc import Callable
+ from PySide6.QtCore import Qt, QModelIndex, QRecursiveMutex, QMutexLocker, Signal
+ from PySide6.QtGui import QStandardItemModel, QStandardItem
+@@ -10,7 +11,7 @@
+ from GuiSubtrans.ViewModel.SceneItem import SceneItem
+ from GuiSubtrans.ViewModel.ViewModelError import ViewModelError
+ 
+-from PySubtrans.Helpers.Time import TimedeltaToText
++from PySubtrans.Helpers.Time import GetTimeDelta, TimedeltaToText
+ from PySubtrans.Instructions import DEFAULT_TASK_TYPE
+ from PySubtrans.Subtitles import Subtitles
+ from PySubtrans.SubtitleScene import SubtitleScene
+@@ -419,6 +420,23 @@ def AddLine(self, scene_number: int, batch_number: int, line : SubtitleLine) ->
+         if line.number in batch_item.lines.keys():
+             raise ViewModelError(f"Line {line.number} already exists in {scene_number} batch {batch_number}")
+ 
++        gap_duration = timedelta(seconds=0)
++        previous_line_number = max((existing_number for existing_number in batch_item.lines.keys() if existing_number < line.number), default=None)
++        if previous_line_number is not None:
++            previous_line_item = batch_item.lines.get(previous_line_number)
++            if isinstance(previous_line_item, LineItem):
++                previous_end = GetTimeDelta(previous_line_item.end, raise_exception=False)
++                if isinstance(previous_end, Exception):
++                    logging.error(
++                        f"Unable to parse end time for line {previous_line_number} in scene {scene_number} batch {batch_number}: {previous_line_item.end}"
++                    )
++                elif isinstance(previous_end, timedelta):
++                    gap_duration = line.start - previous_end
++            else:
++                logging.error(
++                    f"Expected LineItem for line {previous_line_number} in scene {scene_number} batch {batch_number}, got {type(previous_line_item).__name__ if previous_line_item is not None else 'None'}"
++                )
++
+         self.beginInsertRows(self.indexFromItem(batch_item), line.number - 1, line.number - 1)
+         batch_item.AddLineItem(line.number, {
+                 'scene': scene_number,
+@@ -426,7 +444,7 @@ def AddLine(self, scene_number: int, batch_number: int, line : SubtitleLine) ->
+                 'start': line.txt_start,
+                 'end': line.srt_end,
+                 'duration': line.txt_duration,
+-                'gap': None,
++                'gap': TimedeltaToText(gap_duration),
+                 'text': line.text,
+                 'style': line.metadata.get('style')
+             })
+
+REVIEW COMMENT:
+![high](https://www.gstatic.com/codereviewagent/high-priority.svg)
+
+The `TimedeltaToText` function may not correctly handle negative `timedelta` values, which can occur if subtitle lines overlap. This can lead to incorrect gap times being displayed. To ensure correct display for negative gaps, you should handle the sign of `gap_duration` separately and format the absolute value of the duration.
+
+```suggestion
+                'gap': ("-" if gap_duration.total_seconds() < 0 else "") + TimedeltaToText(abs(gap_duration)),
+```
+===== END A0843 =====
+
+===== ITEM A0864 =====
+FILE: docs/content/docs/guide/authoringprs.md
+COMMENT IS ON: lines 59-64, RIGHT (new code) side
+PR DIFF (21 lines, all files):
+diff --git a/docs/content/docs/guide/authoringprs.md b/docs/content/docs/guide/authoringprs.md
+index 6275f6c4d7..caaed8947b 100644
+--- a/docs/content/docs/guide/authoringprs.md
++++ b/docs/content/docs/guide/authoringprs.md
+@@ -55,13 +55,13 @@ check out the code that is being tested.
+ | headers             | The request headers (see [below](#using-the-body-and-headers-in-a-pipelines-as-code-parameter))                                                                                 | `{{headers['x-github-event']}}`     | push                                                                                                                                                          |
+ | pull_request_number | The pull or merge request number, only defined when we are in a `pull_request` event or push event occurred when pull request is merged.                                        | `{{pull_request_number}}`           | 1                                                                                                                                                             |
+ | repo_name           | The repository name.                                                                                                                                                            | `{{repo_name}}`                     | pipelines-as-code                                                                                                                                             |
+-| repo_owner          | The repository owner.                                                                                                                                                           | `{{repo_owner}}`                    | openshift-pipelines                                                                                                                                           |
+-| repo_url            | The repository full URL.                                                                                                                                                        | `{{repo_url}}`                      | https:/github.com/repo/owner                                                                                                                                  |
++| repo_owner          | The repository owner in the git provider. (For VCS providers with owner hierarchies; e.g. GitLab's orgs, namespaces, groups, and subgroups; the full ownership slug is used)    | `{{repo_owner}}`                    | openshift-pipelines                                                                                                                                           |
++| repo_url            | The repository full URL.                                                                                                                                                        | `{{repo_url}}`                      | https:/github.com/openshift-pipelines/pipelines-as-code                                                                                                       |
+ | revision            | The commit full sha revision.                                                                                                                                                   | `{{revision}}`                      | 1234567890abcdef                                                                                                                                              |
+ | sender              | The sender username (or account ID on some providers) of the commit.                                                                                                            | `{{sender}}`                        | johndoe                                                                                                                                                       |
+ | source_branch       | The branch name where the event comes from.                                                                                                                                     | `{{source_branch}}`                 | main                                                                                                                                                          |
+ | git_tag             | The Git tag pushed (only available for tag push events; otherwise empty `""`).                                                                                                  | `{{git_tag}}`                       | v1.0                                                                                                                                                          |
+-| source_url          | The source repository URL from where the event comes (same as the value `repo_url` for push events).                                                                            | `{{source_url}}`                    | https:/github.com/repo/owner                                                                                                                                  |
++| source_url          | The source repository URL from where the event comes (same as the value `repo_url` for push events).                                                                            | `{{source_url}}`                    | https:/github.com/openshift-pipelines/pipelines-as-code                                                                                                       |
+ | target_branch       | The branch name on which the event targets (same as `source_branch` for push events).                                                                                           | `{{target_branch}}`                 | main                                                                                                                                                          |
+ | target_namespace    | The target namespace where the Repository has matched and the PipelineRun will be created.                                                                                      | `{{target_namespace}}`              | my-namespace                                                                                                                                                  |
+ | trigger_comment     | The comment triggering the PipelineRun when using a [GitOps command]({{< relref "/docs/guide/running.md#gitops-command-on-pull-or-merge-request" >}}) (like `/test`, `/retest`) | `{{trigger_comment}}`               | /merge-pr branch                                                                                                                                              |
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+There's a small typo in the example URLs for `repo_url` and `source_url`. They are missing a slash in `https://`.
+
+```suggestion
+| repo_url            | The repository full URL.                                                                                                                                                        | `{{repo_url}}`                      | https://github.com/openshift-pipelines/pipelines-as-code                                                                                                      |
+| revision            | The commit full sha revision.                                                                                                                                                   | `{{revision}}`                      | 1234567890abcdef                                                                                                                                              |
+| sender              | The sender username (or account ID on some providers) of the commit.                                                                                                            | `{{sender}}`                        | johndoe                                                                                                                                                       |
+| source_branch       | The branch name where the event comes from.                                                                                                                                     | `{{source_branch}}`                 | main                                                                                                                                                          |
+| git_tag             | The Git tag pushed (only available for tag push events; otherwise empty `""`).                                                                                                  | `{{git_tag}}`                       | v1.0                                                                                                                                                          |
+| source_url          | The source repository URL from where the event comes (same as the value `repo_url` for push events).                                                                            | `{{source_url}}`                    | https://github.com/openshift-pipelines/pipelines-as-code                                                                                                      |
+```
+===== END A0864 =====
+
+===== ITEM A0867 =====
+FILE: pkg/provider/gitlab/gitlab.go
+COMMENT IS ON: lines 263-268, RIGHT (new code) side
+PR DIFF (39 lines, all files):
+diff --git a/pkg/provider/gitlab/gitlab.go b/pkg/provider/gitlab/gitlab.go
+index 6d6ea8c921..f5c40f8b88 100644
+--- a/pkg/provider/gitlab/gitlab.go
++++ b/pkg/provider/gitlab/gitlab.go
+@@ -263,6 +263,9 @@ func (v *Provider) CreateStatus(_ context.Context, event *info.Event, statusOpts
+ 	case "neutral":
+ 		statusOpts.Conclusion = "canceled"
+ 		statusOpts.Title = "stopped"
++	case "cancelled":
++		statusOpts.Conclusion = "canceled"
++		statusOpts.Title = "cancelled validating this commit"
+ 	case "failure":
+ 		statusOpts.Conclusion = "failed"
+ 		statusOpts.Title = "failed"
+diff --git a/pkg/provider/gitlab/gitlab_test.go b/pkg/provider/gitlab/gitlab_test.go
+index e553dcf497..f9647e071d 100644
+--- a/pkg/provider/gitlab/gitlab_test.go
++++ b/pkg/provider/gitlab/gitlab_test.go
+@@ -142,6 +142,20 @@ func TestCreateStatus(t *testing.T) {
+ 				postStr: "has completed",
+ 			},
+ 		},
++		{
++			name:       "cancelled conclusion",
++			wantClient: true,
++			wantErr:    false,
++			args: args{
++				statusOpts: provider.StatusOpts{
++					Conclusion: "cancelled",
++				},
++				event: &info.Event{
++					TriggerTarget: "pull_request",
++				},
++				postStr: "has cancelled",
++			},
++		},
+ 		{
+ 			name:       "gitops comments completed",
+ 			wantClient: true,
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The logic for `neutral` and `cancelled` conclusions is very similar. You can combine these cases to reduce code duplication and improve maintainability.
+
+```suggestion
+	case "neutral", "cancelled":
+		if statusOpts.Conclusion == "neutral" {
+			statusOpts.Title = "stopped"
+		} else {
+			statusOpts.Title = "cancelled validating this commit"
+		}
+		statusOpts.Conclusion = "canceled"
+```
+===== END A0867 =====
+
+===== ITEM A0868 =====
+FILE: docs/content/docs/guide/incoming_webhook.md
+COMMENT IS ON: line 62, RIGHT (new code) side
+PR DIFF (29 lines, all files):
+diff --git a/docs/content/docs/guide/incoming_webhook.md b/docs/content/docs/guide/incoming_webhook.md
+index ef5fe8ce11..783fb0d140 100644
+--- a/docs/content/docs/guide/incoming_webhook.md
++++ b/docs/content/docs/guide/incoming_webhook.md
+@@ -59,6 +59,8 @@ spec:
+       type: webhook-url
+ ```
+ 
++**Note:** If no secret key is specified in the Repository CR, the default key `secret` will be used to retrieve the secret value from the `repo-incoming-secret` Secret resource.
++
+ A PipelineRun is then annotated to target the incoming event and the main branch:
+ 
+ ```yaml
+diff --git a/pkg/adapter/incoming.go b/pkg/adapter/incoming.go
+index 2869995f54..7ff11e5065 100644
+--- a/pkg/adapter/incoming.go
++++ b/pkg/adapter/incoming.go
+@@ -122,6 +122,11 @@ func (l *listener) detectIncoming(ctx context.Context, req *http.Request, payloa
+ 		Name:      hook.Secret.Name,
+ 		Key:       hook.Secret.Key,
+ 	}
++
++	if secretOpts.Key == "" {
++		secretOpts.Key = "secret"
++	}
++
+ 	secretValue, err := l.kint.GetSecret(ctx, secretOpts)
+ 	if err != nil {
+ 		return false, nil, fmt.Errorf("error getting secret referenced in incoming-webhook: %w", err)
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+The documentation mentions a specific secret name `repo-incoming-secret`. This could be misleading, as the secret name is configurable by the user in the `Repository` CR. To avoid confusion, I suggest rephrasing to indicate that the secret name is the one configured by the user.
+
+```suggestion
+**Note:** If no secret key is specified in the Repository CR, the default key `secret` will be used to retrieve the secret value from the configured Secret resource.
+```
+===== END A0868 =====
+
+===== ITEM A0869 =====
+FILE: pkg/adapter/incoming.go
+COMMENT IS ON: line 127, RIGHT (new code) side
+PR DIFF (29 lines, all files):
+diff --git a/docs/content/docs/guide/incoming_webhook.md b/docs/content/docs/guide/incoming_webhook.md
+index ef5fe8ce11..783fb0d140 100644
+--- a/docs/content/docs/guide/incoming_webhook.md
++++ b/docs/content/docs/guide/incoming_webhook.md
+@@ -59,6 +59,8 @@ spec:
+       type: webhook-url
+ ```
+ 
++**Note:** If no secret key is specified in the Repository CR, the default key `secret` will be used to retrieve the secret value from the `repo-incoming-secret` Secret resource.
++
+ A PipelineRun is then annotated to target the incoming event and the main branch:
+ 
+ ```yaml
+diff --git a/pkg/adapter/incoming.go b/pkg/adapter/incoming.go
+index 2869995f54..7ff11e5065 100644
+--- a/pkg/adapter/incoming.go
++++ b/pkg/adapter/incoming.go
+@@ -122,6 +122,11 @@ func (l *listener) detectIncoming(ctx context.Context, req *http.Request, payloa
+ 		Name:      hook.Secret.Name,
+ 		Key:       hook.Secret.Key,
+ 	}
++
++	if secretOpts.Key == "" {
++		secretOpts.Key = "secret"
++	}
++
+ 	secretValue, err := l.kint.GetSecret(ctx, secretOpts)
+ 	if err != nil {
+ 		return false, nil, fmt.Errorf("error getting secret referenced in incoming-webhook: %w", err)
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+To improve maintainability and avoid using magic strings, it's a good practice to define "secret" as a constant. You could add `const defaultIncomingWebhookSecretKey = "secret"` at the package level and use it here.
+===== END A0869 =====
+
+===== ITEM A0870 =====
+FILE: pkg/provider/github/parse_payload.go
+COMMENT IS ON: line 351, RIGHT (new code) side
+PR DIFF (97 lines, all files):
+diff --git a/pkg/provider/github/parse_payload.go b/pkg/provider/github/parse_payload.go
+index 32a19670db..714ef303a3 100644
+--- a/pkg/provider/github/parse_payload.go
++++ b/pkg/provider/github/parse_payload.go
+@@ -346,8 +346,10 @@ func (v *Provider) processEvent(ctx context.Context, event *info.Event, eventInt
+ 			v.Logger.Warnf("Error getting pull requests associated with the commit in this push event: %v", err)
+ 		}
+ 
++		isGitTagEvent := strings.HasPrefix(gitEvent.GetRef(), "refs/tags/")
++
+ 		// Only check if the flag is enabled and there are pull requests associated with this commit.
+-		if v.pacInfo.SkipPushEventForPRCommits && len(prs) > 0 {
++		if v.pacInfo.SkipPushEventForPRCommits && len(prs) > 0 && !isGitTagEvent {
+ 			isPartOfPR, prNumber := v.isCommitPartOfPullRequest(sha, org, repoName, prs)
+ 
+ 			// If the commit is part of a PR, skip processing the push event
+diff --git a/pkg/provider/github/parse_payload_test.go b/pkg/provider/github/parse_payload_test.go
+index b77c009d2d..772836d612 100644
+--- a/pkg/provider/github/parse_payload_test.go
++++ b/pkg/provider/github/parse_payload_test.go
+@@ -356,6 +356,18 @@ func TestParsePayLoad(t *testing.T) {
+ 	samplePRNoRepo.Repo = nil
+ 	samplePrEventClosed := samplePRevent
+ 	samplePrEventClosed.Action = github.Ptr("closed")
++
++	sampleGhPRs := []*github.PullRequest{
++		{
++			Number: github.Ptr(41),
++			State:  github.Ptr("closed"),
++		},
++		{
++			Number: github.Ptr(42),
++			State:  github.Ptr("open"),
++		},
++	}
++
+ 	tests := []struct {
+ 		name                       string
+ 		wantErrString              string
+@@ -371,6 +383,7 @@ func TestParsePayLoad(t *testing.T) {
+ 		wantedBranchName           string
+ 		wantedTagName              string
+ 		isCancelPipelineRunEnabled bool
++		skipPushEventForPRCommits  bool
+ 	}{
+ 		{
+ 			name:          "bad/unknown event",
+@@ -897,6 +910,40 @@ func TestParsePayLoad(t *testing.T) {
+ 			wantedBranchName:  "main",
+ 			wantErrString:     "provided SHA samplePRshanew is not the HEAD commit of the branch main",
+ 		},
++		{
++			name:          "good/skip push event for skip-pr-commits setting",
++			eventType:     "push",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.PushEvent{
++				Ref: github.Ptr("refs/heads/main"),
++				Repo: &github.PushEventRepository{
++					Owner: &github.User{Login: github.Ptr("owner")},
++					Name:  github.Ptr("pushRepo"),
++				},
++				HeadCommit: &github.HeadCommit{ID: github.Ptr("SHAPush")},
++			},
++			shaRet:                    "SHAPush",
++			skipPushEventForPRCommits: true,
++			muxReplies:                map[string]any{"/repos/owner/pushRepo/commits/SHAPush/pulls": sampleGhPRs},
++			wantErrString:             "commit SHAPush is part of pull request #42, skipping push event",
++		},
++		{
++			name:          "good/skip tag push event for skip-pr-commits setting",
++			eventType:     "push",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.PushEvent{
++				Ref: github.Ptr("refs/tags/v1.0.0"),
++				Repo: &github.PushEventRepository{
++					Owner: &github.User{Login: github.Ptr("owner")},
++					Name:  github.Ptr("pushRepo"),
++				},
++				HeadCommit: &github.HeadCommit{ID: github.Ptr("SHAPush")},
++			},
++			shaRet:                    "SHAPush",
++			skipPushEventForPRCommits: true,
++		},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+@@ -969,7 +1016,7 @@ func TestParsePayLoad(t *testing.T) {
+ 				ghClient: ghClient,
+ 				Logger:   logger,
+ 				pacInfo: &info.PacOpts{
+-					Settings: settings.Settings{},
++					Settings: settings.Settings{SkipPushEventForPRCommits: tt.skipPushEventForPRCommits},
+ 				},
+ 			}
+ 			request := &http.Request{Header: map[string][]string{}}
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+This comment is now slightly outdated. Since the condition below also checks for tag events, it would be good to update the comment to reflect that.
+
+```suggestion
+		// Only check if the flag is enabled, there are pull requests associated with this commit, and it's not a tag push event.
+```
+===== END A0870 =====
+
+===== ITEM A0871 =====
+FILE: pkg/provider/github/parse_payload_test.go
+COMMENT IS ON: lines 931-946, RIGHT (new code) side
+PR DIFF (97 lines, all files):
+diff --git a/pkg/provider/github/parse_payload.go b/pkg/provider/github/parse_payload.go
+index 32a19670db..714ef303a3 100644
+--- a/pkg/provider/github/parse_payload.go
++++ b/pkg/provider/github/parse_payload.go
+@@ -346,8 +346,10 @@ func (v *Provider) processEvent(ctx context.Context, event *info.Event, eventInt
+ 			v.Logger.Warnf("Error getting pull requests associated with the commit in this push event: %v", err)
+ 		}
+ 
++		isGitTagEvent := strings.HasPrefix(gitEvent.GetRef(), "refs/tags/")
++
+ 		// Only check if the flag is enabled and there are pull requests associated with this commit.
+-		if v.pacInfo.SkipPushEventForPRCommits && len(prs) > 0 {
++		if v.pacInfo.SkipPushEventForPRCommits && len(prs) > 0 && !isGitTagEvent {
+ 			isPartOfPR, prNumber := v.isCommitPartOfPullRequest(sha, org, repoName, prs)
+ 
+ 			// If the commit is part of a PR, skip processing the push event
+diff --git a/pkg/provider/github/parse_payload_test.go b/pkg/provider/github/parse_payload_test.go
+index b77c009d2d..772836d612 100644
+--- a/pkg/provider/github/parse_payload_test.go
++++ b/pkg/provider/github/parse_payload_test.go
+@@ -356,6 +356,18 @@ func TestParsePayLoad(t *testing.T) {
+ 	samplePRNoRepo.Repo = nil
+ 	samplePrEventClosed := samplePRevent
+ 	samplePrEventClosed.Action = github.Ptr("closed")
++
++	sampleGhPRs := []*github.PullRequest{
++		{
++			Number: github.Ptr(41),
++			State:  github.Ptr("closed"),
++		},
++		{
++			Number: github.Ptr(42),
++			State:  github.Ptr("open"),
++		},
++	}
++
+ 	tests := []struct {
+ 		name                       string
+ 		wantErrString              string
+@@ -371,6 +383,7 @@ func TestParsePayLoad(t *testing.T) {
+ 		wantedBranchName           string
+ 		wantedTagName              string
+ 		isCancelPipelineRunEnabled bool
++		skipPushEventForPRCommits  bool
+ 	}{
+ 		{
+ 			name:          "bad/unknown event",
+@@ -897,6 +910,40 @@ func TestParsePayLoad(t *testing.T) {
+ 			wantedBranchName:  "main",
+ 			wantErrString:     "provided SHA samplePRshanew is not the HEAD commit of the branch main",
+ 		},
++		{
++			name:          "good/skip push event for skip-pr-commits setting",
++			eventType:     "push",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.PushEvent{
++				Ref: github.Ptr("refs/heads/main"),
++				Repo: &github.PushEventRepository{
++					Owner: &github.User{Login: github.Ptr("owner")},
++					Name:  github.Ptr("pushRepo"),
++				},
++				HeadCommit: &github.HeadCommit{ID: github.Ptr("SHAPush")},
++			},
++			shaRet:                    "SHAPush",
++			skipPushEventForPRCommits: true,
++			muxReplies:                map[string]any{"/repos/owner/pushRepo/commits/SHAPush/pulls": sampleGhPRs},
++			wantErrString:             "commit SHAPush is part of pull request #42, skipping push event",
++		},
++		{
++			name:          "good/skip tag push event for skip-pr-commits setting",
++			eventType:     "push",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.PushEvent{
++				Ref: github.Ptr("refs/tags/v1.0.0"),
++				Repo: &github.PushEventRepository{
++					Owner: &github.User{Login: github.Ptr("owner")},
++					Name:  github.Ptr("pushRepo"),
++				},
++				HeadCommit: &github.HeadCommit{ID: github.Ptr("SHAPush")},
++			},
++			shaRet:                    "SHAPush",
++			skipPushEventForPRCommits: true,
++		},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+@@ -969,7 +1016,7 @@ func TestParsePayLoad(t *testing.T) {
+ 				ghClient: ghClient,
+ 				Logger:   logger,
+ 				pacInfo: &info.PacOpts{
+-					Settings: settings.Settings{},
++					Settings: settings.Settings{SkipPushEventForPRCommits: tt.skipPushEventForPRCommits},
+ 				},
+ 			}
+ 			request := &http.Request{Header: map[string][]string{}}
+
+REVIEW COMMENT:
+![medium](https://www.gstatic.com/codereviewagent/medium-priority.svg)
+
+This test case is a great addition! However, it could be made more robust. Currently, it passes because `getPullRequestsWithCommit` doesn't have a mocked response, so `len(prs)` is 0, and the skip logic is bypassed. To ensure we are specifically testing that tag pushes are not skipped *even if the commit is part of a PR*, you should add a `muxReplies` entry to mock the API and return some pull requests. This will confirm that the `!isGitTagEvent` part of the condition is what's correctly preventing the event from being skipped.
+
+```go
+		{
+			name:          "good/don't skip tag push event for skip-pr-commits setting",
+			eventType:     "push",
+			triggerTarget: "push",
+			githubClient:  true,
+			payloadEventStruct: github.PushEvent{
+				Ref: github.Ptr("refs/tags/v1.0.0"),
+				Repo: &github.PushEventRepository{
+					Owner: &github.User{Login: github.Ptr("owner")},
+					Name:  github.Ptr("pushRepo"),
+				},
+				HeadCommit: &github.HeadCommit{ID: github.Ptr("SHAPush")},
+			},
+			shaRet:                    "SHAPush",
+			skipPushEventForPRCommits: true,
+			muxReplies:                map[string]any{"/repos/owner/pushRepo/commits/SHAPush/pulls": sampleGhPRs},
+		},
+```
+===== END A0871 =====

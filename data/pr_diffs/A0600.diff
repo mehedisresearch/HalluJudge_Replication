@@ -1,0 +1,105 @@
+diff --git a/src/app/src/pages/eval/components/FilterModeSelector.tsx b/src/app/src/pages/eval/components/FilterModeSelector.tsx
+index 9108a28ba3e8..0eab9da55135 100644
+--- a/src/app/src/pages/eval/components/FilterModeSelector.tsx
++++ b/src/app/src/pages/eval/components/FilterModeSelector.tsx
+@@ -5,9 +5,10 @@ import InputLabel from '@mui/material/InputLabel';
+ import MenuItem from '@mui/material/MenuItem';
+ import Select from '@mui/material/Select';
+ import type { SelectChangeEvent } from '@mui/material/Select';
++import type { FilterMode } from './types';
+ 
+ interface FilterModeSelectorProps {
+-  filterMode: string;
++  filterMode: FilterMode;
+   onChange: (event: SelectChangeEvent) => void;
+   showDifferentOption?: boolean;
+ }
+diff --git a/src/models/eval.ts b/src/models/eval.ts
+index c9f1dbbdef7d..f88f417ee2ec 100644
+--- a/src/models/eval.ts
++++ b/src/models/eval.ts
+@@ -42,6 +42,7 @@ import { getCurrentTimestamp } from '../util/time';
+ import { accumulateTokenUsage, createEmptyTokenUsage } from '../util/tokenUsageUtils';
+ import EvalResult from './evalResult';
+ import { getCachedResultsCount, queryTestIndicesOptimized } from './evalPerformance';
++import type { FilterMode } from '../app/src/pages/eval/components/types';
+ 
+ interface FilteredCountRow {
+   count: number | null;
+@@ -425,14 +426,14 @@ export default class Eval {
+   private async queryTestIndices(opts: {
+     offset?: number;
+     limit?: number;
+-    filterMode?: string;
++    filterMode?: FilterMode;
+     searchQuery?: string;
+     filters?: string[];
+   }): Promise<{ testIndices: number[]; filteredCount: number }> {
+     const db = getDb();
+     const offset = opts.offset ?? 0;
+     const limit = opts.limit ?? 50;
+-    const mode = opts.filterMode ?? 'all';
++    const mode: FilterMode = opts.filterMode ?? 'all';
+ 
+     // Build filter conditions
+     const conditions = [`eval_id = '${this.id}'`];
+@@ -583,7 +584,7 @@ export default class Eval {
+   async getTablePage(opts: {
+     offset?: number;
+     limit?: number;
+-    filterMode?: string;
++    filterMode?: FilterMode;
+     testIndices?: number[];
+     searchQuery?: string;
+     filters?: string[];
+diff --git a/src/models/evalPerformance.ts b/src/models/evalPerformance.ts
+index 596c4c0a7582..14567d28ceb6 100644
+--- a/src/models/evalPerformance.ts
++++ b/src/models/evalPerformance.ts
+@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
+ import { getDb } from '../database';
+ import { evalResultsTable } from '../database/tables';
+ import logger from '../logger';
++import type { FilterMode } from '../app/src/pages/eval/components/types';
+ 
+ interface CountCacheEntry {
+   count: number;
+@@ -56,7 +57,7 @@ export async function queryTestIndicesOptimized(
+   opts: {
+     offset?: number;
+     limit?: number;
+-    filterMode?: string;
++    filterMode?: FilterMode;
+     searchQuery?: string;
+     filters?: string[];
+   },
+@@ -64,7 +65,7 @@ export async function queryTestIndicesOptimized(
+   const db = getDb();
+   const offset = opts.offset ?? 0;
+   const limit = opts.limit ?? 50;
+-  const mode = opts.filterMode ?? 'all';
++  const mode: FilterMode = opts.filterMode ?? 'all';
+ 
+   // Build base query with efficient filtering
+   let baseQuery = sql`eval_id = ${evalId}`;
+diff --git a/src/server/routes/eval.ts b/src/server/routes/eval.ts
+index 9f8cbb4f26f5..5882edcffaa4 100644
+--- a/src/server/routes/eval.ts
++++ b/src/server/routes/eval.ts
+@@ -12,6 +12,7 @@ import { deleteEval, updateResult, writeResultsToDatabase } from '../../util/dat
+ import invariant from '../../util/invariant';
+ import { ApiSchemas } from '../apiSchemas';
+ import type { Request, Response } from 'express';
++import type { FilterMode } from '../../app/src/pages/eval/components/types';
+ 
+ import type {
+   EvalTableDTO,
+@@ -169,7 +170,7 @@ evalRouter.get('/:id/table', async (req: Request, res: Response): Promise<void>
+   const { id } = req.params;
+   const limit = Number(req.query.limit) || 50;
+   const offset = Number(req.query.offset) || 0;
+-  const filterMode = String(req.query.filterMode || 'all');
++  const filterMode: FilterMode = (req.query.filterMode as FilterMode | undefined) ?? 'all';
+   const searchText = req.query.search ? String(req.query.search) : '';
+   const filters = Array.isArray(req.query.filter)
+     ? req.query.filter

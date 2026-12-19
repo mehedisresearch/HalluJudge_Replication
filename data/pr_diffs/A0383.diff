@@ -1,0 +1,653 @@
+diff --git a/pkg/registry/apis/dashboard/migration_registrar.go b/pkg/registry/apis/dashboard/migration_registrar.go
+index f2e0b0273152..5650ec554ba3 100644
+--- a/pkg/registry/apis/dashboard/migration_registrar.go
++++ b/pkg/registry/apis/dashboard/migration_registrar.go
+@@ -16,8 +16,8 @@ func FoldersDashboardsMigration(migrator migrator.FoldersDashboardsMigrator) mig
+ 		ID:          "folders-dashboards",
+ 		MigrationID: "folders and dashboards migration",
+ 		Resources: []migrations.ResourceInfo{
+-			{GroupResource: folderGR, LockTable: "folder"},
+-			{GroupResource: dashboardGR, LockTable: "dashboard"},
++			{GroupResource: folderGR, LockTables: []string{"dashboard", "dashboard_version", "dashboard_provisioning"}},
++			{GroupResource: dashboardGR, LockTables: []string{"dashboard", "dashboard_version", "dashboard_provisioning"}},
+ 		},
+ 		Migrators: map[schema.GroupResource]migrations.MigratorFunc{
+ 			folderGR:    migrator.MigrateFolders,
+diff --git a/pkg/registry/apps/playlist/migration_registrar.go b/pkg/registry/apps/playlist/migration_registrar.go
+index 48f261fac51e..a20809f7aab5 100644
+--- a/pkg/registry/apps/playlist/migration_registrar.go
++++ b/pkg/registry/apps/playlist/migration_registrar.go
+@@ -14,7 +14,7 @@ func PlaylistMigration(migrator migrator.PlaylistMigrator) migrations.MigrationD
+ 		ID:          "playlists",
+ 		MigrationID: "playlists migration",
+ 		Resources: []migrations.ResourceInfo{
+-			{GroupResource: playlistGR, LockTable: "playlist"},
++			{GroupResource: playlistGR, LockTables: []string{"playlist", "playlist_item"}},
+ 		},
+ 		Migrators: map[schema.GroupResource]migrations.MigratorFunc{
+ 			playlistGR: migrator.MigratePlaylists,
+diff --git a/pkg/registry/apps/shorturl/migration_registrar.go b/pkg/registry/apps/shorturl/migration_registrar.go
+index c824a1c0c02d..7189c3e30f24 100644
+--- a/pkg/registry/apps/shorturl/migration_registrar.go
++++ b/pkg/registry/apps/shorturl/migration_registrar.go
+@@ -14,7 +14,7 @@ func ShortURLMigration(migrator migrator.ShortURLMigrator) migrations.MigrationD
+ 		ID:          "shorturls",
+ 		MigrationID: "shorturls migration",
+ 		Resources: []migrations.ResourceInfo{
+-			{GroupResource: shortURLGR, LockTable: "short_url"},
++			{GroupResource: shortURLGR, LockTables: []string{"short_url"}},
+ 		},
+ 		Migrators: map[schema.GroupResource]migrations.MigratorFunc{
+ 			shortURLGR: migrator.MigrateShortURLs,
+diff --git a/pkg/server/wire_gen.go b/pkg/server/wire_gen.go
+index c31b008a8a67..19880d3b7aa4 100644
+--- a/pkg/server/wire_gen.go
++++ b/pkg/server/wire_gen.go
+@@ -589,7 +589,7 @@ func Initialize(ctx context.Context, cfg *setting.Cfg, opts Options, apiOpts api
+ 	playlistMigrator := playlist.ProvidePlaylistMigrator(legacyDatabaseProvider)
+ 	shortURLMigrator := migrator3.ProvideShortURLMigrator(legacyDatabaseProvider)
+ 	migrationRegistry := provideMigrationRegistry(foldersDashboardsMigrator, playlistMigrator, shortURLMigrator)
+-	unifiedMigrator := migrations2.ProvideUnifiedMigrator(resourceClient, migrationRegistry)
++	unifiedMigrator := migrations2.ProvideUnifiedMigrator(legacyDatabaseProvider, resourceClient, migrationRegistry)
+ 	unifiedStorageMigrationService := migrations2.ProvideUnifiedStorageMigrationService(unifiedMigrator, cfg, sqlStore, kvStore, resourceClient, migrationRegistry)
+ 	migrationStatusReader := migrations2.ProvideMigrationStatusReader(sqlStore, cfg, migrationRegistry)
+ 	dualwriteMetrics := dualwrite.ProvideMetrics(registerer)
+@@ -1280,7 +1280,7 @@ func InitializeForTest(ctx context.Context, t sqlutil.ITestDB, testingT interfac
+ 	playlistMigrator := playlist.ProvidePlaylistMigrator(legacyDatabaseProvider)
+ 	shortURLMigrator := migrator3.ProvideShortURLMigrator(legacyDatabaseProvider)
+ 	migrationRegistry := provideMigrationRegistry(foldersDashboardsMigrator, playlistMigrator, shortURLMigrator)
+-	unifiedMigrator := migrations2.ProvideUnifiedMigrator(resourceClient, migrationRegistry)
++	unifiedMigrator := migrations2.ProvideUnifiedMigrator(legacyDatabaseProvider, resourceClient, migrationRegistry)
+ 	unifiedStorageMigrationService := migrations2.ProvideUnifiedStorageMigrationService(unifiedMigrator, cfg, sqlStore, kvStore, resourceClient, migrationRegistry)
+ 	migrationStatusReader := migrations2.ProvideMigrationStatusReader(sqlStore, cfg, migrationRegistry)
+ 	dualwriteMetrics := dualwrite.ProvideMetrics(registerer)
+diff --git a/pkg/storage/unified/migrations/README.md b/pkg/storage/unified/migrations/README.md
+index 1034414e0ae5..f36b8fbd0366 100644
+--- a/pkg/storage/unified/migrations/README.md
++++ b/pkg/storage/unified/migrations/README.md
+@@ -202,7 +202,7 @@ func MyResourceMigration(migrator migrator.MyResourceMigrator) migrations.Migrat
+         ID:          "myresources",
+         MigrationID: "myresources migration",
+         Resources: []migrations.ResourceInfo{
+-            {GroupResource: gr, LockTable: "my_resource_table"},
++            {GroupResource: gr, LockTables: []string{"my_resource_table"}},
+         },
+         Migrators: map[schema.GroupResource]migrations.MigratorFunc{
+             gr: migrator.MigrateMyResources,
+diff --git a/pkg/storage/unified/migrations/migrator.go b/pkg/storage/unified/migrations/migrator.go
+index 9d248277485a..d142c4d1794b 100644
+--- a/pkg/storage/unified/migrations/migrator.go
++++ b/pkg/storage/unified/migrations/migrator.go
+@@ -12,6 +12,7 @@ import (
+ 
+ 	authlib "github.com/grafana/authlib/types"
+ 
++	"github.com/grafana/grafana/pkg/storage/legacysql"
+ 	"github.com/grafana/grafana/pkg/storage/unified/resource"
+ 	"github.com/grafana/grafana/pkg/storage/unified/resourcepb"
+ )
+@@ -24,6 +25,12 @@ type MigrateOptions struct {
+ 	Progress    func(count int, msg string)
+ }
+ 
++// MigrationTableLocker abstracts locking of legacy database tables during migration.
++type MigrationTableLocker interface {
++	// LockMigrationTables locks legacy tables during migration to prevent concurrent updates.
++	LockMigrationTables(ctx context.Context, tables []string) (func() error, error)
++}
++
+ // Read from legacy and write into unified storage
+ //
+ //go:generate mockery --name UnifiedMigrator --structname MockUnifiedMigrator --inpackage --filename migrator_mock.go --with-expecter
+@@ -34,6 +41,7 @@ type UnifiedMigrator interface {
+ 
+ // unifiedMigration handles the migration of legacy resources to unified storage
+ type unifiedMigration struct {
++	tableLocker    MigrationTableLocker
+ 	streamProvider streamProvider
+ 	client         resource.SearchClient
+ 	log            log.Logger
+@@ -68,10 +76,12 @@ func (r *resourceClientStreamProvider) createStream(ctx context.Context, opts Mi
+ 
+ // This can migrate Folders, Dashboards, LibraryPanels and Playlists
+ func ProvideUnifiedMigrator(
++	sql legacysql.LegacyDatabaseProvider,
+ 	client resource.ResourceClient,
+ 	registry *MigrationRegistry,
+ ) UnifiedMigrator {
+ 	return newUnifiedMigrator(
++		&legacyTableLocker{sql: sql},
+ 		&resourceClientStreamProvider{client: client},
+ 		client,
+ 		log.New("storage.unified.migrator"),
+@@ -80,12 +90,14 @@ func ProvideUnifiedMigrator(
+ }
+ 
+ func newUnifiedMigrator(
++	tableLocker MigrationTableLocker,
+ 	streamProvider streamProvider,
+ 	client resource.SearchClient,
+ 	log log.Logger,
+ 	registry *MigrationRegistry,
+ ) UnifiedMigrator {
+ 	return &unifiedMigration{
++		tableLocker:    tableLocker,
+ 		streamProvider: streamProvider,
+ 		client:         client,
+ 		log:            log,
+@@ -106,6 +118,17 @@ func (m *unifiedMigration) Migrate(ctx context.Context, opts MigrateOptions) (*r
+ 		return nil, fmt.Errorf("missing resource selector")
+ 	}
+ 
++	lockTables := m.lockTablesForResources(opts.Resources)
++	unlockTables, err := m.tableLocker.LockMigrationTables(ctx, lockTables)
++	if err != nil {
++		return nil, err
++	}
++	defer func() {
++		if err := unlockTables(); err != nil {
++			m.log.Error("error unlocking legacy tables", "error", err, "namespace", opts.Namespace)
++		}
++	}()
++
+ 	stream, err := m.streamProvider.createStream(ctx, opts, m.registry)
+ 	if err != nil {
+ 		return nil, err
+@@ -230,3 +253,18 @@ func (m *unifiedMigration) rebuildIndexes(ctx context.Context, opts RebuildIndex
+ 
+ 	return nil
+ }
++
++func (m *unifiedMigration) lockTablesForResources(resources []schema.GroupResource) []string {
++	tables := make([]string, 0, len(resources))
++	seen := make(map[string]struct{})
++	for _, res := range resources {
++		for _, table := range m.registry.GetLockTables(res) {
++			if _, ok := seen[table]; ok {
++				continue
++			}
++			seen[table] = struct{}{}
++			tables = append(tables, table)
++		}
++	}
++	return tables
++}
+diff --git a/pkg/storage/unified/migrations/migrator_test.go b/pkg/storage/unified/migrations/migrator_test.go
+index e74c8b3365e8..2296b5267077 100644
+--- a/pkg/storage/unified/migrations/migrator_test.go
++++ b/pkg/storage/unified/migrations/migrator_test.go
+@@ -429,6 +429,7 @@ func TestUnifiedMigration_RebuildIndexes(t *testing.T) {
+ 			registry.Register(playlist.PlaylistMigration(playlistmigrator.ProvidePlaylistMigrator(nil)))
+ 			registry.Register(shorturl.ShortURLMigration(shorturlmigrator.ProvideShortURLMigrator(nil)))
+ 			migrator := migrations.ProvideUnifiedMigrator(
++				nil,
+ 				mockClient,
+ 				registry,
+ 			)
+@@ -485,6 +486,7 @@ func TestUnifiedMigration_RebuildIndexes_RetrySuccess(t *testing.T) {
+ 	registry.Register(playlist.PlaylistMigration(playlistmigrator.ProvidePlaylistMigrator(nil)))
+ 	registry.Register(shorturl.ShortURLMigration(shorturlmigrator.ProvideShortURLMigrator(nil)))
+ 	migrator := migrations.ProvideUnifiedMigrator(
++		nil,
+ 		mockClient,
+ 		registry,
+ 	)
+@@ -673,6 +675,7 @@ func TestUnifiedMigration_RebuildIndexes_UsingDistributor(t *testing.T) {
+ 			registry.Register(playlist.PlaylistMigration(playlistmigrator.ProvidePlaylistMigrator(nil)))
+ 			registry.Register(shorturl.ShortURLMigration(shorturlmigrator.ProvideShortURLMigrator(nil)))
+ 			migrator := migrations.ProvideUnifiedMigrator(
++				nil,
+ 				mockClient,
+ 				registry,
+ 			)
+@@ -745,6 +748,7 @@ func TestUnifiedMigration_RebuildIndexes_UsingDistributor_RetrySuccess(t *testin
+ 	registry.Register(playlist.PlaylistMigration(playlistmigrator.ProvidePlaylistMigrator(nil)))
+ 	registry.Register(shorturl.ShortURLMigration(shorturlmigrator.ProvideShortURLMigrator(nil)))
+ 	migrator := migrations.ProvideUnifiedMigrator(
++		nil,
+ 		mockClient,
+ 		registry,
+ 	)
+diff --git a/pkg/storage/unified/migrations/registry.go b/pkg/storage/unified/migrations/registry.go
+index 5e9998917b47..409dba1a79b5 100644
+--- a/pkg/storage/unified/migrations/registry.go
++++ b/pkg/storage/unified/migrations/registry.go
+@@ -27,9 +27,9 @@ type MigratorFunc = func(ctx context.Context, orgId int64, opts MigrateOptions,
+ // ResourceInfo extends GroupResource with additional metadata needed for migration.
+ type ResourceInfo struct {
+ 	schema.GroupResource
+-	// LockTable is the legacy database table to lock during migration.
+-	// This is required for all migrations that modify data.
+-	LockTable string
++	// LockTables are the legacy database tables to lock during migration.
++	// This must include every table the migrator reads from.
++	LockTables []string
+ }
+ 
+ // MigrationDefinition defines a resource migration.
+@@ -70,14 +70,14 @@ func (d MigrationDefinition) GetGroupResources() []schema.GroupResource {
+ 	return result
+ }
+ 
+-// GetLockTable returns the lock table for a given GroupResource, or empty string if not found.
+-func (d MigrationDefinition) GetLockTable(gr schema.GroupResource) string {
++// GetLockTables returns the lock tables for a given GroupResource.
++func (d MigrationDefinition) GetLockTables(gr schema.GroupResource) []string {
+ 	for _, ri := range d.Resources {
+ 		if ri.GroupResource == gr {
+-			return ri.LockTable
++			return ri.LockTables
+ 		}
+ 	}
+-	return ""
++	return nil
+ }
+ 
+ // GetMigratorFunc returns the migrator function for a given resource.
+@@ -145,6 +145,18 @@ func (r *MigrationRegistry) GetMigratorFunc(gr schema.GroupResource) MigratorFun
+ 	return nil
+ }
+ 
++// GetLockTables returns the legacy table names for a resource, if registered.
++func (r *MigrationRegistry) GetLockTables(gr schema.GroupResource) []string {
++	r.mu.RLock()
++	defer r.mu.RUnlock()
++	for _, def := range r.definitions {
++		if tables := def.GetLockTables(gr); len(tables) > 0 {
++			return tables
++		}
++	}
++	return nil
++}
++
+ // HasResource checks if a resource is registered in any migration definition.
+ func (r *MigrationRegistry) HasResource(gr schema.GroupResource) bool {
+ 	r.mu.RLock()
+diff --git a/pkg/storage/unified/migrations/registry_test.go b/pkg/storage/unified/migrations/registry_test.go
+index 3ba2829331a5..3122370ee7c6 100644
+--- a/pkg/storage/unified/migrations/registry_test.go
++++ b/pkg/storage/unified/migrations/registry_test.go
+@@ -26,10 +26,10 @@ func testGroupResource(group, resource string) schema.GroupResource {
+ }
+ 
+ // Test helper to create a ResourceInfo
+-func testResourceInfo(group, resource, lockTable string) ResourceInfo {
++func testResourceInfo(group, resource string, lockTables ...string) ResourceInfo {
+ 	return ResourceInfo{
+ 		GroupResource: schema.GroupResource{Group: group, Resource: resource},
+-		LockTable:     lockTable,
++		LockTables:    lockTables,
+ 	}
+ }
+ 
+@@ -88,7 +88,7 @@ func TestMigrationRegistry_Register(t *testing.T) {
+ 	t.Run("stores definition with all fields", func(t *testing.T) {
+ 		r := NewMigrationRegistry()
+ 		gr := testGroupResource("test.grafana.app", "widgets")
+-		ri := ResourceInfo{GroupResource: gr, LockTable: "widgets"}
++		ri := ResourceInfo{GroupResource: gr, LockTables: []string{"widgets"}}
+ 		def := MigrationDefinition{
+ 			ID:          "widgets-migration",
+ 			MigrationID: "widgets migration log id",
+@@ -320,7 +320,7 @@ func TestMigrationDefinition_ConfigResources(t *testing.T) {
+ 	t.Run("formats single resource correctly", func(t *testing.T) {
+ 		def := MigrationDefinition{
+ 			Resources: []ResourceInfo{
+-				{GroupResource: schema.GroupResource{Group: "dashboard.grafana.app", Resource: "dashboards"}, LockTable: "dashboard"},
++				{GroupResource: schema.GroupResource{Group: "dashboard.grafana.app", Resource: "dashboards"}, LockTables: []string{"dashboard"}},
+ 			},
+ 		}
+ 
+@@ -333,9 +333,9 @@ func TestMigrationDefinition_ConfigResources(t *testing.T) {
+ 	t.Run("formats multiple resources correctly", func(t *testing.T) {
+ 		def := MigrationDefinition{
+ 			Resources: []ResourceInfo{
+-				{GroupResource: schema.GroupResource{Group: "folder.grafana.app", Resource: "folders"}, LockTable: "folder"},
+-				{GroupResource: schema.GroupResource{Group: "dashboard.grafana.app", Resource: "dashboards"}, LockTable: "dashboard"},
+-				{GroupResource: schema.GroupResource{Group: "playlist.grafana.app", Resource: "playlists"}, LockTable: "playlist"},
++				{GroupResource: schema.GroupResource{Group: "folder.grafana.app", Resource: "folders"}, LockTables: []string{"folder"}},
++				{GroupResource: schema.GroupResource{Group: "dashboard.grafana.app", Resource: "dashboards"}, LockTables: []string{"dashboard"}},
++				{GroupResource: schema.GroupResource{Group: "playlist.grafana.app", Resource: "playlists"}, LockTables: []string{"playlist"}},
+ 			},
+ 		}
+ 
+@@ -361,7 +361,7 @@ func TestMigrationDefinition_ConfigResources(t *testing.T) {
+ 	t.Run("handles empty group", func(t *testing.T) {
+ 		def := MigrationDefinition{
+ 			Resources: []ResourceInfo{
+-				{GroupResource: schema.GroupResource{Group: "", Resource: "configmaps"}, LockTable: "configmaps"},
++				{GroupResource: schema.GroupResource{Group: "", Resource: "configmaps"}, LockTables: []string{"configmaps"}},
+ 			},
+ 		}
+ 
+@@ -374,7 +374,7 @@ func TestMigrationDefinition_ConfigResources(t *testing.T) {
+ 	t.Run("handles empty resource", func(t *testing.T) {
+ 		def := MigrationDefinition{
+ 			Resources: []ResourceInfo{
+-				{GroupResource: schema.GroupResource{Group: "some.group", Resource: ""}, LockTable: ""},
++				{GroupResource: schema.GroupResource{Group: "some.group", Resource: ""}, LockTables: nil},
+ 			},
+ 		}
+ 
+diff --git a/pkg/storage/unified/migrations/service.go b/pkg/storage/unified/migrations/service.go
+index 55beb6ad2fbc..107fe93dabaf 100644
+--- a/pkg/storage/unified/migrations/service.go
++++ b/pkg/storage/unified/migrations/service.go
+@@ -101,9 +101,9 @@ func RegisterMigrations(
+ 	sec := cfg.Raw.Section("database")
+ 	db := mg.DBEngine.DB().DB
+ 	maxOpenConns := db.Stats().MaxOpenConnections
+-	if maxOpenConns <= 2 {
+-		// migrations require at least 3 connections due to extra GRPC connections
+-		db.SetMaxOpenConns(3)
++	if maxOpenConns <= 3 {
++		// migrations require at least 4 connections due to extra GRPC connections and DB lock
++		db.SetMaxOpenConns(4)
+ 		defer db.SetMaxOpenConns(maxOpenConns)
+ 	}
+ 	err := mg.RunMigrations(ctx,
+diff --git a/pkg/storage/unified/migrations/table_locker.go b/pkg/storage/unified/migrations/table_locker.go
+new file mode 100644
+index 000000000000..89a3823c4a12
+--- /dev/null
++++ b/pkg/storage/unified/migrations/table_locker.go
+@@ -0,0 +1,117 @@
++package migrations
++
++import (
++	"context"
++	"fmt"
++	"strings"
++
++	"github.com/grafana/grafana/pkg/infra/log"
++	"github.com/grafana/grafana/pkg/storage/legacysql"
++)
++
++var tableLockerLog = log.New("migrations.table_locker")
++
++type legacyTableLocker struct {
++	sql legacysql.LegacyDatabaseProvider
++}
++
++// LockMigrationTables locks the legacy tables during migration to prevent concurrent writes.
++func (l *legacyTableLocker) LockMigrationTables(ctx context.Context, tables []string) (func() error, error) {
++	if len(tables) == 0 {
++		return func() error { return nil }, nil
++	}
++
++	sqlHelper, err := l.sql(ctx)
++	if err != nil {
++		return nil, err
++	}
++
++	dbType := string(sqlHelper.DB.GetDBType())
++	if dbType == "sqlite3" {
++		// SQLite already has a shared session at this point
++		return func() error { return nil }, nil
++	}
++
++	quotedTables := make([]string, 0, len(tables))
++	seen := make(map[string]struct{}, len(tables))
++	for _, table := range tables {
++		if table == "" {
++			continue
++		}
++		if _, ok := seen[table]; ok {
++			continue
++		}
++		seen[table] = struct{}{}
++		quotedTables = append(quotedTables, sqlHelper.DB.Quote(sqlHelper.Table(table)))
++	}
++	if len(quotedTables) == 0 {
++		return func() error { return nil }, nil
++	}
++
++	switch dbType {
++	case "mysql":
++		return l.lockMySQL(ctx, sqlHelper, quotedTables)
++	case "postgres":
++		return l.lockPostgres(sqlHelper, quotedTables)
++	default:
++		return nil, fmt.Errorf("unsupported database type for migration lock: %s", dbType)
++	}
++}
++
++// lockMySQL acquires READ locks on a dedicated connection outside the pool.
++// This prevents LOCK TABLES from poisoning pooled connections (MySQL error 1100).
++func (l *legacyTableLocker) lockMySQL(ctx context.Context, sqlHelper *legacysql.LegacyDatabaseHelper, quotedTables []string) (func() error, error) {
++	var lockSQL strings.Builder
++	lockSQL.WriteString("LOCK TABLES ")
++	for i, table := range quotedTables {
++		if i > 0 {
++			lockSQL.WriteString(", ")
++		}
++		lockSQL.WriteString(table)
++		lockSQL.WriteString(" READ")
++	}
++
++	// Use a dedicated connection to not implicitly commit migration transaction.
++	conn, err := sqlHelper.DB.GetEngine().DB().Conn(ctx)
++	if err != nil {
++		return nil, fmt.Errorf("failed to get dedicated connection for table lock: %w", err)
++	}
++
++	if _, err := conn.ExecContext(ctx, lockSQL.String()); err != nil {
++		if closeErr := conn.Close(); closeErr != nil {
++			tableLockerLog.Warn("failed to close connection after lock error", "error", closeErr)
++		}
++		return nil, err
++	}
++
++	return func() error {
++		defer func() {
++			if closeErr := conn.Close(); closeErr != nil {
++				tableLockerLog.Warn("failed to close lock connection", "error", closeErr)
++			}
++		}()
++		_, err := conn.ExecContext(context.Background(), "UNLOCK TABLES")
++		return err
++	}, nil
++}
++
++func (l *legacyTableLocker) lockPostgres(sqlHelper *legacysql.LegacyDatabaseHelper, quotedTables []string) (func() error, error) {
++	session := sqlHelper.DB.GetEngine().NewSession()
++
++	if err := session.Begin(); err != nil {
++		session.Close()
++		return nil, err
++	}
++
++	lockSQL := fmt.Sprintf("LOCK TABLE %s IN SHARE MODE", strings.Join(quotedTables, ", "))
++	if _, err := session.Exec(lockSQL); err != nil {
++		_ = session.Rollback()
++		session.Close()
++		return nil, err
++	}
++
++	return func() error {
++		defer session.Close()
++		return session.Commit()
++	}, nil
++}
+diff --git a/pkg/storage/unified/migrations/table_locker_test.go b/pkg/storage/unified/migrations/table_locker_test.go
+new file mode 100644
+index 000000000000..3b618f94eace
+--- /dev/null
++++ b/pkg/storage/unified/migrations/table_locker_test.go
+@@ -0,0 +1,176 @@
++package migrations
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/grafana/grafana/pkg/infra/db"
++	"github.com/grafana/grafana/pkg/infra/log"
++	"github.com/grafana/grafana/pkg/storage/legacysql"
++	"github.com/grafana/grafana/pkg/storage/unified/resourcepb"
++	"github.com/grafana/grafana/pkg/util/testutil"
++	"github.com/stretchr/testify/require"
++	"k8s.io/apimachinery/pkg/runtime/schema"
++)
++
++type fakeStreamProvider struct {
++	stream resourcepb.BulkStore_BulkProcessClient
++	err    error
++}
++
++func (f fakeStreamProvider) createStream(_ context.Context, _ MigrateOptions, _ *MigrationRegistry) (resourcepb.BulkStore_BulkProcessClient, error) {
++	return f.stream, f.err
++}
++
++type fakeBulkProcessClient struct {
++	resourcepb.BulkStore_BulkProcessClient
++}
++
++func (f fakeBulkProcessClient) CloseAndRecv() (*resourcepb.BulkResponse, error) {
++	return &resourcepb.BulkResponse{}, nil
++}
++
++type tableLockerMock struct {
++	unlockFunc func() error
++	tables     []string
++}
++
++func (m *tableLockerMock) LockMigrationTables(ctx context.Context, tables []string) (func() error, error) {
++	m.tables = tables
++	return m.unlockFunc, nil
++}
++
++func TestUnifiedMigrationLocksTables(t *testing.T) {
++	// Test Setup
++	dummyResource := schema.GroupResource{Group: "group", Resource: "resource"}
++	unlockCalled := false
++	tableLockerMock := &tableLockerMock{
++		unlockFunc: func() error {
++			unlockCalled = true
++			return nil
++		},
++	}
++	registry := NewMigrationRegistry()
++	registry.Register(MigrationDefinition{
++		ID: "dummy-resource-migration",
++		Resources: []ResourceInfo{
++			{GroupResource: dummyResource, LockTables: []string{"resource"}},
++		},
++		Migrators: map[schema.GroupResource]MigratorFunc{
++			dummyResource: func(context.Context, int64, MigrateOptions, resourcepb.BulkStore_BulkProcessClient) error {
++				return nil
++			},
++		},
++	})
++	migrator := &unifiedMigration{
++		tableLocker: tableLockerMock,
++		streamProvider: fakeStreamProvider{
++			stream: fakeBulkProcessClient{},
++		},
++		log:      log.New("test.migrations"),
++		registry: registry,
++	}
++
++	// Call migrate and verify LockMigrationTables is called
++	_, err := migrator.Migrate(context.Background(), MigrateOptions{
++		Namespace: "default",
++		Resources: []schema.GroupResource{dummyResource},
++	})
++	require.NoError(t, err)
++	require.True(t, unlockCalled)
++	require.Len(t, tableLockerMock.tables, 1)
++	require.Equal(t, []string{"resource"}, tableLockerMock.tables)
++}
++
++func TestIntegrationTableLocker(t *testing.T) {
++	testutil.SkipIntegrationTestInShortMode(t)
++
++	dbstore := db.InitTestDB(t)
++	t.Cleanup(db.CleanupTestDB)
++	sqlProvider := legacysql.NewDatabaseProvider(dbstore)
++
++	t.Run("lock and unlock tables", func(t *testing.T) {
++		locker := &legacyTableLocker{sql: sqlProvider}
++		ctx := context.Background()
++
++		unlock, err := locker.LockMigrationTables(ctx, []string{"dashboard", "folder"})
++		require.NoError(t, err)
++		require.NotNil(t, unlock)
++
++		err = unlock()
++		require.NoError(t, err)
++	})
++
++	t.Run("empty tables list returns no-op", func(t *testing.T) {
++		locker := &legacyTableLocker{sql: sqlProvider}
++		ctx := context.Background()
++
++		unlock, err := locker.LockMigrationTables(ctx, []string{})
++		require.NoError(t, err)
++		require.NotNil(t, unlock)
++
++		err = unlock()
++		require.NoError(t, err)
++	})
++
++	t.Run("duplicate tables are deduplicated", func(t *testing.T) {
++		locker := &legacyTableLocker{sql: sqlProvider}
++		ctx := context.Background()
++
++		unlock, err := locker.LockMigrationTables(ctx, []string{"dashboard", "dashboard", "folder"})
++		require.NoError(t, err)
++		require.NotNil(t, unlock)
++
++		err = unlock()
++		require.NoError(t, err)
++	})
++
++	t.Run("verify lock prevents writes via insert", func(t *testing.T) {
++		if db.IsTestDbSQLite() {
++			t.Skip("Skipping for SQLite, locking is not needed due to single writer connection")
++		}
++
++		locker := &legacyTableLocker{sql: sqlProvider}
++		ctx := context.Background()
++
++		// Get SQL helper to access the database
++		sqlHelper, err := sqlProvider(ctx)
++		require.NoError(t, err)
++
++		// Lock the dashboard table (READ lock)
++		unlock, err := locker.LockMigrationTables(ctx, []string{"dashboard"})
++		require.NoError(t, err)
++		require.NotNil(t, unlock)
++
++		// Try to write to the locked table from a separate connection (goroutine).
++		quotedTable := sqlHelper.DB.Quote("dashboard")
++		writeErr := make(chan error, 1)
++		go func() {
++			// UPDATE on a READ-locked table will block until the lock is released.
++			_, werr := sqlHelper.DB.GetEngine().Exec(
++				"UPDATE " + quotedTable + " SET title = title WHERE org_id = -1",
++			)
++			writeErr <- werr
++		}()
++
++		// Verify that the write is blocked while the lock is held
++		select {
++		case <-writeErr:
++			t.Fatal("Write should be blocked while lock is held")
++		case <-time.After(2 * time.Second):
++			// Good — write is still blocked after 2s
++		}
++
++		// Release the lock
++		require.NoError(t, unlock())
++
++		// Now write should complete
++		select {
++		case err = <-writeErr:
++			require.NoError(t, err, "Write should succeed after unlock")
++		case <-time.After(10 * time.Second):
++			t.Fatal("Write is still blocked after unlock")
++		}
++	})
++}

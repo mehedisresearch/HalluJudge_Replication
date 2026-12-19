@@ -1,0 +1,986 @@
+diff --git a/.agents/skills/change-grug/SKILL.md b/.agents/skills/change-grug/SKILL.md
+index 3c74bde16c7..783562f9c96 100644
+--- a/.agents/skills/change-grug/SKILL.md
++++ b/.agents/skills/change-grug/SKILL.md
+@@ -22,6 +22,8 @@ This skill describes the workflow for:
+   - copy from `base` and modify locally (for example MoE).
+ - **One-off speedruns:** `experiments/speedrun/...`
+   - useful for exploration, not canonical.
++- **Reference branch for array-stacked grug variant wiring:**
++  - https://github.com/marin-community/marin/tree/codex/array-stacked-grug-variant-pointer
+ 
+ ## Workflow
+ 
+diff --git a/docs/references/hbm-optimization.md b/docs/references/hbm-optimization.md
+index c7bff2e1acf..b783881757a 100644
+--- a/docs/references/hbm-optimization.md
++++ b/docs/references/hbm-optimization.md
+@@ -107,6 +107,11 @@ When `B ~= sqrt(N)`, memory for saved boundaries is `O(sqrt(N))` instead of `O(N
+ 
+ This is useful for deep scanned stacks where plain checkpointing/offloading still does not fit.
+ In Haliax scanned modules, nested checkpointing is available as a policy option.
++For non-named stack containers, [`haliax.nn.ArrayStacked`](https://github.com/marin-community/marin/blob/main/lib/haliax/docs/array-stacked.md) is another practical
++lever: keeping layer execution as a scan rather than a Python-unrolled loop can reduce compile-time memory pressure and
++often lowers compile time.
++For Grug-specific array-stacked variant wiring, see the reference branch:
++https://github.com/marin-community/marin/tree/codex/array-stacked-grug-variant-pointer
+ 
+ ## 6) Reduce Per-Device Batch (and Sequence Length)
+ 
+diff --git a/lib/haliax/docs/api.md b/lib/haliax/docs/api.md
+index 3ad0442dffc..46a71defe47 100644
+--- a/lib/haliax/docs/api.md
++++ b/lib/haliax/docs/api.md
+@@ -15,8 +15,9 @@ Use these helpers whenever you need to map, flatten, or rebuild PyTrees that mig
+ 
+ * [`haliax.tree.map`][] mirrors [`jax.tree.map`][] but forwards to Haliax's [`haliax.tree_util.tree_map`][] so axis names remain
+   intact.
+-* [`haliax.tree.scan_aware_map`][] descends into [`haliax.nn.Stacked`][haliax.nn.Stacked] modules so that each layer is
+-  transformed individually, effectively treating them as if they were unrolled when applying
++* [`haliax.tree.scan_aware_map`][] descends into [`haliax.nn.Stacked`][haliax.nn.Stacked] and
++  [`haliax.nn.ArrayStacked`][haliax.nn.ArrayStacked] modules so that each layer is transformed individually, effectively
++  treating them as if they were unrolled when applying
+   [`haliax.tree_util.scan_aware_tree_map`][].
+ * [`haliax.tree.flatten`][] / [`haliax.tree.unflatten`][] match the familiar flattening API while handling `NamedArray`
+   payloads safely.
+diff --git a/lib/haliax/docs/array-stacked.md b/lib/haliax/docs/array-stacked.md
+new file mode 100644
+index 00000000000..a50cdb455d6
+--- /dev/null
++++ b/lib/haliax/docs/array-stacked.md
+@@ -0,0 +1,119 @@
++# ArrayStacked
++
++[haliax.nn.ArrayStacked][] is an array-native stack container for scan-over-layers when you are not using named axes in
++the stack itself.
++
++If you are using named axes (`Axis`, `NamedArray`) in your stack dimension, see [Scan and Fold](scan.md#stacked) and
++[haliax.nn.Stacked][].
++
++## When to use `ArrayStacked`
++
++Use `ArrayStacked` when:
++
++* You want scan-over-layers behavior (`fold`, `scan`, `fold_via`, `scan_via`) with plain `jax.Array` leaves.
++* You want layer parameters stored as arrays with a leading layer dimension.
++* You do not want to thread a named `Axis` for the layer stack.
++* You want to avoid unrolled Python layer loops that can increase compile time and HBM pressure.
++
++Compared to [haliax.nn.Stacked][]:
++
++* `Stacked` uses a named block axis (`Block: Axis`) and can stack `NamedArray` leaves on that axis.
++* `ArrayStacked` uses `num_layers: int` and stacks array leaves on positional axis `0`.
++
++## Compile Time and Memory Notes
++
++`ArrayStacked` keeps the scan-over-layers structure explicit (via `lax.scan`) instead of relying on Python-unrolled layer
++loops. In practice, this often:
++
++* Reduces compile time.
++* Reduces compile-time/live-range memory pressure (which can help avoid compile OOMs).
++* Sometimes improves step-time throughput when the unrolled alternative also compiles.
++
++As always, validate with your model, mesh, and batch/sequence settings.
++
++## Initialization
++
++`ArrayStacked.init(num_layers, Module)` is curried, like `Stacked.init(...)`:
++
++```python
++import equinox as eqx
++import jax
++import jax.numpy as jnp
++import haliax as hax
++
++
++class Block(eqx.Module):
++    weight: jax.Array
++
++    @staticmethod
++    def init(weight):
++        return Block(weight=weight)
++
++    def __call__(self, carry, layer_scale, mask):
++        return carry + self.weight * layer_scale + jnp.sum(mask)
++
++
++num_layers = 4
++width = 8
++
++stack = hax.nn.ArrayStacked.init(num_layers, Block)(
++    weight=jax.random.normal(jax.random.PRNGKey(0), (num_layers, width))
++)
++```
++
++The init arguments are sliced per-layer on leading axis `0` when they match `num_layers`.
++
++## Fold / Scan Usage
++
++### `fold` / `fold_via`
++
++`fold` is the carry-only pattern:
++
++```python
++carry0 = jnp.zeros((width,))
++layer_scale = jnp.array([1.0, 2.0, 3.0, 4.0])
++mask = jnp.ones((16, 16))
++
++# in_axes follows vmap-like semantics for non-carry arguments.
++# layer_scale is scanned on axis 0; mask is shared across layers.
++carry = stack.fold_via(Block.__call__, in_axes=(0, None))(carry0, layer_scale, mask)
++```
++
++### `scan` / `scan_via`
++
++`scan` expects block functions returning `(carry, output)`:
++
++```python
++def block_scan(layer: Block, carry, x):
++    carry = carry + layer.weight * x
++    return carry, carry
++
++carry, per_layer = stack.scan_via(block_scan, in_axes=0)(jnp.zeros((width,)), jnp.ones((num_layers, width)))
++```
++
++## `in_axes` semantics
++
++`ArrayStacked` uses a vmap-like convention for non-carry inputs:
++
++* `in_axes=None` (default): all extra args/kwargs are shared across layers.
++* `in_axes=0`: all extra args are sliced on axis 0.
++* `in_axes=(args_axes, kwargs_axes)`:
++  `args_axes` is a tuple aligned to positional args;
++  `kwargs_axes` is a dict aligned to keyword args.
++
++Any argument with an integer axis must be a `jax.Array` with `shape[axis] == num_layers`.
++
++## Other helpers
++
++* `get_layer(i)`: returns layer `i` as a regular module instance.
++* `unstacked()`: returns a tuple of per-layer modules.
++* `vmap_via(fn, in_axes=..., out_axes=...)`: applies `fn(layer, ...)` independently to each layer and stacks outputs.
++
++## Checkpointing
++
++`ArrayStacked` accepts `gradient_checkpointing` with the same [haliax.nn.ScanCheckpointPolicy][] / `remat` semantics used
++for scan-over-layers in [Scan and Fold](scan.md#gradient-checkpointing--rematerialization).
++
++## API
++
++::: haliax.nn.ArrayStacked
+diff --git a/lib/haliax/docs/nn.md b/lib/haliax/docs/nn.md
+index a1915daa191..da56f2b960b 100644
+--- a/lib/haliax/docs/nn.md
++++ b/lib/haliax/docs/nn.md
+@@ -30,6 +30,7 @@ of the same module (e.g. transformer blocks), which is a common pattern in deep
+ ### Stacked
+ 
+ See the full documentation of [Stacked](scan.md#stacked).
++For the non-named array-native stack container, see [ArrayStacked](array-stacked.md).
+ 
+ ### Convolution
+ 
+diff --git a/lib/haliax/docs/scan.md b/lib/haliax/docs/scan.md
+index 019de4bbd46..628edfcbac4 100644
+--- a/lib/haliax/docs/scan.md
++++ b/lib/haliax/docs/scan.md
+@@ -333,6 +333,9 @@ sequence of inputs. In Haliax, layers are represented as [equinox.nn.Module][]s,
+ provides a way to create a sequence of layers that can be applied to a sequence of inputs that implements the
+ scan-over-layers pattern.
+ 
++If your stack does not use a named layer axis, see [ArrayStacked](array-stacked.md) for the array-native variant:
++[haliax.nn.ArrayStacked][].
++
+ ### Stacked
+ 
+ [haliax.nn.Stacked][] lets you apply a layer sequentially to an input, scanning over a "Layers" axis. For instance,
+diff --git a/lib/haliax/mkdocs.yml b/lib/haliax/mkdocs.yml
+index 7f92ea3baee..8c30e7dc670 100644
+--- a/lib/haliax/mkdocs.yml
++++ b/lib/haliax/mkdocs.yml
+@@ -95,6 +95,7 @@ nav:
+     - Explicit Sharding: 'explicit-sharding.md'
+   - Higher Order Functions:
+     - Scan and Fold: 'scan.md'
++    - ArrayStacked: 'array-stacked.md'
+     - Vectorization: 'vmap.md'
+   - Neural Networks: 'nn.md'
+   - Partitioning: 'partitioning.md'
+diff --git a/lib/haliax/src/haliax/nn/__init__.py b/lib/haliax/src/haliax/nn/__init__.py
+index 3da00ebc383..1dffb372d48 100644
+--- a/lib/haliax/src/haliax/nn/__init__.py
++++ b/lib/haliax/src/haliax/nn/__init__.py
+@@ -37,6 +37,7 @@
+     softplus,
+     swish,
+ )
++from .array_stacked import ArrayStacked
+ from .conv import Conv, ConvTranspose
+ from .dropout import Dropout, dropout
+ from .embedding import Embedding
+@@ -102,6 +103,7 @@ def one_hot(x: NamedArray | int, class_axis: Axis, *, dtype=None) -> NamedArray:
+     "Linear",
+     "MoELinear",
+     "Embedding",
++    "ArrayStacked",
+     "ragged_dot",
+     "RmsNorm",
+     "Stacked",
+diff --git a/lib/haliax/src/haliax/nn/array_stacked.py b/lib/haliax/src/haliax/nn/array_stacked.py
+new file mode 100644
+index 00000000000..45e13ba923d
+--- /dev/null
++++ b/lib/haliax/src/haliax/nn/array_stacked.py
+@@ -0,0 +1,320 @@
++# Copyright The Levanter Authors
++#
++# SPDX-License-Identifier: Apache-2.0
++
++import functools
++from typing import Any, Callable, Generic, Sequence, TypeVar
++
++import equinox as eqx
++import jax
++import jax.numpy as jnp
++
++from .._src.scan import ScanCheckpointPolicy, ScanCheckpointSpec
++from .._src.state_dict import ModuleWithStateDictSerialization
++from .scan import ModuleInit
++
++M = TypeVar("M", bound=eqx.Module)
++CarryT = TypeVar("CarryT")
++OutputT_co = TypeVar("OutputT_co", covariant=True)
++AxisSpec = int | None
++InAxesSpec = AxisSpec | tuple[Any, Any]
++
++
++def _normalize_unroll(unroll: int | bool | None, num_layers: int) -> int | bool:
++    if unroll is None:
++        return 1
++    if isinstance(unroll, bool):
++        return unroll
++    resolved = int(unroll)
++    if resolved < 1:
++        raise ValueError(f"unroll must be >= 1; got {resolved}.")
++    if num_layers < 1:
++        raise ValueError(f"num_layers must be >= 1; got {num_layers}.")
++    return resolved
++
++
++def _is_layer_batched_leaf(x: Any, num_layers: int) -> bool:
++    return isinstance(x, jax.Array) and x.ndim > 0 and x.shape[0] == num_layers
++
++
++def _slice_layer(x: Any, index: int, num_layers: int) -> Any:
++    if _is_layer_batched_leaf(x, num_layers):
++        return x[index]
++    return x
++
++
++def _stack_layers(layers: Sequence[Any], num_layers: int, axis: int = 0) -> Any:
++    if len(layers) != num_layers:
++        raise ValueError(f"Expected {num_layers} layers, got {len(layers)}.")
++    if num_layers == 0:
++        raise ValueError("num_layers must be >= 1.")
++
++    leaves0, structure = jax.tree_util.tree_flatten(layers[0])
++    all_leaves = [jax.tree_util.tree_leaves(layer) for layer in layers]
++    stacked_leaves = []
++    for leaf_index, first_leaf in enumerate(leaves0):
++        layer_leaves = [layer[leaf_index] for layer in all_leaves]
++        if isinstance(first_leaf, jax.Array):
++            stacked_leaves.append(jnp.stack(layer_leaves, axis=axis))
++        else:
++            stacked_leaves.append(first_leaf)
++
++    return jax.tree_util.tree_unflatten(structure, stacked_leaves)
++
++
++class ArrayStacked(ModuleWithStateDictSerialization, Generic[M]):
++    """Array-native stack container with leading layer dimensions in array leaves."""
++
++    stacked: M
++    num_layers: int = eqx.field(static=True)
++    gradient_checkpointing: ScanCheckpointPolicy = eqx.field(static=True)
++
++    @classmethod
++    def init(
++        cls,
++        num_layers: int,
++        module: type[M],
++        *,
++        gradient_checkpointing: ScanCheckpointSpec = False,
++    ) -> ModuleInit["ArrayStacked[M]"]:
++        if num_layers < 1:
++            raise ValueError(f"num_layers must be >= 1; got {num_layers}.")
++        gradient_checkpointing = ScanCheckpointPolicy._mk(gradient_checkpointing)
++
++        @functools.wraps(module)
++        def init_fn(*args, **kwargs):
++            layers = []
++            for i in range(num_layers):
++                layer_args, layer_kwargs = jax.tree.map(
++                    lambda x: _slice_layer(x, i, num_layers),
++                    (args, kwargs),
++                )
++                layers.append(module.init(*layer_args, **layer_kwargs))
++
++            stacked = _stack_layers(layers, num_layers)
++            return cls(stacked=stacked, num_layers=num_layers, gradient_checkpointing=gradient_checkpointing)
++
++        return init_fn
++
++    @property
++    def _carry_ckpt_name(self) -> str:
++        return f"ArrayStacked[{self.num_layers}].carry"
++
++    @property
++    def _input_ckpt_name(self) -> str:
++        return f"ArrayStacked[{self.num_layers}].inputs"
++
++    def scan(
++        self,
++        init,
++        *extra_args,
++        unroll: int | bool | None = None,
++        in_axes: InAxesSpec = None,
++        **extra_kwargs,
++    ):
++        def call_layer(layer: M, carry, *args, **kwargs):
++            return layer(carry, *args, **kwargs)
++
++        return self.scan_via(call_layer, unroll=unroll, in_axes=in_axes)(init, *extra_args, **extra_kwargs)
++
++    def fold(
++        self,
++        init,
++        *args,
++        unroll: int | bool | None = None,
++        in_axes: InAxesSpec = None,
++        **kwargs,
++    ):
++        def call_layer(layer: M, carry, *layer_args, **layer_kwargs):
++            return layer(carry, *layer_args, **layer_kwargs)
++
++        return self.fold_via(call_layer, unroll=unroll, in_axes=in_axes)(init, *args, **kwargs)
++
++    def fold_via(
++        self,
++        fn: Callable[..., CarryT],
++        *,
++        unroll: int | bool | None = None,
++        in_axes: InAxesSpec = None,
++    ) -> Callable[..., CarryT]:
++        resolved_unroll = _normalize_unroll(unroll, self.num_layers)
++
++        def do_fold(init: CarryT, *args, **kwargs) -> CarryT:
++            args_axes, kwargs_axes = _resolve_in_axes(in_axes, args, kwargs)
++
++            def body(carry: CarryT, layer_index):
++                layer = self.get_layer(layer_index)
++                layer_args = tuple(
++                    _slice_with_axis(arg, axis, layer_index, self.num_layers, context="fold_via")
++                    for arg, axis in zip(args, args_axes, strict=True)
++                )
++                layer_kwargs = {
++                    key: _slice_with_axis(kwargs[key], axis, layer_index, self.num_layers, context=f"fold_via[{key}]")
++                    for key, axis in kwargs_axes.items()
++                }
++                carry = fn(layer, carry, *layer_args, **layer_kwargs)
++                return carry, None
++
++            checkpointed_body = self.gradient_checkpointing.checkpoint(
++                self._carry_ckpt_name,
++                self._input_ckpt_name,
++                body,
++            )
++            carry, _ = jax.lax.scan(
++                checkpointed_body,
++                init,
++                jnp.arange(self.num_layers),
++                unroll=resolved_unroll,
++            )
++            return carry
++
++        return do_fold
++
++    def scan_via(
++        self,
++        fn: Callable[..., tuple[CarryT, OutputT_co]],
++        *,
++        unroll: int | bool | None = None,
++        in_axes: InAxesSpec = None,
++    ) -> Callable[..., tuple[CarryT, OutputT_co]]:
++        resolved_unroll = _normalize_unroll(unroll, self.num_layers)
++
++        def do_scan(init: CarryT, *args, **kwargs) -> tuple[CarryT, OutputT_co]:
++            args_axes, kwargs_axes = _resolve_in_axes(in_axes, args, kwargs)
++
++            def body(carry: CarryT, layer_index):
++                layer = self.get_layer(layer_index)
++                layer_args = tuple(
++                    _slice_with_axis(arg, axis, layer_index, self.num_layers, context="scan_via")
++                    for arg, axis in zip(args, args_axes, strict=True)
++                )
++                layer_kwargs = {
++                    key: _slice_with_axis(kwargs[key], axis, layer_index, self.num_layers, context=f"scan_via[{key}]")
++                    for key, axis in kwargs_axes.items()
++                }
++                carry, out = fn(layer, carry, *layer_args, **layer_kwargs)
++                return carry, out
++
++            checkpointed_body = self.gradient_checkpointing.checkpoint(
++                self._carry_ckpt_name,
++                self._input_ckpt_name,
++                body,
++            )
++            carry, out = jax.lax.scan(
++                checkpointed_body,
++                init,
++                jnp.arange(self.num_layers),
++                unroll=resolved_unroll,
++            )
++            return carry, out
++
++        return do_scan
++
++    def vmap_via(
++        self,
++        fn: Callable[..., OutputT_co],
++        *,
++        in_axes: InAxesSpec = None,
++        out_axes: AxisSpec = 0,
++    ) -> Callable[..., OutputT_co]:
++        def do_vmap(*args, **kwargs) -> OutputT_co:
++            args_axes, kwargs_axes = _resolve_in_axes(in_axes, args, kwargs)
++            outputs = []
++            for i in range(self.num_layers):
++                layer_args = tuple(
++                    _slice_with_axis(arg, axis, i, self.num_layers, context="vmap_via")
++                    for arg, axis in zip(args, args_axes, strict=True)
++                )
++                layer_kwargs = {
++                    key: _slice_with_axis(kwargs[key], axis, i, self.num_layers, context=f"vmap_via[{key}]")
++                    for key, axis in kwargs_axes.items()
++                }
++                outputs.append(fn(self.get_layer(i), *layer_args, **layer_kwargs))
++
++            if out_axes is None:
++                return outputs[0]
++            if not isinstance(out_axes, int):
++                raise TypeError(f"out_axes must be int or None, got {type(out_axes)}.")
++            return _stack_layers(outputs, self.num_layers, axis=out_axes)
++
++        return do_vmap
++
++    def get_layer(self, index: int) -> M:
++        return jax.tree.map(
++            lambda x: _slice_layer(x, index, self.num_layers),
++            self.stacked,
++        )
++
++    def unstacked(self) -> Sequence[M]:
++        leaves, structure = jax.tree_util.tree_flatten(self.stacked)
++        unstacked_leaves = []
++        for leaf in leaves:
++            if _is_layer_batched_leaf(leaf, self.num_layers):
++                unstacked_leaves.append(tuple(leaf[i] for i in range(self.num_layers)))
++            else:
++                unstacked_leaves.append(tuple(leaf for _ in range(self.num_layers)))
++
++        return tuple(
++            jax.tree_util.tree_unflatten(structure, layer_leaves)
++            for layer_leaves in zip(*unstacked_leaves, strict=True)
++        )
++
++    def _state_dict_key_map(self) -> dict[str, str | None]:
++        return {"stacked": None}
++
++
++def _normalize_axis(axis: int, ndim: int) -> int:
++    if axis < 0:
++        axis = ndim + axis
++    if axis < 0 or axis >= ndim:
++        raise ValueError(f"in_axes axis {axis} is out of bounds for ndim={ndim}.")
++    return axis
++
++
++def _slice_with_axis(x: Any, axis: AxisSpec, layer_index: int, num_layers: int, *, context: str) -> Any:
++    if axis is None:
++        return x
++    if not isinstance(axis, int):
++        raise TypeError(f"{context}: in_axes leaves must be int or None, got {type(axis)}.")
++    if not isinstance(x, jax.Array):
++        raise TypeError(f"{context}: in_axes={axis} requires a jax.Array input, got {type(x)}.")
++
++    resolved_axis = _normalize_axis(axis, x.ndim)
++    if x.shape[resolved_axis] != num_layers:
++        raise ValueError(
++            f"{context}: in_axes={axis} expects size {num_layers} on axis {resolved_axis}, got shape {x.shape}."
++        )
++    return jnp.take(x, layer_index, axis=resolved_axis)
++
++
++def _resolve_in_axes(
++    in_axes: InAxesSpec,
++    args: tuple[Any, ...],
++    kwargs: dict[str, Any],
++) -> tuple[tuple[AxisSpec, ...], dict[str, AxisSpec]]:
++    if isinstance(in_axes, tuple) and len(in_axes) == 2 and isinstance(in_axes[1], dict):
++        args_axes, kwargs_axes = in_axes
++    else:
++        args_axes, kwargs_axes = in_axes, None
++
++    if isinstance(args_axes, (int, type(None))):
++        resolved_args_axes = tuple(args_axes for _ in args)
++    else:
++        if not isinstance(args_axes, tuple):
++            raise TypeError("in_axes positional spec must be int, None, or a tuple matching positional args.")
++        if len(args_axes) != len(args):
++            raise ValueError(f"in_axes positional spec length {len(args_axes)} != number of args {len(args)}.")
++        resolved_args_axes = args_axes
++
++    if isinstance(kwargs_axes, (int, type(None))):
++        resolved_kwargs_axes = {k: kwargs_axes for k in kwargs}
++    else:
++        if not isinstance(kwargs_axes, dict):
++            raise TypeError("in_axes kwargs spec must be int, None, or a dict matching kwargs.")
++        missing = set(kwargs) - set(kwargs_axes)
++        extra = set(kwargs_axes) - set(kwargs)
++        if missing or extra:
++            raise ValueError(f"in_axes kwargs keys must match kwargs exactly; missing={missing}, extra={extra}.")
++        resolved_kwargs_axes = kwargs_axes
++
++    return resolved_args_axes, resolved_kwargs_axes
+diff --git a/lib/haliax/src/haliax/tree_util.py b/lib/haliax/src/haliax/tree_util.py
+index 978567ea507..85e5c951d8d 100644
+--- a/lib/haliax/src/haliax/tree_util.py
++++ b/lib/haliax/src/haliax/tree_util.py
+@@ -9,6 +9,7 @@
+ 
+ import equinox as eqx
+ import jax
++import jax.numpy as jnp
+ import jax.tree_util as jtu
+ from jaxtyping import PRNGKeyArray, PyTree
+ 
+@@ -33,27 +34,66 @@ def tree_map(fn, tree, *rest, is_leaf=None):
+     return jax.tree.map(fn, tree, *rest, is_leaf=is_leaf)
+ 
+ 
++def _is_scan_stack_leaf(x) -> bool:
++    from haliax.nn.array_stacked import ArrayStacked
++
++    return isinstance(x, (haliax.nn.Stacked, ArrayStacked))
++
++
++def _stack_scan_layers(layers, num_layers: int, block_axis=None):
++    if len(layers) != num_layers:
++        raise ValueError(f"Expected {num_layers} mapped layers, got {len(layers)}.")
++    leaves0, structure = jax.tree_util.tree_flatten(layers[0], is_leaf=is_named_array)
++    all_leaves = [jax.tree_util.tree_leaves(layer, is_leaf=is_named_array) for layer in layers]
++    stacked_leaves = []
++    for leaf_index, first_leaf in enumerate(leaves0):
++        layer_leaves = [layer[leaf_index] for layer in all_leaves]
++        if isinstance(first_leaf, NamedArray):
++            if block_axis is None:
++                raise TypeError("NamedArray leaves require a named block axis when stacking scan layers.")
++            stacked_leaves.append(haliax.stack(block_axis, layer_leaves))
++        elif isinstance(first_leaf, jax.Array):
++            stacked_leaves.append(jnp.stack(layer_leaves))
++        else:
++            stacked_leaves.append(first_leaf)
++
++    return jax.tree_util.tree_unflatten(structure, stacked_leaves)
++
++
+ def scan_aware_tree_map(fn, tree, *rest, is_leaf=None):
+     """
+     Version of [haliax.tree_util.tree_map][] that is aware of the scan-layer pattern, specifically as implemented
+-    in hax.nn.Stacked. This function will (implicitly) apply the transform to each layer in each Stacked module
+-    (using vmap). If there are no Stacked modules in the tree, this function is equivalent to [haliax.tree_util.tree_map][].
++    in hax.nn.Stacked. This function will (implicitly) apply the transform to each layer in each stack-like module
++    (using vmap). If there are no scanned stack modules in the tree, this function is equivalent to
++    [haliax.tree_util.tree_map][].
+ 
+     """
+     old_is_leaf = is_leaf
+     if is_leaf is None:
+-        is_leaf = lambda x: isinstance(x, haliax.nn.Stacked)
++        is_leaf = _is_scan_stack_leaf
+     else:
+-        is_leaf = lambda x: old_is_leaf(x) or isinstance(x, haliax.nn.Stacked)
++        is_leaf = lambda x: old_is_leaf(x) or _is_scan_stack_leaf(x)
+ 
+     mapped_fn = functools.partial(scan_aware_tree_map, fn, is_leaf=is_leaf)
+ 
+     def rec_fn(x, *rest):
+         if isinstance(x, haliax.nn.Stacked):
+-            new_inner = haliax.vmap(mapped_fn, x.Block)(x.stacked, *[r.stacked for r in rest])
++            num_layers = x.Block.size
++            block_axis = x.Block
++
++            mapped_layers = [mapped_fn(x.get_layer(i), *[r.get_layer(i) for r in rest]) for i in range(num_layers)]
++            new_inner = _stack_scan_layers(mapped_layers, num_layers, block_axis=block_axis)
+             return dataclasses.replace(x, stacked=new_inner)  # type: ignore
+-        else:
+-            return fn(x, *rest)
++
++        from haliax.nn.array_stacked import ArrayStacked
++
++        if isinstance(x, ArrayStacked):
++            num_layers = x.num_layers
++            mapped_layers = [mapped_fn(x.get_layer(i), *[r.get_layer(i) for r in rest]) for i in range(num_layers)]
++            new_inner = _stack_scan_layers(mapped_layers, num_layers, block_axis=None)
++            return dataclasses.replace(x, stacked=new_inner)  # type: ignore
++
++        return fn(x, *rest)
+ 
+     return tree_map(rec_fn, tree, *rest, is_leaf=is_leaf)
+ 
+diff --git a/lib/haliax/tests/test_tree_util.py b/lib/haliax/tests/test_tree_util.py
+index 288c31de3c7..9719494d8fd 100644
+--- a/lib/haliax/tests/test_tree_util.py
++++ b/lib/haliax/tests/test_tree_util.py
+@@ -89,3 +89,28 @@ def transform_linear(x):
+     model3 = htu.tree_map(transform_linear, model, is_leaf=lambda x: isinstance(x, hax.nn.Linear))
+ 
+     assert hax.all(model2.layers.stacked.up.weight != model3.layers.stacked.up.weight)
++
++
++def test_scan_aware_tree_map_with_array_stacked():
++    class Layer(eqx.Module):
++        weight: jax.Array
++
++        @staticmethod
++        def init(weight):
++            return Layer(weight=weight)
++
++    num_layers = 3
++    width = 5
++    stacked = hax.nn.ArrayStacked.init(num_layers, Layer)(
++        weight=jax.random.normal(jax.random.PRNGKey(0), (num_layers, width))
++    )
++
++    def normalize_layer(x):
++        if not isinstance(x, Layer):
++            return x
++        return dataclasses.replace(x, weight=x.weight - jnp.mean(x.weight))  # type: ignore
++
++    mapped_scan = htu.scan_aware_tree_map(normalize_layer, stacked, is_leaf=lambda x: isinstance(x, Layer))
++    mapped_plain = htu.tree_map(normalize_layer, stacked, is_leaf=lambda x: isinstance(x, Layer))
++
++    assert jnp.any(mapped_scan.stacked.weight != mapped_plain.stacked.weight)
+diff --git a/lib/levanter/src/levanter/optim/kron.py b/lib/levanter/src/levanter/optim/kron.py
+index 6b0950bf20d..22e6671b98f 100644
+--- a/lib/levanter/src/levanter/optim/kron.py
++++ b/lib/levanter/src/levanter/optim/kron.py
+@@ -33,6 +33,10 @@
+ UpdateProbSchedule = Union[float, Callable[[int], float]]
+ 
+ 
++def _is_scanned_stack(x: object) -> bool:
++    return isinstance(x, (hax.nn.Stacked, hax.nn.ArrayStacked))
++
++
+ @OptimizerConfig.register_subclass("kron")
+ @dataclass(frozen=True)
+ class KronConfig(OptimizerConfig, Generic[PartitionSpecTree]):
+@@ -272,7 +276,13 @@ def scale_by_kron(
+ 
+     def init_fn(params, return_partition_specs_only=False):
+         # unbox if haliax style partitioned
+-        scanned_layers_ = None
++        scanned_layers_ = scanned_layers
++        if scanned_layers_ is None:
++            scanned_layers_ = jax.tree.map(
++                lambda x: (jax.tree.map(lambda _: True, x) if _is_scanned_stack(x) else False),
++                params,
++                is_leaf=_is_scanned_stack,
++            )
+         params_sharding_ = params_sharding
+         if have_hax:
+             if any(
+@@ -281,12 +291,6 @@ def init_fn(params, return_partition_specs_only=False):
+             ):
+                 # if in haliax, we can grab scanned_layers and params_sharding from params
+                 # this does not support nested stacks
+-                if scanned_layers_ is None:
+-                    scanned_layers_ = jax.tree.map(
+-                        lambda x: (jax.tree.map(lambda _: True, x) if isinstance(x, hax.nn.Stacked) else False),
+-                        params,
+-                        is_leaf=lambda x: isinstance(x, hax.nn.Stacked),
+-                    )
+                 if params_sharding_ is None:
+                     params_sharding_ = hax.partitioning.infer_resource_partitions(params)
+                     params_sharding_ = jax.tree.map(lambda x: x.spec, params_sharding_)
+@@ -443,7 +447,7 @@ def add_dims_to_spec(_, qss, sds):
+                 add_dims_to_spec,
+                 params,
+                 Qs_sharding_no_leading_dims,
+-                scanned_dim_sharding,
++                scanned_dim_sharding if scanned_dim_sharding is not None else nones,
+             )
+ 
+         if not return_partition_specs_only:
+@@ -488,6 +492,12 @@ def update_fn(updates: base.Updates, state: dict, params: base.Params = None):
+ 
+         # unbox if haliax style partitioned
+         scanned_layers_ = scanned_layers
++        if scanned_layers_ is None:
++            scanned_layers_ = jax.tree.map(
++                lambda x: (jax.tree.map(lambda _: True, x) if _is_scanned_stack(x) else False),
++                updates,
++                is_leaf=_is_scanned_stack,
++            )
+         params_sharding_ = params_sharding
+         hax_partitioned = False
+         if have_hax:
+@@ -498,12 +508,6 @@ def update_fn(updates: base.Updates, state: dict, params: base.Params = None):
+                 hax_partitioned = True
+                 # if in haliax, we can grab scanned_layers and params_sharding from params
+                 # this does not support nested stacks
+-                if scanned_layers_ is None:
+-                    scanned_layers_ = jax.tree.map(
+-                        lambda x: (jax.tree.map(lambda _: True, x) if isinstance(x, hax.nn.Stacked) else False),
+-                        updates,
+-                        is_leaf=lambda x: isinstance(x, hax.nn.Stacked),
+-                    )
+                 if params_sharding_ is None:
+                     params_sharding_ = hax.partitioning.infer_resource_partitions(updates)
+                     params_sharding_ = jax.tree.map(lambda x: x.spec, params_sharding_)
+@@ -731,7 +735,7 @@ def add_dims_to_spec(_, qss, sds):
+                 add_dims_to_spec,
+                 dummy_updates_tree,
+                 Qs_sharding_no_leading_dims,
+-                scanned_dim_sharding,
++                scanned_dim_sharding if scanned_dim_sharding is not None else nones,
+             )
+ 
+         # maybe update preconditioner
+diff --git a/lib/levanter/src/levanter/optim/soap.py b/lib/levanter/src/levanter/optim/soap.py
+index e79cb37ad1c..018c0f6822e 100644
+--- a/lib/levanter/src/levanter/optim/soap.py
++++ b/lib/levanter/src/levanter/optim/soap.py
+@@ -106,6 +106,10 @@ def _map_fn(lax_map, bs, n_maps, fn, *args):
+         return vmap(mapped_fn)(*args)
+ 
+ 
++def _is_scanned_stack(x: object) -> bool:
++    return isinstance(x, (hax.nn.Stacked, hax.nn.ArrayStacked))
++
++
+ def scale_by_soap(
+     b1: float = 0.95,
+     b2: float = 0.95,
+@@ -149,11 +153,11 @@ def init_fn(params: Updates) -> dict:
+         scanned_layers_ = jax.tree.map(
+             lambda x: (
+                 jax.tree.map(lambda _: True, x, is_leaf=lambda x: isinstance(x, jax.Array))
+-                if isinstance(x, hax.nn.Stacked)
++                if _is_scanned_stack(x)
+                 else jax.tree.map(lambda _: False, x, is_leaf=lambda x: isinstance(x, jax.Array))
+             ),
+             params,
+-            is_leaf=lambda x: isinstance(x, hax.nn.Stacked),
++            is_leaf=_is_scanned_stack,
+         )
+         params_sharding_ = hax.partitioning.infer_resource_partitions(params)
+         params_sharding_ = jax.tree.map(lambda x: x.spec, params_sharding_)
+@@ -676,11 +680,11 @@ def update_fn(updates: Updates, state: dict, params: Optional[Updates] = None) -
+         scanned_layers_ = jax.tree.map(
+             lambda x: (
+                 jax.tree.map(lambda _: True, x, is_leaf=lambda x: isinstance(x, jax.Array))
+-                if isinstance(x, hax.nn.Stacked)
++                if _is_scanned_stack(x)
+                 else jax.tree.map(lambda _: False, x, is_leaf=lambda x: isinstance(x, jax.Array))
+             ),
+             params,
+-            is_leaf=lambda x: isinstance(x, hax.nn.Stacked),
++            is_leaf=_is_scanned_stack,
+         )
+ 
+         updates, new_state = jax.lax.cond(
+diff --git a/lib/levanter/tests/test_array_stacked.py b/lib/levanter/tests/test_array_stacked.py
+new file mode 100644
+index 00000000000..c000d23a0f9
+--- /dev/null
++++ b/lib/levanter/tests/test_array_stacked.py
+@@ -0,0 +1,116 @@
++# Copyright The Levanter Authors
++# SPDX-License-Identifier: Apache-2.0
++
++import equinox as eqx
++import jax
++import jax.numpy as jnp
++
++import haliax as hax
++from haliax.nn import ArrayStacked
++
++
++def test_array_stacked_fold_scan_and_layer_access_parity():
++    class Module(eqx.Module):
++        weight: jax.Array
++        bias: jax.Array
++        static: int = eqx.field(static=True)
++
++        @staticmethod
++        def init(weight, bias, static):
++            return Module(weight=weight, bias=bias, static=static)
++
++        def intermediate(self, carry: jax.Array, scale: float) -> jax.Array:
++            return carry + self.weight * scale + self.bias + self.static
++
++        def with_output(self, carry: jax.Array, scale: float) -> tuple[jax.Array, jax.Array]:
++            carry = self.intermediate(carry, scale)
++            return carry, carry * 2
++
++    num_layers = 3
++    width = 4
++    weights = jax.random.normal(jax.random.PRNGKey(0), (num_layers, width))
++    bias = jnp.arange(num_layers, dtype=jnp.float32)
++    stacked = ArrayStacked.init(num_layers, Module)(weight=weights, bias=bias, static=2)
++
++    assert stacked.num_layers == num_layers
++
++    layer = stacked.get_layer(1)
++    assert layer.static == 2
++    assert jnp.allclose(layer.weight, weights[1])
++    assert jnp.allclose(layer.bias, bias[1])
++
++    unstacked = stacked.unstacked()
++    assert len(unstacked) == num_layers
++    assert jnp.allclose(unstacked[2].weight, weights[2])
++
++    x = jax.random.normal(jax.random.PRNGKey(1), (width,))
++    scale = 0.5
++
++    fold_via = stacked.fold_via(Module.intermediate)(x, scale)
++    carry = x
++    for i in range(num_layers):
++        carry = unstacked[i].intermediate(carry, scale)
++    assert jnp.allclose(fold_via, carry)
++
++    scan_carry, scan_out = stacked.scan_via(Module.with_output)(x, scale)
++    expected_carry = x
++    expected_out = []
++    for i in range(num_layers):
++        expected_carry, out = unstacked[i].with_output(expected_carry, scale)
++        expected_out.append(out)
++    assert jnp.allclose(scan_carry, expected_carry)
++    assert jnp.allclose(scan_out, jnp.stack(expected_out))
++
++
++def test_array_stacked_scans_layer_batched_args_only():
++    class Module(eqx.Module):
++        bias: jax.Array
++
++        @staticmethod
++        def init(bias):
++            return Module(bias=bias)
++
++        def step(self, carry: jax.Array, layer_scale: jax.Array, mask: jax.Array) -> jax.Array:
++            return carry + self.bias + layer_scale + jnp.sum(mask)
++
++    num_layers = 3
++    width = 2
++    bias = jnp.arange(num_layers, dtype=jnp.float32)
++    stacked = ArrayStacked.init(num_layers, Module)(bias=bias)
++
++    x = jnp.zeros((width,), dtype=jnp.float32)
++    layer_scale = jnp.array([1.0, 2.0, 3.0], dtype=jnp.float32)
++    mask = jnp.ones((5, 5), dtype=jnp.float32)
++
++    out = stacked.fold_via(Module.step, in_axes=(0, None))(x, layer_scale, mask)
++
++    expected = x
++    for i in range(num_layers):
++        expected = expected + bias[i] + layer_scale[i] + jnp.sum(mask)
++
++    assert jnp.allclose(out, expected)
++
++
++def test_scan_aware_tree_map_updates_array_stacked_leaves():
++    class Module(eqx.Module):
++        weight: jax.Array
++        bias: jax.Array
++
++        @staticmethod
++        def init(weight, bias):
++            return Module(weight=weight, bias=bias)
++
++    num_layers = 2
++    width = 3
++    weight = jax.random.normal(jax.random.PRNGKey(0), (num_layers, width))
++    bias = jnp.arange(num_layers, dtype=jnp.float32)
++    stacked = ArrayStacked.init(num_layers, Module)(weight=weight, bias=bias)
++
++    mapped = hax.tree_util.scan_aware_tree_map(
++        lambda x: x + 1 if isinstance(x, jax.Array) else x,
++        stacked,
++    )
++
++    assert isinstance(mapped, ArrayStacked)
++    assert jnp.allclose(mapped.get_layer(0).weight, stacked.get_layer(0).weight + 1)
++    assert jnp.allclose(mapped.get_layer(1).bias, stacked.get_layer(1).bias + 1)
+diff --git a/lib/levanter/tests/test_scan_stack_optimizers.py b/lib/levanter/tests/test_scan_stack_optimizers.py
+new file mode 100644
+index 00000000000..9fad7c66671
+--- /dev/null
++++ b/lib/levanter/tests/test_scan_stack_optimizers.py
+@@ -0,0 +1,55 @@
++# Copyright The Levanter Authors
++# SPDX-License-Identifier: Apache-2.0
++
++import equinox as eqx
++import jax
++import numpy as np
++from jax.sharding import Mesh
++
++from haliax.nn import ArrayStacked
++from haliax.partitioning import axis_mapping, set_mesh
++
++from levanter.optim.kron import scale_by_kron
++from levanter.optim.soap import scale_by_soap
++
++
++class _Module(eqx.Module):
++    weight: jax.Array
++
++    @staticmethod
++    def init(weight):
++        return _Module(weight=weight)
++
++
++def _stacked_params() -> ArrayStacked[_Module]:
++    num_layers = 2
++    width = 4
++    return ArrayStacked.init(num_layers, _Module)(weight=jax.random.normal(jax.random.PRNGKey(0), (num_layers, width)))
++
++
++def test_scale_by_soap_init_accepts_array_stacked_params():
++    mesh = Mesh(np.array(jax.devices()[:1]), ("data",))
++    with axis_mapping({}), set_mesh(mesh):
++        optimizer = scale_by_soap(
++            max_precond_dim=16,
++            partition_grads_into_blocks=False,
++            merge_small_dims=False,
++        )
++        state = optimizer.init(_stacked_params())
++
++    assert "Q" in state
++
++
++def test_scale_by_kron_init_accepts_array_stacked_params():
++    mesh = Mesh(np.array(jax.devices()[:1]), ("data",))
++    with axis_mapping({}), set_mesh(mesh):
++        optimizer = scale_by_kron(
++            b1=0.0,
++            preconditioner_update_probability=1.0,
++            max_size_triangular=16,
++            partition_grads_into_blocks=False,
++            merge_small_dims=False,
++        )
++        state = optimizer.init(_stacked_params())
++
++    assert "Qs_preconditioners" in state

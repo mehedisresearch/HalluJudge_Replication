@@ -1,0 +1,81 @@
+diff --git a/crates/rolldown/src/utils/pre_process_ecma_ast.rs b/crates/rolldown/src/utils/pre_process_ecma_ast.rs
+index fdc4623469ef..650b50c9ab28 100644
+--- a/crates/rolldown/src/utils/pre_process_ecma_ast.rs
++++ b/crates/rolldown/src/utils/pre_process_ecma_ast.rs
+@@ -132,6 +132,7 @@ impl PreProcessEcmaAst {
+         let scoping = self.recreate_scoping(&mut scoping, program, false);
+         // NOTE: `CompressOptions::dead_code_elimination` will remove `ParenthesizedExpression`s from the AST.
+         let options = CompressOptions {
++          target: bundle_options.transform_options.target.clone(),
+           treeshake: TreeShakeOptions::from(&bundle_options.treeshake),
+           ..CompressOptions::dce()
+         };
+diff --git a/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/_config.json b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/_config.json
+new file mode 100644
+index 000000000000..67830191026f
+--- /dev/null
++++ b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/_config.json
+@@ -0,0 +1,8 @@
++{
++  "config": {
++    "transform": {
++      "target": "es2015"
++    },
++    "minify": false
++  }
++}
+diff --git a/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/artifacts.snap b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/artifacts.snap
+new file mode 100644
+index 000000000000..f2f49f580cc4
+--- /dev/null
++++ b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/artifacts.snap
+@@ -0,0 +1,17 @@
++---
++source: crates/rolldown_testing/src/integration_test.rs
++---
++# Assets
++
++## main.js
++
++```js
++//#region main.js
++let x;
++null == x && (x = true);
++let y = { a: { b: 1 } };
++let z = y && y.a && y.a.b;
++
++//#endregion
++export { x, z };
++```
+diff --git a/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/main.js b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/main.js
+new file mode 100644
+index 000000000000..d89348e68b0f
+--- /dev/null
++++ b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/main.js
+@@ -0,0 +1,11 @@
++// Nullish coalescing was introduced in ES2020
++// With target es2015, this should not be converted to ??
++let x;
++null == x && (x = true);
++
++// Optional chaining was introduced in ES2020
++// This should not be transformed either
++let y = {a: {b: 1}};
++let z = y && y.a && y.a.b;
++
++export { x, z };
+diff --git a/crates/rolldown/tests/snapshots/integration_rolldown__filename_with_hash.snap b/crates/rolldown/tests/snapshots/integration_rolldown__filename_with_hash.snap
+index 9c9603d8a486..6a1134688dc4 100644
+--- a/crates/rolldown/tests/snapshots/integration_rolldown__filename_with_hash.snap
++++ b/crates/rolldown/tests/snapshots/integration_rolldown__filename_with_hash.snap
+@@ -4892,6 +4892,10 @@ expression: output
+ - file-!~{001}~.js => file-DkuDnLxQ.js
+ - file-!~{003}~.js => file-hC2GaOdU.js
+ 
++# tests/rolldown/issues/nullish_coalescing_es6
++
++- main-!~{000}~.js => main-DozygQqR.js
++
+ # tests/rolldown/issues/rolldown_vite_289
+ 
+ - main-!~{000}~.js => main-CX_hZBSn.js

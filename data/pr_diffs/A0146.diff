@@ -1,0 +1,17 @@
+diff --git a/zeebe/gateway-protocol/src/main/proto/v2/groups.yaml b/zeebe/gateway-protocol/src/main/proto/v2/groups.yaml
+index a9eca6be82d8e..e40fc7dc2a832 100644
+--- a/zeebe/gateway-protocol/src/main/proto/v2/groups.yaml
++++ b/zeebe/gateway-protocol/src/main/proto/v2/groups.yaml
+@@ -59,7 +59,11 @@ paths:
+         "403":
+           $ref: 'common-responses.yaml#/components/responses/Forbidden'
+         "500":
+-          $ref: "problem-detail.yaml#/components/schemas/ProblemDetail"
++          description: "An internal error occurred while processing the request."
++          content:
++            application/problem+json:
++              schema:
++                $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
+ 
+   /groups/{groupId}:
+     get:

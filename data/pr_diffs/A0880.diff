@@ -1,0 +1,15 @@
+diff --git a/docs/content/docs/guide/matchingevents.md b/docs/content/docs/guide/matchingevents.md
+index 10b69f2a11..9e2e892cab 100644
+--- a/docs/content/docs/guide/matchingevents.md
++++ b/docs/content/docs/guide/matchingevents.md
+@@ -58,6 +58,10 @@ annotations:
+ This will match the pipeline `pipeline-push-on-1.0-tags` when you push the 1.0
+ tags into your repository.
+ 
++{{< hint warning >}}
++GitHub does not send webhook events when more than three tags are pushed simultaneously e.g `git push origin --tags`. Each tag must be pushed individually to trigger a pipeline run. [See GitHub's docs here](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#create).
++{{< /hint >}}
++
+ Matching annotations are currently required; otherwise, Pipelines-as-Code will not
+ match your `PipelineRun`.
+ 

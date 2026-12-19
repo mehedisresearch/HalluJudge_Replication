@@ -1,0 +1,333 @@
+diff --git a/src/cli/chat_tools.rs b/src/cli/chat_tools.rs
+index f876688091..cff800ac35 100644
+--- a/src/cli/chat_tools.rs
++++ b/src/cli/chat_tools.rs
+@@ -1,10 +1,23 @@
+ use anyhow::Result;
++use vtcode_core::WorkspaceTrustLevel;
+ use vtcode_core::config::types::AgentConfig as CoreAgentConfig;
+ 
++use crate::workspace_trust::{WorkspaceTrustGateResult, ensure_workspace_trust};
++
+ pub async fn handle_chat_command(
+     config: &CoreAgentConfig,
+     skip_confirmations: bool,
+     full_auto: bool,
+ ) -> Result<()> {
++    match ensure_workspace_trust(&config.workspace, full_auto)? {
++        WorkspaceTrustGateResult::Trusted(level) => {
++            if full_auto && level != WorkspaceTrustLevel::FullAuto {
++                return Ok(());
++            }
++        }
++        WorkspaceTrustGateResult::Aborted => {
++            return Ok(());
++        }
++    }
+     crate::agent::runloop::run_single_agent_loop(config, skip_confirmations, full_auto).await
+ }
+diff --git a/src/main.rs b/src/main.rs
+index 17a4eb1917..82c8bf0a93 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -15,6 +15,7 @@ use vtcode_core::{initialize_dot_folder, load_user_config, update_theme_preferen
+ 
+ mod agent;
+ mod cli; // local CLI handlers in src/cli // agent runloops (single-agent only)
++mod workspace_trust;
+ 
+ #[tokio::main]
+ async fn main() -> Result<()> {
+diff --git a/src/workspace_trust.rs b/src/workspace_trust.rs
+new file mode 100644
+index 0000000000..7b6e699d12
+--- /dev/null
++++ b/src/workspace_trust.rs
+@@ -0,0 +1,213 @@
++use std::io::{self, Write};
++use std::path::Path;
++use std::time::{SystemTime, UNIX_EPOCH};
++
++use anyhow::{Context, Result};
++use console::style;
++use vtcode_core::utils::dot_config::get_dot_manager;
++use vtcode_core::{WorkspaceTrustLevel, WorkspaceTrustRecord, load_user_config};
++
++const PROMPT_BORDER_TOP: &str =
++    "╭───────────────────────────────────────────────────────────────────────────────╮";
++const PROMPT_BORDER_BOTTOM: &str =
++    "╰───────────────────────────────────────────────────────────────────────────────╯";
++const PROMPT_EMPTY_LINE: &str =
++    "│                                                                               │";
++const PROMPT_CONTENT_WIDTH: usize = 79;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum WorkspaceTrustGateResult {
++    Trusted(WorkspaceTrustLevel),
++    Aborted,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum TrustSelection {
++    FullAuto,
++    ToolsPolicy,
++    Quit,
++}
++
++pub fn ensure_workspace_trust(
++    workspace: &Path,
++    full_auto_requested: bool,
++) -> Result<WorkspaceTrustGateResult> {
++    let workspace_key = canonicalize_workspace(workspace)?;
++    let config = load_user_config().context("Failed to load user configuration for trust check")?;
++    let current_level = config
++        .workspace_trust
++        .entries
++        .get(&workspace_key)
++        .map(|record| record.level);
++
++    if let Some(level) = current_level
++        && (!full_auto_requested || level == WorkspaceTrustLevel::FullAuto)
++    {
++        return Ok(WorkspaceTrustGateResult::Trusted(level));
++    }
++
++    let require_full_auto_upgrade = full_auto_requested && current_level.is_some();
++    render_prompt(workspace, require_full_auto_upgrade);
++
++    match read_user_selection()? {
++        TrustSelection::FullAuto => {
++            persist_trust_decision(&workspace_key, WorkspaceTrustLevel::FullAuto)?;
++            println!(
++                "{}",
++                style("Workspace marked as trusted with full auto capabilities.").green()
++            );
++            Ok(WorkspaceTrustGateResult::Trusted(
++                WorkspaceTrustLevel::FullAuto,
++            ))
++        }
++        TrustSelection::ToolsPolicy => {
++            persist_trust_decision(&workspace_key, WorkspaceTrustLevel::ToolsPolicy)?;
++            println!(
++                "{}",
++                style("Workspace marked as trusted with tools policy safeguards.").green()
++            );
++            if full_auto_requested {
++                println!(
++                    "{}",
++                    style("Full-auto mode requires the full auto trust option.").yellow()
++                );
++                println!(
++                    "{}",
++                    style(
++                        "Rerun with --full-auto after upgrading trust or start without --full-auto."
++                    )
++                    .yellow()
++                );
++                return Ok(WorkspaceTrustGateResult::Aborted);
++            }
++            Ok(WorkspaceTrustGateResult::Trusted(
++                WorkspaceTrustLevel::ToolsPolicy,
++            ))
++        }
++        TrustSelection::Quit => {
++            println!(
++                "{}",
++                style("Workspace not trusted. Exiting chat session.").yellow()
++            );
++            Ok(WorkspaceTrustGateResult::Aborted)
++        }
++    }
++}
++
++fn render_prompt(workspace: &Path, require_full_auto_upgrade: bool) {
++    println!("{}", PROMPT_BORDER_TOP);
++    println!("{}", PROMPT_EMPTY_LINE);
++    println!("{}", format_line("⚠ Workspace Trust Required"));
++    println!("{}", PROMPT_EMPTY_LINE);
++    println!(
++        "{}",
++        format_line("VT Code can execute code and access files in your workspace."),
++    );
++    println!(
++        "{}",
++        format_line("Trusting this workspace also trusts all MCP servers configured here."),
++    );
++    println!("{}", PROMPT_EMPTY_LINE);
++    println!(
++        "{}",
++        format_line("Do you want to mark this workspace as trusted?"),
++    );
++    println!("{}", PROMPT_EMPTY_LINE);
++    println!("{}", format_line(&format!("{}", workspace.display())),);
++    println!("{}", PROMPT_EMPTY_LINE);
++    if require_full_auto_upgrade {
++        println!(
++            "{}",
++            format_line(
++                "Full-auto mode requested. Choose full auto trust to continue this session.",
++            ),
++        );
++        println!("{}", PROMPT_EMPTY_LINE);
++    }
++    println!(
++        "{}",
++        format_line("▶ [a] Trust this workspace with full auto"),
++    );
++    println!(
++        "{}",
++        format_line("[w] Trust this workspace with tools policy"),
++    );
++    println!("{}", format_line("[q] Quit"));
++    println!("{}", PROMPT_EMPTY_LINE);
++    println!(
++        "{}",
++        format_line("Press a, w, or q then Enter to choose an option."),
++    );
++    println!("{}", PROMPT_EMPTY_LINE);
++    println!("{}", PROMPT_BORDER_BOTTOM);
++}
++
++fn read_user_selection() -> Result<TrustSelection> {
++    loop {
++        let mut input = String::new();
++        print!("Selection [a/w/q]: ");
++        io::stdout()
++            .flush()
++            .context("Failed to flush stdout for trust prompt")?;
++        io::stdin()
++            .read_line(&mut input)
++            .context("Failed to read user selection for trust prompt")?;
++        match input.trim().to_lowercase().as_str() {
++            "a" => return Ok(TrustSelection::FullAuto),
++            "w" => return Ok(TrustSelection::ToolsPolicy),
++            "q" => return Ok(TrustSelection::Quit),
++            _ => {
++                println!(
++                    "{}",
++                    style("Invalid selection. Please enter 'a', 'w', or 'q'.").red()
++                );
++            }
++        }
++    }
++}
++
++fn persist_trust_decision(workspace_key: &str, level: WorkspaceTrustLevel) -> Result<()> {
++    let timestamp = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .unwrap_or_default()
++        .as_secs();
++    let manager = get_dot_manager();
++    let guard = manager
++        .lock()
++        .expect("Workspace trust manager mutex poisoned");
++    guard
++        .update_config(|cfg| {
++            cfg.workspace_trust.entries.insert(
++                workspace_key.to_string(),
++                WorkspaceTrustRecord {
++                    level,
++                    trusted_at: timestamp,
++                },
++            );
++        })
++        .context("Failed to persist workspace trust decision")
++}
++
++fn canonicalize_workspace(workspace: &Path) -> Result<String> {
++    let canonical = workspace.canonicalize().with_context(|| {
++        format!(
++            "Failed to canonicalize workspace path {} for trust evaluation",
++            workspace.display()
++        )
++    })?;
++    Ok(canonical.to_string_lossy().into_owned())
++}
++
++fn format_line(content: &str) -> String {
++    let mut display = String::new();
++    if content.chars().count() > PROMPT_CONTENT_WIDTH {
++        display = content
++            .chars()
++            .take(PROMPT_CONTENT_WIDTH.saturating_sub(1))
++            .collect();
++        display.push('…');
++    } else {
++        display.push_str(content);
++    }
++    format!("│ {:<width$} │", display, width = PROMPT_CONTENT_WIDTH)
++}
+diff --git a/vtcode-core/src/lib.rs b/vtcode-core/src/lib.rs
+index 7d09495131..5474b09717 100644
+--- a/vtcode-core/src/lib.rs
++++ b/vtcode-core/src/lib.rs
+@@ -342,7 +342,8 @@ pub use tools::{
+ pub use ui::diff_renderer::DiffRenderer;
+ pub use utils::dot_config::{
+     CacheConfig, DotConfig, DotManager, ProviderConfigs, UiConfig, UserPreferences,
+-    initialize_dot_folder, load_user_config, save_user_config, update_theme_preference,
++    WorkspaceTrustLevel, WorkspaceTrustRecord, WorkspaceTrustStore, initialize_dot_folder,
++    load_user_config, save_user_config, update_theme_preference,
+ };
+ pub use utils::vtcodegitignore::initialize_vtcode_gitignore;
+ 
+diff --git a/vtcode-core/src/utils/dot_config.rs b/vtcode-core/src/utils/dot_config.rs
+index 1ceef330ca..5062ea13c8 100644
+--- a/vtcode-core/src/utils/dot_config.rs
++++ b/vtcode-core/src/utils/dot_config.rs
+@@ -15,6 +15,8 @@ pub struct DotConfig {
+     pub providers: ProviderConfigs,
+     pub cache: CacheConfig,
+     pub ui: UiConfig,
++    #[serde(default)]
++    pub workspace_trust: WorkspaceTrustStore,
+ }
+ 
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+@@ -36,6 +38,25 @@ pub struct ProviderConfigs {
+     pub openrouter: Option<ProviderConfig>,
+ }
+ 
++#[derive(Debug, Clone, Serialize, Deserialize, Default)]
++pub struct WorkspaceTrustStore {
++    #[serde(default)]
++    pub entries: HashMap<String, WorkspaceTrustRecord>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct WorkspaceTrustRecord {
++    pub level: WorkspaceTrustLevel,
++    pub trusted_at: u64,
++}
++
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum WorkspaceTrustLevel {
++    ToolsPolicy,
++    FullAuto,
++}
++
+ #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+ pub struct ProviderConfig {
+     pub api_key: Option<String>,
+@@ -75,6 +96,7 @@ impl Default for DotConfig {
+             providers: ProviderConfigs::default(),
+             cache: CacheConfig::default(),
+             ui: UiConfig::default(),
++            workspace_trust: WorkspaceTrustStore::default(),
+         }
+     }
+ }
+@@ -104,6 +126,12 @@ impl Default for ProviderConfigs {
+     }
+ }
+ 
++impl Default for WorkspaceTrustLevel {
++    fn default() -> Self {
++        Self::ToolsPolicy
++    }
++}
++
+ impl Default for CacheConfig {
+     fn default() -> Self {
+         Self {

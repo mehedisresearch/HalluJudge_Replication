@@ -1,0 +1,407 @@
+diff --git a/pkg/provider/github/parse_payload.go b/pkg/provider/github/parse_payload.go
+index a2b98a96b8..9732ab3c75 100644
+--- a/pkg/provider/github/parse_payload.go
++++ b/pkg/provider/github/parse_payload.go
+@@ -662,14 +662,28 @@ func (v *Provider) handleCommitCommentEvent(ctx context.Context, event *github.C
+ 		if err != nil {
+ 			return runevent, fmt.Errorf("error getting ref for tag %s: %w", tagName, err)
+ 		}
+-		// get the tag object to get the SHA
+-		tag, _, err := wrapAPI(v, "get_tag", func() (*github.Tag, *github.Response, error) {
+-			return v.Client().Git.GetTag(ctx, runevent.Organization, runevent.Repository, ref.GetObject().GetSHA())
+-		})
+-		if err != nil {
+-			return runevent, fmt.Errorf("error getting tag %s: %w", tagName, err)
++
++		tagSha := ""
++
++		switch ref.GetObject().GetType() {
++		case "tag":
++			// annotated tag - get the tag object to resolve the commit SHA
++			tag, _, err := wrapAPI(v, "get_tag", func() (*github.Tag, *github.Response, error) {
++				return v.Client().Git.GetTag(ctx, runevent.Organization, runevent.Repository, ref.GetObject().GetSHA())
++			})
++			if err != nil {
++				return runevent, fmt.Errorf("error getting tag %s: %w", tagName, err)
++			}
++			tagSha = tag.GetObject().GetSHA()
++		case "commit":
++			// lightweight tag - ref contains the commit SHA directly.
++			// trying to get the tag object would return an error.
++			tagSha = ref.GetObject().GetSHA()
++		default:
++			return runevent, fmt.Errorf("invalid object type for tag %s: %s", tagName, ref.GetObject().GetType())
+ 		}
+-		if tag.GetObject().GetSHA() != runevent.SHA {
++
++		if tagSha != runevent.SHA {
+ 			return runevent, fmt.Errorf("provided SHA %s is not the tagged commit for the tag %s", runevent.SHA, tagName)
+ 		}
+ 		runevent.HeadBranch = tagPath
+diff --git a/pkg/provider/github/parse_payload_test.go b/pkg/provider/github/parse_payload_test.go
+index ae24893de1..054f987c59 100644
+--- a/pkg/provider/github/parse_payload_test.go
++++ b/pkg/provider/github/parse_payload_test.go
+@@ -409,6 +409,7 @@ func TestParsePayLoad(t *testing.T) {
+ 		wantedTagName              string
+ 		isCancelPipelineRunEnabled bool
+ 		skipPushEventForPRCommits  bool
++		objectType                 string
+ 	}{
+ 		{
+ 			name:          "bad/unknown event",
+@@ -766,6 +767,7 @@ func TestParsePayLoad(t *testing.T) {
+ 				},
+ 			},
+ 			shaRet:           "samplePRsha",
++			objectType:       "tag",
+ 			wantedBranchName: "refs/tags/v1.0.0",
+ 		},
+ 		{
+@@ -783,8 +785,46 @@ func TestParsePayLoad(t *testing.T) {
+ 			},
+ 			shaRet:            "samplePRsha",
+ 			targetPipelinerun: "dummy",
++			objectType:        "tag",
+ 			wantedBranchName:  "refs/tags/v1.0.0",
+ 		},
++		{
++			name:          "good/commit comment for test tag with object type commit",
++			eventType:     "commit_comment",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.CommitCommentEvent{
++				Repo: sampleRepo,
++				Comment: &github.RepositoryComment{
++					CommitID: github.Ptr("samplePRsha"),
++					HTMLURL:  github.Ptr("/777"),
++					Body:     github.Ptr("/test dummy tag:v1.0.0"),
++				},
++			},
++			shaRet:            "samplePRsha",
++			targetPipelinerun: "dummy",
++			objectType:        "commit",
++			wantedBranchName:  "refs/tags/v1.0.0",
++		},
++		{
++			name:          "bad/commit comment for test tag invalid object type",
++			eventType:     "commit_comment",
++			triggerTarget: "push",
++			githubClient:  true,
++			payloadEventStruct: github.CommitCommentEvent{
++				Repo: sampleRepo,
++				Comment: &github.RepositoryComment{
++					CommitID: github.Ptr("samplePRsha"),
++					HTMLURL:  github.Ptr("/777"),
++					Body:     github.Ptr("/test dummy tag:v1.0.0"),
++				},
++			},
++			shaRet:            "samplePRsha",
++			targetPipelinerun: "dummy",
++			wantedBranchName:  "refs/tags/v1.0.0",
++			objectType:        "blob",
++			wantErrString:     "invalid object type for tag v1.0.0: blob",
++		},
+ 		{
+ 			name:          "bad/commit comment for test with pipelinerun name and wrong tag keyword",
+ 			eventType:     "commit_comment",
+@@ -1020,7 +1060,8 @@ func TestParsePayLoad(t *testing.T) {
+ 				mux.HandleFunc(fmt.Sprintf("/repos/%s/%s/git/ref/tags/v1.0.0", "owner", "reponame"), func(rw http.ResponseWriter, _ *http.Request) {
+ 					ref := &github.Reference{
+ 						Object: &github.GitObject{
+-							SHA: github.Ptr("samplePRsha"),
++							SHA:  github.Ptr("samplePRsha"),
++							Type: github.Ptr(tt.objectType),
+ 						},
+ 					}
+ 					bjeez, _ := json.Marshal(ref)
+diff --git a/test/github_tag_gitops_test.go b/test/github_tag_gitops_test.go
+index 998e84d7b0..9b7700a63a 100644
+--- a/test/github_tag_gitops_test.go
++++ b/test/github_tag_gitops_test.go
+@@ -1,135 +1,123 @@
+-//go:build e2e
+-
+ package test
+ 
+ import (
+ 	"context"
+-	"fmt"
+ 	"net/http"
+-	"path/filepath"
+ 	"testing"
+ 
+ 	"github.com/google/go-github/v81/github"
+-	"github.com/openshift-pipelines/pipelines-as-code/pkg/apis/pipelinesascode/keys"
+ 	tgithub "github.com/openshift-pipelines/pipelines-as-code/test/pkg/github"
+ 	"github.com/openshift-pipelines/pipelines-as-code/test/pkg/payload"
+ 	"github.com/openshift-pipelines/pipelines-as-code/test/pkg/scm"
+ 	twait "github.com/openshift-pipelines/pipelines-as-code/test/pkg/wait"
+ 	"github.com/tektoncd/pipeline/pkg/names"
+ 	"gotest.tools/v3/assert"
+-	corev1 "k8s.io/api/core/v1"
+-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ )
+ 
+ func TestGithubGitOpsCommentOnTag(t *testing.T) {
+ 	ctx := context.Background()
+ 	ctx, runcnx, opts, ghcnx, err := tgithub.Setup(ctx, false, false)
+ 	assert.NilError(t, err)
+-	tagName := "v1.0.0"
+-	comment := "/test tag:" + tagName
+-	sha := ""
+-	targetBranch := "release-" + tagName
+-	label := "Testing GitHub commit comment on tag with GitHub apps integration"
++	var g *tgithub.PRTest
+ 	targetNS := names.SimpleNameGenerator.RestrictLengthWithRandomSuffix("pac-e2e-tag")
+-	numberOfPRs := 1
+ 	repoinfo, resp, err := ghcnx.Client().Repositories.Get(ctx, opts.Organization, opts.Repo)
+ 	assert.NilError(t, err)
+ 	if resp != nil && resp.StatusCode == http.StatusNotFound {
+-		t.Errorf("Repository %s not found in %s", opts.Organization, opts.Repo)
++		t.Errorf("Repository %s not found in %s", opts.Repo, opts.Organization)
+ 	}
+ 	err = tgithub.CreateCRD(ctx, t, repoinfo, runcnx, opts, targetNS)
+ 	assert.NilError(t, err)
+-
+ 	runcnx.Clients.Log.Infof("Repository %s has been created successfully", targetNS)
+ 
+-	ref, resp, err := ghcnx.Client().Git.GetRef(ctx, opts.Organization, opts.Repo, "refs/tags/"+tagName)
+-	if err != nil && resp.StatusCode == http.StatusNotFound {
+-		runcnx.Clients.Log.Infof("Tag %s is not found on the repository", tagName)
+-		runcnx.Clients.Log.Infof("Creating tag %s on the repository", tagName)
+-		yamlFiles := []string{"testdata/pipelinerun-on-tag.yaml"}
+-		yamlEntries := map[string]string{}
+-		for _, v := range yamlFiles {
+-			yamlEntries[filepath.Join(".tekton", filepath.Base(v))] = v
++	tags := []string{"v1.0.0", "v1.0.0-lightweight"}
++	for _, tag := range tags {
++		comment := "/test tag:" + tag
++		sha := ""
++		targetRefName := "release-" + tag
++		label := ""
++		if tag == "v1.0.0" {
++			label = "Testing GitHub commit comment on tag with GitHub apps integration"
++		} else {
++			label = "Testing GitHub commit comment on lightweight tag with GitHub apps integration"
+ 		}
+ 
+-		entries, err := payload.GetEntries(yamlEntries,
+-			targetNS, "refs/tags/*", "push", map[string]string{})
+-		assert.NilError(t, err)
+-
+-		targetRefName := targetBranch
+-		cloneURL, err := scm.MakeGitCloneURL(repoinfo.GetCloneURL(), "git", *ghcnx.Token)
+-		assert.NilError(t, err)
+-		scmOpts := scm.Opts{
+-			GitURL:        cloneURL,
+-			TargetRefName: targetRefName,
+-			BaseRefName:   repoinfo.GetDefaultBranch(),
+-			WebURL:        repoinfo.GetHTMLURL(),
+-			Log:           runcnx.Clients.Log,
+-			CommitTitle:   label,
++		numberOfPRs := 1
++
++		ref, resp, err := ghcnx.Client().Git.GetRef(ctx, opts.Organization, opts.Repo, "refs/tags/"+tag)
++		if err != nil && resp.StatusCode == http.StatusNotFound {
++			runcnx.Clients.Log.Infof("Tag %s is not found on the repository", tag)
++			runcnx.Clients.Log.Infof("Creating tag %s on the repository", tag)
++			entries, err := payload.GetEntries(map[string]string{".tekton/pipelinerun-on-tag.yaml": "testdata/pipelinerun-on-tag.yaml"},
++				targetNS, "refs/tags/*", "push", map[string]string{})
++			assert.NilError(t, err)
++
++			cloneURL, err := scm.MakeGitCloneURL(repoinfo.GetCloneURL(), "git", *ghcnx.Token)
++			assert.NilError(t, err)
++			scmOpts := scm.Opts{
++				GitURL:        cloneURL,
++				TargetRefName: targetRefName,
++				BaseRefName:   repoinfo.GetDefaultBranch(),
++				WebURL:        repoinfo.GetHTMLURL(),
++				Log:           runcnx.Clients.Log,
++				CommitTitle:   label,
++			}
++			scm.PushFilesToRefGit(t, &scmOpts, entries)
++			branch, _, err := ghcnx.Client().Repositories.GetBranch(ctx, opts.Organization, opts.Repo, targetRefName, 1)
++			assert.NilError(t, err)
++
++			sha = branch.GetCommit().GetSHA()
++
++			// when we're testing a lightweight tag, we need to set the opts.LightweightTag to true
++			// so that we don't create an annotated tag. on creating lightweight tag, ref contains the commit SHA directly.
++			opts.LightweightTag = tag == "v1.0.0-lightweight"
++			runcnx.Clients.Log.Infof("is Lightweight tag: %t", opts.LightweightTag)
++			_, err = tgithub.CreateTag(ctx, t, runcnx, ghcnx, opts, sha, tag)
++			assert.NilError(t, err)
++			numberOfPRs++
++		} else {
++			// else if tag is already created, we need to get the tag object to get the commit SHA
++			if tag == "v1.0.0" {
++				// if tag is annotated tag, we need to get the tag object to get the commit SHA
++				runcnx.Clients.Log.Infof("Tag %s is already created on the repository", tag)
++				runcnx.Clients.Log.Infof("Getting tag %s", tag)
++				tagRef, _, err := ghcnx.Client().Git.GetTag(ctx, opts.Organization, opts.Repo, ref.GetObject().GetSHA())
++				assert.NilError(t, err)
++				sha = tagRef.GetObject().GetSHA()
++			} else {
++				// else if tag is lightweight tag, we need to get the commit SHA from the ref
++				runcnx.Clients.Log.Infof("Lightweight tag %s is already created on the repository", tag)
++				sha = ref.GetObject().GetSHA()
++			}
+ 		}
+-		scm.PushFilesToRefGit(t, &scmOpts, entries)
+-		branch, _, err := ghcnx.Client().Repositories.GetBranch(ctx, opts.Organization, opts.Repo, targetBranch, 1)
+-		assert.NilError(t, err)
+ 
+-		sha = branch.GetCommit().GetSHA()
++		g = &tgithub.PRTest{
++			Label:           label,
++			Cnx:             runcnx,
++			Logger:          runcnx.Clients.Log,
++			Options:         opts,
++			Provider:        ghcnx,
++			TargetNamespace: targetNS,
++			PRNumber:        -1,
++			SHA:             sha,
++		}
++		defer g.TearDown(ctx, t)
+ 
+-		_, err = tgithub.CreateTag(ctx, t, runcnx, ghcnx, opts, sha, tagName)
+-		assert.NilError(t, err)
+-		numberOfPRs++
+-	} else {
+-		runcnx.Clients.Log.Infof("Tag %s is already created on the repository", tagName)
+-		runcnx.Clients.Log.Infof("Getting tag %s", tagName)
+-		tagRef, _, err := ghcnx.Client().Git.GetTag(ctx, opts.Organization, opts.Repo, ref.GetObject().GetSHA())
++		runcnx.Clients.Log.Infof("%s on tag commit", comment)
++		_, _, err = ghcnx.Client().Repositories.CreateComment(ctx,
++			opts.Organization,
++			opts.Repo, sha, // this is the commit sha of the tag v1.0.0
++			&github.RepositoryComment{Body: github.Ptr(comment)})
+ 		assert.NilError(t, err)
+-		sha = tagRef.GetObject().GetSHA()
+-	}
+-
+-	g := &tgithub.PRTest{
+-		Label:           label,
+-		Cnx:             runcnx,
+-		Logger:          runcnx.Clients.Log,
+-		Options:         opts,
+-		Provider:        ghcnx,
+-		TargetNamespace: targetNS,
+-		PRNumber:        -1,
+-		SHA:             sha,
+-	}
+-	defer g.TearDown(ctx, t)
+ 
+-	runcnx.Clients.Log.Infof("%s on tag commit", comment)
+-	_, _, err = ghcnx.Client().Repositories.CreateComment(ctx,
+-		opts.Organization,
+-		opts.Repo, sha, // this is the commit sha of the tag v1.0.0
+-		&github.RepositoryComment{Body: github.Ptr(comment)})
+-	assert.NilError(t, err)
+-
+-	waitOpts := twait.Opts{
+-		RepoName:        targetNS,
+-		Namespace:       targetNS,
+-		MinNumberStatus: numberOfPRs,
+-		PollTimeout:     twait.DefaultTimeout,
+-		TargetSHA:       sha, // this is the commit sha of the tag v1.0.0
+-	}
+-	runcnx.Clients.Log.Info("Waiting for Repository to be updated")
+-	_, err = twait.UntilRepositoryUpdated(ctx, runcnx.Clients, waitOpts)
+-	assert.NilError(t, err)
+-
+-	runcnx.Clients.Log.Infof("Check if we have the repository set as succeeded")
+-	repo, err := runcnx.Clients.PipelineAsCode.PipelinesascodeV1alpha1().Repositories(targetNS).Get(ctx, targetNS, metav1.GetOptions{})
+-	assert.NilError(t, err)
+-	assert.Equal(t, repo.Status[len(repo.Status)-1].Conditions[0].Status, corev1.ConditionTrue)
+-
+-	pruns, err := runcnx.Clients.Tekton.TektonV1().PipelineRuns(targetNS).List(ctx, metav1.ListOptions{
+-		LabelSelector: fmt.Sprintf("%s=%s", keys.SHA, sha),
+-	})
+-	assert.NilError(t, err)
+-	assert.Equal(t, len(pruns.Items), numberOfPRs)
+-
+-	for i := range pruns.Items {
+-		sData, err := runcnx.Clients.Kube.CoreV1().Secrets(targetNS).Get(ctx, pruns.Items[i].GetAnnotations()[keys.GitAuthSecret], metav1.GetOptions{})
++		waitOpts := twait.Opts{
++			RepoName:        targetNS,
++			Namespace:       targetNS,
++			MinNumberStatus: numberOfPRs,
++			PollTimeout:     twait.DefaultTimeout,
++			TargetSHA:       sha, // this is the commit sha of the tag v1.0.0
++		}
++		runcnx.Clients.Log.Info("Waiting for PipelineRun to be created")
++		err = twait.UntilPipelineRunCreated(ctx, runcnx.Clients, waitOpts)
+ 		assert.NilError(t, err)
+-		assert.Assert(t, string(sData.Data["git-provider-token"]) != "")
+-		assert.Assert(t, string(sData.Data[".git-credentials"]) != "")
+-		assert.Assert(t, string(sData.Data[".gitconfig"]) != "")
+ 	}
+ }
+diff --git a/test/pkg/github/tag.go b/test/pkg/github/tag.go
+index 6389a03f27..5c945a412d 100644
+--- a/test/pkg/github/tag.go
++++ b/test/pkg/github/tag.go
+@@ -13,29 +13,35 @@ import (
+ )
+ 
+ func CreateTag(ctx context.Context, t *testing.T, runcnx *params.Run, ghcnx *pacgithub.Provider, opts options.E2E, sha, tagName string) (*github.Tag, error) {
+-	createTag := github.CreateTag{
+-		Tag:     tagName,
+-		Message: "Release " + tagName,
+-		Object:  sha,
+-		Type:    "commit",
+-		Tagger: &github.CommitAuthor{
+-			Name:  github.Ptr("OpenShift Pipelines E2E test"),
+-			Email: github.Ptr("e2e-pipeline@redhat.com"),
+-			Date:  &github.Timestamp{Time: time.Now()},
+-		},
++	var tag *github.Tag
++	var err error
++	if !opts.LightweightTag {
++		createTag := github.CreateTag{
++			Tag:     tagName,
++			Message: "Release " + tagName,
++			Object:  sha,
++			Type:    "commit",
++			Tagger: &github.CommitAuthor{
++				Name:  github.Ptr("OpenShift Pipelines E2E test"),
++				Email: github.Ptr("e2e-pipeline@redhat.com"),
++				Date:  &github.Timestamp{Time: time.Now()},
++			},
++		}
++		tag, _, err = ghcnx.Client().Git.CreateTag(ctx, opts.Organization, opts.Repo, createTag)
++		assert.NilError(t, err)
++		// if its annotated tag, SHA is different from the commit SHA
++		sha = tag.GetSHA()
+ 	}
+-	tag, _, err := ghcnx.Client().Git.CreateTag(ctx, opts.Organization, opts.Repo, createTag)
+-	assert.NilError(t, err)
+ 
+ 	createRef := github.CreateRef{
+ 		Ref: "refs/tags/" + tagName,
+-		SHA: *tag.SHA,
++		SHA: sha,
+ 	}
+ 	_, _, err = ghcnx.Client().Git.CreateRef(ctx, opts.Organization, opts.Repo, createRef)
+ 	assert.NilError(t, err)
+ 	runcnx.Clients.Log.Infof("Tag %s has been created successfully", tag.GetTag())
+ 
+-	return tag, nil
++	return tag, err
+ }
+ 
+ func DeleteTag(ctx context.Context, ghcnx *pacgithub.Provider, opts options.E2E, tagName string) error {
+diff --git a/test/pkg/options/options.go b/test/pkg/options/options.go
+index 283bacfc01..1d34e0a772 100644
+--- a/test/pkg/options/options.go
++++ b/test/pkg/options/options.go
+@@ -10,6 +10,7 @@ type E2E struct {
+ 	Concurrency        int
+ 	UserName           string
+ 	Password           string
++	LightweightTag     bool
+ 	Settings           v1alpha1.Settings
+ }
+ 

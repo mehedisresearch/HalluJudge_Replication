@@ -1,0 +1,87 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 9438425f0..782df23f7 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -24,6 +24,24 @@ jobs:
+         with:
+           fetch-depth: 0
+ 
++      - name: Create release branch
++        run: |
++          # Extract version from tag (e.g., v0.11.0 -> 0.11)
++          VERSION=$(echo "${{ github.ref }}" | sed 's/refs\/tags\/v//' | \
++            sed 's/\.[0-9]*$//')
++          BRANCH_NAME="release-${VERSION}"
++          
++          # Check if release branch already exists
++          if git show-ref --verify --quiet \
++            "refs/remotes/origin/${BRANCH_NAME}"; then
++            echo "Release branch ${BRANCH_NAME} already exists, skipping"
++          else
++            echo "Creating release branch ${BRANCH_NAME}"
++            git checkout -b "${BRANCH_NAME}"
++            git push origin "${BRANCH_NAME}"
++            echo "Created and pushed release branch ${BRANCH_NAME}"
++          fi
++
+       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+         with:
+           go-version: "1.24"
+diff --git a/test/release-branch-test.sh b/test/release-branch-test.sh
+new file mode 100755
+index 000000000..fafc7d66c
+--- /dev/null
++++ b/test/release-branch-test.sh
+@@ -0,0 +1,39 @@
++#!/bin/bash
++
++# Test script for release branch creation logic
++# This can be run locally to validate the version extraction logic
++
++test_version_extraction() {
++    local tag="$1"
++    local expected="$2"
++    
++    # Same logic as in the workflow
++    VERSION=$(echo "$tag" | sed 's/refs\/tags\/v//' | sed 's/\.[0-9]*$//')
++    BRANCH_NAME="release-${VERSION}"
++    
++    if [ "$VERSION" = "$expected" ]; then
++        echo "✓ PASS: $tag -> $VERSION (branch: $BRANCH_NAME)"
++        return 0
++    else
++        echo "✗ FAIL: $tag -> $VERSION (expected: $expected)"
++        return 1
++    fi
++}
++
++echo "Testing version extraction logic for release branch creation"
++echo "==========================================================="
++
++# Test all version patterns
++test_version_extraction "refs/tags/v0.11.0" "0.11"
++test_version_extraction "refs/tags/v0.10.0" "0.10"
++test_version_extraction "refs/tags/v0.9.0" "0.9"
++test_version_extraction "refs/tags/v0.8.0" "0.8"
++test_version_extraction "refs/tags/v0.7.0" "0.7"
++test_version_extraction "refs/tags/v0.6.2" "0.6"
++test_version_extraction "refs/tags/v0.6.1" "0.6"
++test_version_extraction "refs/tags/v0.6.0" "0.6"
++test_version_extraction "refs/tags/v0.5.1" "0.5"
++test_version_extraction "refs/tags/v0.5.0" "0.5"
++
++echo "==========================================================="
++echo "All tests passed! Version extraction logic is working correctly."
+\ No newline at end of file
+diff --git a/website/docs/release.md b/website/docs/release.md
+index 868130be8..7b47174ab 100644
+--- a/website/docs/release.md
++++ b/website/docs/release.md
+@@ -52,6 +52,7 @@ Copacetic uses [GoReleaser](https://goreleaser.com/) for automating releases.
+ 
+ 3. **Publishing**
+    - GoReleaser will automatically create a new release.
++   - **Release branches are automatically created** during the release process. When a tag is pushed, the GitHub workflow automatically creates a corresponding release branch (e.g., `release-0.11` for tag `v0.11.0`) if it doesn't already exist.
+    - Review and edit the release at: [GitHub Releases](https://github.com/project-copacetic/copacetic/releases)
+    - Review the respective copa-action image at: [GitHub Container Registry](https://github.com/orgs/project-copacetic/packages/container/package/copa-action)
+ 

@@ -1,0 +1,15 @@
+diff --git a/meta.json b/meta.json
+index 7fc8b6b70..afd670c61 100644
+--- a/meta.json
++++ b/meta.json
+@@ -4171,8 +4171,8 @@
+     "description": "Obsidian LiveSync with CouchDB for real-time note synchronization.",
+     "logo": "obsidian.png",
+     "links": {
+-      "github": "https://github.com/apache/couchdb",
+-      "website": "https://couchdb.apache.org/",
++      "github": "https://github.com/vrtmrz/obsidian-livesync",
++      "website": "https://obsidian.md/sync",
+       "docs": "https://docs.couchdb.apache.org/"
+     },
+     "tags": [

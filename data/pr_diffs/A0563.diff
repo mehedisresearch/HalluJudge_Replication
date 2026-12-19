@@ -1,0 +1,501 @@
+diff --git a/web/src/components/table/data-table.tsx b/web/src/components/table/data-table.tsx
+index ca434ea42126..f29158ec9281 100644
+--- a/web/src/components/table/data-table.tsx
++++ b/web/src/components/table/data-table.tsx
+@@ -76,6 +76,7 @@ interface DataTableProps<TData, TValue> {
+   hidePagination?: boolean;
+   tableName: string;
+   getRowClassName?: (row: TData) => string;
++  highlightAllRows?: boolean;
+ }
+ 
+ export interface AsyncTableData<T> {
+@@ -163,6 +164,7 @@ export function DataTable<TData extends object, TValue>({
+   hidePagination = false,
+   tableName,
+   getRowClassName,
++  highlightAllRows = false,
+ }: DataTableProps<TData, TValue>) {
+   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
+   const rowheighttw = getRowHeightTailwindClass(rowHeight, customRowHeights);
+@@ -413,6 +415,7 @@ export function DataTable<TData extends object, TValue>({
+                 noResultsMessage={noResultsMessage}
+                 onRowClick={hasRowClickAction ? handleOnRowClick : undefined}
+                 getRowClassName={getRowClassName}
++                highlightAllRows={highlightAllRows}
+                 tableSnapshot={{
+                   columnVisibility,
+                   columnOrder,
+@@ -430,6 +433,7 @@ export function DataTable<TData extends object, TValue>({
+                 noResultsMessage={noResultsMessage}
+                 onRowClick={hasRowClickAction ? handleOnRowClick : undefined}
+                 getRowClassName={getRowClassName}
++                highlightAllRows={highlightAllRows}
+               />
+             )}
+           </Table>
+@@ -475,6 +479,7 @@ interface TableBodyComponentProps<TData> {
+   noResultsMessage?: React.ReactNode;
+   onRowClick?: (row: TData, event?: React.MouseEvent) => void;
+   getRowClassName?: (row: TData) => string;
++  highlightAllRows?: boolean;
+   tableSnapshot?: {
+     columnVisibility?: VisibilityState;
+     columnOrder?: ColumnOrderState;
+@@ -486,11 +491,13 @@ function TableRowComponent<TData>({
+   row,
+   onRowClick,
+   getRowClassName,
++  highlightAllRows = false,
+   children,
+ }: {
+   row: Row<TData>;
+   onRowClick?: (row: TData, event?: React.MouseEvent) => void;
+   getRowClassName?: (row: TData) => string;
++  highlightAllRows?: boolean;
+   children: React.ReactNode;
+ }) {
+   const router = useRouter();
+@@ -508,6 +515,7 @@ function TableRowComponent<TData>({
+       className={cn(
+         "hover:bg-accent",
+         !!onRowClick ? "cursor-pointer" : "cursor-default",
++        (row.getIsSelected() || highlightAllRows) && "bg-accent/50",
+         selectedRowId && selectedRowId === row.id ? "bg-accent" : undefined,
+         getRowClassName?.(row.original),
+       )}
+@@ -527,6 +535,7 @@ function TableBodyComponent<TData>({
+   noResultsMessage,
+   onRowClick,
+   getRowClassName,
++  highlightAllRows,
+ }: TableBodyComponentProps<TData>) {
+   return (
+     <TableBody>
+@@ -546,6 +555,7 @@ function TableBodyComponent<TData>({
+             row={row}
+             onRowClick={onRowClick}
+             getRowClassName={getRowClassName}
++            highlightAllRows={highlightAllRows}
+           >
+             {row.getVisibleCells().map((cell) => {
+               const cellValue = cell.getValue();
+@@ -646,6 +656,7 @@ const MemoizedTableBody = React.memo(TableBodyComponent, (prev, next) => {
+   if (prev.data.isLoading !== next.data.isLoading) return false;
+   if (prev.rowheighttw !== next.rowheighttw) return false;
+   if (prev.rowHeight !== next.rowHeight) return false;
++  if (prev.highlightAllRows !== next.highlightAllRows) return false;
+ 
+   // Then do more expensive deep equality checks
+   if (
+diff --git a/web/src/components/table/use-cases/observations.tsx b/web/src/components/table/use-cases/observations.tsx
+index cfba3f5afd02..496f2b6aa7ac 100644
+--- a/web/src/components/table/use-cases/observations.tsx
++++ b/web/src/components/table/use-cases/observations.tsx
+@@ -1286,6 +1286,19 @@ export default function ObservationsTable({
+       : [];
+   }, [generations]);
+ 
++  const selectedObservationIds = useMemo(
++    () =>
++      Object.keys(selectedRows).filter((generationId) =>
++        generations.data?.generations.map((g) => g.id).includes(generationId),
++      ),
++    [selectedRows, generations.data?.generations],
++  );
++
++  const selectedObservationCount =
++    selectAll && totalCount !== null
++      ? totalCount
++      : selectedObservationIds.length;
++
+   return (
+     <DataTableControlsProvider tableName={observationFilterConfig.tableName}>
+       <div className="flex h-full w-full flex-col">
+@@ -1341,16 +1354,17 @@ export default function ObservationsTable({
+                 tableName={BatchExportTableName.Observations}
+                 key="batchExport"
+               />,
+-              Object.keys(selectedRows).filter((generationId) =>
+-                generations.data?.generations
+-                  .map((g) => g.id)
+-                  .includes(generationId),
+-              ).length > 0 ? (
++              selectedObservationIds.length > 0 ? (
+                 <TableActionMenu
+                   key="observations-multi-select-actions"
+                   projectId={projectId}
+                   actions={tableActions}
+                   tableName={BatchExportTableName.Observations}
++                  selectedCount={selectedObservationCount}
++                  onClearSelection={() => {
++                    setSelectedRows({});
++                    setSelectAll(false);
++                  }}
+                   onCustomAction={(actionType) => {
+                     if (actionType === ActionId.ObservationAddToDataset) {
+                       setShowAddToDatasetDialog(true);
+@@ -1362,11 +1376,7 @@ export default function ObservationsTable({
+             multiSelect={{
+               selectAll,
+               setSelectAll,
+-              selectedRowIds: Object.keys(selectedRows).filter((generationId) =>
+-                generations.data?.generations
+-                  .map((g) => g.id)
+-                  .includes(generationId),
+-              ),
++              selectedRowIds: selectedObservationIds,
+               setRowSelection: setSelectedRows,
+               totalCount,
+               ...paginationState,
+@@ -1408,6 +1418,7 @@ export default function ObservationsTable({
+                     }
+               }
+               rowSelection={selectedRows}
++              highlightAllRows={selectAll}
+               setRowSelection={setSelectedRows}
+               setOrderBy={setOrderByState}
+               orderBy={orderByState}
+@@ -1454,9 +1465,7 @@ export default function ObservationsTable({
+       {showAddToDatasetDialog && (
+         <AddObservationsToDatasetDialog
+           projectId={projectId}
+-          selectedObservationIds={Object.keys(selectedRows).filter((id) =>
+-            generations.data?.generations.map((g) => g.id).includes(id),
+-          )}
++          selectedObservationIds={selectedObservationIds}
+           query={{
+             filter: backendFilterState,
+             orderBy: orderByState,
+@@ -1472,9 +1481,7 @@ export default function ObservationsTable({
+           }}
+           exampleObservation={(() => {
+             // Get the first selected observation to use for preview
+-            const selectedIds = Object.keys(selectedRows).filter((id) =>
+-              generations.data?.generations.map((g) => g.id).includes(id),
+-            );
++            const selectedIds = selectedObservationIds;
+             const firstId = selectedIds[0];
+             const firstGen = generations.data?.generations.find(
+               (g) => g.id === firstId,
+diff --git a/web/src/components/table/use-cases/scores.tsx b/web/src/components/table/use-cases/scores.tsx
+index 7ffa174cf8b3..17fe49aa3475 100644
+--- a/web/src/components/table/use-cases/scores.tsx
++++ b/web/src/components/table/use-cases/scores.tsx
+@@ -823,6 +823,19 @@ export default function ScoresTable({
+     currentFilterState: queryFilter.explicitFilterState,
+   });
+ 
++  const visibleSelectedScoreIds = useMemo(
++    () =>
++      Object.keys(selectedRows).filter((scoreId) =>
++        scores.data?.scores.map((s) => s.id).includes(scoreId),
++      ),
++    [selectedRows, scores.data?.scores],
++  );
++
++  const selectedScoreCount =
++    selectAll && totalCount !== null
++      ? totalCount
++      : visibleSelectedScoreIds.length;
++
+   return (
+     <DataTableControlsProvider
+       tableName={scoreFilterConfig.tableName}
+@@ -843,14 +856,17 @@ export default function ScoresTable({
+             controllers: viewControllers,
+           }}
+           actionButtons={[
+-            Object.keys(selectedRows).filter((scoreId) =>
+-              scores.data?.scores.map((s) => s.id).includes(scoreId),
+-            ).length > 0 ? (
++            visibleSelectedScoreIds.length > 0 ? (
+               <TableActionMenu
+                 key="scores-multi-select-actions"
+                 projectId={projectId}
+                 actions={tableActions}
+                 tableName={BatchExportTableName.Scores}
++                selectedCount={selectedScoreCount}
++                onClearSelection={() => {
++                  setSelectedRows({});
++                  setSelectAll(false);
++                }}
+               />
+             ) : null,
+             <BatchExportTableButton
+@@ -866,9 +882,7 @@ export default function ScoresTable({
+           multiSelect={{
+             selectAll,
+             setSelectAll,
+-            selectedRowIds: Object.keys(selectedRows).filter((scoreId) =>
+-              scores.data?.scores.map((s) => s.id).includes(scoreId),
+-            ),
++            selectedRowIds: visibleSelectedScoreIds,
+             setRowSelection: setSelectedRows,
+             totalCount,
+             ...paginationState,
+@@ -919,6 +933,7 @@ export default function ScoresTable({
+               setOrderBy={setOrderByState}
+               orderBy={orderByState}
+               rowSelection={selectedRows}
++              highlightAllRows={selectAll}
+               setRowSelection={setSelectedRows}
+               columnVisibility={columnVisibility}
+               onColumnVisibilityChange={setColumnVisibility}
+diff --git a/web/src/components/table/use-cases/sessions.tsx b/web/src/components/table/use-cases/sessions.tsx
+index 39511692957e..231e276bb942 100644
+--- a/web/src/components/table/use-cases/sessions.tsx
++++ b/web/src/components/table/use-cases/sessions.tsx
+@@ -743,6 +743,17 @@ export default function SessionsTable({
+     columns,
+   );
+ 
++  const selectedSessionIds = useMemo(
++    () =>
++      Object.keys(selectedRows).filter((sessionId) =>
++        sessions.data?.sessions.map((s) => s.id).includes(sessionId),
++      ),
++    [selectedRows, sessions.data?.sessions],
++  );
++
++  const selectedSessionCount =
++    selectAll && totalCount !== null ? totalCount : selectedSessionIds.length;
++
+   const { isLoading: isViewLoading, ...viewControllers } = useTableViewManager({
+     tableName: TableViewPresetTableName.Sessions,
+     projectId,
+@@ -766,14 +777,17 @@ export default function SessionsTable({
+         <DataTableToolbar
+           filterState={queryFilter.explicitFilterState}
+           actionButtons={[
+-            Object.keys(selectedRows).filter((sessionId) =>
+-              sessions.data?.sessions.map((s) => s.id).includes(sessionId),
+-            ).length > 0 ? (
++            selectedSessionIds.length > 0 ? (
+               <TableActionMenu
+                 key="sessions-multi-select-actions"
+                 projectId={projectId}
+                 actions={tableActions}
+                 tableName={BatchExportTableName.Sessions}
++                selectedCount={selectedSessionCount}
++                onClearSelection={() => {
++                  setSelectedRows({});
++                  setSelectAll(false);
++                }}
+               />
+             ) : null,
+             <BatchExportTableButton
+@@ -804,9 +818,7 @@ export default function SessionsTable({
+           multiSelect={{
+             selectAll,
+             setSelectAll,
+-            selectedRowIds: Object.keys(selectedRows).filter((sessionId) =>
+-              sessions.data?.sessions.map((s) => s.id).includes(sessionId),
+-            ),
++            selectedRowIds: selectedSessionIds,
+             setRowSelection: setSelectedRows,
+             totalCount,
+             ...paginationState,
+@@ -868,6 +880,7 @@ export default function SessionsTable({
+               columnOrder={columnOrder}
+               onColumnOrderChange={setColumnOrder}
+               rowSelection={selectedRows}
++              highlightAllRows={selectAll}
+               setRowSelection={setSelectedRows}
+               help={{
+                 description:
+diff --git a/web/src/components/table/use-cases/traces.tsx b/web/src/components/table/use-cases/traces.tsx
+index 2ab4599a70e5..e1d08bcf6235 100644
+--- a/web/src/components/table/use-cases/traces.tsx
++++ b/web/src/components/table/use-cases/traces.tsx
+@@ -1299,6 +1299,17 @@ export default function TracesTable({
+       : [];
+   }, [traces.isSuccess, traceRowData?.rows]);
+ 
++  const selectedTraceIds = useMemo(
++    () =>
++      Object.keys(selectedRows).filter((traceId) =>
++        traces.data?.traces.map((t) => t.id).includes(traceId),
++      ),
++    [selectedRows, traces.data?.traces],
++  );
++
++  const selectedTraceCount =
++    selectAll && totalCount !== null ? totalCount : selectedTraceIds.length;
++
+   return (
+     <DataTableControlsProvider tableName={traceFilterConfig.tableName}>
+       <div className="flex h-full w-full flex-col">
+@@ -1323,14 +1334,17 @@ export default function TracesTable({
+             }}
+             columnsWithCustomSelect={["name", "tags"]}
+             actionButtons={[
+-              Object.keys(selectedRows).filter((traceId) =>
+-                traces.data?.traces.map((t) => t.id).includes(traceId),
+-              ).length > 0 ? (
++              selectedTraceIds.length > 0 ? (
+                 <TableActionMenu
+                   key="traces-multi-select-actions"
+                   projectId={projectId}
+                   actions={tableActions}
+                   tableName={BatchExportTableName.Traces}
++                  selectedCount={selectedTraceCount}
++                  onClearSelection={() => {
++                    setSelectedRows({});
++                    setSelectAll(false);
++                  }}
+                 />
+               ) : null,
+               <BatchExportTableButton
+@@ -1366,9 +1380,7 @@ export default function TracesTable({
+             multiSelect={{
+               selectAll,
+               setSelectAll,
+-              selectedRowIds: Object.keys(selectedRows).filter((traceId) =>
+-                traces.data?.traces.map((t) => t.id).includes(traceId),
+-              ),
++              selectedRowIds: selectedTraceIds,
+               setRowSelection: setSelectedRows,
+               totalCount,
+               ...paginationState,
+@@ -1413,6 +1425,7 @@ export default function TracesTable({
+               setOrderBy={setOrderByState}
+               orderBy={orderByState}
+               rowSelection={selectedRows}
++              highlightAllRows={selectAll}
+               setRowSelection={setSelectedRows}
+               columnVisibility={columnVisibility}
+               onColumnVisibilityChange={setColumnVisibility}
+diff --git a/web/src/features/events/components/EventsTable.tsx b/web/src/features/events/components/EventsTable.tsx
+index 2ddb1bf4a0e7..8c010fcb4508 100644
+--- a/web/src/features/events/components/EventsTable.tsx
++++ b/web/src/features/events/components/EventsTable.tsx
+@@ -1251,6 +1251,11 @@ export default function ObservationsEventsTable({
+     return Object.keys(selectedRows).filter((id) => rowIds.has(id));
+   }, [observations.rows, selectedRows]);
+ 
++  const selectedObservationCount =
++    selectAll && totalCount !== null
++      ? totalCount
++      : selectedObservationIds.length;
++
+   const exampleObservation = useMemo(() => {
+     const firstId = selectedObservationIds[0];
+     const firstObs = observations.rows?.find((o) => o.id === firstId);
+@@ -1330,6 +1335,11 @@ export default function ObservationsEventsTable({
+                   projectId={projectId}
+                   actions={tableActions}
+                   tableName={BatchExportTableName.Observations}
++                  selectedCount={selectedObservationCount}
++                  onClearSelection={() => {
++                    setSelectedRows({});
++                    setSelectAll(false);
++                  }}
+                   onCustomAction={(actionType) => {
+                     if (actionType === ActionId.ObservationBatchEvaluation) {
+                       setShowRunEvaluationDialog(true);
+@@ -1419,6 +1429,7 @@ export default function ObservationsEventsTable({
+                     }
+               }
+               rowSelection={selectedRows}
++              highlightAllRows={selectAll}
+               setRowSelection={setSelectedRows}
+               setOrderBy={setOrderByState}
+               orderBy={orderByState}
+diff --git a/web/src/features/table/components/TableActionMenu.tsx b/web/src/features/table/components/TableActionMenu.tsx
+index 58d8346fd579..d780fc2ac546 100644
+--- a/web/src/features/table/components/TableActionMenu.tsx
++++ b/web/src/features/table/components/TableActionMenu.tsx
+@@ -1,12 +1,6 @@
+ import { useState } from "react";
+-import {
+-  DropdownMenu,
+-  DropdownMenuTrigger,
+-  DropdownMenuContent,
+-  DropdownMenuItem,
+-} from "@/src/components/ui/dropdown-menu";
+ import { Button } from "@/src/components/ui/button";
+-import { ChevronDown, Trash } from "lucide-react";
++import { X, Trash } from "lucide-react";
+ import { Plus } from "lucide-react";
+ import {
+   type TableAction,
+@@ -14,11 +8,14 @@ import {
+ } from "@/src/features/table/types";
+ import { TableActionDialog } from "@/src/features/table/components/TableActionDialog";
+ import { type BatchExportTableName } from "@langfuse/shared";
++import { cn } from "@/src/utils/tailwind";
+ 
+ type TableActionMenuProps = {
+   projectId: string;
+   actions: TableAction[];
+   tableName: BatchExportTableName;
++  selectedCount: number;
++  onClearSelection: () => void;
+   onCustomAction?: (actionType: CustomDialogTableAction["id"]) => void;
+ };
+ 
+@@ -33,6 +30,8 @@ export function TableActionMenu({
+   projectId,
+   actions,
+   tableName,
++  selectedCount,
++  onClearSelection,
+   onCustomAction,
+ }: TableActionMenuProps) {
+   const [selectedAction, setSelectedAction] = useState<TableAction | null>(
+@@ -56,25 +55,36 @@ export function TableActionMenu({
+ 
+   return (
+     <>
+-      <DropdownMenu>
+-        <DropdownMenuTrigger asChild>
+-          <Button>
+-            Actions
+-            <ChevronDown className="h-5 w-5" />
++      <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center">
++        <div className="bg-background/95 border-border pointer-events-auto flex items-center gap-2 rounded-2xl border px-3 py-2 shadow-lg backdrop-blur-sm">
++          <div className="text-sm font-medium">
++            {`${selectedCount} selected`}
++          </div>
++          <div className="bg-border h-5 w-px" />
++          <div className="flex items-center gap-2">
++            {actions.map((action) => (
++              <Button
++                key={action.id}
++                variant="outline"
++                size="sm"
++                className={cn("h-8")}
++                onClick={() => handleActionSelect(action)}
++              >
++                {action.icon || getDefaultIcon(action.type)}
++                <span>{action.label}</span>
++              </Button>
++            ))}
++          </div>
++          <Button
++            variant="ghost"
++            size="icon"
++            className="h-8 w-8"
++            onClick={onClearSelection}
++          >
++            <X className="h-4 w-4" />
+           </Button>
+-        </DropdownMenuTrigger>
+-        <DropdownMenuContent>
+-          {actions.map((action) => (
+-            <DropdownMenuItem
+-              key={action.id}
+-              onClick={() => handleActionSelect(action)}
+-            >
+-              {action.icon || getDefaultIcon(action.type)}
+-              <span>{action.label}</span>
+-            </DropdownMenuItem>
+-          ))}
+-        </DropdownMenuContent>
+-      </DropdownMenu>
++        </div>
++      </div>
+ 
+       {selectedAction && (
+         <TableActionDialog

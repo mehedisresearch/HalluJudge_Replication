@@ -1,0 +1,365 @@
+diff --git a/.scripts/prepare_workflow.py b/.scripts/prepare_workflow.py
+index 0386965e..498bff3b 100644
+--- a/.scripts/prepare_workflow.py
++++ b/.scripts/prepare_workflow.py
+@@ -24,7 +24,7 @@ def button_down_template(button_name):
+       part-id: {button_name}
+       control: pressed
+       value: 1
+-  - delay: {hold_time}ms
++  - delay: {press_holding_time}ms
+   """
+ 
+ 
+@@ -62,10 +62,8 @@ def replace_lines(file_path, compiled_replacements):
+     press_holding_time = int(sys.argv[3])
+     wait_time_after_release = int(sys.argv[4])
+ 
+-    hold_time = press_holding_time * 10
+-
+     press_wait = press_holding_time + wait_time_after_release + serial_wait_time
+-    down_wait = hold_time + serial_wait_time
++    down_wait = press_holding_time + serial_wait_time
+     up_wait = wait_time_after_release + serial_wait_time
+ 
+     replacements = {
+diff --git a/examples/UseByRef/UseByRef.ino b/examples/UseByRef/UseByRef.ino
+index 33779e43..184dad8a 100644
+--- a/examples/UseByRef/UseByRef.ino
++++ b/examples/UseByRef/UseByRef.ino
+@@ -2,6 +2,7 @@
+ #include <ItemList.h>
+ #include <ItemRange.h>
+ #include <LcdMenu.h>
++#include <MenuItem.h>
+ #include <MenuScreen.h>
+ #include <display/LiquidCrystal_I2CAdapter.h>
+ #include <input/KeyboardAdapter.h>
+@@ -71,7 +72,7 @@ void loop() {
+     menu.poll();
+     unsigned long now = millis();
+     if (now - last > 1000) {
+-        if (!menu.getRenderer()->isInEditMode()) {
++        if (!MenuItem::isEditing()) {
+             hour++;
+             hour %= 24;
+             day++;
+@@ -81,4 +82,4 @@ void loop() {
+         }
+         last = now;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/BaseItemManyWidgets.h b/src/BaseItemManyWidgets.h
+index ec1485ab..e76cc55f 100644
+--- a/src/BaseItemManyWidgets.h
++++ b/src/BaseItemManyWidgets.h
+@@ -114,7 +114,7 @@ class BaseItemManyWidgets : public MenuItem {
+ 
+         for (uint8_t i = 0; i < widgets.size(); i++) {
+             index += widgets[i]->draw(buf, index);
+-            if (i == activeWidget && renderer->isInEditMode()) {
++            if (i == activeWidget && MenuItem::isEditing()) {
+                 // Calculate the available space for the widgets after the text
+                 size_t v_size = renderer->getEffectiveCols() - strlen(text) - 1;
+                 // Adjust the view shift to ensure the active widget is visible
+@@ -127,7 +127,7 @@ class BaseItemManyWidgets : public MenuItem {
+         }
+         renderer->drawItem(text, buf);
+ 
+-        if (renderer->isInEditMode()) {
++        if (MenuItem::isEditing()) {
+             renderer->moveCursor(cursorCol, renderer->getCursorRow());
+         }
+     }
+@@ -157,7 +157,7 @@ class BaseItemManyWidgets : public MenuItem {
+      */
+     bool process(LcdMenu* menu, const unsigned char command) override {
+         MenuRenderer* renderer = menu->getRenderer();
+-        if (renderer->isInEditMode()) {
++        if (MenuItem::isEditing()) {
+             if (widgets[activeWidget]->process(menu, command)) {
+                 draw(renderer);
+                 return true;
+@@ -186,7 +186,7 @@ class BaseItemManyWidgets : public MenuItem {
+         if (command == ENTER) {
+             for (auto* w : widgets)
+                 if (w) w->startEdit();
+-            renderer->setEditMode(true);
++            MenuItem::beginEdit();
+             draw(renderer);
+             renderer->drawBlinker();
+             LOG(F("ItemWidget::enterEditMode"), this->text);
+@@ -212,7 +212,7 @@ class BaseItemManyWidgets : public MenuItem {
+     }
+ 
+     void back(MenuRenderer* renderer) {
+-        renderer->setEditMode(false);
++        MenuItem::endEdit();
+         renderer->viewShift = 0;
+         reset();
+         handleCommit();
+@@ -222,7 +222,7 @@ class BaseItemManyWidgets : public MenuItem {
+     }
+ 
+     void cancel(MenuRenderer* renderer) {
+-        renderer->setEditMode(false);
++        MenuItem::endEdit();
+         renderer->viewShift = 0;
+         for (auto* w : widgets)
+             if (w) w->cancelEdit();
+@@ -233,4 +233,4 @@ class BaseItemManyWidgets : public MenuItem {
+     }
+ };
+ 
+-#endif
+\ No newline at end of file
++#endif
+diff --git a/src/ItemInput.h b/src/ItemInput.h
+index e92f056f..756c6e36 100644
+--- a/src/ItemInput.h
++++ b/src/ItemInput.h
+@@ -123,7 +123,7 @@ class ItemInput : public MenuItem {
+     }
+     bool process(LcdMenu* menu, const unsigned char command) override {
+         MenuRenderer* renderer = menu->getRenderer();
+-        if (renderer->isInEditMode()) {
++        if (MenuItem::isEditing()) {
+             if (isprint(command)) {
+                 typeChar(renderer, command);
+                 return true;
+@@ -174,7 +174,7 @@ class ItemInput : public MenuItem {
+             view = length - (viewSize - 1);
+         }
+         // Redraw
+-        renderer->setEditMode(true);
++        MenuItem::beginEdit();
+         draw(renderer);
+         renderer->drawBlinker();
+         // Log
+@@ -182,7 +182,7 @@ class ItemInput : public MenuItem {
+     };
+     void back(MenuRenderer* renderer) {
+         renderer->clearBlinker();
+-        renderer->setEditMode(false);
++        MenuItem::endEdit();
+         // Move view to 0 and redraw before exit
+         cursor = 0;
+         view = 0;
+diff --git a/src/ItemInputCharset.h b/src/ItemInputCharset.h
+index 5c1b1598..518c1427 100644
+--- a/src/ItemInputCharset.h
++++ b/src/ItemInputCharset.h
+@@ -38,7 +38,7 @@ class ItemInputCharset : public ItemInput {
+   protected:
+     bool process(LcdMenu* menu, const unsigned char command) override {
+         MenuRenderer* renderer = menu->getRenderer();
+-        if (renderer->isInEditMode()) {
++        if (MenuItem::isEditing()) {
+             switch (command) {
+                 case ENTER:
+                     if (charEdit) {
+diff --git a/src/MenuItem.cpp b/src/MenuItem.cpp
+new file mode 100644
+index 00000000..e45784f7
+--- /dev/null
++++ b/src/MenuItem.cpp
+@@ -0,0 +1,7 @@
++#include "MenuItem.h"
++
++bool MenuItem::_isEditing = false;
++
++bool MenuItem::isEditing() { return _isEditing; }
++void MenuItem::beginEdit() { _isEditing = true; }
++void MenuItem::endEdit() { _isEditing = false; }
+diff --git a/src/MenuItem.h b/src/MenuItem.h
+index 11d37b8b..286c56c8 100644
+--- a/src/MenuItem.h
++++ b/src/MenuItem.h
+@@ -53,7 +53,12 @@ class MenuItem {
+     const char* text = NULL;
+     bool polling = false;
+ 
++    static bool _isEditing;
++
+   public:
++    static bool isEditing();
++    static void beginEdit();
++    static void endEdit();
+     MenuItem(const char* text) : text(text) {}
+     /**
+      * @brief Get the text of the item
+diff --git a/src/MenuScreen.cpp b/src/MenuScreen.cpp
+index 4f17298b..fe9d7dec 100644
+--- a/src/MenuScreen.cpp
++++ b/src/MenuScreen.cpp
+@@ -181,10 +181,10 @@ void MenuScreen::poll(MenuRenderer* renderer, uint16_t pollInterval) {
+     if (millis() - lastPollTime >= pollInterval) {
+         for (uint8_t i = 0; i < renderer->maxRows && (view + i) < items.size(); i++) {
+             MenuItem* item = this->items[view + i];
+-            if (item == nullptr || !item->polling || renderer->isInEditMode()) continue;
++            if (item == nullptr || !item->polling || MenuItem::isEditing()) continue;
+             syncIndicators(i, renderer);
+             item->draw(renderer);
+         }
+         lastPollTime = millis();
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/input/SimpleRotaryAdapter.h b/src/input/SimpleRotaryAdapter.h
+index b1a86453..a62a9703 100644
+--- a/src/input/SimpleRotaryAdapter.h
++++ b/src/input/SimpleRotaryAdapter.h
+@@ -23,6 +23,7 @@
+ #endif
+ //
+ #include "InputInterface.h"
++#include "MenuItem.h"
+ #include <SimpleRotary.h>
+ 
+ /**
+@@ -85,9 +86,10 @@ class SimpleRotaryAdapter : public InputInterface {
+         }
+ 
+         // Check if the doublePressThreshold has elapsed for pending enter action
+-        if ((!menu->getRenderer()->isInEditMode() && pendingEnter) || (pendingEnter && (currentTime - lastPressTime >= DOUBLE_PRESS_THRESHOLD))) {
++        if ((!MenuItem::isEditing() && pendingEnter) ||
++            (pendingEnter && (currentTime - lastPressTime >= DOUBLE_PRESS_THRESHOLD))) {
+             menu->process(ENTER);  // Call ENTER action (short press)
+             pendingEnter = false;
+         }
+     }
+-};
+\ No newline at end of file
++};
+diff --git a/src/renderer/CharacterDisplayRenderer.cpp b/src/renderer/CharacterDisplayRenderer.cpp
+index f4230c8d..98d19993 100644
+--- a/src/renderer/CharacterDisplayRenderer.cpp
++++ b/src/renderer/CharacterDisplayRenderer.cpp
+@@ -1,4 +1,5 @@
+ #include "CharacterDisplayRenderer.h"
++#include "MenuItem.h"
+ 
+ CharacterDisplayRenderer::CharacterDisplayRenderer(
+     CharacterDisplayInterface* display,
+@@ -34,7 +35,7 @@ void CharacterDisplayRenderer::drawItem(const char* text, const char* value, boo
+ 
+     // Draw cursor or empty space based on focus and edit mode
+     if (cursorIcon != 0 || editCursorIcon != 0) {
+-        display->draw(hasFocus ? (inEditMode ? editCursorIcon : cursorIcon) : ' ');
++        display->draw(hasFocus ? (MenuItem::isEditing() ? editCursorIcon : cursorIcon) : ' ');
+         cursorCol++;
+     }
+ 
+diff --git a/src/renderer/MenuRenderer.cpp b/src/renderer/MenuRenderer.cpp
+index c7f7160d..cba37692 100644
+--- a/src/renderer/MenuRenderer.cpp
++++ b/src/renderer/MenuRenderer.cpp
+@@ -1,4 +1,5 @@
+ #include "MenuRenderer.h"
++#include "MenuItem.h"
+ 
+ MenuRenderer::MenuRenderer(DisplayInterface* display, uint8_t maxCols, uint8_t maxRows)
+     : maxCols(maxCols), maxRows(maxRows), display(display) {}
+@@ -13,20 +14,11 @@ void MenuRenderer::moveCursor(uint8_t cursorCol, uint8_t cursorRow) {
+     this->cursorRow = cursorRow;
+ }
+ 
+-void MenuRenderer::setEditMode(bool inEditMode) {
+-    if (this->inEditMode != inEditMode) {
+-        this->inEditMode = inEditMode;
+-        moveCursor(0, cursorRow);
+-    }
+-}
+-
+ void MenuRenderer::restartTimer() {
+     this->startTime = millis();
+     display->show();
+ }
+ 
+-bool MenuRenderer::isInEditMode() const { return inEditMode; }
+-
+ uint8_t MenuRenderer::getCursorCol() const { return cursorCol; }
+ 
+ uint8_t MenuRenderer::getCursorRow() const { return cursorRow; }
+diff --git a/src/renderer/MenuRenderer.h b/src/renderer/MenuRenderer.h
+index 28682e6d..db7d6fb2 100644
+--- a/src/renderer/MenuRenderer.h
++++ b/src/renderer/MenuRenderer.h
+@@ -37,8 +37,6 @@ class MenuRenderer {
+     uint8_t cursorCol;
+     uint8_t cursorRow;
+ 
+-    bool inEditMode;
+-
+     unsigned long startTime = 0;
+ 
+   public:
+@@ -96,12 +94,6 @@ class MenuRenderer {
+      */
+     virtual void moveCursor(uint8_t cursorCol, uint8_t cursorRow);
+ 
+-    /**
+-     * @brief Sets the edit mode for the menu.
+-     * @param inEditMode Flag indicating whether to enter or exit edit mode.
+-     */
+-    void setEditMode(bool inEditMode);
+-
+     /**
+      * @brief Restarts the display timer and shows the display.
+      */
+@@ -118,12 +110,6 @@ class MenuRenderer {
+         display->hide();
+     }
+ 
+-    /**
+-     * @brief Checks if the menu is in edit mode.
+-     * @return True if in edit mode, false otherwise.
+-     */
+-    bool isInEditMode() const;
+-
+     /**
+      * @brief Gets the current column position of the cursor.
+      * @return Current column position of the cursor.
+@@ -155,4 +141,4 @@ class MenuRenderer {
+     virtual uint8_t getEffectiveCols() const = 0;
+ };
+ 
+-#endif  // MENU_RENDERER_H
+\ No newline at end of file
++#endif  // MENU_RENDERER_H
+diff --git a/test/ButtonAdapter.test.yml b/test/ButtonAdapter.test.yml
+index b753fd25..6f85e4ce 100644
+--- a/test/ButtonAdapter.test.yml
++++ b/test/ButtonAdapter.test.yml
+@@ -1,6 +1,6 @@
+ name: Button Adapter Navigation Test
+ version: 1
+-author: Codex
++author: Thomas Forntoh
+ steps:
+   - wait-serial: "#LOG# LcdMenu::setScreen"
+   - simulate: downButton-down
+diff --git a/test/LcdMenu.cpp b/test/LcdMenu.cpp
+index c52e0c5e..bdeacf5a 100644
+--- a/test/LcdMenu.cpp
++++ b/test/LcdMenu.cpp
+@@ -6,6 +6,7 @@
+ #include <ItemCommand.h>
+ #include <ItemLabel.h>
+ #include <ItemToggle.h>
++#include <MenuItem.h>
+ #include <display/DisplayInterface.h>
+ #include <renderer/MenuRenderer.h>
+ 
+@@ -116,7 +117,7 @@ unittest(clear_command_empties_input_and_resets_cursor) {
+     assertEqual("", item.getValue());
+     assertEqual((uint8_t)0, item.cursor);
+     assertEqual((uint8_t)0, item.view);
+-    assertTrue(renderer.isInEditMode());
++    assertTrue(MenuItem::isEditing());
+ }
+ 
+ unittest(hide_disables_and_clears_display) {

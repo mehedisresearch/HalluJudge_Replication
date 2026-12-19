@@ -1,0 +1,1151 @@
+diff --git a/docs/populate.md b/docs/populate.md
+index c17710a397a..f9964b3189b 100644
+--- a/docs/populate.md
++++ b/docs/populate.md
+@@ -590,6 +590,10 @@ Using `refPath` means you only need 2 schema paths and one `populate()` call
+ regardless of how many models your `commentSchema` can point to.
+ 
+ You could also assign a function to `refPath`, which means Mongoose selects a refPath depending on a value on the document being populated.
++The function must return the **path** to the field that stores the model name.
++Mongoose passes `(doc, path)` where `path` is root-relative.
++For array elements, `path` includes indexes (for example, `'items.0.entityId'`).
++Mongoose uses the same `path` value during both assignment/casting and `populate()`.
+ 
+ ```javascript
+ const commentSchema = new Schema({
+@@ -601,8 +605,11 @@ const commentSchema = new Schema({
+   entityId: {
+     type: Schema.Types.ObjectId,
+     required: true,
+-    refPath: function () {
+-      return this.commentType === 'review' ? this.reviewEntityModel : this.commentEntityModel; // 'this' refers to the document being populated
++    refPath: function() {
++      // `this` refers to the document/subdocument being processed
++      return this.commentType === 'review' ?
++        'reviewEntityModel' :
++        'commentEntityModel';
+     }
+   },
+   commentEntityModel: {
+@@ -618,6 +625,35 @@ const commentSchema = new Schema({
+ });
+ ```
+ 
++When the populated path is inside an array of subdocuments, a static string
++`refPath` like `'items.targetModel'` does not work because each array element
++needs an indexed path (like `'items.0.targetModel'`).
++
++Use a function `refPath` in this case:
++
++```javascript
++const orderSchema = new Schema({
++  items: [{
++    targetModel: {
++      type: String,
++      enum: ['Product', 'Service'],
++      required: true
++    },
++    target: {
++      type: Schema.Types.ObjectId,
++      required: true,
++      refPath: function(doc, path) {
++        return path.replace(/\.target$/, '.targetModel');
++      }
++    }
++  }]
++});
++```
++
++For example, if Mongoose is processing `items.0.target`, `path` is
++`'items.0.target'`, so the function returns `'items.0.targetModel'`.
++This pattern works consistently for both `populate()` and document assignment.
++
+ ## Dynamic References via `ref` {#dynamic-ref}
+ 
+ Just like `refPath`, `ref` can also be assigned a function.
+diff --git a/lib/document.js b/lib/document.js
+index 373c7666dd0..56510a48bde 100644
+--- a/lib/document.js
++++ b/lib/document.js
+@@ -1428,11 +1428,25 @@ Document.prototype.$set = function $set(path, val, type, options) {
+       }
+ 
+       // Check refPath
+-      const refPath = schema.options.refPath;
++      let refPath = schema.options.refPath;
+       if (refPath == null) {
+         return false;
+       }
+-      const modelName = val.get(refPath);
++
++      if (typeof refPath === 'function' && !refPath[modelSymbol]) {
++        let fullPath = path;
++        const fullPathWithIndexes = this.$__fullPathWithIndexes?.();
++        if (fullPathWithIndexes?.length) {
++          fullPath = fullPathWithIndexes + '.' + path;
++        }
++        refPath = refPath.call(this, this, fullPath);
++      }
++
++      if (typeof refPath !== 'string') {
++        throw new MongooseError('`refPath` must be a string or a function that returns a string, got ' + inspect(refPath));
++      }
++
++      const modelName = this.ownerDocument().get(refPath);
+       return modelName === model.modelName || modelName === model.baseModelName;
+     })();
+ 
+diff --git a/lib/helpers/populate/getModelsMapForPopulate.js b/lib/helpers/populate/getModelsMapForPopulate.js
+index c81ed795752..c96c7862934 100644
+--- a/lib/helpers/populate/getModelsMapForPopulate.js
++++ b/lib/helpers/populate/getModelsMapForPopulate.js
+@@ -17,6 +17,9 @@ const modelSymbol = require('../symbols').modelSymbol;
+ const populateModelSymbol = require('../symbols').populateModelSymbol;
+ const schemaMixedSymbol = require('../../schema/symbols').schemaMixedSymbol;
+ const StrictPopulate = require('../../error/strictPopulate');
++const numericPathSegmentPattern = '\\.\\d+(?=\\.|$)';
++const hasNumericPathSegmentRE = new RegExp(numericPathSegmentPattern);
++const numericPathSegmentRE = new RegExp(numericPathSegmentPattern, 'g');
+ 
+ module.exports = function getModelsMapForPopulate(model, docs, options) {
+   let doc;
+@@ -201,8 +204,11 @@ module.exports = function getModelsMapForPopulate(model, docs, options) {
+     data.modelNamesInOrder = modelNamesInOrder;
+ 
+     if (isRefPath) {
++      const normalizedRefPathForDiscriminators = typeof normalizedRefPath === 'string' ?
++        normalizedRefPath.replace(numericPathSegmentRE, '') :
++        normalizedRefPath;
+       const embeddedDiscriminatorModelNames = _findRefPathForDiscriminators(doc,
+-        modelSchema, data, options, normalizedRefPath, ret);
++        modelSchema, data, options, normalizedRefPathForDiscriminators, ret);
+ 
+       modelNames = embeddedDiscriminatorModelNames || modelNames;
+     }
+@@ -242,19 +248,9 @@ module.exports = function getModelsMapForPopulate(model, docs, options) {
+       modelNames = [modelNameFromQuery]; // query options
+     } else if (refPath != null) {
+       if (typeof refPath === 'function') {
+-        const subdocPath = options.path.slice(0, options.path.length - schema.path.length - 1);
+-        const vals = mpath.get(subdocPath, doc, lookupLocalFields);
+-        const subdocsBeingPopulated = Array.isArray(vals) ?
+-          utils.array.flatten(vals) :
+-          (vals ? [vals] : []);
+-
+-        modelNames = new Set();
+-        for (const subdoc of subdocsBeingPopulated) {
+-          refPath = refPath.call(subdoc, subdoc, options.path);
+-          modelNamesFromRefPath(refPath, doc, options.path, modelSchema, options._queryProjection).
+-            forEach(name => modelNames.add(name));
+-        }
+-        modelNames = Array.from(modelNames);
++        const res = _getModelNamesFromFunctionRefPath(refPath, doc, schema, options.path, modelSchema, options._queryProjection);
++        modelNames = res.modelNames;
++        refPath = res.refPath;
+       } else {
+         modelNames = modelNamesFromRefPath(refPath, doc, options.path, modelSchema, options._queryProjection);
+       }
+@@ -322,22 +318,12 @@ module.exports = function getModelsMapForPopulate(model, docs, options) {
+           ref = handleRefFunction(ref, doc);
+           modelNames = [ref];
+         }
+-      } else if ((schemaForCurrentDoc = get(schema, 'options.refPath')) != null) {
++      } else if ((refPath = get(schemaForCurrentDoc, 'options.refPath')) != null) {
+         isRefPath = true;
+         if (typeof refPath === 'function') {
+-          const subdocPath = options.path.slice(0, options.path.length - schemaForCurrentDoc.path.length - 1);
+-          const vals = mpath.get(subdocPath, doc, lookupLocalFields);
+-          const subdocsBeingPopulated = Array.isArray(vals) ?
+-            utils.array.flatten(vals) :
+-            (vals ? [vals] : []);
+-
+-          modelNames = new Set();
+-          for (const subdoc of subdocsBeingPopulated) {
+-            refPath = refPath.call(subdoc, subdoc, options.path);
+-            modelNamesFromRefPath(refPath, doc, options.path, modelSchema, options._queryProjection).
+-              forEach(name => modelNames.add(name));
+-          }
+-          modelNames = Array.from(modelNames);
++          const res = _getModelNamesFromFunctionRefPath(refPath, doc, schemaForCurrentDoc, options.path, modelSchema, options._queryProjection);
++          modelNames = res.modelNames;
++          refPath = res.refPath;
+         } else {
+           modelNames = modelNamesFromRefPath(refPath, doc, options.path, modelSchema, options._queryProjection);
+         }
+@@ -361,6 +347,124 @@ module.exports = function getModelsMapForPopulate(model, docs, options) {
+   }
+ };
+ 
++/**
++ * Resolve model names for function-style `refPath` and return the first
++ * resolved refPath value so discriminator handling can inspect it later.
++ *
++ * @param {Function} refPath
++ * @param {Document|Object} doc
++ * @param {SchemaType} schema
++ * @param {String} populatePath
++ * @param {Schema} modelSchema
++ * @param {Object} queryProjection
++ * @returns {{modelNames: String[], refPath: String|null}}
++ * @private
++ */
++function _getModelNamesFromFunctionRefPath(refPath, doc, schema, populatePath, modelSchema, queryProjection) {
++  const modelNames = [];
++  let normalizedRefPath = null;
++  const schemaPath = schema?.path;
++
++  if (schemaPath != null && populatePath.endsWith('.' + schemaPath)) {
++    const subdocPath = populatePath.slice(0, populatePath.length - schemaPath.length - 1);
++    const subdocsWithPaths = _getSubdocsWithIndexedPaths(doc, subdocPath);
++
++    if (subdocsWithPaths.length > 0) {
++      for (const subdocWithPath of subdocsWithPaths) {
++        const indexedPath = subdocWithPath.indexedPathPrefix + '.' + schemaPath;
++        const subdocRefPath = refPath.call(subdocWithPath.subdoc, subdocWithPath.subdoc, indexedPath);
++        normalizedRefPath = normalizedRefPath || subdocRefPath;
++        modelNames.push(..._getModelNamesFromRefPath(subdocRefPath, doc, populatePath, indexedPath, modelSchema, queryProjection));
++      }
++      return { modelNames, refPath: normalizedRefPath };
++    }
++  }
++
++  const topLevelRefPath = refPath.call(doc, doc, populatePath);
++  normalizedRefPath = normalizedRefPath || topLevelRefPath;
++  modelNames.push(...modelNamesFromRefPath(topLevelRefPath, doc, populatePath, modelSchema, queryProjection));
++
++  return { modelNames, refPath: normalizedRefPath };
++}
++
++/**
++ * Resolve model names from a refPath, preferring the indexed populated path
++ * for array subdocuments and falling back to the original populate path if
++ * normalization fails.
++ *
++ * @param {String|Function} refPath
++ * @param {Document|Object} doc
++ * @param {String} populatePath
++ * @param {String} indexedPath
++ * @param {Schema} modelSchema
++ * @param {Object} queryProjection
++ * @returns {String[]}
++ * @private
++ */
++function _getModelNamesFromRefPath(refPath, doc, populatePath, indexedPath, modelSchema, queryProjection) {
++  const populatedPath = typeof refPath === 'string' && hasNumericPathSegmentRE.test(refPath) ?
++    populatePath :
++    indexedPath;
++
++  try {
++    return modelNamesFromRefPath(refPath, doc, populatedPath, modelSchema, queryProjection);
++  } catch (error) {
++    if (populatedPath === indexedPath &&
++        typeof error?.message === 'string' &&
++        error.message.startsWith('Could not normalize ref path')) {
++      return modelNamesFromRefPath(refPath, doc, populatePath, modelSchema, queryProjection);
++    }
++    throw error;
++  }
++}
++
++/**
++ * Walk nested objects/arrays for a subdocument path and return each resolved
++ * subdocument with its root-relative indexed path prefix.
++ *
++ * @param {Document|Object} doc
++ * @param {String} subdocPath
++ * @returns {{subdoc: Document|Object, indexedPathPrefix: String}[]}
++ * @private
++ */
++function _getSubdocsWithIndexedPaths(doc, subdocPath) {
++  if (!subdocPath) {
++    return [];
++  }
++
++  const segments = subdocPath.split('.');
++  let current = [{ subdoc: doc, indexedPathPrefix: '' }];
++
++  for (const segment of segments) {
++    const next = [];
++    for (const item of current) {
++      if (item.subdoc == null) {
++        continue;
++      }
++
++      const source = item.subdoc?._doc ?? item.subdoc;
++      const child = source[segment];
++      const childPath = item.indexedPathPrefix.length === 0 ?
++        segment :
++        item.indexedPathPrefix + '.' + segment;
++
++      if (Array.isArray(child)) {
++        for (let i = 0; i < child.length; ++i) {
++          if (child[i] != null) {
++            next.push({ subdoc: child[i], indexedPathPrefix: childPath + '.' + i });
++          }
++        }
++      } else if (child != null) {
++        next.push({ subdoc: child, indexedPathPrefix: childPath });
++      }
++    }
++
++    current = next;
++  }
++
++  return current;
++}
++
+ /*!
+  * ignore
+  */
+diff --git a/lib/helpers/populate/modelNamesFromRefPath.js b/lib/helpers/populate/modelNamesFromRefPath.js
+index 875010dccb1..ec3fbb87621 100644
+--- a/lib/helpers/populate/modelNamesFromRefPath.js
++++ b/lib/helpers/populate/modelNamesFromRefPath.js
+@@ -14,7 +14,11 @@ module.exports = function modelNamesFromRefPath(refPath, doc, populatedPath, mod
+     return [];
+   }
+ 
+-  if (typeof refPath === 'string' && queryProjection != null && isPathExcluded(queryProjection, refPath)) {
++  if (typeof refPath !== 'string') {
++    throw new MongooseError('`refPath` must be a string or a function that returns a string, got ' + util.inspect(refPath));
++  }
++
++  if (queryProjection != null && isPathExcluded(queryProjection, refPath)) {
+     throw new MongooseError('refPath `' + refPath + '` must not be excluded in projection, got ' +
+       util.inspect(queryProjection));
+   }
+diff --git a/test/document.test.js b/test/document.test.js
+index 54d70130e70..4d02f05e089 100644
+--- a/test/document.test.js
++++ b/test/document.test.js
+@@ -13,6 +13,7 @@ const assert = require('assert');
+ const idGetter = require('../lib/helpers/schema/idGetter');
+ const sinon = require('sinon');
+ const util = require('./util');
++const isBsonType = require('../lib/helpers/isBsonType');
+ const utils = require('../lib/utils');
+ 
+ const mongoose = start.mongoose;
+@@ -3178,6 +3179,218 @@ describe('document', function() {
+       assert.ok(parent.otherId instanceof mongoose.Types.ObjectId);
+     });
+ 
++    describe('function refPath (gh-16028)', function() {
++      describe('top-level doc', function() {
++        it('should treat assigned document as its id when creating', async function() {
++          // Arrange
++          const { User, ActivityLog } = createTestContext();
++          const user = await User.create({ name: 'Hafez' });
++
++          // Act
++          const activityLog = await ActivityLog.create({ targetModel: 'User', targetUser: user });
++
++          // Assert
++          const activityLogFromDb = await ActivityLog.findById(activityLog._id);
++          assert.ok(isBsonType(activityLogFromDb.targetUser, 'ObjectId'));
++          assert.ok(activityLogFromDb.targetUser.equals(user._id));
++        });
++
++        it('should pass `this`, doc, and path to function refPath', async function() {
++          // Arrange
++          const { User, ActivityLog, getRefPathArgs } = createTestContext();
++          const user = await User.create({ name: 'Hafez' });
++
++          // Act
++          const activityLog = await ActivityLog.create({ targetModel: 'User', targetUser: user });
++
++          // Assert
++          const refPathArgs = getRefPathArgs();
++          assert.ok(refPathArgs);
++          assert.strictEqual(refPathArgs.refPathThis, refPathArgs.doc);
++          assert.strictEqual(refPathArgs.doc, activityLog);
++          assert.strictEqual(refPathArgs.path, 'targetUser');
++
++          assert.strictEqual(refPathArgs.refPathThis.targetModel, 'User');
++          assert.strictEqual(refPathArgs.refPathThis, activityLog);
++        });
++
++        it('should treat document assigned after construction as populated', async function() {
++          // Arrange
++          const { User, ActivityLog } = createTestContext();
++          const user = await User.create({ name: 'Hafez' });
++
++          // Act
++          const activityLog = new ActivityLog({ targetModel: 'User' });
++          activityLog.targetUser = user;
++          await activityLog.save();
++
++          // Assert
++          assert.ok(activityLog.populated('targetUser'));
++          assert.strictEqual(activityLog.targetUser.name, 'Hafez');
++          const activityLogFromDb = await ActivityLog.findById(activityLog._id);
++          assert.ok(isBsonType(activityLogFromDb.targetUser, 'ObjectId'));
++          assert.ok(activityLogFromDb.targetUser.equals(user._id));
++        });
++
++        it('should work with string refPath when assigning a document (baseline)', async function() {
++          // Arrange
++          const { User, ActivityLog } = createTestContext({ refPath: 'targetModel' });
++          const user = await User.create({ name: 'Hafez' });
++
++          // Act
++          const activityLog = await ActivityLog.create({ targetModel: 'User', targetUser: user });
++          const activityLogFromDb = await ActivityLog.findById(activityLog._id).populate('targetUser');
++
++          // Assert
++          assert.equal(activityLogFromDb.targetUser.name, 'Hafez');
++        });
++
++        it('should use MongooseError if function refPath returns a non-string during $set', async function() {
++          // Arrange
++          const userSchema = new Schema({ name: String });
++          const User = db.model('User', userSchema);
++
++          const activityLogSchema = new Schema({
++            targetModel: String,
++            targetUser: {
++              type: Schema.Types.ObjectId,
++              refPath: function() {
++                return { path: 'targetModel' };
++              }
++            }
++          });
++          const ActivityLog = db.model('ActivityLog', activityLogSchema);
++
++          const user = await User.create({ name: 'Hafez' });
++
++          // Act
++          const err = await ActivityLog.create({ targetModel: 'User', targetUser: user }).
++            then(() => null, err => err);
++
++          // Assert
++          assert.equal(err.name, 'ValidationError');
++          assert.equal(err.errors.targetUser.reason.name, 'MongooseError');
++          assert.ok(/`refPath` must be a string/.test(err.errors.targetUser.reason.message));
++        });
++
++        function createTestContext({ refPath } = {}) {
++          let refPathArgs = null;
++
++          const userSchema = new Schema({ name: String });
++          const User = db.model('User', userSchema);
++
++          const activityLogSchema = new Schema({
++            targetModel: String,
++            targetUser: {
++              type: Schema.Types.ObjectId,
++              refPath: refPath || function(doc, path) {
++                refPathArgs = { refPathThis: this, doc, path };
++                return 'targetModel';
++              }
++            }
++          });
++          const ActivityLog = db.model('ActivityLog', activityLogSchema);
++
++          return { User, ActivityLog, getRefPathArgs: () => refPathArgs };
++        }
++      });
++
++      describe('subdoc array during $set', function() {
++        it('should pass indexed path', async function() {
++          // Arrange
++          const { User, Inbox, getRefPathCalls } = createTestContext();
++          const user = await User.create({ name: 'Hafez' });
++
++          // Act
++          const inbox = await Inbox.create({
++            notifications: [{ targetModel: 'User', target: user }]
++          });
++
++          // Assert
++          const calls = getRefPathCalls();
++          assert.strictEqual(calls.length, 1);
++          assert.strictEqual(calls[0].thisEqualsDoc, true);
++          assert.strictEqual(calls[0].doc, inbox.notifications[0]);
++          assert.strictEqual(calls[0].path, 'notifications.0.target');
++        });
++
++        it('should pass distinct indexed paths for multiple subdocs', async function() {
++          // Arrange
++          const { User, Inbox, getRefPathCalls } = createTestContext();
++          const user1 = await User.create({ name: 'Hafez' });
++          const user2 = await User.create({ name: 'Val' });
++
++          // Act
++          const inbox = await Inbox.create({
++            notifications: [
++              { targetModel: 'User', target: user1 },
++              { targetModel: 'User', target: user2 }
++            ]
++          });
++
++          // Assert
++          const calls = getRefPathCalls();
++          assert.strictEqual(calls.length, 2);
++          assert.strictEqual(calls[0].thisEqualsDoc, true);
++          assert.strictEqual(calls[0].doc, inbox.notifications[0]);
++          assert.strictEqual(calls[0].path, 'notifications.0.target');
++          assert.strictEqual(calls[1].thisEqualsDoc, true);
++          assert.strictEqual(calls[1].doc, inbox.notifications[1]);
++          assert.strictEqual(calls[1].path, 'notifications.1.target');
++        });
++
++        function createTestContext() {
++          const refPathCalls = [];
++
++          const userSchema = new Schema({ name: String });
++          const User = db.model('User', userSchema);
++
++          const notificationSchema = new Schema({
++            targetModel: String,
++            target: {
++              type: Schema.Types.ObjectId,
++              refPath: function(doc, path) {
++                refPathCalls.push({ thisEqualsDoc: this === doc, doc, path });
++                return path.replace('.target', '.targetModel');
++              }
++            }
++          });
++          const inboxSchema = new Schema({ notifications: [notificationSchema] });
++          const Inbox = db.model('Inbox', inboxSchema);
++
++          return { User, Inbox, getRefPathCalls: () => refPathCalls };
++        }
++      });
++
++      it('should pass path for single nested subdoc during $set', async function() {
++        // Arrange
++        const userSchema = new Schema({ name: String });
++        const User = db.model('User', userSchema);
++
++        let capturedPath = null;
++        const metadataSchema = new Schema({
++          targetModel: String,
++          target: {
++            type: Schema.Types.ObjectId,
++            refPath: function(_doc, path) {
++              capturedPath = path;
++              return path.replace('.target', '.targetModel');
++            }
++          }
++        });
++        const postSchema = new Schema({ title: String, metadata: metadataSchema });
++        const Post = db.model('Post', postSchema);
++
++        const user = await User.create({ name: 'Hafez' });
++
++        // Act
++        new Post({ title: 'Test', metadata: { targetModel: 'User', target: user } });
++
++        // Assert
++        assert.equal(capturedPath, 'metadata.target');
++      });
++    });
++
+     it('doesnt skipId for single nested subdocs (gh-4008)', async function() {
+       const childSchema = new Schema({
+         name: String
+diff --git a/test/model.populate.test.js b/test/model.populate.test.js
+index 15fee6219e0..c5487b5f970 100644
+--- a/test/model.populate.test.js
++++ b/test/model.populate.test.js
+@@ -11976,4 +11976,599 @@ describe('model: populate:', function() {
+     assert.equal(doc.children.length, 1);
+     assert.equal(doc.children[0].category.name, 'Test Category');
+   });
++
++  describe('function refPath (gh-16028)', function() {
++    describe('top-level doc', function() {
++      it('should populate with function refPath', async function() {
++        // Arrange
++        const { Comment, BlogPost } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        await Comment.create({ body: 'Great post!', targetModel: 'BlogPost', target: blogPost._id });
++
++        // Act
++        const commentFromDb = await Comment.findOne().populate('target');
++
++        // Assert
++        assert.equal(commentFromDb.target.title, 'Intro to Mongoose');
++      });
++
++      it('should populate via doc.populate()', async function() {
++        // Arrange
++        const { Comment, BlogPost } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        const comment = await Comment.create({ body: 'Great post!', targetModel: 'BlogPost', target: blogPost._id });
++
++        // Act
++        const commentFromDb = await Comment.findById(comment._id);
++        await commentFromDb.populate('target');
++
++        // Assert
++        assert.equal(commentFromDb.target.title, 'Intro to Mongoose');
++      });
++
++      it('should populate when different docs reference different models', async function() {
++        // Arrange
++        const { Comment, BlogPost, Product } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        const product = await Product.create({ name: 'Widget' });
++        await Comment.create([
++          { body: 'Great post!', targetModel: 'BlogPost', target: blogPost._id },
++          { body: 'Nice product!', targetModel: 'Product', target: product._id }
++        ]);
++
++        // Act
++        const comments = await Comment.find().sort('body').populate('target');
++
++        // Assert
++        assert.equal(comments[0].target.title, 'Intro to Mongoose');
++        assert.equal(comments[1].target.name, 'Widget');
++      });
++
++      it('should pass plain path (no prefix) to refPath function', async function() {
++        // Arrange
++        const { Comment, BlogPost, getRefPathCalls } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        await Comment.create({ targetModel: 'BlogPost', target: blogPost._id });
++
++        // Act
++        const commentFromDb = await Comment.findOne().populate('target');
++
++        // Assert
++        const calls = getRefPathCalls();
++        assert.strictEqual(calls.length, 1);
++        assert.strictEqual(calls[0].thisEqualsDoc, true);
++        assert.strictEqual(calls[0].doc, commentFromDb);
++        assert.strictEqual(calls[0].path, 'target');
++      });
++
++      it('should throw MongooseError if function refPath returns a non-string during populate', async function() {
++        // Arrange
++        const blogPostSchema = new Schema({ title: String });
++        const BlogPost = db.model('BlogPost', blogPostSchema);
++
++        const commentSchema = new Schema({
++          targetModel: String,
++          target: {
++            type: Schema.Types.ObjectId,
++            refPath: function() {
++              return { path: 'targetModel' };
++            }
++          }
++        });
++        const Comment = db.model('Comment', commentSchema);
++
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        await Comment.create({ targetModel: 'BlogPost', target: blogPost._id });
++
++        // Act
++        const err = await Comment.findOne().populate('target').then(() => null, err => err);
++
++        // Assert
++        assert.equal(err.name, 'MongooseError');
++        assert.ok(/`refPath` must be a string/.test(err.message));
++      });
++
++      function createTestContext() {
++        const refPathCalls = [];
++
++        const blogPostSchema = new Schema({ title: String });
++        const BlogPost = db.model('BlogPost', blogPostSchema);
++
++        const productSchema = new Schema({ name: String });
++        const Product = db.model('Product', productSchema);
++
++        const commentSchema = new Schema({
++          body: String,
++          targetModel: String,
++          target: {
++            type: Schema.Types.ObjectId,
++            refPath: function(doc, path) {
++              refPathCalls.push({ thisEqualsDoc: this === doc, doc, path });
++              return 'targetModel';
++            }
++          }
++        });
++        const Comment = db.model('Comment', commentSchema);
++
++        return { Comment, BlogPost, Product, getRefPathCalls: () => refPathCalls };
++      }
++    });
++
++    describe('subdoc arrays', function() {
++      it('should populate where each subdoc references a different model', async function() {
++        // Arrange
++        const { Inbox, BlogPost, Product } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        const product = await Product.create({ name: 'Widget' });
++        await Inbox.create({
++          notifications: [
++            { targetModel: 'BlogPost', target: blogPost._id },
++            { targetModel: 'Product', target: product._id }
++          ]
++        });
++
++        // Act
++        const inbox = await Inbox.findOne().populate('notifications.target');
++
++        // Assert
++        assert.equal(inbox.notifications[0].target.title, 'Intro to Mongoose');
++        assert.equal(inbox.notifications[1].target.name, 'Widget');
++      });
++
++      it('should populate when some subdocs have null target', async function() {
++        // Arrange
++        const { Inbox, BlogPost } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        await Inbox.create({
++          notifications: [
++            { targetModel: 'BlogPost', target: blogPost._id },
++            { targetModel: 'Product', target: null }
++          ]
++        });
++
++        // Act
++        const inbox = await Inbox.findOne().populate('notifications.target');
++
++        // Assert
++        assert.equal(inbox.notifications[0].target.title, 'Intro to Mongoose');
++        assert.strictEqual(inbox.notifications[1].target, null);
++      });
++
++      it('should pass correct `this`, doc, and indexed path args', async function() {
++        // Arrange
++        const { Inbox, BlogPost, getRefPathCalls } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        await Inbox.create({
++          notifications: [{ targetModel: 'BlogPost', target: blogPost._id }]
++        });
++
++        // Act
++        const inbox = await Inbox.findOne().populate('notifications.target');
++
++        // Assert
++        const calls = getRefPathCalls();
++        assert.strictEqual(calls.length, 1);
++        assert.strictEqual(calls[0].thisEqualsDoc, true);
++        assert.strictEqual(calls[0].doc, inbox.notifications[0]);
++        assert.strictEqual(calls[0].path, 'notifications.0.target');
++      });
++
++      it('should pass distinct indexed paths for each subdoc', async function() {
++        // Arrange
++        const { Inbox, BlogPost, Product, getRefPathCalls } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        const product = await Product.create({ name: 'Widget' });
++        await Inbox.create({
++          notifications: [
++            { targetModel: 'BlogPost', target: blogPost._id },
++            { targetModel: 'Product', target: product._id },
++            { targetModel: 'BlogPost', target: blogPost._id }
++          ]
++        });
++
++        // Act
++        const inbox = await Inbox.findOne().populate('notifications.target');
++
++        // Assert
++        const calls = getRefPathCalls();
++        assert.strictEqual(calls.length, 3);
++        assert.strictEqual(calls[0].thisEqualsDoc, true);
++        assert.strictEqual(calls[0].doc, inbox.notifications[0]);
++        assert.strictEqual(calls[0].path, 'notifications.0.target');
++        assert.strictEqual(calls[1].thisEqualsDoc, true);
++        assert.strictEqual(calls[1].doc, inbox.notifications[1]);
++        assert.strictEqual(calls[1].path, 'notifications.1.target');
++        assert.strictEqual(calls[2].thisEqualsDoc, true);
++        assert.strictEqual(calls[2].doc, inbox.notifications[2]);
++        assert.strictEqual(calls[2].path, 'notifications.2.target');
++      });
++
++      it('should pass indexed path with lean queries', async function() {
++        // Arrange
++        const { Inbox, BlogPost, getRefPathCalls } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        await Inbox.create({
++          notifications: [{ targetModel: 'BlogPost', target: blogPost._id }]
++        });
++
++        // Act
++        const inbox = await Inbox.findOne().populate('notifications.target').lean();
++
++        // Assert
++        assert.equal(inbox.notifications[0].target.title, 'Intro to Mongoose');
++        const calls = getRefPathCalls();
++        assert.strictEqual(calls.length, 1);
++        assert.strictEqual(calls[0].thisEqualsDoc, true);
++        assert.strictEqual(calls[0].doc, inbox.notifications[0]);
++        assert.strictEqual(calls[0].path, 'notifications.0.target');
++      });
++
++      it('should populate via doc.populate()', async function() {
++        // Arrange
++        const { Inbox, BlogPost, getRefPathCalls } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        await Inbox.create({
++          notifications: [{ targetModel: 'BlogPost', target: blogPost._id }]
++        });
++
++        // Act
++        const inbox = await Inbox.findOne();
++        await inbox.populate('notifications.target');
++
++        // Assert
++        assert.equal(inbox.notifications[0].target.title, 'Intro to Mongoose');
++        const calls = getRefPathCalls();
++        assert.strictEqual(calls.length, 1);
++        assert.strictEqual(calls[0].thisEqualsDoc, true);
++        assert.strictEqual(calls[0].doc, inbox.notifications[0]);
++        assert.strictEqual(calls[0].path, 'notifications.0.target');
++      });
++
++      it('should populate when refPath returns different paths per subdoc', async function() {
++        // Arrange
++        const blogPostSchema = new Schema({ title: String });
++        const BlogPost = db.model('BlogPost', blogPostSchema);
++
++        const productSchema = new Schema({ name: String });
++        const Product = db.model('Product', productSchema);
++
++        const notificationSchema = new Schema({
++          blogPostModel: String,
++          productModel: String,
++          kind: String,
++          target: {
++            type: Schema.Types.ObjectId,
++            refPath: function(_doc, path) {
++              const kind = this.get ? this.get('kind') : _doc.kind;
++              return kind === 'blog'
++                ? path.replace('.target', '.blogPostModel')
++                : path.replace('.target', '.productModel');
++            }
++          }
++        });
++
++        const inboxSchema = new Schema({ notifications: [notificationSchema] });
++        const Inbox = db.model('Inbox', inboxSchema);
++
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        const product = await Product.create({ name: 'Widget' });
++        await Inbox.create({
++          notifications: [
++            { kind: 'blog', blogPostModel: 'BlogPost', target: blogPost._id },
++            { kind: 'product', productModel: 'Product', target: product._id }
++          ]
++        });
++
++        // Act
++        const inbox = await Inbox.findOne().populate('notifications.target');
++
++        // Assert
++        assert.equal(inbox.notifications[0].target.title, 'Intro to Mongoose');
++        assert.equal(inbox.notifications[1].target.name, 'Widget');
++      });
++
++      it('should pass consistent indexed path in $set and populate', async function() {
++        // Arrange
++        const blogPostSchema = new Schema({ title: String });
++        const BlogPost = db.model('BlogPost', blogPostSchema);
++
++        const refPathCalls = [];
++        const notificationSchema = new Schema({
++          targetModel: String,
++          target: {
++            type: Schema.Types.ObjectId,
++            refPath: function(_doc, path) {
++              refPathCalls.push(path);
++              return path.replace('.target', '.targetModel');
++            }
++          }
++        });
++        const inboxSchema = new Schema({ notifications: [notificationSchema] });
++        const Inbox = db.model('Inbox', inboxSchema);
++
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++
++        // Act - $set during construction, then populate
++        await Inbox.create({
++          notifications: [{ targetModel: 'BlogPost', target: blogPost }]
++        });
++        await Inbox.findOne().populate('notifications.target');
++
++        // Assert - both calls get the same indexed path
++        assert.strictEqual(refPathCalls.length, 2);
++        assert.strictEqual(refPathCalls[0], 'notifications.0.target');
++        assert.strictEqual(refPathCalls[1], 'notifications.0.target');
++      });
++
++      it('should not break string refPath', async function() {
++        // Arrange
++        const blogPostSchema = new Schema({ title: String });
++        const BlogPost = db.model('BlogPost', blogPostSchema);
++
++        const productSchema = new Schema({ name: String });
++        const Product = db.model('Product', productSchema);
++
++        // String refPath on subdoc arrays is root-relative (e.g., 'notifications.targetModel')
++        const notificationSchema = new Schema({
++          targetModel: String,
++          target: {
++            type: Schema.Types.ObjectId,
++            refPath: 'notifications.targetModel'
++          }
++        });
++        const inboxSchema = new Schema({ notifications: [notificationSchema] });
++        const Inbox = db.model('Inbox', inboxSchema);
++
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        const product = await Product.create({ name: 'Widget' });
++        await Inbox.create({
++          notifications: [
++            { targetModel: 'BlogPost', target: blogPost._id },
++            { targetModel: 'Product', target: product._id }
++          ]
++        });
++
++        // Act
++        const inbox = await Inbox.findOne().populate('notifications.target');
++
++        // Assert
++        assert.equal(inbox.notifications[0].target.title, 'Intro to Mongoose');
++        assert.equal(inbox.notifications[1].target.name, 'Widget');
++      });
++
++      function createTestContext() {
++        const refPathCalls = [];
++
++        const blogPostSchema = new Schema({ title: String });
++        const BlogPost = db.model('BlogPost', blogPostSchema);
++
++        const productSchema = new Schema({ name: String });
++        const Product = db.model('Product', productSchema);
++
++        const notificationSchema = new Schema({
++          targetModel: String,
++          target: {
++            type: Schema.Types.ObjectId,
++            refPath: function(doc, path) {
++              refPathCalls.push({ thisEqualsDoc: this === doc, doc, path });
++              return path.replace('.target', '.targetModel');
++            }
++          }
++        });
++        const inboxSchema = new Schema({ notifications: [notificationSchema] });
++        const Inbox = db.model('Inbox', inboxSchema);
++
++        return { Inbox, BlogPost, Product, getRefPathCalls: () => refPathCalls };
++      }
++    });
++
++    describe('deeply nested arrays', function() {
++      it('should populate', async function() {
++        // Arrange
++        const { Dashboard, BlogPost, Product } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        const product = await Product.create({ name: 'Widget' });
++        await Dashboard.create({
++          channels: [{
++            notifications: [
++              { targetModel: 'BlogPost', target: blogPost._id },
++              { targetModel: 'Product', target: product._id }
++            ]
++          }]
++        });
++
++        // Act
++        const dashboard = await Dashboard.findOne()
++          .populate('channels.notifications.target');
++
++        // Assert
++        assert.equal(dashboard.channels[0].notifications[0].target.title, 'Intro to Mongoose');
++        assert.equal(dashboard.channels[0].notifications[1].target.name, 'Widget');
++      });
++
++      it('should pass fully indexed path', async function() {
++        // Arrange
++        const { Dashboard, BlogPost, Product, getRefPathCalls } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        const product = await Product.create({ name: 'Widget' });
++        await Dashboard.create({
++          channels: [{
++            notifications: [
++              { targetModel: 'BlogPost', target: blogPost._id },
++              { targetModel: 'Product', target: product._id }
++            ]
++          }]
++        });
++
++        // Act
++        const dashboard = await Dashboard.findOne()
++          .populate('channels.notifications.target');
++
++        // Assert
++        assert.equal(dashboard.channels[0].notifications[0].target.title, 'Intro to Mongoose');
++        assert.equal(dashboard.channels[0].notifications[1].target.name, 'Widget');
++        const calls = getRefPathCalls();
++        assert.strictEqual(calls.length, 2);
++        assert.strictEqual(calls[0].thisEqualsDoc, true);
++        assert.strictEqual(calls[0].doc, dashboard.channels[0].notifications[0]);
++        assert.strictEqual(calls[0].path, 'channels.0.notifications.0.target');
++        assert.strictEqual(calls[1].thisEqualsDoc, true);
++        assert.strictEqual(calls[1].doc, dashboard.channels[0].notifications[1]);
++        assert.strictEqual(calls[1].path, 'channels.0.notifications.1.target');
++      });
++
++      it('should pass correct indexed path with lean and multiple parent array elements', async function() {
++        // Arrange
++        const { Dashboard, BlogPost, Product, getRefPathCalls } = createTestContext();
++        const blogPost = await BlogPost.create({ title: 'Intro to Mongoose' });
++        const product = await Product.create({ name: 'Widget' });
++        await Dashboard.create({
++          channels: [
++            { notifications: [{ targetModel: 'BlogPost', target: blogPost._id }] },
++            { notifications: [{ targetModel: 'Product', target: product._id }] }
++          ]
++        });
++
++        // Act
++        const dashboard = await Dashboard.findOne()
++          .populate('channels.notifications.target')
++          .lean();
++
++        // Assert
++        assert.equal(dashboard.channels[0].notifications[0].target.title, 'Intro to Mongoose');
++        assert.equal(dashboard.channels[1].notifications[0].target.name, 'Widget');
++        const calls = getRefPathCalls();
++        assert.strictEqual(calls.length, 2);
++        assert.strictEqual(calls[0].path, 'channels.0.notifications.0.target');
++        assert.strictEqual(calls[1].path, 'channels.1.notifications.0.target');
++      });
++
++      function createTestContext() {
++        const refPathCalls = [];
++
++        const blogPostSchema = new Schema({ title: String });
++        const BlogPost = db.model('BlogPost', blogPostSchema);
++
++        const productSchema = new Schema({ name: String });
++        const Product = db.model('Product', productSchema);
++
++        const notificationSchema = new Schema({
++          targetModel: String,
++          target: {
++            type: Schema.Types.ObjectId,
++            refPath: function(doc, path) {
++              refPathCalls.push({ thisEqualsDoc: this === doc, doc, path });
++              return path.replace('.target', '.targetModel');
++            }
++          }
++        });
++        const channelSchema = new Schema({ notifications: [notificationSchema] });
++        const dashboardSchema = new Schema({ channels: [channelSchema] });
++        const Dashboard = db.model('Dashboard', dashboardSchema);
++
++        return { Dashboard, BlogPost, Product, getRefPathCalls: () => refPathCalls };
++      }
++    });
++
++    describe('single nested subdoc', function() {
++      it('should populate and pass path without array index', async function() {
++        // Arrange
++        const refPathCalls = [];
++
++        const blogPostSchema = new Schema({ title: String });
++        const BlogPost = db.model('BlogPost', blogPostSchema);
++
++        const metadataSchema = new Schema({
++          targetModel: String,
++          target: {
++            type: Schema.Types.ObjectId,
++            refPath: function(doc, path) {
++              refPathCalls.push({ thisEqualsDoc: this === doc, doc, path });
++              return path.replace('.target', '.targetModel');
++            }
++          }
++        });
++        const postSchema = new Schema({ title: String, metadata: metadataSchema });
++        const Post = db.model('Post', postSchema);
++
++        const blogPost = await BlogPost.create({ title: 'Referenced Post' });
++
++        // Passing _id does not trigger refPath during $set (no model to check)
++        await Post.create({
++          title: 'Post with ID',
++          metadata: { targetModel: 'BlogPost', target: blogPost._id }
++        });
++        assert.strictEqual(refPathCalls.length, 0);
++
++        // Passing a document triggers refPath during $set to verify the model
++        const createdPost = await Post.create({
++          title: 'Post with Doc',
++          metadata: { targetModel: 'BlogPost', target: blogPost }
++        });
++        assert.strictEqual(refPathCalls.length, 1);
++        assert.strictEqual(refPathCalls[0].thisEqualsDoc, true);
++        assert.strictEqual(refPathCalls[0].doc, createdPost.metadata);
++        assert.strictEqual(refPathCalls[0].path, 'metadata.target');
++
++        // Act
++        const post = await Post.findOne({ title: 'Post with Doc' }).populate('metadata.target');
++
++        // Assert
++        assert.equal(post.metadata.target.title, 'Referenced Post');
++        assert.strictEqual(refPathCalls.length, 2);
++        assert.strictEqual(refPathCalls[1].thisEqualsDoc, true);
++        assert.strictEqual(refPathCalls[1].doc, post.metadata);
++        assert.strictEqual(refPathCalls[1].path, 'metadata.target');
++      });
++    });
++
++    describe('shared schema across multiple arrays', function() {
++      it('should populate with distinct indexed paths per array', async function() {
++        // Arrange
++        const refPathCalls = [];
++
++        const userSchema = new Schema({ name: String });
++        const User = db.model('User', userSchema);
++
++        const agentSchema = new Schema({ vendor: String });
++        const Agent = db.model('Agent', agentSchema);
++
++        const subSchema = new Schema({
++          kind: String,
++          item: {
++            type: Schema.Types.ObjectId,
++            refPath: function(doc, path) {
++              refPathCalls.push({ thisEqualsDoc: this === doc, doc, path });
++              return path.replace(/\.item$/, '.kind');
++            }
++          }
++        });
++        const recordSchema = new Schema({ users: [subSchema], agents: [subSchema] });
++        const Record = db.model('Record', recordSchema);
++
++        const user = await User.create({ name: 'Hafez' });
++        const agent = await Agent.create({ vendor: 'chrome' });
++        await Record.create({
++          users: [{ kind: 'User', item: user._id }],
++          agents: [{ kind: 'Agent', item: agent._id }]
++        });
++
++        // Act
++        const record = await Record.findOne()
++          .populate('users.item')
++          .populate('agents.item');
++
++        // Assert
++        assert.equal(record.users[0].item.name, 'Hafez');
++        assert.equal(record.agents[0].item.vendor, 'chrome');
++        assert.strictEqual(refPathCalls.length, 2);
++        assert.strictEqual(refPathCalls[0].thisEqualsDoc, true);
++        assert.strictEqual(refPathCalls[0].doc, record.users[0]);
++        assert.strictEqual(refPathCalls[0].path, 'users.0.item');
++        assert.strictEqual(refPathCalls[1].thisEqualsDoc, true);
++        assert.strictEqual(refPathCalls[1].doc, record.agents[0]);
++        assert.strictEqual(refPathCalls[1].path, 'agents.0.item');
++      });
++    });
++  });
+ });

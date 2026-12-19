@@ -1,0 +1,12 @@
+diff --git a/typescript/schemas/package.json b/typescript/schemas/package.json
+index fd7c402c4..f8a6daf82 100644
+--- a/typescript/schemas/package.json
++++ b/typescript/schemas/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "@foxglove/schemas",
+-  "version": "1.10.1",
++  "version": "1.10.2",
+   "description": "Foxglove-defined message schemas for ROS, Protobuf, FlatBuffers, OMG IDL, and JSON",
+   "license": "MIT",
+   "author": {

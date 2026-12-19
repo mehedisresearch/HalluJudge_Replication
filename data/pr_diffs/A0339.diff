@@ -1,0 +1,798 @@
+diff --git a/pkg/modules/dependencies.go b/pkg/modules/dependencies.go
+index 10c61dbfbb88..a2fb80639c20 100644
+--- a/pkg/modules/dependencies.go
++++ b/pkg/modules/dependencies.go
+@@ -13,6 +13,7 @@ const (
+ 	SearchServer            string = "search-server"
+ 	ZanzanaServer           string = "zanzana-server"
+ 	InstrumentationServer   string = "instrumentation-server"
++	GRPCServer              string = "grpc-server"
+ 	FrontendServer          string = "frontend-server"
+ 	OperatorServer          string = "operator"
+ )
+@@ -23,11 +24,11 @@ var dependencyMap = map[string][]string{
+ 	GrafanaAPIServer: {InstrumentationServer},
+ 
+ 	// TODO: remove SearchServerRing once we only use sharding in SearchServer
+-	StorageServer: {InstrumentationServer, SearchServerRing},
+-	SearchServer:  {InstrumentationServer, SearchServerRing},
++	StorageServer: {InstrumentationServer, GRPCServer, SearchServerRing},
++	SearchServer:  {InstrumentationServer, GRPCServer, SearchServerRing},
+ 
+ 	ZanzanaServer:           {InstrumentationServer},
+-	SearchServerDistributor: {InstrumentationServer, MemberlistKV, SearchServerRing},
++	SearchServerDistributor: {InstrumentationServer, GRPCServer, MemberlistKV, SearchServerRing},
+ 	Core:                    {},
+ 	All:                     {Core},
+ 	FrontendServer:          {},
+diff --git a/pkg/server/grpc_service.go b/pkg/server/grpc_service.go
+new file mode 100644
+index 000000000000..055ca6740bcd
+--- /dev/null
++++ b/pkg/server/grpc_service.go
+@@ -0,0 +1,19 @@
++package server
++
++import (
++	"github.com/grafana/dskit/services"
++	"github.com/grafana/grafana/pkg/modules"
++	"github.com/grafana/grafana/pkg/services/grpcserver"
++	"github.com/grafana/grafana/pkg/services/grpcserver/interceptors"
++	"go.opentelemetry.io/otel/trace"
++)
++
++func (ms *ModuleServer) initGRPCServer(authn interceptors.Authenticator, tracer trace.Tracer) (services.Service, error) {
++	handler, err := grpcserver.ProvideService(ms.cfg, ms.features, authn, tracer, ms.registerer)
++	if err != nil {
++		return nil, err
++	}
++
++	ms.grpcService = grpcserver.ProvideDSKitService(handler, modules.GRPCServer)
++	return ms.grpcService, nil
++}
+diff --git a/pkg/server/module_server.go b/pkg/server/module_server.go
+index f4e2ac546817..051fa35aa364 100644
+--- a/pkg/server/module_server.go
++++ b/pkg/server/module_server.go
+@@ -28,11 +28,15 @@ import (
+ 	"github.com/grafana/grafana/pkg/services/authz"
+ 	"github.com/grafana/grafana/pkg/services/featuremgmt"
+ 	"github.com/grafana/grafana/pkg/services/frontend"
++	"github.com/grafana/grafana/pkg/services/grpcserver"
++	"github.com/grafana/grafana/pkg/services/grpcserver/interceptors"
+ 	"github.com/grafana/grafana/pkg/services/hooks"
+ 	"github.com/grafana/grafana/pkg/services/licensing"
+ 	"github.com/grafana/grafana/pkg/setting"
+ 	"github.com/grafana/grafana/pkg/storage/unified/resource"
++	resourcegrpc "github.com/grafana/grafana/pkg/storage/unified/resource/grpc"
+ 	"github.com/grafana/grafana/pkg/storage/unified/sql"
++	"go.opentelemetry.io/otel"
+ )
+ 
+ // NewModule returns an instance of a ModuleServer, responsible for managing
+@@ -146,6 +150,9 @@ type ModuleServer struct {
+ 	searchServerRing           *ring.Ring
+ 	searchServerRingClientPool *ringclient.Pool
+ 
++	// grpcService a shared gRPC service/server used by modules to register their gRPC endpoints.
++	grpcService *grpcserver.DSKitService
++
+ 	// moduleRegisterer allows registration of modules provided by other builds (e.g. enterprise).
+ 	moduleRegisterer ModuleRegisterer
+ 	hooksService     *hooks.HooksService
+@@ -190,6 +197,25 @@ func (s *ModuleServer) Run() error {
+ 		return s.initInstrumentationServer()
+ 	})
+ 
++	m.RegisterInvisibleModule(modules.GRPCServer, func() (services.Service, error) {
++		tracer := otel.Tracer("grpc-server")
++		switch {
++		case m.IsModuleEnabled(modules.SearchServerDistributor):
++			// Distributor forwards to search, no authentication needed
++			return s.initGRPCServer(nil, tracer)
++		case m.IsModuleEnabled(modules.StorageServer), m.IsModuleEnabled(modules.SearchServer):
++			// FIXME: This is a temporary solution while we are migrating to the new authn interceptor
++			// grpcutils.NewGrpcAuthenticator should be used instead.
++			authn := interceptors.AuthenticatorFunc(sql.NewAuthenticatorWithFallback(s.cfg, s.registerer, tracer, func(ctx context.Context) (context.Context, error) {
++				auth := resourcegrpc.Authenticator{Tracer: tracer}
++				return auth.Authenticate(ctx)
++			}))
++			return s.initGRPCServer(authn, tracer)
++		default:
++			return services.NewBasicService(nil, nil, nil).WithName(modules.GRPCServer), nil
++		}
++	})
++
+ 	m.RegisterModule(modules.MemberlistKV, s.initMemberlistKV)
+ 	m.RegisterModule(modules.SearchServerRing, s.initSearchServerRing)
+ 	m.RegisterModule(modules.SearchServerDistributor, s.initSearchServerDistributor)
+@@ -208,15 +234,27 @@ func (s *ModuleServer) Run() error {
+ 	//}
+ 
+ 	m.RegisterModule(modules.StorageServer, func() (services.Service, error) {
++		// Only set docBuilders and indexMetrics if enable_search is true
++		var docBuilders resource.DocumentBuilderSupplier
++		var indexMetrics *resource.BleveIndexMetrics
+ 		if s.cfg.EnableSearch {
+ 			s.log.Warn("Support for 'enable_search' config with 'storage-server' target is deprecated and will be removed in a future release. Please use the 'search-server' target instead.")
+-			docBuilders, err := InitializeDocumentBuilders(s.cfg)
++			var err error
++			docBuilders, err = InitializeDocumentBuilders(s.cfg)
+ 			if err != nil {
+ 				return nil, err
+ 			}
+-			return sql.ProvideUnifiedStorageGrpcService(s.cfg, s.features, nil, s.log, s.registerer, docBuilders, s.storageMetrics, s.indexMetrics, s.searchServerRing, s.MemberlistKVConfig, s.httpServerRouter, s.storageBackend, s.searchClient)
++			indexMetrics = s.indexMetrics
++		}
++		svc, err := sql.ProvideUnifiedStorageGrpcService(s.cfg, s.features, nil, s.log, s.registerer, docBuilders, s.storageMetrics, indexMetrics, s.searchServerRing, s.MemberlistKVConfig, s.httpServerRouter, s.storageBackend, s.searchClient)
++		if err != nil {
++			return nil, err
+ 		}
+-		return sql.ProvideUnifiedStorageGrpcService(s.cfg, s.features, nil, s.log, s.registerer, nil, s.storageMetrics, nil, s.searchServerRing, s.MemberlistKVConfig, s.httpServerRouter, s.storageBackend, s.searchClient)
++		if err := svc.RegisterGRPCServices(s.grpcService.GetServer()); err != nil {
++			return nil, err
++		}
++		s.grpcService.StartListening()
++		return svc, nil
+ 	})
+ 
+ 	m.RegisterModule(modules.SearchServer, func() (services.Service, error) {
+@@ -224,7 +262,15 @@ func (s *ModuleServer) Run() error {
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		return sql.ProvideSearchGRPCService(s.cfg, s.features, nil, s.log, s.registerer, docBuilders, s.indexMetrics, s.searchServerRing, s.MemberlistKVConfig, s.httpServerRouter, s.storageBackend)
++		svc, err := sql.ProvideSearchGRPCService(s.cfg, s.features, nil, s.log, s.registerer, docBuilders, s.indexMetrics, s.searchServerRing, s.MemberlistKVConfig, s.httpServerRouter, s.storageBackend)
++		if err != nil {
++			return nil, err
++		}
++		if err := svc.RegisterGRPCServices(s.grpcService.GetServer()); err != nil {
++			return nil, err
++		}
++		s.grpcService.StartListening()
++		return svc, nil
+ 	})
+ 
+ 	m.RegisterModule(modules.ZanzanaServer, func() (services.Service, error) {
+diff --git a/pkg/server/search_server_distributor.go b/pkg/server/search_server_distributor.go
+index 41eaabd8b28e..2962e5cf07ac 100644
+--- a/pkg/server/search_server_distributor.go
++++ b/pkg/server/search_server_distributor.go
+@@ -1,33 +1,17 @@
+ package server
+ 
+ import (
+-	"context"
+-
+ 	"github.com/grafana/dskit/services"
+-	"github.com/grafana/grafana/pkg/modules"
+-	"github.com/grafana/grafana/pkg/services/grpcserver"
+ 	"github.com/grafana/grafana/pkg/storage/unified/resource"
+ 	"go.opentelemetry.io/otel"
+ )
+ 
+ func (ms *ModuleServer) initSearchServerDistributor() (services.Service, error) {
+-	var (
+-		distributor = &distributorService{}
+-		tracer      = otel.Tracer("index-server-distributor")
+-		err         error
+-	)
+-	distributor.grpcHandler, err = resource.ProvideSearchDistributorServer(ms.cfg, ms.features, ms.registerer, tracer, ms.searchServerRing, ms.searchServerRingClientPool)
+-	if err != nil {
++	tracer := otel.Tracer("index-server-distributor")
++	distributor := resource.ProvideSearchDistributorServer(tracer, ms.searchServerRing, ms.searchServerRingClientPool)
++	if err := distributor.RegisterGRPCServices(ms.grpcService.GetServer()); err != nil {
+ 		return nil, err
+ 	}
+-
+-	return services.NewBasicService(nil, distributor.running, nil).WithName(modules.SearchServerDistributor), nil
+-}
+-
+-type distributorService struct {
+-	grpcHandler grpcserver.Provider
+-}
+-
+-func (d *distributorService) running(ctx context.Context) error {
+-	return d.grpcHandler.Run(ctx)
++	ms.grpcService.StartListening()
++	return distributor, nil
+ }
+diff --git a/pkg/services/grpcserver/reflection.go b/pkg/services/grpcserver/reflection.go
+index 2a2751ddeed7..6866f01e48c0 100644
+--- a/pkg/services/grpcserver/reflection.go
++++ b/pkg/services/grpcserver/reflection.go
+@@ -3,6 +3,7 @@ package grpcserver
+ import (
+ 	"context"
+ 
++	"google.golang.org/grpc"
+ 	"google.golang.org/grpc/reflection"
+ 	"google.golang.org/grpc/reflection/grpc_reflection_v1alpha"
+ 
+@@ -33,3 +34,9 @@ func ProvideReflectionService(cfg *setting.Cfg, grpcServerProvider Provider) (*R
+ 		reflectionServer: re,
+ 	}, nil
+ }
++
++// RegisterReflection registers the reflection service on the provided gRPC server.
++func RegisterReflection(srv *grpc.Server) {
++	re := &reflectionServer{reflection.NewServer(reflection.ServerOptions{Services: srv})}
++	grpc_reflection_v1alpha.RegisterServerReflectionServer(srv, re)
++}
+diff --git a/pkg/services/grpcserver/service.go b/pkg/services/grpcserver/service.go
+index d00f0e20c6cf..f1347d1d417a 100644
+--- a/pkg/services/grpcserver/service.go
++++ b/pkg/services/grpcserver/service.go
+@@ -8,6 +8,7 @@ import (
+ 
+ 	"github.com/grafana/dskit/instrument"
+ 	"github.com/grafana/dskit/middleware"
++	"github.com/grafana/dskit/services"
+ 	grpcAuth "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
+ 	"github.com/prometheus/client_golang/prometheus"
+ 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+@@ -198,3 +199,36 @@ func (s *gPRCServerService) GetAddress() string {
+ 	<-s.startedChan
+ 	return s.address
+ }
++
++// DSKitService is a wrapper around a dskit BasicService and a Provider.
++// It starts listening for connections after StartListening is called.
++type DSKitService struct {
++	*services.BasicService
++	Provider
++	readyChan chan struct{}
++}
++
++// ProvideDSKitService wraps a Provider into a dskit BasicService.
++func ProvideDSKitService(handler Provider, serviceName string) *DSKitService {
++	svc := &DSKitService{
++		Provider:  handler,
++		readyChan: make(chan struct{}),
++	}
++	svc.BasicService = services.NewBasicService(svc.starting, handler.Run, nil).WithName(serviceName)
++	return svc
++}
++
++func (s *DSKitService) starting(ctx context.Context) error {
++	select {
++	case <-s.readyChan:
++		return nil
++	case <-ctx.Done():
++		return ctx.Err()
++	}
++}
++
++// StartListening signals that all gRPC services have been registered
++// and the server can start accepting connections.
++func (s *DSKitService) StartListening() {
++	close(s.readyChan)
++}
+diff --git a/pkg/storage/unified/resource/search_server_distributor.go b/pkg/storage/unified/resource/search_server_distributor.go
+index cceb0845b112..3de1ec4eb934 100644
+--- a/pkg/storage/unified/resource/search_server_distributor.go
++++ b/pkg/storage/unified/resource/search_server_distributor.go
+@@ -14,49 +14,53 @@ import (
+ 	ringclient "github.com/grafana/dskit/ring/client"
+ 	"github.com/grafana/dskit/services"
+ 	userutils "github.com/grafana/dskit/user"
+-	"github.com/prometheus/client_golang/prometheus"
+ 	"go.opentelemetry.io/otel/trace"
+ 	"google.golang.org/grpc"
+ 	"google.golang.org/grpc/health/grpc_health_v1"
+ 	"google.golang.org/grpc/metadata"
+ 
+ 	"github.com/grafana/grafana/pkg/infra/log"
+-	"github.com/grafana/grafana/pkg/services/featuremgmt"
++	"github.com/grafana/grafana/pkg/modules"
+ 	"github.com/grafana/grafana/pkg/services/grpcserver"
+-	"github.com/grafana/grafana/pkg/setting"
+ 	"github.com/grafana/grafana/pkg/storage/unified/resourcepb"
+ )
+ 
+-func ProvideSearchDistributorServer(cfg *setting.Cfg, features featuremgmt.FeatureToggles, registerer prometheus.Registerer, tracer trace.Tracer, ring *ring.Ring, ringClientPool *ringclient.Pool) (grpcserver.Provider, error) {
+-	var err error
+-	grpcHandler, err := grpcserver.ProvideService(cfg, features, nil, tracer, registerer)
+-	if err != nil {
+-		return nil, err
+-	}
++type UnifiedStorageGrpcService interface {
++	services.NamedService
++	// RegisterGRPCServices registers the gRPC services on the provided server.
++	RegisterGRPCServices(srv *grpc.Server) error
++}
+ 
+-	distributorServer := &distributorServer{
+-		log:        log.New("index-server-distributor"),
+-		ring:       ring,
+-		clientPool: ringClientPool,
+-		tracing:    tracer,
+-	}
++var (
++	_ UnifiedStorageGrpcService = (*distributorServer)(nil)
++)
+ 
+-	healthService, err := ProvideHealthService(distributorServer)
+-	if err != nil {
+-		return nil, err
++func ProvideSearchDistributorServer(tracer trace.Tracer, ring *ring.Ring, ringClientPool *ringclient.Pool) UnifiedStorageGrpcService {
++	svc := services.NewBasicService(nil, func(ctx context.Context) error {
++		<-ctx.Done()
++		return nil
++	}, nil).WithName(modules.SearchServerDistributor)
++	return &distributorServer{
++		BasicService: svc,
++		log:          log.New("index-server-distributor"),
++		ring:         ring,
++		clientPool:   ringClientPool,
++		tracing:      tracer,
+ 	}
++}
+ 
+-	grpcServer := grpcHandler.GetServer()
+-
+-	resourcepb.RegisterResourceIndexServer(grpcServer, distributorServer)
+-	resourcepb.RegisterManagedObjectIndexServer(grpcServer, distributorServer)
+-	grpc_health_v1.RegisterHealthServer(grpcServer, healthService)
+-	_, err = grpcserver.ProvideReflectionService(cfg, grpcHandler)
++func (s *distributorServer) RegisterGRPCServices(srv *grpc.Server) error {
++	healthService, err := ProvideHealthService(s)
+ 	if err != nil {
+-		return nil, err
++		return err
+ 	}
+ 
+-	return grpcHandler, nil
++	resourcepb.RegisterResourceIndexServer(srv, s)
++	resourcepb.RegisterManagedObjectIndexServer(srv, s)
++	grpc_health_v1.RegisterHealthServer(srv, healthService)
++	grpcserver.RegisterReflection(srv)
++
++	return nil
+ }
+ 
+ type RingClient struct {
+@@ -83,6 +87,7 @@ const RingHeartbeatTimeout = time.Minute
+ const RingNumTokens = 128
+ 
+ type distributorServer struct {
++	*services.BasicService
+ 	clientPool *ringclient.Pool
+ 	ring       *ring.Ring
+ 	log        log.Logger
+diff --git a/pkg/storage/unified/sql/service.go b/pkg/storage/unified/sql/service.go
+index 492948c6f6e0..2991ff39e538 100644
+--- a/pkg/storage/unified/sql/service.go
++++ b/pkg/storage/unified/sql/service.go
+@@ -16,6 +16,7 @@ import (
+ 	"go.opentelemetry.io/otel"
+ 	"go.opentelemetry.io/otel/attribute"
+ 	"go.opentelemetry.io/otel/trace"
++	"google.golang.org/grpc"
+ 	"google.golang.org/grpc/health/grpc_health_v1"
+ 
+ 	"github.com/grafana/authlib/grpcutils"
+@@ -29,26 +30,17 @@ import (
+ 	"github.com/grafana/grafana/pkg/services/authz"
+ 	"github.com/grafana/grafana/pkg/services/featuremgmt"
+ 	"github.com/grafana/grafana/pkg/services/grpcserver"
+-	"github.com/grafana/grafana/pkg/services/grpcserver/interceptors"
+ 	"github.com/grafana/grafana/pkg/setting"
+ 	"github.com/grafana/grafana/pkg/storage/unified/resource"
+-	"github.com/grafana/grafana/pkg/storage/unified/resource/grpc"
+ 	"github.com/grafana/grafana/pkg/storage/unified/resourcepb"
+ 	"github.com/grafana/grafana/pkg/storage/unified/search"
+ 	"github.com/grafana/grafana/pkg/util/scheduler"
+ )
+ 
+ var (
+-	_ UnifiedStorageGrpcService = (*service)(nil)
++	_ resource.UnifiedStorageGrpcService = (*service)(nil)
+ )
+ 
+-type UnifiedStorageGrpcService interface {
+-	services.NamedService
+-
+-	// Return the address where this service is running
+-	GetAddress() string
+-}
+-
+ type service struct {
+ 	*services.BasicService
+ 
+@@ -65,9 +57,7 @@ type service struct {
+ 	db            infraDB.DB
+ 	log           log.Logger
+ 	reg           prometheus.Registerer
+-	handler       grpcserver.Provider
+ 	tracing       trace.Tracer
+-	authenticator func(ctx context.Context) (context.Context, error)
+ 
+ 	// -- Storage Services
+ 	queue          QOSEnqueueDequeuer
+@@ -95,7 +85,7 @@ func ProvideSearchGRPCService(cfg *setting.Cfg,
+ 	memberlistKVConfig kv.Config,
+ 	httpServerRouter *mux.Router,
+ 	backend resource.StorageBackend,
+-) (UnifiedStorageGrpcService, error) {
++) (resource.UnifiedStorageGrpcService, error) {
+ 	s := newService(cfg, features, db, log, reg, otel.Tracer("unified-storage"), docBuilders, nil, indexMetrics, searchRing, backend, nil)
+ 	s.searchStandalone = true
+ 	if cfg.EnableSharding {
+@@ -125,7 +115,7 @@ func ProvideUnifiedStorageGrpcService(cfg *setting.Cfg,
+ 	httpServerRouter *mux.Router,
+ 	backend resource.StorageBackend,
+ 	searchClient resourcepb.ResourceIndexClient,
+-) (UnifiedStorageGrpcService, error) {
++) (resource.UnifiedStorageGrpcService, error) {
+ 	s := newService(cfg, features, db, log, reg, otel.Tracer("unified-storage"), docBuilders, storageMetrics, indexMetrics, searchRing, backend, searchClient)
+ 
+ 	// TODO: move to standalone search once we only use sharding in search servers
+@@ -178,18 +168,10 @@ func newService(
+ 	backend resource.StorageBackend,
+ 	searchClient resourcepb.ResourceIndexClient,
+ ) *service {
+-	// FIXME: This is a temporary solution while we are migrating to the new authn interceptor
+-	// grpcutils.NewGrpcAuthenticator should be used instead.
+-	authn := NewAuthenticatorWithFallback(cfg, reg, tracer, func(ctx context.Context) (context.Context, error) {
+-		auth := grpc.Authenticator{Tracer: tracer}
+-		return auth.Authenticate(ctx)
+-	})
+-
+ 	return &service{
+ 		backend:            backend,
+ 		cfg:                cfg,
+ 		features:           features,
+-		authenticator:      authn,
+ 		tracing:            tracer,
+ 		db:                 db,
+ 		log:                log,
+@@ -302,6 +284,10 @@ func (s *service) OwnsIndex(key resource.NamespacedResource) (bool, error) {
+ }
+ 
+ func (s *service) starting(ctx context.Context) error {
++	if s.serverStopper == nil {
++		return fmt.Errorf("grpc services not registered, call RegisterGRPCServices before starting")
++	}
++
+ 	if s.subservicesMngr != nil {
+ 		s.subservicesWatcher.WatchManager(s.subservicesMngr)
+ 		if err := services.StartManagerAndAwaitHealthy(ctx, s.subservicesMngr); err != nil {
+@@ -309,6 +295,32 @@ func (s *service) starting(ctx context.Context) error {
+ 		}
+ 	}
+ 
++	// TODO: move to standalone mode once we use sharding in search servers
++	if s.cfg.EnableSharding {
++		s.log.Info("waiting until resource server is JOINING in the ring")
++		lfcCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ResourceServerJoinRingTimeout)
++		defer cancel()
++		if err := ring.WaitInstanceState(lfcCtx, s.searchRing, s.ringLifecycler.GetInstanceID(), ring.JOINING); err != nil {
++			return fmt.Errorf("error switching to JOINING in the ring: %s", err)
++		}
++		s.log.Info("resource server is JOINING in the ring")
++
++		if err := s.ringLifecycler.ChangeState(ctx, ring.ACTIVE); err != nil {
++			return fmt.Errorf("error switching to ACTIVE in the ring: %s", err)
++		}
++		s.log.Info("resource server is ACTIVE in the ring")
++	}
++
++	return nil
++}
++
++// RegisterGRPCServices creates the resource server and registers the gRPC services on the provided server.
++// This must be called before the service is started.
++func (s *service) RegisterGRPCServices(srv *grpc.Server) error {
++	if s.serverStopper != nil {
++		return fmt.Errorf("grpc services already registered")
++	}
++
+ 	authzClient, err := authz.ProvideStandaloneAuthZClient(s.cfg, s.features, s.tracing, s.reg)
+ 	if err != nil {
+ 		return err
+@@ -346,53 +358,11 @@ func (s *service) starting(ctx context.Context) error {
+ 		serverOptions.OverridesService = overridesSvc
+ 	}
+ 
+-	s.handler, err = grpcserver.ProvideService(s.cfg, s.features, interceptors.AuthenticatorFunc(s.authenticator), s.tracing, prometheus.DefaultRegisterer)
+-	if err != nil {
+-		return err
+-	}
+-
+-	// Create and register the server
+-	err = s.createAndRegisterServer(serverOptions)
+-	if err != nil {
+-		return err
+-	}
+-
+-	// TODO: move to standalone mode once we use sharding in search servers
+-	if s.cfg.EnableSharding {
+-		s.log.Info("waiting until resource server is JOINING in the ring")
+-		lfcCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ResourceServerJoinRingTimeout)
+-		defer cancel()
+-		if err := ring.WaitInstanceState(lfcCtx, s.searchRing, s.ringLifecycler.GetInstanceID(), ring.JOINING); err != nil {
+-			return fmt.Errorf("error switching to JOINING in the ring: %s", err)
+-		}
+-		s.log.Info("resource server is JOINING in the ring")
+-
+-		if err := s.ringLifecycler.ChangeState(ctx, ring.ACTIVE); err != nil {
+-			return fmt.Errorf("error switching to ACTIVE in the ring: %s", err)
+-		}
+-		s.log.Info("resource server is ACTIVE in the ring")
+-	}
+-
+-	return nil
+-}
+-
+-// GetAddress returns the address of the gRPC server.
+-func (s *service) GetAddress() string {
+-	return s.handler.GetAddress()
++	return s.createAndRegisterServer(srv, serverOptions)
+ }
+ 
+ func (s *service) running(ctx context.Context) error {
+-	serverErrCh := make(chan error, 1)
+-	go func() {
+-		serverErrCh <- s.handler.Run(ctx)
+-	}()
+-
+ 	select {
+-	case err := <-serverErrCh:
+-		if err != nil {
+-			return err
+-		}
+-		return nil
+ 	case err := <-s.subservicesWatcher.Chan():
+ 		return fmt.Errorf("subservice failure: %w", err)
+ 	case <-ctx.Done():
+@@ -407,12 +377,6 @@ func (s *service) running(ctx context.Context) error {
+ 			}
+ 		}
+ 
+-		// Now wait for the gRPC server to complete graceful shutdown.
+-		s.log.Info("Waiting for gRPC server to complete graceful shutdown")
+-		err := <-serverErrCh
+-		if err != nil {
+-			return err
+-		}
+ 		return nil
+ 	}
+ }
+@@ -532,33 +496,31 @@ func toLifecyclerConfig(cfg *setting.Cfg, logger log.Logger) (ring.BasicLifecycl
+ 	}, nil
+ }
+ 
+-func (s *service) createAndRegisterServer(opts ServerOptions) error {
++func (s *service) createAndRegisterServer(srv *grpc.Server, opts ServerOptions) error {
+ 	if s.searchStandalone {
+ 		server, err := NewSearchServer(opts)
+ 		if err != nil {
+ 			return err
+ 		}
+ 		s.serverStopper = server
+-		return s.registerSearchServer(server)
++		return s.registerSearchServer(srv, server)
+ 	}
+ 	server, err := NewResourceServer(opts)
+ 	if err != nil {
+ 		return err
+ 	}
+ 	s.serverStopper = server
+-	return s.registerUnifiedResourceServer(server)
++	return s.registerUnifiedResourceServer(srv, server)
+ }
+ 
+-func (s *service) registerSearchServer(server resource.SearchServer) error {
+-	srv := s.handler.GetServer()
++func (s *service) registerSearchServer(srv *grpc.Server, server resource.SearchServer) error {
+ 	resourcepb.RegisterResourceIndexServer(srv, server)
+ 	resourcepb.RegisterManagedObjectIndexServer(srv, server)
+ 	resourcepb.RegisterDiagnosticsServer(srv, server)
+-	return s.registerHealthAndReflection(server)
++	return s.registerHealthAndReflection(srv, server)
+ }
+ 
+-func (s *service) registerUnifiedResourceServer(server resource.ResourceServer) error {
+-	srv := s.handler.GetServer()
++func (s *service) registerUnifiedResourceServer(srv *grpc.Server, server resource.ResourceServer) error {
+ 	// Register storage services
+ 	resourcepb.RegisterResourceStoreServer(srv, server)
+ 	resourcepb.RegisterBulkStoreServer(srv, server)
+@@ -568,23 +530,18 @@ func (s *service) registerUnifiedResourceServer(server resource.ResourceServer)
+ 	// Register search services
+ 	resourcepb.RegisterResourceIndexServer(srv, server)
+ 	resourcepb.RegisterManagedObjectIndexServer(srv, server)
+-	return s.registerHealthAndReflection(server)
++	return s.registerHealthAndReflection(srv, server)
+ }
+ 
+ // registerHealthAndReflection registers the health check and reflection services on the gRPC server.
+-func (s *service) registerHealthAndReflection(healthChecker resourcepb.DiagnosticsServer) error {
++func (s *service) registerHealthAndReflection(srv *grpc.Server, healthChecker resourcepb.DiagnosticsServer) error {
+ 	healthService, err := resource.ProvideHealthService(healthChecker)
+ 	if err != nil {
+ 		return err
+ 	}
+ 
+-	grpc_health_v1.RegisterHealthServer(s.handler.GetServer(), healthService)
+-
+-	// register reflection service
+-	_, err = grpcserver.ProvideReflectionService(s.cfg, s.handler)
+-	if err != nil {
+-		return err
+-	}
++	grpc_health_v1.RegisterHealthServer(srv, healthService)
++	grpcserver.RegisterReflection(srv)
+ 
+ 	return nil
+ }
+diff --git a/pkg/storage/unified/sql/test/integration_test.go b/pkg/storage/unified/sql/test/integration_test.go
+index f52a5b62b94d..c4b6e64b584f 100644
+--- a/pkg/storage/unified/sql/test/integration_test.go
++++ b/pkg/storage/unified/sql/test/integration_test.go
+@@ -10,6 +10,7 @@ import (
+ 	"github.com/go-jose/go-jose/v4/jwt"
+ 	"github.com/prometheus/client_golang/prometheus"
+ 	"github.com/stretchr/testify/require"
++	"go.opentelemetry.io/otel"
+ 	"google.golang.org/grpc"
+ 
+ 	"github.com/grafana/authlib/authn"
+@@ -22,6 +23,7 @@ import (
+ 	"github.com/grafana/grafana/pkg/infra/log"
+ 	"github.com/grafana/grafana/pkg/infra/tracing"
+ 	"github.com/grafana/grafana/pkg/services/featuremgmt"
++	"github.com/grafana/grafana/pkg/services/grpcserver"
+ 	"github.com/grafana/grafana/pkg/setting"
+ 	"github.com/grafana/grafana/pkg/storage/unified"
+ 	"github.com/grafana/grafana/pkg/storage/unified/resource"
+@@ -203,8 +205,13 @@ func TestClientServer(t *testing.T) {
+ 
+ 	features := featuremgmt.WithFeatures()
+ 
++	grpcService, err := provideTestGRPCService(cfg, features, prometheus.NewPedanticRegistry())
++	require.NoError(t, err)
++
+ 	svc, err := sql.ProvideUnifiedStorageGrpcService(cfg, features, dbstore, nil, prometheus.NewPedanticRegistry(), nil, nil, nil, nil, kv.Config{}, nil, nil, nil)
+ 	require.NoError(t, err)
++	require.NoError(t, svc.RegisterGRPCServices(grpcService.GetServer()))
++	grpcService.StartListening()
+ 	var client resourcepb.ResourceStoreClient
+ 
+ 	clientCtx := types.WithAuthInfo(context.Background(), authn.NewAccessTokenAuthInfo(authn.Claims[authn.AccessTokenClaims]{
+@@ -215,13 +222,15 @@ func TestClientServer(t *testing.T) {
+ 	}))
+ 
+ 	t.Run("Start and stop service", func(t *testing.T) {
++		err = services.StartAndAwaitRunning(ctx, grpcService)
++		require.NoError(t, err)
+ 		err = services.StartAndAwaitRunning(ctx, svc)
+ 		require.NoError(t, err)
+-		require.NotEmpty(t, svc.GetAddress())
++		require.NotEmpty(t, grpcService.GetAddress())
+ 	})
+ 
+ 	t.Run("Create a client", func(t *testing.T) {
+-		conn, err := unified.GrpcConn(svc.GetAddress(), prometheus.NewPedanticRegistry())
++		conn, err := unified.GrpcConn(grpcService.GetAddress(), prometheus.NewPedanticRegistry())
+ 		require.NoError(t, err)
+ 		client, err = resource.NewRemoteResourceClient(tracing.NewNoopTracerService(), conn, conn, resource.RemoteResourceClientConfig{
+ 			Token:            "some-token",
+@@ -274,6 +283,16 @@ func resourceKey(name string) *resourcepb.ResourceKey {
+ 	}
+ }
+ 
++// provideTestGRPCService creates a gRPC service for testing purposes.
++func provideTestGRPCService(cfg *setting.Cfg, features featuremgmt.FeatureToggles, reg prometheus.Registerer) (*grpcserver.DSKitService, error) {
++	tracer := otel.Tracer("test-grpc-server")
++	handler, err := grpcserver.ProvideService(cfg, features, nil, tracer, reg)
++	if err != nil {
++		return nil, err
++	}
++	return grpcserver.ProvideDSKitService(handler, "test-grpc-server"), nil
++}
++
+ func TestIntegrationSearchClientServer(t *testing.T) {
+ 	testutil.SkipIntegrationTestInShortMode(t)
+ 
+@@ -296,8 +315,13 @@ func TestIntegrationSearchClientServer(t *testing.T) {
+ 		},
+ 	}
+ 
++	grpcService, err := provideTestGRPCService(cfg, features, prometheus.NewPedanticRegistry())
++	require.NoError(t, err)
++
+ 	svc, err := sql.ProvideSearchGRPCService(cfg, features, dbstore, log.New("test"), prometheus.NewPedanticRegistry(), docBuilders, nil, nil, kv.Config{}, nil, nil)
+ 	require.NoError(t, err)
++	require.NoError(t, svc.RegisterGRPCServices(grpcService.GetServer()))
++	grpcService.StartListening()
+ 
+ 	var client resource.SearchClient
+ 	// Use identity.WithRequester to set up proper auth context for gRPC client interceptors
+@@ -312,13 +336,15 @@ func TestIntegrationSearchClientServer(t *testing.T) {
+ 	})
+ 
+ 	t.Run("Start service", func(t *testing.T) {
++		err = services.StartAndAwaitRunning(ctx, grpcService)
++		require.NoError(t, err)
+ 		err = services.StartAndAwaitRunning(ctx, svc)
+ 		require.NoError(t, err)
+-		require.NotEmpty(t, svc.GetAddress())
++		require.NotEmpty(t, grpcService.GetAddress())
+ 	})
+ 
+ 	t.Run("Create client", func(t *testing.T) {
+-		conn, err := unified.GrpcConn(svc.GetAddress(), prometheus.NewPedanticRegistry())
++		conn, err := unified.GrpcConn(grpcService.GetAddress(), prometheus.NewPedanticRegistry())
+ 		require.NoError(t, err)
+ 		client = newTestSearchClient(conn)
+ 	})
+diff --git a/pkg/tests/testinfra/testinfra.go b/pkg/tests/testinfra/testinfra.go
+index a2bad1303043..189a18a01bd1 100644
+--- a/pkg/tests/testinfra/testinfra.go
++++ b/pkg/tests/testinfra/testinfra.go
+@@ -15,6 +15,7 @@ import (
+ 	"github.com/prometheus/client_golang/prometheus"
+ 	"github.com/stretchr/testify/assert"
+ 	"github.com/stretchr/testify/require"
++	"go.opentelemetry.io/otel"
+ 	"gopkg.in/ini.v1"
+ 
+ 	"github.com/grafana/grafana/pkg/configprovider"
+@@ -31,6 +32,7 @@ import (
+ 	"github.com/grafana/grafana/pkg/infra/tracing"
+ 	"github.com/grafana/grafana/pkg/server"
+ 	"github.com/grafana/grafana/pkg/services/apiserver/options"
++	"github.com/grafana/grafana/pkg/services/grpcserver"
+ 	"github.com/grafana/grafana/pkg/services/org"
+ 	"github.com/grafana/grafana/pkg/services/org/orgimpl"
+ 	"github.com/grafana/grafana/pkg/services/quota/quotaimpl"
+@@ -38,6 +40,7 @@ import (
+ 	"github.com/grafana/grafana/pkg/services/user"
+ 	"github.com/grafana/grafana/pkg/services/user/userimpl"
+ 	"github.com/grafana/grafana/pkg/setting"
++	"github.com/grafana/grafana/pkg/storage/unified/resource"
+ 	"github.com/grafana/grafana/pkg/storage/unified/sql"
+ )
+ 
+@@ -134,11 +137,19 @@ func StartGrafanaEnvWithDB(t *testing.T, grafDir, cfgPath string) (string, *serv
+ 	})
+ 
+ 	// UnifiedStorageOverGRPC
+-	var storage sql.UnifiedStorageGrpcService
++	var storage resource.UnifiedStorageGrpcService
++	var grpcService *grpcserver.DSKitService
+ 	if runstore {
++		tracer := otel.Tracer("test-grpc-server")
++		handler, grpcErr := grpcserver.ProvideService(env.Cfg, env.FeatureToggles, nil, tracer, prometheus.NewPedanticRegistry())
++		require.NoError(t, grpcErr)
++		grpcService = grpcserver.ProvideDSKitService(handler, "test-grpc-server")
++
+ 		storage, err = sql.ProvideUnifiedStorageGrpcService(env.Cfg, env.FeatureToggles, env.SQLStore,
+ 			env.Cfg.Logger, prometheus.NewPedanticRegistry(), nil, nil, nil, nil, kv.Config{}, nil, nil, nil)
+ 		require.NoError(t, err)
++		require.NoError(t, storage.RegisterGRPCServices(grpcService.GetServer()))
++		grpcService.StartListening()
+ 		ctx := context.Background()
+ 		err = storage.StartAsync(ctx)
+ 		require.NoError(t, err)
+@@ -146,7 +157,7 @@ func StartGrafanaEnvWithDB(t *testing.T, grafDir, cfgPath string) (string, *serv
+ 		require.NoError(t, err)
+ 
+ 		require.NoError(t, err)
+-		t.Logf("Unified storage running on %s", storage.GetAddress())
++		t.Logf("Unified storage running on %s", grpcService.GetAddress())
+ 	}
+ 
+ 	go func() {
+@@ -162,6 +173,9 @@ func StartGrafanaEnvWithDB(t *testing.T, grafDir, cfgPath string) (string, *serv
+ 		if storage != nil {
+ 			storage.StopAsync()
+ 		}
++		if grpcService != nil {
++			grpcService.StopAsync()
++		}
+ 	})
+ 
+ 	// Wait for Grafana to be ready

@@ -1,0 +1,929 @@
+diff --git a/framework/e2e/test_serverapp_heartbeat.py b/framework/e2e/test_serverapp_heartbeat.py
+index 3d234adea8b3..6bbecc3e4da9 100644
+--- a/framework/e2e/test_serverapp_heartbeat.py
++++ b/framework/e2e/test_serverapp_heartbeat.py
+@@ -10,18 +10,13 @@
+     HEARTBEAT_DEFAULT_INTERVAL,
+     HEARTBEAT_PATIENCE,
+     SERVERAPPIO_API_DEFAULT_CLIENT_ADDRESS,
+-    SIMULATIONIO_API_DEFAULT_CLIENT_ADDRESS,
+     Status,
+     SubStatus,
+ )
+ 
+ use_sim = sys.argv[1] == "simulation" if len(sys.argv) > 1 else False
+ plugin_type_arg = "simulation" if use_sim else "serverapp"
+-address_arg = (
+-    SIMULATIONIO_API_DEFAULT_CLIENT_ADDRESS
+-    if use_sim
+-    else SERVERAPPIO_API_DEFAULT_CLIENT_ADDRESS
+-)
++address_arg = SERVERAPPIO_API_DEFAULT_CLIENT_ADDRESS
+ app_cmd = "flwr-simulation" if use_sim else "flwr-serverapp"
+ 
+ 
+diff --git a/framework/py/flwr/cli/constant.py b/framework/py/flwr/cli/constant.py
+index df6c3cac57e7..bd19e8e52a19 100644
+--- a/framework/py/flwr/cli/constant.py
++++ b/framework/py/flwr/cli/constant.py
+@@ -119,11 +119,9 @@ class SimulationBackendConfigTomlKey:
+ 
+ # Local SuperLink configuration
+ LOCAL_CONTROL_API_PORT = os.environ.get("FLWR_LOCAL_CONTROL_API_PORT", "39093")
+-LOCAL_SIMULATIONIO_API_PORT = os.environ.get(
+-    "FLWR_LOCAL_SIMULATIONIO_API_PORT", "39094"
+-)
++LOCAL_SERVERAPPIO_API_PORT = os.environ.get("FLWR_LOCAL_SERVERAPPIO_API_PORT", "39094")
+ LOCAL_CONTROL_API_ADDRESS = f"127.0.0.1:{LOCAL_CONTROL_API_PORT}"
+-LOCAL_SIMULATIONIO_API_ADDRESS = f"127.0.0.1:{LOCAL_SIMULATIONIO_API_PORT}"
++LOCAL_SERVERAPPIO_API_ADDRESS = f"127.0.0.1:{LOCAL_SERVERAPPIO_API_PORT}"
+ LOCAL_SUPERLINK_STARTUP_TIMEOUT = 15.0
+ CONTROL_API_PROBE_TIMEOUT = 0.4
+ CONTROL_API_PROBE_INTERVAL = 0.2
+diff --git a/framework/py/flwr/cli/local_superlink.py b/framework/py/flwr/cli/local_superlink.py
+index 381de9c00cf6..e9102e2cbe03 100644
+--- a/framework/py/flwr/cli/local_superlink.py
++++ b/framework/py/flwr/cli/local_superlink.py
+@@ -33,7 +33,7 @@
+     CONTROL_API_PROBE_INTERVAL,
+     CONTROL_API_PROBE_TIMEOUT,
+     LOCAL_CONTROL_API_ADDRESS,
+-    LOCAL_SIMULATIONIO_API_ADDRESS,
++    LOCAL_SERVERAPPIO_API_ADDRESS,
+     LOCAL_SUPERLINK_STARTUP_TIMEOUT,
+ )
+ from .typing import SuperLinkConnection
+@@ -110,8 +110,8 @@ def _start_local_superlink() -> None:
+         ISOLATION_MODE_SUBPROCESS,
+         "--control-api-address",
+         LOCAL_CONTROL_API_ADDRESS,
+-        "--simulationio-api-address",
+-        LOCAL_SIMULATIONIO_API_ADDRESS,
++        "--serverappio-api-address",
++        LOCAL_SERVERAPPIO_API_ADDRESS,
+         "--database",
+         str(database_path),
+         "--storage-dir",
+diff --git a/framework/py/flwr/common/logger.py b/framework/py/flwr/common/logger.py
+index 0f3834110161..7446bf7831e9 100644
+--- a/framework/py/flwr/common/logger.py
++++ b/framework/py/flwr/common/logger.py
+@@ -36,7 +36,6 @@
+ from flwr.proto.log_pb2 import PushLogsRequest  # pylint: disable=E0611
+ from flwr.proto.node_pb2 import Node  # pylint: disable=E0611
+ from flwr.proto.serverappio_pb2_grpc import ServerAppIoStub  # pylint: disable=E0611
+-from flwr.proto.simulationio_pb2_grpc import SimulationIoStub  # pylint: disable=E0611
+ 
+ from .constant import LOG_UPLOAD_INTERVAL
+ 
+@@ -427,7 +426,7 @@ def start_log_uploader(
+     log_queue: Queue[str | None],
+     node_id: int,
+     run_id: int,
+-    stub: ServerAppIoStub | SimulationIoStub,
++    stub: ServerAppIoStub,
+ ) -> threading.Thread:
+     """Start the log uploader thread and return it."""
+     thread = threading.Thread(
+diff --git a/framework/py/flwr/common/retry_invoker.py b/framework/py/flwr/common/retry_invoker.py
+index dcdc80ceb415..deb7469e2854 100644
+--- a/framework/py/flwr/common/retry_invoker.py
++++ b/framework/py/flwr/common/retry_invoker.py
+@@ -33,7 +33,6 @@
+ from flwr.proto.clientappio_pb2_grpc import ClientAppIoStub
+ from flwr.proto.fleet_pb2_grpc import FleetStub
+ from flwr.proto.serverappio_pb2_grpc import ServerAppIoStub
+-from flwr.proto.simulationio_pb2_grpc import SimulationIoStub
+ 
+ 
+ def exponential(
+@@ -395,9 +394,7 @@ def _wait(wait_time: float) -> None:
+ 
+ 
+ def wrap_stub(
+-    stub: (
+-        ServerAppIoStub | ClientAppIoStub | SimulationIoStub | FleetStub | GrpcAdapter
+-    ),
++    stub: ServerAppIoStub | ClientAppIoStub | FleetStub | GrpcAdapter,
+     retry_invoker: RetryInvoker,
+ ) -> None:
+     """Wrap a gRPC stub with a retry invoker."""
+diff --git a/framework/py/flwr/server/app.py b/framework/py/flwr/server/app.py
+index 650a6362bd25..1e4955c2694d 100644
+--- a/framework/py/flwr/server/app.py
++++ b/framework/py/flwr/server/app.py
+@@ -41,7 +41,6 @@
+     ISOLATION_MODE_PROCESS,
+     ISOLATION_MODE_SUBPROCESS,
+     SERVERAPPIO_API_DEFAULT_SERVER_ADDRESS,
+-    SIMULATIONIO_API_DEFAULT_SERVER_ADDRESS,
+     TRANSPORT_TYPE_GRPC_ADAPTER,
+     TRANSPORT_TYPE_GRPC_RERE,
+     TRANSPORT_TYPE_REST,
+@@ -83,7 +82,6 @@
+ )
+ from .superlink.linkstate import LinkStateFactory
+ from .superlink.serverappio.serverappio_grpc import run_serverappio_api_grpc
+-from .superlink.simulation.simulationio_grpc import run_simulationio_api_grpc
+ 
+ BASE_DIR = get_flwr_home() / "superlink" / "ffs"
+ P = TypeVar("P", ControlAuthnPlugin, ControlAuthzPlugin)
+@@ -176,8 +174,8 @@ def run_superlink() -> None:
+         flwr_exit(
+             ExitCode.SUPERLINK_INVALID_ARGS,
+             "The arguments `--executor`, `--executor-dir`, and `--executor-config` are "
+-            "deprecated and will be removed in a future release. To run SuperLink with "
+-            "the SimulationIo API, please use `--simulation`.",
++            "deprecated and will be removed in a future release. To run SuperLink in "
++            "simulation mode, please use `--simulation`.",
+         )
+ 
+     # Detect if both Control API and Exec API addresses were set explicitly
+@@ -211,7 +209,6 @@ def run_superlink() -> None:
+     # Parse IP addresses
+     serverappio_address, _, _ = _format_address(args.serverappio_api_address)
+     control_address, _, _ = _format_address(args.control_api_address)
+-    simulationio_address, _, _ = _format_address(args.simulationio_api_address)
+     health_server_address = None
+     if args.health_server_address is not None:
+         health_server_address, _, _ = _format_address(args.health_server_address)
+@@ -271,7 +268,7 @@ def run_superlink() -> None:
+         if args.simulation:
+             log(
+                 WARN,
+-                "SuperNode authentication is not applicable with the simulation, "
++                "SuperNode authentication is not applicable with the simulation "
+                 "runtime as no SuperNodes can connect to this SuperLink. "
+                 "Proceeding...",
+             )
+@@ -327,26 +324,17 @@ def run_superlink() -> None:
+     grpc_servers = [control_server]
+     bckg_threads: list[threading.Thread] = []
+ 
+-    if is_simulation:
+-        simulationio_server: grpc.Server = run_simulationio_api_grpc(
+-            address=simulationio_address,
+-            state_factory=state_factory,
+-            ffs_factory=ffs_factory,
+-            certificates=None,  # SimulationAppIo API doesn't support SSL yet
+-        )
+-        grpc_servers.append(simulationio_server)
+-
+-    else:
+-        # Start ServerAppIo API
+-        serverappio_server: grpc.Server = run_serverappio_api_grpc(
+-            address=serverappio_address,
+-            state_factory=state_factory,
+-            ffs_factory=ffs_factory,
+-            objectstore_factory=objectstore_factory,
+-            certificates=None,  # ServerAppIo API doesn't support SSL yet
+-        )
+-        grpc_servers.append(serverappio_server)
++    # Start ServerAppIo API for both deployment and simulation runtimes.
++    serverappio_server: grpc.Server = run_serverappio_api_grpc(
++        address=serverappio_address,
++        state_factory=state_factory,
++        ffs_factory=ffs_factory,
++        objectstore_factory=objectstore_factory,
++        certificates=None,  # ServerAppIo API doesn't support SSL yet
++    )
++    grpc_servers.append(serverappio_server)
+ 
++    if not is_simulation:
+         # Start Fleet API
+         if not args.fleet_api_address:
+             if args.fleet_api_type in [
+@@ -427,9 +415,7 @@ def run_superlink() -> None:
+             raise ValueError(f"Unknown fleet_api_type: {args.fleet_api_type}")
+ 
+     if args.isolation == ISOLATION_MODE_SUBPROCESS:
+-        appio_address = resolve_bind_address(
+-            simulationio_address if is_simulation else serverappio_address
+-        )
++        appio_address = resolve_bind_address(serverappio_address)
+         command = ["flower-superexec", "--insecure"]
+         command += ["--appio-api-address", appio_address]
+         command += [
+@@ -684,7 +670,6 @@ def _parse_args_run_superlink() -> argparse.ArgumentParser:
+     _add_args_serverappio_api(parser=parser)
+     _add_args_fleet_api(parser=parser)
+     _add_args_control_api(parser=parser)
+-    _add_args_simulationio_api(parser=parser)
+     add_args_health(parser=parser)
+ 
+     return parser
+@@ -777,8 +762,11 @@ def _add_args_common(parser: argparse.ArgumentParser) -> None:
+ def _add_args_serverappio_api(parser: argparse.ArgumentParser) -> None:
+     parser.add_argument(
+         "--serverappio-api-address",
++        "--simulationio-api-address",
++        dest="serverappio_api_address",
+         default=SERVERAPPIO_API_DEFAULT_SERVER_ADDRESS,
+         help="ServerAppIo API (gRPC) server address (IPv4, IPv6, or a domain name). "
++        "`--simulationio-api-address` is accepted as a deprecated alias. "
+         f"By default, it is set to {SERVERAPPIO_API_DEFAULT_SERVER_ADDRESS}.",
+     )
+ 
+@@ -848,15 +836,6 @@ def _add_args_control_api(parser: argparse.ArgumentParser) -> None:
+         "--simulation",
+         action="store_true",
+         default=False,
+-        help="Launch the SimulationIo API server in place of "
+-        "the ServerAppIo API server.",
+-    )
+-
+-
+-def _add_args_simulationio_api(parser: argparse.ArgumentParser) -> None:
+-    parser.add_argument(
+-        "--simulationio-api-address",
+-        default=SIMULATIONIO_API_DEFAULT_SERVER_ADDRESS,
+-        help="SimulationIo API (gRPC) server address (IPv4, IPv6, or a domain name)."
+-        f"By default, it is set to {SIMULATIONIO_API_DEFAULT_SERVER_ADDRESS}.",
++        help="Enable simulation runtime behavior. The SuperLink always serves the "
++        "ServerAppIo API.",
+     )
+diff --git a/framework/py/flwr/server/superlink/simulation/__init__.py b/framework/py/flwr/server/superlink/simulation/__init__.py
+index 30bc78c097e1..455e830e861d 100644
+--- a/framework/py/flwr/server/superlink/simulation/__init__.py
++++ b/framework/py/flwr/server/superlink/simulation/__init__.py
+@@ -12,4 +12,4 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ # ==============================================================================
+-"""Flower SimulationIo service."""
++"""Flower simulation service compatibility helpers."""
+diff --git a/framework/py/flwr/server/superlink/simulation/simulation_servicer_test.py b/framework/py/flwr/server/superlink/simulation/simulation_servicer_test.py
+index 5fa2c5af5029..f90072dfe2e9 100644
+--- a/framework/py/flwr/server/superlink/simulation/simulation_servicer_test.py
++++ b/framework/py/flwr/server/superlink/simulation/simulation_servicer_test.py
+@@ -12,7 +12,7 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ # ==============================================================================
+-"""SimulationIoServicer tests."""
++"""Simulation runtime tests served through ServerAppIo."""
+ 
+ 
+ import tempfile
+@@ -23,7 +23,7 @@
+ from parameterized import parameterized
+ 
+ from flwr.common import ConfigRecord, Context
+-from flwr.common.constant import SIMULATIONIO_API_DEFAULT_SERVER_ADDRESS, Status
++from flwr.common.constant import Status
+ from flwr.common.serde import context_to_proto, run_status_to_proto
+ from flwr.common.serde_test import RecordMaker
+ from flwr.common.typing import RunStatus
+@@ -40,16 +40,18 @@
+     UpdateRunStatusResponse,
+ )
+ from flwr.server.superlink.linkstate.linkstate_factory import LinkStateFactory
+-from flwr.server.superlink.simulation.simulationio_grpc import run_simulationio_api_grpc
++from flwr.server.superlink.serverappio.serverappio_grpc import run_serverappio_api_grpc
+ from flwr.server.superlink.utils import _STATUS_TO_MSG
+ from flwr.supercore.constant import FLWR_IN_MEMORY_DB_NAME, NOOP_FEDERATION
+ from flwr.supercore.ffs import FfsFactory
+ from flwr.supercore.object_store import ObjectStoreFactory
+ from flwr.superlink.federation import NoOpFederationManager
+ 
++TEST_SERVERAPPIO_ADDRESS = "0.0.0.0:9096"
++
+ 
+ class TestSimulationIoServicer(unittest.TestCase):  # pylint: disable=R0902
+-    """SimulationIoServicer tests for allowed RunStatuses."""
++    """Simulation runtime tests for shared ServerAppIo endpoints."""
+ 
+     def setUp(self) -> None:
+         """Initialize mock stub and server interceptor."""
+@@ -66,26 +68,27 @@ def setUp(self) -> None:
+ 
+         self.status_to_msg = _STATUS_TO_MSG
+ 
+-        self._server: grpc.Server = run_simulationio_api_grpc(
+-            SIMULATIONIO_API_DEFAULT_SERVER_ADDRESS,
++        self._server: grpc.Server = run_serverappio_api_grpc(
++            TEST_SERVERAPPIO_ADDRESS,
+             state_factory,
+             ffs_factory,
++            ObjectStoreFactory(),
+             None,
+         )
+ 
+         self._channel = grpc.insecure_channel("localhost:9096")
+         self._push_simulation_outputs = self._channel.unary_unary(
+-            "/flwr.proto.SimulationIo/PushAppOutputs",
++            "/flwr.proto.ServerAppIo/PushAppOutputs",
+             request_serializer=PushAppOutputsRequest.SerializeToString,
+             response_deserializer=PushAppOutputsResponse.FromString,
+         )
+         self._update_run_status = self._channel.unary_unary(
+-            "/flwr.proto.SimulationIo/UpdateRunStatus",
++            "/flwr.proto.ServerAppIo/UpdateRunStatus",
+             request_serializer=UpdateRunStatusRequest.SerializeToString,
+             response_deserializer=UpdateRunStatusResponse.FromString,
+         )
+         self._send_app_heartbeat = self._channel.unary_unary(
+-            "/flwr.proto.SimulationIo/SendAppHeartbeat",
++            "/flwr.proto.ServerAppIo/SendAppHeartbeat",
+             request_serializer=SendAppHeartbeatRequest.SerializeToString,
+             response_deserializer=SendAppHeartbeatResponse.FromString,
+         )
+diff --git a/framework/py/flwr/server/superlink/simulation/simulationio_grpc.py b/framework/py/flwr/server/superlink/simulation/simulationio_grpc.py
+index b9ae2c651ccf..8b7f670296a3 100644
+--- a/framework/py/flwr/server/superlink/simulation/simulationio_grpc.py
++++ b/framework/py/flwr/server/superlink/simulation/simulationio_grpc.py
+@@ -12,23 +12,14 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ # ==============================================================================
+-"""SimulationIo gRPC API."""
+-
+-
+-from logging import INFO
++"""Compatibility helper for simulation workloads using ServerAppIo."""
+ 
+ import grpc
+ 
+-from flwr.common import GRPC_MAX_MESSAGE_LENGTH
+-from flwr.common.grpc import generic_create_grpc_server
+-from flwr.common.logger import log
+-from flwr.proto.simulationio_pb2_grpc import (  # pylint: disable=E0611
+-    add_SimulationIoServicer_to_server,
+-)
+ from flwr.server.superlink.linkstate import LinkStateFactory
++from flwr.server.superlink.serverappio.serverappio_grpc import run_serverappio_api_grpc
+ from flwr.supercore.ffs import FfsFactory
+-
+-from .simulationio_servicer import SimulationIoServicer
++from flwr.supercore.object_store import ObjectStoreFactory
+ 
+ 
+ def run_simulationio_api_grpc(
+@@ -36,29 +27,13 @@ def run_simulationio_api_grpc(
+     state_factory: LinkStateFactory,
+     ffs_factory: FfsFactory,
+     certificates: tuple[bytes, bytes, bytes] | None,
++    objectstore_factory: ObjectStoreFactory | None = None,
+ ) -> grpc.Server:
+-    """Run SimulationIo API (gRPC, request-response)."""
+-    # Create SimulationIo API gRPC server
+-    simulationio_servicer: grpc.Server = SimulationIoServicer(
++    """Run the ServerAppIo API on the simulation address for compatibility."""
++    return run_serverappio_api_grpc(
++        address=address,
+         state_factory=state_factory,
+         ffs_factory=ffs_factory,
+-    )
+-    simulationio_add_servicer_to_server_fn = add_SimulationIoServicer_to_server
+-    simulationio_grpc_server = generic_create_grpc_server(
+-        servicer_and_add_fn=(
+-            simulationio_servicer,
+-            simulationio_add_servicer_to_server_fn,
+-        ),
+-        server_address=address,
+-        max_message_length=GRPC_MAX_MESSAGE_LENGTH,
++        objectstore_factory=objectstore_factory or ObjectStoreFactory(),
+         certificates=certificates,
+     )
+-
+-    log(
+-        INFO,
+-        "Flower Simulation Engine: Starting SimulationIo API on %s",
+-        address,
+-    )
+-    simulationio_grpc_server.start()
+-
+-    return simulationio_grpc_server
+diff --git a/framework/py/flwr/server/superlink/simulation/simulationio_servicer.py b/framework/py/flwr/server/superlink/simulation/simulationio_servicer.py
+index de43e54feeac..94fa9d15eb14 100644
+--- a/framework/py/flwr/server/superlink/simulation/simulationio_servicer.py
++++ b/framework/py/flwr/server/superlink/simulation/simulationio_servicer.py
+@@ -12,260 +12,25 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ # ==============================================================================
+-"""SimulationIo API servicer."""
++"""Compatibility servicer for simulation workloads using ServerAppIo."""
+ 
+-
+-import threading
+-from logging import DEBUG, INFO
+-
+-import grpc
+-from grpc import ServicerContext
+-
+-from flwr.common.constant import Status
+-from flwr.common.logger import log
+-from flwr.common.serde import (
+-    config_record_to_proto,
+-    context_from_proto,
+-    context_to_proto,
+-    fab_to_proto,
+-    run_status_from_proto,
+-    run_to_proto,
+-)
+-from flwr.common.typing import Fab, RunStatus
+-from flwr.proto import simulationio_pb2_grpc
+-from flwr.proto.appio_pb2 import (  # pylint: disable=E0611
+-    ListAppsToLaunchRequest,
+-    ListAppsToLaunchResponse,
+-    PullAppInputsRequest,
+-    PullAppInputsResponse,
+-    PushAppOutputsRequest,
+-    PushAppOutputsResponse,
+-    RequestTokenRequest,
+-    RequestTokenResponse,
+-)
+-from flwr.proto.heartbeat_pb2 import (  # pylint: disable=E0611
+-    SendAppHeartbeatRequest,
+-    SendAppHeartbeatResponse,
+-)
+-from flwr.proto.log_pb2 import (  # pylint: disable=E0611
+-    PushLogsRequest,
+-    PushLogsResponse,
+-)
+-from flwr.proto.run_pb2 import (  # pylint: disable=E0611
+-    GetFederationOptionsRequest,
+-    GetFederationOptionsResponse,
+-    GetRunRequest,
+-    GetRunResponse,
+-    UpdateRunStatusRequest,
+-    UpdateRunStatusResponse,
+-)
+ from flwr.server.superlink.linkstate import LinkStateFactory
+-from flwr.server.superlink.utils import abort_if
++from flwr.server.superlink.serverappio.serverappio_servicer import ServerAppIoServicer
+ from flwr.supercore.ffs import FfsFactory
++from flwr.supercore.object_store import ObjectStoreFactory
+ 
+ 
+-class SimulationIoServicer(simulationio_pb2_grpc.SimulationIoServicer):
+-    """SimulationIo API servicer."""
++class SimulationIoServicer(ServerAppIoServicer):
++    """Compatibility alias for the ServerAppIo servicer."""
+ 
+     def __init__(
+-        self, state_factory: LinkStateFactory, ffs_factory: FfsFactory
+-    ) -> None:
+-        self.state_factory = state_factory
+-        self.ffs_factory = ffs_factory
+-        self.lock = threading.RLock()
+-
+-    def ListAppsToLaunch(
+         self,
+-        request: ListAppsToLaunchRequest,
+-        context: grpc.ServicerContext,
+-    ) -> ListAppsToLaunchResponse:
+-        """Get run IDs with pending messages."""
+-        log(DEBUG, "SimulationIoServicer.ListAppsToLaunch")
+-
+-        # Initialize state connection
+-        state = self.state_factory.state()
+-
+-        # Get IDs of runs in pending status
+-        pending_run_ids = [
+-            run.run_id for run in state.get_run_info(statuses=[Status.PENDING])
+-        ]
+-
+-        # Return run IDs
+-        return ListAppsToLaunchResponse(run_ids=pending_run_ids)
+-
+-    def RequestToken(
+-        self, request: RequestTokenRequest, context: grpc.ServicerContext
+-    ) -> RequestTokenResponse:
+-        """Request token."""
+-        log(DEBUG, "SimulationIoServicer.RequestToken")
+-
+-        # Initialize state connection
+-        state = self.state_factory.state()
+-
+-        # Attempt to create a token for the provided run ID
+-        token = state.create_token(request.run_id)
+-
+-        # Transition the run to STARTING if token creation was successful
+-        if token:
+-            state.update_run_status(
+-                run_id=request.run_id,
+-                new_status=RunStatus(Status.STARTING, "", ""),
+-            )
+-
+-        # Return the token
+-        return RequestTokenResponse(token=token or "")
+-
+-    def GetRun(
+-        self, request: GetRunRequest, context: grpc.ServicerContext
+-    ) -> GetRunResponse:
+-        """Get run information."""
+-        log(DEBUG, "SimulationIoServicer.GetRun")
+-
+-        # Init state
+-        state = self.state_factory.state()
+-
+-        # Retrieve run information
+-        runs = state.get_run_info(run_ids=[request.run_id])
+-
+-        if not runs:
+-            return GetRunResponse()
+-
+-        return GetRunResponse(run=run_to_proto(runs[0]))
+-
+-    def PullAppInputs(
+-        self, request: PullAppInputsRequest, context: ServicerContext
+-    ) -> PullAppInputsResponse:
+-        """Pull SimultionIo process inputs."""
+-        log(DEBUG, "SimultionIoServicer.SimultionIoInputs")
+-        # Init access to LinkState and Ffs
+-        state = self.state_factory.state()
+-        ffs = self.ffs_factory.ffs()
+-
+-        # Validate the token
+-        run_id = self._verify_token(request.token, context)
+-
+-        # Lock access to LinkState, preventing obtaining the same pending run_id
+-        with self.lock:
+-            # Retrieve Context, Run and Fab for the run_id
+-            serverapp_ctxt = state.get_serverapp_context(run_id)
+-            runs = state.get_run_info(run_ids=[run_id])
+-            run = runs[0] if runs else None
+-            fab = None
+-            if run and run.fab_hash:
+-                if result := ffs.get(run.fab_hash):
+-                    fab = Fab(run.fab_hash, result[0], result[1])
+-            if run and fab and serverapp_ctxt:
+-                # Update run status to RUNNING
+-                if state.update_run_status(run_id, RunStatus(Status.RUNNING, "", "")):
+-                    log(INFO, "Starting run %d", run_id)
+-                    return PullAppInputsResponse(
+-                        context=context_to_proto(serverapp_ctxt),
+-                        run=run_to_proto(run),
+-                        fab=fab_to_proto(fab),
+-                    )
+-
+-        # Raise an exception if the Run or Fab is not found,
+-        # or if the status cannot be updated to RUNNING
+-        context.abort(
+-            grpc.StatusCode.FAILED_PRECONDITION,
+-            f"Failed to start run {run_id}",
+-        )
+-        raise RuntimeError("Unreachable code")  # for mypy
+-
+-    def PushAppOutputs(
+-        self, request: PushAppOutputsRequest, context: ServicerContext
+-    ) -> PushAppOutputsResponse:
+-        """Push Simulation process outputs."""
+-        log(DEBUG, "SimultionIoServicer.PushAppOutputs")
+-
+-        # Validate the token
+-        run_id = self._verify_token(request.token, context)
+-
+-        # Init access to LinkState
+-        state = self.state_factory.state()
+-
+-        # Abort if the run is not running
+-        abort_if(
+-            request.run_id,
+-            [Status.PENDING, Status.STARTING, Status.FINISHED],
+-            state,
+-            None,
+-            context,
+-        )
+-
+-        state.set_serverapp_context(request.run_id, context_from_proto(request.context))
+-
+-        # Remove the token
+-        state.delete_token(run_id)
+-        return PushAppOutputsResponse()
+-
+-    def UpdateRunStatus(
+-        self, request: UpdateRunStatusRequest, context: grpc.ServicerContext
+-    ) -> UpdateRunStatusResponse:
+-        """Update the status of a run."""
+-        log(DEBUG, "SimultionIoServicer.UpdateRunStatus")
+-        state = self.state_factory.state()
+-
+-        # Abort if the run is finished
+-        abort_if(request.run_id, [Status.FINISHED], state, None, context)
+-
+-        # Update the run status
+-        state.update_run_status(
+-            run_id=request.run_id, new_status=run_status_from_proto(request.run_status)
+-        )
+-        return UpdateRunStatusResponse()
+-
+-    def PushLogs(
+-        self, request: PushLogsRequest, context: grpc.ServicerContext
+-    ) -> PushLogsResponse:
+-        """Push logs."""
+-        log(DEBUG, "SimultionIoServicer.PushLogs")
+-        state = self.state_factory.state()
+-
+-        # Add logs to LinkState
+-        merged_logs = "".join(request.logs)
+-        state.add_serverapp_log(request.run_id, merged_logs)
+-        return PushLogsResponse()
+-
+-    def GetFederationOptions(
+-        self, request: GetFederationOptionsRequest, context: ServicerContext
+-    ) -> GetFederationOptionsResponse:
+-        """Get Federation Options associated with a run."""
+-        log(DEBUG, "SimultionIoServicer.GetFederationOptions")
+-        state = self.state_factory.state()
+-
+-        federation_options = state.get_federation_options(request.run_id)
+-        if federation_options is None:
+-            context.abort(
+-                grpc.StatusCode.FAILED_PRECONDITION,
+-                "Expected federation options to be set, but none available.",
+-            )
+-            return GetFederationOptionsResponse()
+-        return GetFederationOptionsResponse(
+-            federation_options=config_record_to_proto(federation_options)
++        state_factory: LinkStateFactory,
++        ffs_factory: FfsFactory,
++        objectstore_factory: ObjectStoreFactory | None = None,
++    ) -> None:
++        super().__init__(
++            state_factory=state_factory,
++            ffs_factory=ffs_factory,
++            objectstore_factory=objectstore_factory or ObjectStoreFactory(),
+         )
+-
+-    def SendAppHeartbeat(
+-        self, request: SendAppHeartbeatRequest, context: grpc.ServicerContext
+-    ) -> SendAppHeartbeatResponse:
+-        """Handle a heartbeat from an app process."""
+-        log(DEBUG, "SimulationIoServicer.SendAppHeartbeat")
+-
+-        # Init state
+-        state = self.state_factory.state()
+-
+-        # Acknowledge the heartbeat
+-        success = state.acknowledge_app_heartbeat(request.token)
+-        return SendAppHeartbeatResponse(success=success)
+-
+-    def _verify_token(self, token: str, context: grpc.ServicerContext) -> int:
+-        """Verify the token and return the associated run ID."""
+-        state = self.state_factory.state()
+-        run_id = state.get_run_id_by_token(token)
+-        if run_id is None or not state.verify_token(run_id, token):
+-            context.abort(
+-                grpc.StatusCode.PERMISSION_DENIED,
+-                "Invalid token.",
+-            )
+-            raise RuntimeError("This line should never be reached.")
+-        return run_id
+diff --git a/framework/py/flwr/simulation/app.py b/framework/py/flwr/simulation/app.py
+index 7806a109345d..54a885b0aad2 100644
+--- a/framework/py/flwr/simulation/app.py
++++ b/framework/py/flwr/simulation/app.py
+@@ -31,7 +31,7 @@
+     unflatten_dict,
+ )
+ from flwr.common.constant import (
+-    SIMULATIONIO_API_DEFAULT_CLIENT_ADDRESS,
++    SERVERAPPIO_API_DEFAULT_CLIENT_ADDRESS,
+     ExecPluginType,
+     Status,
+     SubStatus,
+@@ -63,7 +63,7 @@
+     GetFederationOptionsResponse,
+     UpdateRunStatusRequest,
+ )
+-from flwr.proto.simulationio_pb2_grpc import SimulationIoStub
++from flwr.proto.serverappio_pb2_grpc import ServerAppIoStub
+ from flwr.server.superlink.fleet.vce.backend.backend import BackendConfig
+ from flwr.simulation.run_simulation import _run_simulation
+ from flwr.simulation.simulationio_connection import SimulationIoConnection
+@@ -93,8 +93,8 @@ def flwr_simulation() -> None:
+             cmd="flwr-simulation",
+             plugin_type=ExecPluginType.SIMULATION,
+             plugin_class=SimulationExecPlugin,
+-            stub_class=SimulationIoStub,
+-            appio_api_address=args.simulationio_api_address,
++            stub_class=ServerAppIoStub,
++            appio_api_address=args.serverappio_api_address,
+             parent_pid=args.parent_pid,
+             warn_run_once=args.run_once,
+         )
+@@ -103,12 +103,11 @@ def flwr_simulation() -> None:
+     log(INFO, "Starting Flower Simulation")
+     log(
+         DEBUG,
+-        "Starting isolated `Simulation` connected to SuperLink SimulationAppIo API "
+-        "at %s",
+-        args.simulationio_api_address,
++        "Starting isolated `Simulation` connected to SuperLink ServerAppIo API at %s",
++        args.serverappio_api_address,
+     )
+     run_simulation_process(
+-        simulationio_api_address=args.simulationio_api_address,
++        simulationio_api_address=args.serverappio_api_address,
+         log_queue=log_queue,
+         token=args.token,
+         certificates=None,
+@@ -295,11 +294,14 @@ def _parse_args_run_flwr_simulation() -> argparse.ArgumentParser:
+         description="Run a Flower Simulation",
+     )
+     parser.add_argument(
++        "--serverappio-api-address",
+         "--simulationio-api-address",
+-        default=SIMULATIONIO_API_DEFAULT_CLIENT_ADDRESS,
++        dest="serverappio_api_address",
++        default=SERVERAPPIO_API_DEFAULT_CLIENT_ADDRESS,
+         type=str,
+-        help="Address of SuperLink's SimulationIO API (IPv4, IPv6, or a domain name)."
+-        f"By default, it is set to {SIMULATIONIO_API_DEFAULT_CLIENT_ADDRESS}.",
++        help="Address of SuperLink's ServerAppIo API (IPv4, IPv6, or a domain name). "
++        "`--simulationio-api-address` is accepted as a deprecated alias. "
++        f"By default, it is set to {SERVERAPPIO_API_DEFAULT_CLIENT_ADDRESS}.",
+     )
+     add_args_flwr_app_common(parser=parser)
+     return parser
+diff --git a/framework/py/flwr/simulation/simulationio_connection.py b/framework/py/flwr/simulation/simulationio_connection.py
+index 9b4a783c7444..45082b3e17fd 100644
+--- a/framework/py/flwr/simulation/simulationio_connection.py
++++ b/framework/py/flwr/simulation/simulationio_connection.py
+@@ -12,7 +12,7 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ # ==============================================================================
+-"""Flower SimulationIo connection."""
++"""Flower simulation connection compatibility helper."""
+ 
+ 
+ from logging import DEBUG, WARNING
+@@ -20,20 +20,20 @@
+ 
+ import grpc
+ 
+-from flwr.common.constant import SIMULATIONIO_API_DEFAULT_CLIENT_ADDRESS
++from flwr.common.constant import SERVERAPPIO_API_DEFAULT_CLIENT_ADDRESS
+ from flwr.common.grpc import create_channel, on_channel_state_change
+ from flwr.common.logger import log
+ from flwr.common.retry_invoker import make_simple_grpc_retry_invoker, wrap_stub
+-from flwr.proto.simulationio_pb2_grpc import SimulationIoStub  # pylint: disable=E0611
++from flwr.proto.serverappio_pb2_grpc import ServerAppIoStub  # pylint: disable=E0611
+ 
+ 
+ class SimulationIoConnection:
+-    """`SimulationIoConnection` provides an interface to the SimulationIo API.
++    """`SimulationIoConnection` provides an interface to the ServerAppIo API.
+ 
+     Parameters
+     ----------
+-    simulationio_service_address : str (default: "[::]:9094")
+-        The address (URL, IPv6, IPv4) of the SuperLink SimulationIo API service.
++    simulationio_service_address : str (default: "127.0.0.1:9091")
++        The address (URL, IPv6, IPv4) of the SuperLink ServerAppIo API service.
+     root_certificates : Optional[bytes] (default: None)
+         The PEM-encoded root certificates as a byte string.
+         If provided, a secure connection using the certificates will be
+@@ -42,29 +42,29 @@ class SimulationIoConnection:
+ 
+     def __init__(  # pylint: disable=too-many-arguments
+         self,
+-        simulationio_service_address: str = SIMULATIONIO_API_DEFAULT_CLIENT_ADDRESS,
++        simulationio_service_address: str = SERVERAPPIO_API_DEFAULT_CLIENT_ADDRESS,
+         root_certificates: bytes | None = None,
+     ) -> None:
+         self._addr = simulationio_service_address
+         self._cert = root_certificates
+-        self._grpc_stub: SimulationIoStub | None = None
++        self._grpc_stub: ServerAppIoStub | None = None
+         self._channel: grpc.Channel | None = None
+         self._retry_invoker = make_simple_grpc_retry_invoker()
+ 
+     @property
+     def _is_connected(self) -> bool:
+-        """Check if connected to the SimulationIo API server."""
++        """Check if connected to the ServerAppIo API server."""
+         return self._channel is not None
+ 
+     @property
+-    def _stub(self) -> SimulationIoStub:
+-        """SimulationIo stub."""
++    def _stub(self) -> ServerAppIoStub:
++        """ServerAppIo stub."""
+         if not self._is_connected:
+             self._connect()
+-        return cast(SimulationIoStub, self._grpc_stub)
++        return cast(ServerAppIoStub, self._grpc_stub)
+ 
+     def _connect(self) -> None:
+-        """Connect to the SimulationIo API."""
++        """Connect to the ServerAppIo API."""
+         if self._is_connected:
+             log(WARNING, "Already connected")
+             return
+@@ -74,12 +74,12 @@ def _connect(self) -> None:
+             root_certificates=self._cert,
+         )
+         self._channel.subscribe(on_channel_state_change)
+-        self._grpc_stub = SimulationIoStub(self._channel)
++        self._grpc_stub = ServerAppIoStub(self._channel)
+         wrap_stub(self._grpc_stub, self._retry_invoker)
+-        log(DEBUG, "[SimulationIO] Connected to %s", self._addr)
++        log(DEBUG, "[ServerAppIO] Connected to %s", self._addr)
+ 
+     def _disconnect(self) -> None:
+-        """Disconnect from the SimulationIo API."""
++        """Disconnect from the ServerAppIo API."""
+         if not self._is_connected:
+             log(DEBUG, "Already disconnected")
+             return
+@@ -87,4 +87,4 @@ def _disconnect(self) -> None:
+         self._channel = None
+         self._grpc_stub = None
+         channel.close()
+-        log(DEBUG, "[SimulationIO] Disconnected")
++        log(DEBUG, "[ServerAppIO] Disconnected")
+diff --git a/framework/py/flwr/supercore/cli/flower_superexec.py b/framework/py/flwr/supercore/cli/flower_superexec.py
+index 927832b71d6a..7b4f1570d929 100644
+--- a/framework/py/flwr/supercore/cli/flower_superexec.py
++++ b/framework/py/flwr/supercore/cli/flower_superexec.py
+@@ -27,7 +27,6 @@
+ from flwr.common.logger import log
+ from flwr.proto.clientappio_pb2_grpc import ClientAppIoStub
+ from flwr.proto.serverappio_pb2_grpc import ServerAppIoStub
+-from flwr.proto.simulationio_pb2_grpc import SimulationIoStub
+ from flwr.supercore.constant import EXEC_PLUGIN_SECTION
+ from flwr.supercore.grpc_health import add_args_health
+ from flwr.supercore.superexec.plugin import (
+@@ -152,7 +151,7 @@ def _get_plugin_and_stub_class(
+     mapping: dict[str, tuple[type[ExecPlugin], type[object]]] = {
+         ExecPluginType.CLIENT_APP: (ClientAppExecPlugin, ClientAppIoStub),
+         ExecPluginType.SERVER_APP: (ServerAppExecPlugin, ServerAppIoStub),
+-        ExecPluginType.SIMULATION: (SimulationExecPlugin, SimulationIoStub),
++        ExecPluginType.SIMULATION: (SimulationExecPlugin, ServerAppIoStub),
+     }
+     if plugin_type in mapping:
+         return mapping[plugin_type]
+diff --git a/framework/py/flwr/supercore/heartbeat.py b/framework/py/flwr/supercore/heartbeat.py
+index 8929a8c01b17..617b168aa76e 100644
+--- a/framework/py/flwr/supercore/heartbeat.py
++++ b/framework/py/flwr/supercore/heartbeat.py
+@@ -34,7 +34,6 @@
+ # pylint: disable=E0611
+ from flwr.proto.heartbeat_pb2 import SendAppHeartbeatRequest
+ from flwr.proto.serverappio_pb2_grpc import ServerAppIoStub
+-from flwr.proto.simulationio_pb2_grpc import SimulationIoStub
+ 
+ # pylint: enable=E0611
+ 
+@@ -120,14 +119,14 @@ def _heartbeat(self) -> None:
+ 
+ 
+ def make_app_heartbeat_fn_grpc(
+-    stub: ServerAppIoStub | SimulationIoStub | ClientAppIoStub,
++    stub: ServerAppIoStub | ClientAppIoStub,
+     token: str,
+ ) -> Callable[[], bool]:
+     """Get the function to send a heartbeat to gRPC endpoint from an app process.
+ 
+     Parameters
+     ----------
+-    stub : Union[ServerAppIoStub, SimulationIoStub]
++    stub : Union[ServerAppIoStub, ClientAppIoStub]
+         gRPC stub to send the heartbeat.
+     token : str
+         The token to use in the heartbeat request.
+diff --git a/framework/py/flwr/supercore/superexec/plugin/simulation_exec_plugin.py b/framework/py/flwr/supercore/superexec/plugin/simulation_exec_plugin.py
+index 0074f2e61faf..c8f8f42a679f 100644
+--- a/framework/py/flwr/supercore/superexec/plugin/simulation_exec_plugin.py
++++ b/framework/py/flwr/supercore/superexec/plugin/simulation_exec_plugin.py
+@@ -25,4 +25,4 @@ class SimulationExecPlugin(BaseExecPlugin):
+     """
+ 
+     command = "flwr-simulation"
+-    appio_api_address_arg = "--simulationio-api-address"
++    appio_api_address_arg = "--serverappio-api-address"
+diff --git a/framework/py/flwr/supercore/superexec/run_superexec.py b/framework/py/flwr/supercore/superexec/run_superexec.py
+index 07226c14c0a4..d35f28644bc8 100644
+--- a/framework/py/flwr/supercore/superexec/run_superexec.py
++++ b/framework/py/flwr/supercore/superexec/run_superexec.py
+@@ -33,7 +33,6 @@
+ from flwr.proto.clientappio_pb2_grpc import ClientAppIoStub
+ from flwr.proto.run_pb2 import GetRunRequest  # pylint: disable=E0611
+ from flwr.proto.serverappio_pb2_grpc import ServerAppIoStub
+-from flwr.proto.simulationio_pb2_grpc import SimulationIoStub
+ from flwr.supercore.app_utils import start_parent_process_monitor
+ from flwr.supercore.grpc_health import run_health_server_grpc_no_tls
+ 
+@@ -42,7 +41,7 @@
+ 
+ def run_superexec(  # pylint: disable=R0913,R0914,R0917
+     plugin_class: type[ExecPlugin],
+-    stub_class: type[ClientAppIoStub] | type[ServerAppIoStub] | type[SimulationIoStub],
++    stub_class: type[ClientAppIoStub] | type[ServerAppIoStub],
+     appio_api_address: str,
+     plugin_config: dict[str, Any] | None = None,
+     parent_pid: int | None = None,
+@@ -151,7 +150,7 @@ def run_with_deprecation_warning(  # pylint: disable=R0913, R0917
+     cmd: str,
+     plugin_type: str,
+     plugin_class: type[ExecPlugin],
+-    stub_class: type[ClientAppIoStub] | type[ServerAppIoStub] | type[SimulationIoStub],
++    stub_class: type[ClientAppIoStub] | type[ServerAppIoStub],
+     appio_api_address: str,
+     parent_pid: int | None,
+     warn_run_once: bool,

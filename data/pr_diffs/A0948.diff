@@ -1,0 +1,196 @@
+diff --git a/macos/Onit/Tethered/TetherAppsManager.swift b/macos/Onit/Tethered/TetherAppsManager.swift
+index 3ecb21b0e..4ad1ad893 100644
+--- a/macos/Onit/Tethered/TetherAppsManager.swift
++++ b/macos/Onit/Tethered/TetherAppsManager.swift
+@@ -33,7 +33,9 @@ class TetherAppsManager: ObservableObject {
+     private var regularAppCancellable: AnyCancellable?
+     private var skipFirstRegularAppUpdate: Bool = true
+     
+-    static let minOnitWidth: CGFloat = ContentView.idealWidth
++    static var minOnitWidth: CGFloat {
++        return ContentView.idealWidth
++    }
+     static let spaceBetweenWindows: CGFloat = -(TetheredButton.width / 2)
+     
+     var targetInitialFrames: [AXUIElement: CGRect] = [:]
+diff --git a/macos/Onit/UI/Components/ResizeHandle.swift b/macos/Onit/UI/Components/ResizeHandle.swift
+new file mode 100644
+index 000000000..985a19d2c
+--- /dev/null
++++ b/macos/Onit/UI/Components/ResizeHandle.swift
+@@ -0,0 +1,38 @@
++//
++//
++//
++
++import SwiftUI
++
++struct ResizeHandle: View {
++    var size: CGFloat = 16
++    var onDrag: (CGFloat) -> Void
++    
++    var body: some View {
++        ZStack {
++            Image(systemName: "arrow.left.and.right")
++                .font(.system(size: 10))
++                .foregroundColor(.white.opacity(0.7))
++        }
++        .frame(width: size, height: size)
++        .background(Color.gray600.opacity(0.5))
++        .cornerRadius(size/2)
++        .gesture(
++            DragGesture(minimumDistance: 1)
++                .onChanged { value in
++                    onDrag(value.translation.width)
++                }
++        )
++    }
++}
++
++#if DEBUG
++struct ResizeHandle_Previews: PreviewProvider {
++    static var previews: some View {
++        ResizeHandle(onDrag: { _ in })
++            .previewLayout(.sizeThatFits)
++            .padding()
++            .background(Color.black)
++    }
++}
++#endif
+diff --git a/macos/Onit/UI/Content/ContentView.swift b/macos/Onit/UI/Content/ContentView.swift
+index 6c0777144..f2c8c9890 100644
+--- a/macos/Onit/UI/Content/ContentView.swift
++++ b/macos/Onit/UI/Content/ContentView.swift
+@@ -16,7 +16,7 @@ struct ContentView: View {
+     @ObservedObject private var accessibilityPermissionManager = AccessibilityPermissionManager.shared
+     @Default(.showOnboarding) var showOnboarding
+     
+-    static let idealWidth: CGFloat = 400
++    static var idealWidth: CGFloat = 400
+     static let bottomPadding: CGFloat = 0
+     
+     private var showFileImporterBinding: Binding<Bool> {
+@@ -92,6 +92,7 @@ struct ContentView: View {
+                 .onEnded { value in
+                     if let panel = state.panel {
+                         panelWidth = panel.frame.width
++                        ContentView.idealWidth = panel.frame.width 
+                     }
+                 }
+         )
+diff --git a/macos/Onit/UI/Panels/OnitRegularPanel.swift b/macos/Onit/UI/Panels/OnitRegularPanel.swift
+index 893c82226..00237862a 100644
+--- a/macos/Onit/UI/Panels/OnitRegularPanel.swift
++++ b/macos/Onit/UI/Panels/OnitRegularPanel.swift
+@@ -23,7 +23,8 @@ class OnitRegularPanel: NSPanel {
+     }
+     
+     let state: OnitPanelState
+-    private let width = ContentView.idealWidth
++    private var width: CGFloat
++    private let minWidth: CGFloat = 300 // Minimum width constraint
+     
+     var dragDetails: PanelDraggingDetails = .init()
+     var isAnimating: Bool = false
+@@ -34,6 +35,7 @@ class OnitRegularPanel: NSPanel {
+     
+     init(state: OnitPanelState) {
+         self.state = state
++        self.width = Defaults[.panelWidth] ?? ContentView.idealWidth
+         
+         super.init(
+             contentRect: NSRect(x: 0, y: 0, width: width, height: 0),
+@@ -71,6 +73,25 @@ class OnitRegularPanel: NSPanel {
+         self.contentView = hostingView
+         self.contentView?.setFrameOrigin(NSPoint(x: 0, y: 0))
+         
++        let resizeOverlay = NSHostingView(rootView: 
++            ZStack(alignment: .bottomLeading) {
++                Color.clear // Transparent background
++                ResizeHandle(onDrag: { [weak self] deltaX in
++                    self?.resizePanel(byWidth: deltaX)
++                })
++                .padding(.leading, 8)
++                .padding(.bottom, 8)
++            }
++        )
++        resizeOverlay.wantsLayer = true
++        resizeOverlay.layer?.backgroundColor = .clear
++        
++        if let contentHostingView = self.contentView {
++            resizeOverlay.frame = contentHostingView.bounds
++            contentHostingView.addSubview(resizeOverlay)
++            resizeOverlay.autoresizingMask = [.width, .height]
++        }
++        
+         NotificationCenter.default.addObserver(
+             self,
+             selector: #selector(windowDidMove),
+@@ -154,6 +175,24 @@ extension OnitRegularPanel: OnitPanel {
+     
+     func updatePosition() { }
+     
++    func resizePanel(byWidth deltaWidth: CGFloat) {
++        guard !isAnimating else { return }
++        
++        let newWidth = max(minWidth, width - deltaWidth)
++        width = newWidth
++        
++        let currentFrame = frame
++        let newFrame = NSRect(
++            x: currentFrame.origin.x + deltaWidth, // Move panel as it's resized
++            y: currentFrame.origin.y,
++            width: newWidth,
++            height: currentFrame.height
++        )
++        
++        setFrame(newFrame, display: true)
++        ContentView.idealWidth = newWidth // Update static property
++    }
++    
+     func show() {
+         makeKeyAndOrderFront(nil)
+         setupFrame()
+diff --git a/macos/Onit/UI/Panels/State/OnitPanelState+Position.swift b/macos/Onit/UI/Panels/State/OnitPanelState+Position.swift
+index 08c77d575..14383916e 100644
+--- a/macos/Onit/UI/Panels/State/OnitPanelState+Position.swift
++++ b/macos/Onit/UI/Panels/State/OnitPanelState+Position.swift
+@@ -32,7 +32,7 @@ extension OnitPanelState {
+         if window.isDesktopFinder {
+             if let mouseScreen = NSScreen.mouse {
+                 let screenFrame = mouseScreen.frame
+-                let onitWidth = TetherAppsManager.minOnitWidth
++        let onitWidth = ContentView.idealWidth
+                 let onitHeight = screenFrame.height - ContentView.bottomPadding
+                 let onitY = screenFrame.maxY - onitHeight
+                 let onitX = screenFrame.maxX - onitWidth
+@@ -64,7 +64,7 @@ extension OnitPanelState {
+         let fullTop = primaryScreenFrame.height - screenFrame.height - visibleFrame.minY + activeScreenInset
+         let windowDistanceFromTop = windowFrame.minY - fullTop
+         
+-        let onitWidth = TetherAppsManager.minOnitWidth
++        let onitWidth = ContentView.idealWidth
+         let onitHeight = min(windowFrame.height, screenFrame.height - ContentView.bottomPadding)
+         let onitY = visibleFrame.minY + (visibleFrame.height - windowFrame.height) - windowDistanceFromTop
+         
+@@ -492,4 +492,4 @@ extension OnitPanelState {
+             return value
+         }
+     }
+-} 
++}  
+diff --git a/macos/Onit/Untethered/UntetheredScreenManager.swift b/macos/Onit/Untethered/UntetheredScreenManager.swift
+index 5389ee7f1..014dd47f7 100644
+--- a/macos/Onit/Untethered/UntetheredScreenManager.swift
++++ b/macos/Onit/Untethered/UntetheredScreenManager.swift
+@@ -26,7 +26,9 @@ class UntetheredScreenManager: ObservableObject {
+ 
+     private let defaultState = OnitPanelState(trackedScreen: nil)
+ 
+-    static let minOnitWidth: CGFloat = ContentView.idealWidth
++    static var minOnitWidth: CGFloat {
++        return ContentView.idealWidth
++    }
+     static let spaceBetweenWindows: CGFloat = -(TetheredButton.width / 2)
+ 
+     var tetherHintDetails: TetherHintDetails

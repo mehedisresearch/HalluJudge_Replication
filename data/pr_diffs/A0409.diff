@@ -1,0 +1,548 @@
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index d640b8067dcad..35a37f44e390d 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -58,9 +58,8 @@ Welcome to the lobster tank! 🦞
+ 
+ - **Jonathan Taylor** - ACP subsystem, Gateway features/bugs, Gog/Mog/Sog CLI's, SEDMAT
+   - Github [@visionik](https://github.com/visionik) · X: [@visionik](https://x.com/visionik)
+-    
+ - **Josh Lehman** - Compaction, Tlon/Urbit subsystem
+-  - Github [@jalehman](https://github.com/jalehman) · X: [@jlehman_](https://x.com/jlehman_)
++  - Github [@jalehman](https://github.com/jalehman) · X: [@jlehman\_](https://x.com/jlehman_)
+ 
+ ## How to Contribute
+ 
+diff --git a/src/agents/pi-embedded-runner-extraparams.test.ts b/src/agents/pi-embedded-runner-extraparams.test.ts
+index 332cb430eec24..5207ee772de57 100644
+--- a/src/agents/pi-embedded-runner-extraparams.test.ts
++++ b/src/agents/pi-embedded-runner-extraparams.test.ts
+@@ -872,7 +872,7 @@ describe("applyExtraParamsToAgent", () => {
+         id: "gpt-4o",
+         baseUrl: "https://example.openai.azure.com/openai/v1",
+         compat: { supportsStore: false },
+-      } as Model<"openai-responses">,
++      } as unknown as Model<"openai-responses">,
+     });
+     expect(payload.store).toBe(false);
+   });
+diff --git a/src/agents/pi-embedded-runner/run.ts b/src/agents/pi-embedded-runner/run.ts
+index 06df4cb435120..1d5ec0df5df72 100644
+--- a/src/agents/pi-embedded-runner/run.ts
++++ b/src/agents/pi-embedded-runner/run.ts
+@@ -57,6 +57,11 @@ import { resolveModel } from "./model.js";
+ import { runEmbeddedAttempt } from "./run/attempt.js";
+ import type { RunEmbeddedPiAgentParams } from "./run/params.js";
+ import { buildEmbeddedRunPayloads } from "./run/payloads.js";
++import {
++  buildToolRequiredRetryPrompt,
++  shouldRetryToolRequiredToolless,
++  TOOLLESS_ACK_MAX_RETRIES,
++} from "./run/tool-required-retry.js";
+ import {
+   truncateOversizedToolResultsInSession,
+   sessionLikelyHasOversizedToolResults,
+@@ -516,6 +521,8 @@ export async function runEmbeddedPiAgent(
+       let lastRunPromptUsage: ReturnType<typeof normalizeUsage> | undefined;
+       let autoCompactionCount = 0;
+       let runLoopIterations = 0;
++      let toollessAckRetries = 0;
++      let forceToolRequiredRetryPrompt = false;
+       const maybeMarkAuthProfileFailure = async (failure: {
+         profileId?: string;
+         reason?: Parameters<typeof markAuthProfileFailure>[0]["reason"] | null;
+@@ -569,8 +576,12 @@ export async function runEmbeddedPiAgent(
+           attemptedThinking.add(thinkLevel);
+           await fs.mkdir(resolvedWorkspace, { recursive: true });
+ 
+-          const prompt =
++          const basePrompt =
+             provider === "anthropic" ? scrubAnthropicRefusalMagic(params.prompt) : params.prompt;
++          const prompt = forceToolRequiredRetryPrompt
++            ? buildToolRequiredRetryPrompt(basePrompt)
++            : basePrompt;
++          forceToolRequiredRetryPrompt = false;
+ 
+           const attempt = await runEmbeddedAttempt({
+             sessionId: params.sessionId,
+@@ -667,6 +678,54 @@ export async function runEmbeddedPiAgent(
+             lastAssistant?.stopReason === "error"
+               ? lastAssistant.errorMessage?.trim() || formattedAssistantErrorText
+               : undefined;
++          const shouldRetryToolRequired = shouldRetryToolRequiredToolless({
++            provider,
++            prompt: params.prompt,
++            assistantTexts: attempt.assistantTexts,
++            lastAssistant,
++            toolMetas: attempt.toolMetas,
++            didSendViaMessagingTool: attempt.didSendViaMessagingTool,
++            hasClientToolCall: Boolean(attempt.clientToolCall),
++            disableTools: params.disableTools === true,
++            promptError,
++            aborted,
++            timedOut,
++            timedOutDuringCompaction,
++          });
++          if (shouldRetryToolRequired) {
++            if (toollessAckRetries < TOOLLESS_ACK_MAX_RETRIES) {
++              toollessAckRetries += 1;
++              forceToolRequiredRetryPrompt = true;
++              log.warn(
++                `codex toolless ack detected; retrying with explicit tool-use instruction ` +
++                  `(attempt ${toollessAckRetries}/${TOOLLESS_ACK_MAX_RETRIES}) for ${provider}/${modelId}`,
++              );
++              continue;
++            }
++            return {
++              payloads: [
++                {
++                  text:
++                    "The model completed without running required tools for this task. " +
++                    "Please retry, or switch to another model/provider.",
++                  isError: true,
++                },
++              ],
++              meta: {
++                durationMs: Date.now() - started,
++                agentMeta: {
++                  sessionId: sessionIdUsed,
++                  provider,
++                  model: model.id,
++                },
++                systemPromptReport: attempt.systemPromptReport,
++                error: {
++                  kind: "premature_completion",
++                  message: "Model returned acknowledgement text without tool use on a tool task.",
++                },
++              },
++            };
++          }
+ 
+           const contextOverflowError = !aborted
+             ? (() => {
+diff --git a/src/agents/pi-embedded-runner/run/tool-required-retry.test.ts b/src/agents/pi-embedded-runner/run/tool-required-retry.test.ts
+new file mode 100644
+index 0000000000000..588053e6179a6
+--- /dev/null
++++ b/src/agents/pi-embedded-runner/run/tool-required-retry.test.ts
+@@ -0,0 +1,221 @@
++import { describe, expect, it } from "vitest";
++import {
++  buildToolRequiredRetryPrompt,
++  shouldRetryToolRequiredToolless,
++} from "./tool-required-retry.js";
++
++describe("tool-required retry guard", () => {
++  it("retries codex acknowledgement-only text for tool-required prompts", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "Run this test, inspect the output, and fix the file in this repo.",
++      assistantTexts: ["Acknowledged. I'll run this now and report back."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(true);
++  });
++
++  it("does not retry when tools were actually used", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "Run this test and fix the file.",
++      assistantTexts: ["Acknowledged. I'll do that."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [{ toolName: "exec" }],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(false);
++  });
++
++  it("does not retry for normal non-tool replies", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "What is OpenClaw?",
++      assistantTexts: ["OpenClaw is an open-source agent runtime."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(false);
++  });
++
++  it("does not treat marker fragments inside words as tool-required", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "Explain the openclaw profile settings.",
++      assistantTexts: ["I'll explain what this profile controls."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(false);
++  });
++
++  it("does not classify tool-help questions as tool-required execution tasks", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "What command should I run to inspect logs in this repo?",
++      assistantTexts: ["I'll explain which command to use and why."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(false);
++  });
++
++  it("uses latest assistant chunk for ack-only detection", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "Run tests and fix this file in the repo.",
++      assistantTexts: ["I'll do that.", "I ran tests and updated src/app.ts."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(false);
++  });
++
++  it("adds explicit no-ack instruction", () => {
++    const prompt = buildToolRequiredRetryPrompt("Fix failing tests.");
++    expect(prompt).toContain("do not send an acknowledgement-only response");
++  });
++
++  it("does not classify imperative tool-help prompts as execution tasks", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "Explain the command to inspect logs in this repo.",
++      assistantTexts: ["I'll explain which command to use and why."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(false);
++  });
++
++  it("does not retry when tools are disabled for llm-only runs", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "Run this test and inspect the logs.",
++      assistantTexts: ["Acknowledged. I'll run this now and report back."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: true,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(false);
++  });
++
++  it("does retry execution prompts that start with 'show me'", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "Show me the failing tests in this repo and fix the file.",
++      assistantTexts: ["Acknowledged. I'll do that now."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(true);
++  });
++
++  it("does retry execution prompts that start with 'can you show me'", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "Can you show me the failing tests in this repo and fix the file?",
++      assistantTexts: ["Acknowledged. I'll do that now."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(true);
++  });
++
++  it("does not classify 'how to' guidance questions as execution tasks", () => {
++    const shouldRetry = shouldRetryToolRequiredToolless({
++      provider: "openai-codex",
++      prompt: "How to run tests in this repo?",
++      assistantTexts: ["I'll explain how to run tests."],
++      lastAssistant: { stopReason: "end_turn", content: [] } as never,
++      toolMetas: [],
++      didSendViaMessagingTool: false,
++      hasClientToolCall: false,
++      disableTools: false,
++      promptError: null,
++      aborted: false,
++      timedOut: false,
++      timedOutDuringCompaction: false,
++    });
++
++    expect(shouldRetry).toBe(false);
++  });
++});
+diff --git a/src/agents/pi-embedded-runner/run/tool-required-retry.ts b/src/agents/pi-embedded-runner/run/tool-required-retry.ts
+new file mode 100644
+index 0000000000000..24c9174d0f05d
+--- /dev/null
++++ b/src/agents/pi-embedded-runner/run/tool-required-retry.ts
+@@ -0,0 +1,179 @@
++import type { AssistantMessage } from "@mariozechner/pi-ai";
++
++export const TOOLLESS_ACK_MAX_RETRIES = 2;
++
++const TOOL_REQUIRED_PROMPT_MARKERS = [
++  "run",
++  "test",
++  "fix",
++  "edit",
++  "update",
++  "read",
++  "open",
++  "inspect",
++  "debug",
++  "refactor",
++  "implement",
++  "commit",
++  "file",
++  "repo",
++  "workspace",
++  "command",
++  "terminal",
++  "logs",
++] as const;
++
++const TOOL_HELP_QUESTION_PATTERNS = [
++  /\bwhat command\b/i,
++  /\bwhich command\b/i,
++  /\bhow (?:do|can) i\b/i,
++  /\bcan you (?:explain|show|tell)(?: me)? (?:how|what|which|why|where)\b/i,
++  /\bcan you (?:explain|show|tell)(?: me)? (?:the )?(?:command|steps?|way)\b/i,
++  /\bhow to\b/i,
++  /\bshould i (?:run|use)\b/i,
++  /\b(?:explain|show|tell)(?: me)? (?:the )?command\b/i,
++  /^(?:explain|show|tell)(?: me)? (?:how|what|which|why|where)\b/i,
++  /^(?:explain|show|tell)(?: me)? (?:the )?(?:command|steps?|way)\b/i,
++] as const;
++
++const ACK_ONLY_PATTERNS = [
++  /\b(i['’]?ll|i will|let me|going to)\b/i,
++  /\b(acknowledged|understood|got it|on it|working on it|i can do that)\b/i,
++] as const;
++
++const RESULT_LIKE_PATTERNS = [
++  /\b(done|completed|finished|here(?:'|’)s|result|output|found|fixed|updated)\b/i,
++  /```/,
++  /\n\s*[-*]\s+/,
++] as const;
++
++function hasToolRequiredPromptMarkers(prompt: string): boolean {
++  const tokens = new Set(
++    prompt
++      .toLowerCase()
++      .split(/[^a-z0-9]+/g)
++      .filter((token) => token.length > 0),
++  );
++  let markerCount = 0;
++  for (const marker of TOOL_REQUIRED_PROMPT_MARKERS) {
++    if (tokens.has(marker)) {
++      markerCount += 1;
++      if (markerCount >= 2) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++function isLikelyAckOnlyText(text: string): boolean {
++  const trimmed = text.trim();
++  if (trimmed.length < 8 || trimmed.length > 320) {
++    return false;
++  }
++  if (RESULT_LIKE_PATTERNS.some((pattern) => pattern.test(trimmed))) {
++    return false;
++  }
++  return ACK_ONLY_PATTERNS.some((pattern) => pattern.test(trimmed));
++}
++
++function isLikelyToolHelpQuestion(prompt: string): boolean {
++  const trimmed = prompt.trim();
++  return TOOL_HELP_QUESTION_PATTERNS.some((pattern) => pattern.test(trimmed));
++}
++
++function extractLatestAssistantText(params: {
++  assistantTexts: string[];
++  lastAssistant?: AssistantMessage;
++}): string {
++  const lastChunk = [...params.assistantTexts]
++    .toReversed()
++    .find((text) => typeof text === "string" && text.trim().length > 0);
++  if (lastChunk) {
++    return lastChunk;
++  }
++
++  const content = params.lastAssistant?.content;
++  if (!Array.isArray(content)) {
++    return "";
++  }
++
++  const textBlocks: string[] = [];
++  for (const block of content) {
++    if (
++      typeof block === "object" &&
++      block !== null &&
++      "type" in block &&
++      block.type === "text" &&
++      "text" in block &&
++      typeof block.text === "string" &&
++      block.text.trim().length > 0
++    ) {
++      textBlocks.push(block.text);
++    }
++  }
++
++  return textBlocks.at(-1) ?? "";
++}
++
++export function buildToolRequiredRetryPrompt(prompt: string): string {
++  return (
++    `${prompt}\n\n` +
++    "Important: if this task requires actions in the workspace, do not send an acknowledgement-only response. " +
++    "Call the required tools first, then report concrete results."
++  );
++}
++
++export function shouldRetryToolRequiredToolless(params: {
++  provider: string;
++  prompt: string;
++  assistantTexts: string[];
++  lastAssistant?: AssistantMessage;
++  toolMetas: Array<{ toolName: string; meta?: string }>;
++  didSendViaMessagingTool: boolean;
++  hasClientToolCall: boolean;
++  disableTools: boolean;
++  promptError: unknown;
++  aborted: boolean;
++  timedOut: boolean;
++  timedOutDuringCompaction: boolean;
++}): boolean {
++  if (params.provider !== "openai-codex") {
++    return false;
++  }
++  if (
++    params.promptError ||
++    params.aborted ||
++    params.timedOut ||
++    params.timedOutDuringCompaction ||
++    params.disableTools ||
++    params.didSendViaMessagingTool ||
++    params.hasClientToolCall ||
++    params.toolMetas.length > 0
++  ) {
++    return false;
++  }
++
++  if (!hasToolRequiredPromptMarkers(params.prompt)) {
++    return false;
++  }
++  if (isLikelyToolHelpQuestion(params.prompt)) {
++    return false;
++  }
++
++  const stopReason = params.lastAssistant?.stopReason;
++  if (stopReason === "error" || stopReason === "toolUse") {
++    return false;
++  }
++
++  const primaryText = extractLatestAssistantText({
++    assistantTexts: params.assistantTexts,
++    lastAssistant: params.lastAssistant,
++  });
++
++  if (!primaryText) {
++    return false;
++  }
++
++  return isLikelyAckOnlyText(primaryText);
++}
+diff --git a/src/agents/pi-embedded-runner/types.ts b/src/agents/pi-embedded-runner/types.ts
+index 722abbf2a9ae7..788afa9dd053c 100644
+--- a/src/agents/pi-embedded-runner/types.ts
++++ b/src/agents/pi-embedded-runner/types.ts
+@@ -41,7 +41,8 @@ export type EmbeddedPiRunMeta = {
+       | "compaction_failure"
+       | "role_ordering"
+       | "image_size"
+-      | "retry_limit";
++      | "retry_limit"
++      | "premature_completion";
+     message: string;
+   };
+   /** Stop reason for the agent run (e.g., "completed", "tool_calls"). */

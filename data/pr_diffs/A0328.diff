@@ -1,0 +1,345 @@
+diff --git a/app/jobs/sync_job.rb b/app/jobs/sync_job.rb
+index 0c8c3922cdf..929f448571e 100644
+--- a/app/jobs/sync_job.rb
++++ b/app/jobs/sync_job.rb
+@@ -1,6 +1,13 @@
+ class SyncJob < ApplicationJob
+   queue_as :high_priority
+ 
++  # Retry on TwelveData rate limit errors with custom backoff
++  # TwelveData has a per-minute rate limit, so we start with 70 seconds
++  # to ensure the minute window has passed, then increase exponentially
++  retry_on Provider::TwelveData::RateLimitError,
++           wait: ->(executions) { [ 70 * (2 ** (executions - 1)), 600 ].min },
++           attempts: 5
++
+   # Accept a runtime-only flag to influence sync behavior without persisting config
+   def perform(sync, balances_only: false)
+     # Attach a transient predicate for this execution only
+diff --git a/app/models/exchange_rate/importer.rb b/app/models/exchange_rate/importer.rb
+index a077401b329..2a5f15d22ea 100644
+--- a/app/models/exchange_rate/importer.rb
++++ b/app/models/exchange_rate/importer.rb
+@@ -120,7 +120,14 @@ def provider_rates
+         if provider_response.success?
+           provider_response.data.index_by(&:date)
+         else
+-          message = "#{exchange_rate_provider.class.name} could not fetch exchange rate pair from: #{from} to: #{to} between: #{effective_start_date} and: #{Date.current}.  Provider error: #{provider_response.error.message}"
++          error = provider_response.error
++
++          # If this is a rate limit error, re-raise it so the job can be retried
++          if error.is_a?(Provider::TwelveData::RateLimitError)
++            raise error
++          end
++
++          message = "#{exchange_rate_provider.class.name} could not fetch exchange rate pair from: #{from} to: #{to} between: #{effective_start_date} and: #{Date.current}.  Provider error: #{error.message}"
+           Rails.logger.warn(message)
+           Sentry.capture_exception(MissingExchangeRateError.new(message), level: :warning)
+           {}
+diff --git a/app/models/provider/twelve_data.rb b/app/models/provider/twelve_data.rb
+index 8f9d81a42f3..c68ef89cde7 100644
+--- a/app/models/provider/twelve_data.rb
++++ b/app/models/provider/twelve_data.rb
+@@ -5,6 +5,7 @@ class Provider::TwelveData < Provider
+   Error = Class.new(Provider::Error)
+   InvalidExchangeRateError = Class.new(Error)
+   InvalidSecurityPriceError = Class.new(Error)
++  RateLimitError = Class.new(Error)
+ 
+   def initialize(api_key)
+     @api_key = api_key
+@@ -231,4 +232,40 @@ def client
+         faraday.headers["Authorization"] = "apikey #{api_key}"
+       end
+     end
++
++    # Custom error transformer to detect rate limiting errors
++    def default_error_transformer(error)
++      if error.is_a?(Faraday::Error)
++        response_body = error.response&.dig(:body)
++        status_code = error.response&.dig(:status)
++
++        # Detect 429 rate limit errors and return RateLimitError
++        if status_code == 429
++          message = extract_error_message(response_body) || error.message
++          return RateLimitError.new(
++            "TwelveData rate limit exceeded: #{message}",
++            details: response_body
++          )
++        end
++
++        self.class::Error.new(
++          error.message,
++          details: response_body
++        )
++      else
++        self.class::Error.new(error.message)
++      end
++    end
++
++    # Extract error message from TwelveData API response
++    def extract_error_message(response_body)
++      return nil unless response_body.is_a?(String)
++
++      begin
++        parsed = JSON.parse(response_body)
++        parsed.dig("message") || parsed.dig("error")
++      rescue JSON::ParserError
++        nil
++      end
++    end
+ end
+diff --git a/app/models/security/price/importer.rb b/app/models/security/price/importer.rb
+index def62fc03e9..26b1e5e5ccf 100644
+--- a/app/models/security/price/importer.rb
++++ b/app/models/security/price/importer.rb
+@@ -113,7 +113,14 @@ def provider_prices
+         if response.success?
+           response.data.index_by(&:date)
+         else
+-          Rails.logger.warn("#{security_provider.class.name} could not fetch prices for #{security.ticker} between #{provider_fetch_start_date} and #{end_date}. Provider error: #{response.error.message}")
++          error = response.error
++
++          # If this is a rate limit error, re-raise it so the job can be retried
++          if error.is_a?(Provider::TwelveData::RateLimitError)
++            raise error
++          end
++
++          Rails.logger.warn("#{security_provider.class.name} could not fetch prices for #{security.ticker} between #{provider_fetch_start_date} and #{end_date}. Provider error: #{error.message}")
+           Sentry.capture_exception(MissingSecurityPriceError.new("Could not fetch prices for ticker"), level: :warning) do |scope|
+             scope.set_tags(security_id: security.id)
+             scope.set_context("security", { id: security.id, start_date: start_date, end_date: end_date })
+diff --git a/test/jobs/sync_job_test.rb b/test/jobs/sync_job_test.rb
+index b392b3a325c..2c375930ee5 100644
+--- a/test/jobs/sync_job_test.rb
++++ b/test/jobs/sync_job_test.rb
+@@ -10,4 +10,24 @@ class SyncJobTest < ActiveJob::TestCase
+ 
+     SyncJob.perform_now(sync)
+   end
++
++  test "retries on TwelveData rate limit error" do
++    syncable = accounts(:depository)
++    sync = syncable.syncs.create!(window_start_date: 2.days.ago.to_date)
++
++    # Create a rate limit error
++    rate_limit_error = Provider::TwelveData::RateLimitError.new(
++      "TwelveData rate limit exceeded",
++      details: { code: 429 }
++    )
++
++    # Mock sync.perform to raise the rate limit error
++    sync.stubs(:perform).raises(rate_limit_error)
++
++    # Verify the job is configured to retry on this error
++    assert_raises(Provider::TwelveData::RateLimitError) do
++      SyncJob.perform_now(sync)
++    end
++  end
+ end
++
+diff --git a/test/models/provider/twelve_data_test.rb b/test/models/provider/twelve_data_test.rb
+new file mode 100644
+index 00000000000..0fa8f70f964
+--- /dev/null
++++ b/test/models/provider/twelve_data_test.rb
+@@ -0,0 +1,125 @@
++require "test_helper"
++
++class Provider::TwelveDataTest < ActiveSupport::TestCase
++  setup do
++    @provider = Provider::TwelveData.new("test_api_key")
++  end
++
++  # ================================
++  #    Rate Limit Error Tests
++  # ================================
++
++  test "raises RateLimitError on 429 response" do
++    # Mock a 429 rate limit response from the API
++    error_body = JSON.generate({
++      "code" => 429,
++      "message" => "You have run out of API credits for the current minute. 27 API credits were used, with the current limit being 8.",
++      "status" => "error"
++    })
++
++    faraday_error = Faraday::ClientError.new("the server responded with status 429")
++    faraday_error.instance_variable_set(:@response, {
++      status: 429,
++      body: error_body
++    })
++
++    @provider.stubs(:client).returns(mock_client = mock)
++    mock_client.stubs(:get).raises(faraday_error)
++
++    response = @provider.fetch_security_prices(
++      symbol: "AAPL",
++      exchange_operating_mic: "XNAS",
++      start_date: Date.parse("2024-01-01"),
++      end_date: Date.parse("2024-01-10")
++    )
++
++    assert_not response.success?
++    assert_instance_of Provider::TwelveData::RateLimitError, response.error
++    assert_match(/rate limit exceeded/i, response.error.message)
++  end
++
++  test "raises RateLimitError for exchange rates on 429 response" do
++    # Mock a 429 rate limit response
++    error_body = JSON.generate({
++      "code" => 429,
++      "message" => "Rate limit exceeded",
++      "status" => "error"
++    })
++
++    faraday_error = Faraday::ClientError.new("the server responded with status 429")
++    faraday_error.instance_variable_set(:@response, {
++      status: 429,
++      body: error_body
++    })
++
++    @provider.stubs(:client).returns(mock_client = mock)
++    mock_client.stubs(:get).raises(faraday_error)
++
++    response = @provider.fetch_exchange_rates(
++      from: "USD",
++      to: "EUR",
++      start_date: Date.parse("2024-01-01"),
++      end_date: Date.parse("2024-01-10")
++    )
++
++    assert_not response.success?
++    assert_instance_of Provider::TwelveData::RateLimitError, response.error
++  end
++
++  test "handles non-rate-limit errors normally" do
++    # Mock a 500 server error
++    error_body = JSON.generate({
++      "code" => 500,
++      "message" => "Internal server error",
++      "status" => "error"
++    })
++
++    faraday_error = Faraday::ServerError.new("the server responded with status 500")
++    faraday_error.instance_variable_set(:@response, {
++      status: 500,
++      body: error_body
++    })
++
++    @provider.stubs(:client).returns(mock_client = mock)
++    mock_client.stubs(:get).raises(faraday_error)
++
++    response = @provider.fetch_security_prices(
++      symbol: "AAPL",
++      exchange_operating_mic: "XNAS",
++      start_date: Date.parse("2024-01-01"),
++      end_date: Date.parse("2024-01-10")
++    )
++
++    assert_not response.success?
++    # Should be a regular error, not a RateLimitError
++    assert_instance_of Provider::TwelveData::Error, response.error
++    assert_not_instance_of Provider::TwelveData::RateLimitError, response.error
++  end
++
++  test "extracts error message from JSON response body" do
++    error_body = JSON.generate({
++      "code" => 429,
++      "message" => "Custom rate limit message",
++      "status" => "error"
++    })
++
++    faraday_error = Faraday::ClientError.new("the server responded with status 429")
++    faraday_error.instance_variable_set(:@response, {
++      status: 429,
++      body: error_body
++    })
++
++    @provider.stubs(:client).returns(mock_client = mock)
++    mock_client.stubs(:get).raises(faraday_error)
++
++    response = @provider.fetch_security_prices(
++      symbol: "AAPL",
++      exchange_operating_mic: "XNAS",
++      start_date: Date.parse("2024-01-01"),
++      end_date: Date.parse("2024-01-10")
++    )
++
++    assert_not response.success?
++    assert_match(/Custom rate limit message/, response.error.message)
++  end
++end
+diff --git a/test/models/security/price/importer_test.rb b/test/models/security/price/importer_test.rb
+index 6a2fb8c425a..83c715b62fb 100644
+--- a/test/models/security/price/importer_test.rb
++++ b/test/models/security/price/importer_test.rb
+@@ -412,6 +412,69 @@ class Security::Price::ImporterTest < ActiveSupport::TestCase
+     end
+   end
+ 
++  test "re-raises rate limit errors from TwelveData provider" do
++    Security::Price.delete_all
++
++    # Create a rate limit error wrapped in a failed response
++    rate_limit_error = Provider::TwelveData::RateLimitError.new(
++      "TwelveData rate limit exceeded: You have run out of API credits for the current minute.",
++      details: { code: 429 }
++    )
++    provider_response = Provider::Response.new(
++      success?: false,
++      data: nil,
++      error: rate_limit_error
++    )
++
++    @provider.expects(:fetch_security_prices)
++             .with(symbol: @security.ticker, exchange_operating_mic: @security.exchange_operating_mic,
++                   start_date: get_provider_fetch_start_date(2.days.ago.to_date), end_date: Date.current)
++             .returns(provider_response)
++
++    importer = Security::Price::Importer.new(
++      security: @security,
++      security_provider: @provider,
++      start_date: 2.days.ago.to_date,
++      end_date: Date.current
++    )
++
++    # The rate limit error should be re-raised so the job can retry
++    assert_raises(Provider::TwelveData::RateLimitError) do
++      importer.import_provider_prices
++    end
++  end
++
++  test "does not re-raise non-rate-limit errors from provider" do
++    Security::Price.delete_all
++
++    # Create a regular error (not rate limit)
++    regular_error = Provider::TwelveData::Error.new("API error", details: { code: 500 })
++    provider_response = Provider::Response.new(
++      success?: false,
++      data: nil,
++      error: regular_error
++    )
++
++    @provider.expects(:fetch_security_prices)
++             .with(symbol: @security.ticker, exchange_operating_mic: @security.exchange_operating_mic,
++                   start_date: get_provider_fetch_start_date(2.days.ago.to_date), end_date: Date.current)
++             .returns(provider_response)
++
++    importer = Security::Price::Importer.new(
++      security: @security,
++      security_provider: @provider,
++      start_date: 2.days.ago.to_date,
++      end_date: Date.current
++    )
++
++    # Regular errors should not be re-raised, just logged
++    # The method returns 0 (no prices imported)
++    assert_nothing_raised do
++      result = importer.import_provider_prices
++      assert_equal 0, result
++    end
++  end
++
+   private
+     def get_provider_fetch_start_date(start_date)
+       start_date - Security::Price::Importer::PROVISIONAL_LOOKBACK_DAYS.days

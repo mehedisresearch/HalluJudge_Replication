@@ -1,0 +1,685 @@
+diff --git a/clients/camunda-spring-boot-starter/src/main/java/io/camunda/client/spring/configuration/SpringCamundaClientConfiguration.java b/clients/camunda-spring-boot-starter/src/main/java/io/camunda/client/spring/configuration/SpringCamundaClientConfiguration.java
+index 2e4e5b031a853..070c4cfe23547 100644
+--- a/clients/camunda-spring-boot-starter/src/main/java/io/camunda/client/spring/configuration/SpringCamundaClientConfiguration.java
++++ b/clients/camunda-spring-boot-starter/src/main/java/io/camunda/client/spring/configuration/SpringCamundaClientConfiguration.java
+@@ -230,6 +230,11 @@ public int getMaxHttpConnections() {
+     return camundaClientProperties.getMaxHttpConnections();
+   }
+ 
++  @Override
++  public boolean useClientSideLoadBalancing() {
++    return camundaClientProperties.isUseClientSideLoadBalancing();
++  }
++
+   @Override
+   public String toString() {
+     return "SpringCamundaClientConfiguration{"
+diff --git a/clients/camunda-spring-boot-starter/src/main/java/io/camunda/client/spring/properties/CamundaClientProperties.java b/clients/camunda-spring-boot-starter/src/main/java/io/camunda/client/spring/properties/CamundaClientProperties.java
+index 670da2fc729b3..be115069afd57 100644
+--- a/clients/camunda-spring-boot-starter/src/main/java/io/camunda/client/spring/properties/CamundaClientProperties.java
++++ b/clients/camunda-spring-boot-starter/src/main/java/io/camunda/client/spring/properties/CamundaClientProperties.java
+@@ -21,6 +21,7 @@
+ import io.camunda.client.api.command.CommandWithTenantStep;
+ import java.net.URI;
+ import java.time.Duration;
++import java.util.Objects;
+ import org.springframework.boot.context.properties.ConfigurationProperties;
+ import org.springframework.boot.context.properties.NestedConfigurationProperty;
+ import org.springframework.util.unit.DataSize;
+@@ -115,6 +116,13 @@ public class CamundaClientProperties {
+   /** The maximum number of concurrent HTTP connections the client can open. */
+   private int maxHttpConnections = DEFAULT_MAX_HTTP_CONNECTIONS;
+ 
++  /**
++   * If <code>true</code>, enables client-side load balancing by using DNS-based resolution and
++   * distributing requests across all resolved addresses. Useful for setups without an external load
++   * balancer, such as Docker Compose, Testcontainers, or Kubernetes headless services.
++   */
++  private boolean useClientSideLoadBalancing = false;
++
+   public CamundaClientCloudProperties getCloud() {
+     return cloud;
+   }
+@@ -277,6 +285,14 @@ public void setMaxHttpConnections(final int maxHttpConnections) {
+     this.maxHttpConnections = maxHttpConnections;
+   }
+ 
++  public boolean isUseClientSideLoadBalancing() {
++    return useClientSideLoadBalancing;
++  }
++
++  public void setUseClientSideLoadBalancing(final boolean useClientSideLoadBalancing) {
++    this.useClientSideLoadBalancing = useClientSideLoadBalancing;
++  }
++
+   @Override
+   public String toString() {
+     return "CamundaClientProperties{"
+@@ -310,6 +326,8 @@ public String toString() {
+         + preferRestOverGrpc
+         + ", maxHttpConnections="
+         + maxHttpConnections
++        + ", useClientSideLoadBalancing="
++        + useClientSideLoadBalancing
+         + ", grpcAddress="
+         + grpcAddress
+         + ", restAddress="
+@@ -324,6 +342,64 @@ public String toString() {
+         + '}';
+   }
+ 
++  @Override
++  public boolean equals(final Object o) {
++    if (this == o) {
++      return true;
++    }
++    if (o == null || getClass() != o.getClass()) {
++      return false;
++    }
++    final CamundaClientProperties that = (CamundaClientProperties) o;
++    return enabled == that.enabled
++        && preferRestOverGrpc == that.preferRestOverGrpc
++        && maxHttpConnections == that.maxHttpConnections
++        && useClientSideLoadBalancing == that.useClientSideLoadBalancing
++        && mode == that.mode
++        && Objects.equals(cloud, that.cloud)
++        && Objects.equals(auth, that.auth)
++        && Objects.equals(executionThreads, that.executionThreads)
++        && Objects.equals(messageTimeToLive, that.messageTimeToLive)
++        && Objects.equals(maxMessageSize, that.maxMessageSize)
++        && Objects.equals(maxMetadataSize, that.maxMetadataSize)
++        && Objects.equals(caCertificatePath, that.caCertificatePath)
++        && Objects.equals(keepAlive, that.keepAlive)
++        && Objects.equals(overrideAuthority, that.overrideAuthority)
++        && Objects.equals(worker, that.worker)
++        && Objects.equals(grpcAddress, that.grpcAddress)
++        && Objects.equals(restAddress, that.restAddress)
++        && Objects.equals(deployment, that.deployment)
++        && Objects.equals(tenantId, that.tenantId)
++        && Objects.equals(requestTimeout, that.requestTimeout)
++        && Objects.equals(requestTimeoutOffset, that.requestTimeoutOffset);
++  }
++
++  @Override
++  public int hashCode() {
++    return Objects.hash(
++        enabled,
++        mode,
++        cloud,
++        auth,
++        executionThreads,
++        messageTimeToLive,
++        maxMessageSize,
++        maxMetadataSize,
++        caCertificatePath,
++        keepAlive,
++        overrideAuthority,
++        worker,
++        preferRestOverGrpc,
++        maxHttpConnections,
++        useClientSideLoadBalancing,
++        grpcAddress,
++        restAddress,
++        deployment,
++        tenantId,
++        requestTimeout,
++        requestTimeoutOffset);
++  }
++
+   public enum ClientMode {
+     selfManaged,
+     saas
+diff --git a/clients/java/src/main/java/io/camunda/client/CamundaClientBuilder.java b/clients/java/src/main/java/io/camunda/client/CamundaClientBuilder.java
+index 445924dd90c66..20533befac318 100644
+--- a/clients/java/src/main/java/io/camunda/client/CamundaClientBuilder.java
++++ b/clients/java/src/main/java/io/camunda/client/CamundaClientBuilder.java
+@@ -298,6 +298,18 @@ CamundaClientBuilder jobHandlingExecutor(
+    */
+   CamundaClientBuilder preferRestOverGrpc(final boolean preferRestOverGrpc);
+ 
++  /**
++   * If enabled, the client will use DNS-based name resolution and round-robin load balancing. This
++   * allows the client to distribute requests across multiple gateway instances resolved by DNS
++   * without requiring an external load balancer.
++   *
++   * <p>Default is {@code false}.
++   *
++   * @param useClientSideLoadBalancing if true, enables DNS resolution and round-robin load
++   *     balancing
++   */
++  CamundaClientBuilder useClientSideLoadBalancing(final boolean useClientSideLoadBalancing);
++
+   /** Sets the maximum number of concurrent HTTP connections the client can open. */
+   CamundaClientBuilder maxHttpConnections(int maxConnections);
+ 
+diff --git a/clients/java/src/main/java/io/camunda/client/CamundaClientConfiguration.java b/clients/java/src/main/java/io/camunda/client/CamundaClientConfiguration.java
+index b5a878f5d6e9b..8fd3dcb88826c 100644
+--- a/clients/java/src/main/java/io/camunda/client/CamundaClientConfiguration.java
++++ b/clients/java/src/main/java/io/camunda/client/CamundaClientConfiguration.java
+@@ -197,4 +197,9 @@ public interface CamundaClientConfiguration {
+    * @see CamundaClientBuilder#maxHttpConnections(int)
+    */
+   int getMaxHttpConnections();
++
++  /**
++   * @see CamundaClientBuilder#useClientSideLoadBalancing(boolean)
++   */
++  boolean useClientSideLoadBalancing();
+ }
+diff --git a/clients/java/src/main/java/io/camunda/client/ClientProperties.java b/clients/java/src/main/java/io/camunda/client/ClientProperties.java
+index 9b864e46c5c78..dc336f01a236f 100644
+--- a/clients/java/src/main/java/io/camunda/client/ClientProperties.java
++++ b/clients/java/src/main/java/io/camunda/client/ClientProperties.java
+@@ -162,5 +162,11 @@ public final class ClientProperties {
+    */
+   public static final String USE_DEFAULT_RETRY_POLICY = "camunda.client.useDefaultRetryPolicy";
+ 
++  /**
++   * @see CamundaClientBuilder#useClientSideLoadBalancing(boolean)
++   */
++  public static final String USE_CLIENT_SIDE_LOAD_BALANCING =
++      "camunda.client.useClientSideLoadBalancing";
++
+   private ClientProperties() {}
+ }
+diff --git a/clients/java/src/main/java/io/camunda/client/LegacyZeebeClientProperties.java b/clients/java/src/main/java/io/camunda/client/LegacyZeebeClientProperties.java
+index 4096e7e99f33d..be6a8247915a5 100644
+--- a/clients/java/src/main/java/io/camunda/client/LegacyZeebeClientProperties.java
++++ b/clients/java/src/main/java/io/camunda/client/LegacyZeebeClientProperties.java
+@@ -79,5 +79,8 @@ public final class LegacyZeebeClientProperties {
+ 
+   public static final String USE_DEFAULT_RETRY_POLICY = "zeebe.client.useDefaultRetryPolicy";
+ 
++  public static final String USE_CLIENT_SIDE_LOAD_BALANCING =
++      "zeebe.client.useClientSideLoadBalancing";
++
+   private LegacyZeebeClientProperties() {}
+ }
+diff --git a/clients/java/src/main/java/io/camunda/client/impl/CamundaClientBuilderImpl.java b/clients/java/src/main/java/io/camunda/client/impl/CamundaClientBuilderImpl.java
+index 7a047bac01087..bb581056a5ef0 100644
+--- a/clients/java/src/main/java/io/camunda/client/impl/CamundaClientBuilderImpl.java
++++ b/clients/java/src/main/java/io/camunda/client/impl/CamundaClientBuilderImpl.java
+@@ -47,6 +47,7 @@
+ import static io.camunda.client.impl.CamundaClientEnvironmentVariables.OVERRIDE_AUTHORITY_VAR;
+ import static io.camunda.client.impl.CamundaClientEnvironmentVariables.PREFER_REST_VAR;
+ import static io.camunda.client.impl.CamundaClientEnvironmentVariables.REST_ADDRESS_VAR;
++import static io.camunda.client.impl.CamundaClientEnvironmentVariables.USE_CLIENT_SIDE_LOAD_BALANCING_VAR;
+ import static io.camunda.client.impl.CamundaClientEnvironmentVariables.USE_DEFAULT_RETRY_POLICY_VAR;
+ import static io.camunda.client.impl.util.ClientPropertiesValidationUtils.checkIfUriIsAbsolute;
+ import static io.camunda.client.impl.util.DataSizeUtil.ONE_KB;
+@@ -138,6 +139,7 @@ public final class CamundaClientBuilderImpl
+   private ExecutorService jobHandlingExecutor;
+   private boolean ownsJobHandlingExecutor;
+   private boolean useDefaultRetryPolicy;
++  private boolean useClientSideLoadBalancing;
+   private int maxHttpConnections = DEFAULT_MAX_HTTP_CONNECTIONS;
+   private JobExceptionHandler jobExceptionHandler = DEFAULT_JOB_EXCEPTION_HANDLER;
+ 
+@@ -306,6 +308,11 @@ public int getMaxHttpConnections() {
+     return maxHttpConnections;
+   }
+ 
++  @Override
++  public boolean useClientSideLoadBalancing() {
++    return useClientSideLoadBalancing;
++  }
++
+   private void gatewayAddress(final String gatewayAddress) {
+     // we apply the legacy behaviour here, the plaintext parameter can still be changed as the
+     // plaintext is checked AFTER the gateway address
+@@ -464,6 +471,12 @@ public CamundaClientBuilder withProperties(final Properties properties) {
+         USE_DEFAULT_RETRY_POLICY,
+         LegacyZeebeClientProperties.USE_DEFAULT_RETRY_POLICY);
+ 
++    BuilderUtils.applyPropertyValueIfNotNull(
++        properties,
++        value -> useClientSideLoadBalancing(Boolean.parseBoolean(value)),
++        io.camunda.client.ClientProperties.USE_CLIENT_SIDE_LOAD_BALANCING,
++        LegacyZeebeClientProperties.USE_CLIENT_SIDE_LOAD_BALANCING);
++
+     return this;
+   }
+ 
+@@ -660,6 +673,12 @@ public CamundaClientBuilder maxHttpConnections(final int maxConnections) {
+     return this;
+   }
+ 
++  @Override
++  public CamundaClientBuilder useClientSideLoadBalancing(final boolean useClientSideLoadBalancing) {
++    this.useClientSideLoadBalancing = useClientSideLoadBalancing;
++    return this;
++  }
++
+   @Override
+   public CamundaClientBuilder defaultJobWorkerExceptionHandler(
+       final JobExceptionHandler jobExceptionHandler) {
+@@ -737,6 +756,10 @@ private void applyOverrides() {
+         value -> useDefaultRetryPolicy(Boolean.parseBoolean(value)),
+         USE_DEFAULT_RETRY_POLICY_VAR,
+         LegacyZeebeClientEnvironmentVariables.USE_DEFAULT_RETRY_POLICY_VAR);
++    applyEnvironmentValueIfNotNull(
++        value -> useClientSideLoadBalancing(Boolean.parseBoolean(value)),
++        USE_CLIENT_SIDE_LOAD_BALANCING_VAR,
++        LegacyZeebeClientEnvironmentVariables.USE_CLIENT_SIDE_LOAD_BALANCING_VAR);
+   }
+ 
+   @Override
+@@ -763,6 +786,7 @@ public String toString() {
+     BuilderUtils.appendProperty(sb, "ownsJobHandlingExecutor", ownsJobHandlingExecutor);
+     BuilderUtils.appendProperty(sb, "streamEnabled", streamEnabled);
+     BuilderUtils.appendProperty(sb, "preferRestOverGrpc", preferRestOverGrpc);
++    BuilderUtils.appendProperty(sb, "useClientSideLoadBalancing", useClientSideLoadBalancing);
+ 
+     return sb.toString();
+   }
+diff --git a/clients/java/src/main/java/io/camunda/client/impl/CamundaClientCloudBuilderImpl.java b/clients/java/src/main/java/io/camunda/client/impl/CamundaClientCloudBuilderImpl.java
+index bae4bb12b9eb2..b342c821f5076 100644
+--- a/clients/java/src/main/java/io/camunda/client/impl/CamundaClientCloudBuilderImpl.java
++++ b/clients/java/src/main/java/io/camunda/client/impl/CamundaClientCloudBuilderImpl.java
+@@ -318,6 +318,12 @@ public CamundaClientBuilder preferRestOverGrpc(final boolean preferRestOverGrpc)
+     return this;
+   }
+ 
++  @Override
++  public CamundaClientBuilder useClientSideLoadBalancing(final boolean useClientSideLoadBalancing) {
++    innerBuilder.useClientSideLoadBalancing(useClientSideLoadBalancing);
++    return this;
++  }
++
+   @Override
+   public CamundaClientBuilder maxHttpConnections(final int maxConnections) {
+     innerBuilder.maxHttpConnections(maxConnections);
+diff --git a/clients/java/src/main/java/io/camunda/client/impl/CamundaClientEnvironmentVariables.java b/clients/java/src/main/java/io/camunda/client/impl/CamundaClientEnvironmentVariables.java
+index 6e6d8ec08738f..6aebc0fbb5263 100644
+--- a/clients/java/src/main/java/io/camunda/client/impl/CamundaClientEnvironmentVariables.java
++++ b/clients/java/src/main/java/io/camunda/client/impl/CamundaClientEnvironmentVariables.java
+@@ -32,6 +32,8 @@ public final class CamundaClientEnvironmentVariables {
+       "CAMUNDA_DEFAULT_JOB_WORKER_TENANT_FILTER_MODE";
+   public static final String USE_DEFAULT_RETRY_POLICY_VAR =
+       "CAMUNDA_CLIENT_USE_DEFAULT_RETRY_POLICY";
++  public static final String USE_CLIENT_SIDE_LOAD_BALANCING_VAR =
++      "CAMUNDA_CLIENT_USE_CLIENT_SIDE_LOAD_BALANCING";
+ 
+   /** OAuth Environment Variables */
+   public static final String OAUTH_ENV_CLIENT_ID = "CAMUNDA_CLIENT_ID";
+diff --git a/clients/java/src/main/java/io/camunda/client/impl/CamundaClientImpl.java b/clients/java/src/main/java/io/camunda/client/impl/CamundaClientImpl.java
+index 7eaffa3691a49..d9737e008d7f8 100644
+--- a/clients/java/src/main/java/io/camunda/client/impl/CamundaClientImpl.java
++++ b/clients/java/src/main/java/io/camunda/client/impl/CamundaClientImpl.java
+@@ -483,8 +483,16 @@ public static ManagedChannel buildChannel(final CamundaClientConfiguration confi
+     final URI address;
+     address = config.getGrpcAddress();
+ 
+-    final NettyChannelBuilder channelBuilder =
+-        NettyChannelBuilder.forAddress(address.getHost(), address.getPort());
++    final NettyChannelBuilder channelBuilder;
++    if (config.useClientSideLoadBalancing()) {
++      final String host = address.getHost();
++      final String authority = host.contains(":") ? "[" + host + "]" : host;
++      channelBuilder =
++          NettyChannelBuilder.forTarget("dns:///" + authority + ":" + address.getPort());
++      channelBuilder.defaultLoadBalancingPolicy("round_robin");
++    } else {
++      channelBuilder = NettyChannelBuilder.forAddress(address.getHost(), address.getPort());
++    }
+ 
+     configureConnectionSecurity(config, channelBuilder);
+     channelBuilder.keepAliveTime(config.getKeepAlive().toMillis(), TimeUnit.MILLISECONDS);
+diff --git a/clients/java/src/main/java/io/camunda/client/impl/LegacyZeebeClientEnvironmentVariables.java b/clients/java/src/main/java/io/camunda/client/impl/LegacyZeebeClientEnvironmentVariables.java
+index 3f98399401953..aed268b505764 100644
+--- a/clients/java/src/main/java/io/camunda/client/impl/LegacyZeebeClientEnvironmentVariables.java
++++ b/clients/java/src/main/java/io/camunda/client/impl/LegacyZeebeClientEnvironmentVariables.java
+@@ -36,6 +36,8 @@ public final class LegacyZeebeClientEnvironmentVariables {
+   public static final String DEFAULT_JOB_WORKER_TENANT_IDS_VAR =
+       "ZEEBE_DEFAULT_JOB_WORKER_TENANT_IDS";
+   public static final String USE_DEFAULT_RETRY_POLICY_VAR = "ZEEBE_CLIENT_USE_DEFAULT_RETRY_POLICY";
++  public static final String USE_CLIENT_SIDE_LOAD_BALANCING_VAR =
++      "ZEEBE_CLIENT_USE_CLIENT_SIDE_LOAD_BALANCING";
+ 
+   /** OAuth Environment Variables */
+   public static final String OAUTH_ENV_CLIENT_ID = "ZEEBE_CLIENT_ID";
+diff --git a/clients/java/src/main/java/io/camunda/client/impl/http/HttpClientFactory.java b/clients/java/src/main/java/io/camunda/client/impl/http/HttpClientFactory.java
+index cceb3730681d1..7b135821fd411 100644
+--- a/clients/java/src/main/java/io/camunda/client/impl/http/HttpClientFactory.java
++++ b/clients/java/src/main/java/io/camunda/client/impl/http/HttpClientFactory.java
+@@ -134,12 +134,17 @@ private HttpAsyncClientBuilder defaultClientBuilder() {
+             .setSslContext(createSslContext())
+             .setHostnameVerifier(hostnameVerifier)
+             .build();
+-    final PoolingAsyncClientConnectionManager connectionManager =
++    final PoolingAsyncClientConnectionManagerBuilder connectionManagerBuilder =
+         PoolingAsyncClientConnectionManagerBuilder.create()
+             .setTlsStrategy(tlsStrategy)
+             .setPoolConcurrencyPolicy(PoolConcurrencyPolicy.LAX)
+-            .setMaxConnPerRoute(config.getMaxHttpConnections())
+-            .build();
++            .setMaxConnPerRoute(config.getMaxHttpConnections());
++
++    if (config.useClientSideLoadBalancing()) {
++      connectionManagerBuilder.setDnsResolver(new RoundRobinDnsResolver());
++    }
++
++    final PoolingAsyncClientConnectionManager connectionManager = connectionManagerBuilder.build();
+ 
+     final HttpAsyncClientBuilder builder =
+         HttpAsyncClients.custom()
+diff --git a/clients/java/src/main/java/io/camunda/client/impl/http/RoundRobinDnsResolver.java b/clients/java/src/main/java/io/camunda/client/impl/http/RoundRobinDnsResolver.java
+new file mode 100644
+index 0000000000000..62c7212b234c7
+--- /dev/null
++++ b/clients/java/src/main/java/io/camunda/client/impl/http/RoundRobinDnsResolver.java
+@@ -0,0 +1,70 @@
++/*
++ * Copyright © 2017 camunda services GmbH (info@camunda.com)
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package io.camunda.client.impl.http;
++
++import java.net.InetAddress;
++import java.net.UnknownHostException;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.List;
++import org.apache.hc.client5.http.DnsResolver;
++
++/**
++ * A {@link DnsResolver} that shuffles the resolved addresses for a host randomly. This effectively
++ * distributes HTTP requests across all resolved IP addresses for a given hostname, providing
++ * client-side load balancing without requiring an external load balancer.
++ *
++ * <p>When a hostname resolves to multiple IP addresses (e.g., a DNS round-robin setup, K8s headless
++ * service, or Docker Compose), this resolver shuffles the address order randomly. Since the HTTP
++ * connection pool typically picks the first address, this achieves random distribution across
++ * backends.
++ *
++ * <p>This resolver is stateless and thread-safe.
++ */
++final class RoundRobinDnsResolver implements DnsResolver {
++
++  @FunctionalInterface
++  interface DnsLookup {
++    InetAddress[] lookup(String host) throws UnknownHostException;
++  }
++
++  private final DnsLookup dnsLookup;
++
++  RoundRobinDnsResolver() {
++    this(InetAddress::getAllByName);
++  }
++
++  RoundRobinDnsResolver(final DnsLookup dnsLookup) {
++    this.dnsLookup = dnsLookup;
++  }
++
++  @Override
++  public InetAddress[] resolve(final String host) throws UnknownHostException {
++    final InetAddress[] addresses = dnsLookup.lookup(host);
++    if (addresses.length <= 1) {
++      return addresses;
++    }
++
++    final List<InetAddress> addressList = Arrays.asList(addresses);
++    Collections.shuffle(addressList);
++    return addressList.toArray(new InetAddress[0]);
++  }
++
++  @Override
++  public String resolveCanonicalHostname(final String host) throws UnknownHostException {
++    return InetAddress.getByName(host).getCanonicalHostName();
++  }
++}
+diff --git a/clients/java/src/test/java/io/camunda/client/CamundaClientTest.java b/clients/java/src/test/java/io/camunda/client/CamundaClientTest.java
+index 3566b46598bda..2753c3608d26e 100644
+--- a/clients/java/src/test/java/io/camunda/client/CamundaClientTest.java
++++ b/clients/java/src/test/java/io/camunda/client/CamundaClientTest.java
+@@ -28,6 +28,7 @@
+ import static io.camunda.client.ClientProperties.PREFER_REST_OVER_GRPC;
+ import static io.camunda.client.ClientProperties.REST_ADDRESS;
+ import static io.camunda.client.ClientProperties.STREAM_ENABLED;
++import static io.camunda.client.ClientProperties.USE_CLIENT_SIDE_LOAD_BALANCING;
+ import static io.camunda.client.ClientProperties.USE_DEFAULT_RETRY_POLICY;
+ import static io.camunda.client.impl.CamundaClientBuilderImpl.DEFAULT_GRPC_ADDRESS;
+ import static io.camunda.client.impl.CamundaClientBuilderImpl.DEFAULT_MAX_HTTP_CONNECTIONS;
+@@ -43,6 +44,7 @@
+ import static io.camunda.client.impl.CamundaClientEnvironmentVariables.OVERRIDE_AUTHORITY_VAR;
+ import static io.camunda.client.impl.CamundaClientEnvironmentVariables.PREFER_REST_VAR;
+ import static io.camunda.client.impl.CamundaClientEnvironmentVariables.REST_ADDRESS_VAR;
++import static io.camunda.client.impl.CamundaClientEnvironmentVariables.USE_CLIENT_SIDE_LOAD_BALANCING_VAR;
+ import static io.camunda.client.impl.CamundaClientEnvironmentVariables.USE_DEFAULT_RETRY_POLICY_VAR;
+ import static io.camunda.client.impl.LegacyZeebeClientEnvironmentVariables.ZEEBE_CLIENT_WORKER_STREAM_ENABLED;
+ import static io.camunda.client.impl.util.DataSizeUtil.ONE_KB;
+@@ -1423,4 +1425,69 @@ public void shouldSetMaxHttpConnectionsWithEnv(final String envName) {
+     // then
+     assertThat(builder.getMaxHttpConnections()).isEqualTo(1234);
+   }
++
++  @Test
++  public void shouldUseClientSideLoadBalancing() {
++    // given
++    final CamundaClientBuilderImpl builder = new CamundaClientBuilderImpl();
++    builder.useClientSideLoadBalancing(true);
++
++    // when
++    builder.build();
++
++    // then
++    assertThat(builder.useClientSideLoadBalancing()).isTrue();
++  }
++
++  @Test
++  public void shouldNotUseClientSideLoadBalancingByDefault() {
++    // given
++    final CamundaClientBuilderImpl builder = new CamundaClientBuilderImpl();
++
++    // when
++    builder.build();
++
++    // then
++    assertThat(builder.useClientSideLoadBalancing()).isFalse();
++  }
++
++  @ParameterizedTest
++  @ValueSource(
++      strings = {
++        USE_CLIENT_SIDE_LOAD_BALANCING_VAR,
++        LegacyZeebeClientEnvironmentVariables.USE_CLIENT_SIDE_LOAD_BALANCING_VAR
++      })
++  public void shouldOverrideClientSideLoadBalancingWithEnvVar(final String envName) {
++    // given
++    final CamundaClientBuilderImpl builder = new CamundaClientBuilderImpl();
++    builder.useClientSideLoadBalancing(false);
++    Environment.system().put(envName, "true");
++
++    // when
++    builder.build();
++
++    // then
++    assertThat(builder.useClientSideLoadBalancing()).isTrue();
++  }
++
++  @ParameterizedTest
++  @ValueSource(
++      strings = {
++        USE_CLIENT_SIDE_LOAD_BALANCING,
++        LegacyZeebeClientProperties.USE_CLIENT_SIDE_LOAD_BALANCING
++      })
++  public void shouldOverrideClientSideLoadBalancingWithProperty(final String propertyName) {
++    // given
++    final Properties properties = new Properties();
++    final CamundaClientBuilderImpl builder = new CamundaClientBuilderImpl();
++    builder.useClientSideLoadBalancing(false);
++    properties.setProperty(propertyName, "true");
++    builder.withProperties(properties);
++
++    // when
++    builder.build();
++
++    // then
++    assertThat(builder.useClientSideLoadBalancing()).isTrue();
++  }
+ }
+diff --git a/clients/java/src/test/java/io/camunda/client/impl/http/RoundRobinDnsResolverTest.java b/clients/java/src/test/java/io/camunda/client/impl/http/RoundRobinDnsResolverTest.java
+new file mode 100644
+index 0000000000000..dd0ff4d1268e5
+--- /dev/null
++++ b/clients/java/src/test/java/io/camunda/client/impl/http/RoundRobinDnsResolverTest.java
+@@ -0,0 +1,86 @@
++/*
++ * Copyright © 2017 camunda services GmbH (info@camunda.com)
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package io.camunda.client.impl.http;
++
++import static org.assertj.core.api.Assertions.assertThat;
++
++import java.net.InetAddress;
++import java.net.UnknownHostException;
++import java.util.HashSet;
++import java.util.Set;
++import org.junit.jupiter.api.Test;
++
++class RoundRobinDnsResolverTest {
++
++  private static final InetAddress ADDR_1;
++  private static final InetAddress ADDR_2;
++  private static final InetAddress ADDR_3;
++
++  static {
++    try {
++      ADDR_1 = InetAddress.getByAddress(new byte[] {10, 0, 0, 1});
++      ADDR_2 = InetAddress.getByAddress(new byte[] {10, 0, 0, 2});
++      ADDR_3 = InetAddress.getByAddress(new byte[] {10, 0, 0, 3});
++    } catch (final UnknownHostException e) {
++      throw new RuntimeException(e);
++    }
++  }
++
++  @Test
++  void shouldReturnSingleAddressUnchanged() throws UnknownHostException {
++    // given — resolver with a single address
++    final InetAddress[] singleAddress = {ADDR_1};
++    final RoundRobinDnsResolver resolver = new RoundRobinDnsResolver(host -> singleAddress);
++
++    // when
++    final InetAddress[] result = resolver.resolve("any-host");
++
++    // then
++    assertThat(result).hasSize(1);
++    assertThat(result[0]).isEqualTo(ADDR_1);
++  }
++
++  @Test
++  void shouldReturnAllAddresses() throws UnknownHostException {
++    // given — resolver with multiple addresses
++    final InetAddress[] addresses = {ADDR_1, ADDR_2, ADDR_3};
++    final RoundRobinDnsResolver resolver = new RoundRobinDnsResolver(host -> addresses);
++
++    // when
++    final InetAddress[] result = resolver.resolve("any-host");
++
++    // then — all addresses are returned
++    assertThat(result).hasSize(3);
++    assertThat(result).containsExactlyInAnyOrder(ADDR_1, ADDR_2, ADDR_3);
++  }
++
++  @Test
++  void shouldShuffleMultipleAddresses() throws UnknownHostException {
++    // given — resolver with multiple addresses
++    final InetAddress[] addresses = {ADDR_1, ADDR_2, ADDR_3};
++    final RoundRobinDnsResolver resolver = new RoundRobinDnsResolver(host -> addresses);
++
++    // when — resolve many times and collect first elements
++    final Set<InetAddress> firstElements = new HashSet<>();
++    for (int i = 0; i < 100; i++) {
++      final InetAddress[] result = resolver.resolve("any-host");
++      firstElements.add(result[0]);
++    }
++
++    // then — over many shuffles, we should see more than one address appear first
++    assertThat(firstElements.size()).isGreaterThan(1);
++  }
++}
+diff --git a/qa/acceptance-tests/src/test/java/io/camunda/it/client/ClientSideLoadBalancingIT.java b/qa/acceptance-tests/src/test/java/io/camunda/it/client/ClientSideLoadBalancingIT.java
+new file mode 100644
+index 0000000000000..87c452654a101
+--- /dev/null
++++ b/qa/acceptance-tests/src/test/java/io/camunda/it/client/ClientSideLoadBalancingIT.java
+@@ -0,0 +1,56 @@
++/*
++ * Copyright Camunda Services GmbH and/or licensed to Camunda Services GmbH under
++ * one or more contributor license agreements. See the NOTICE file distributed
++ * with this work for additional information regarding copyright ownership.
++ * Licensed under the Camunda License 1.0. You may not use this file
++ * except in compliance with the Camunda License 1.0.
++ */
++package io.camunda.it.client;
++
++import static org.assertj.core.api.Assertions.assertThat;
++
++import io.camunda.client.CamundaClient;
++import io.camunda.zeebe.qa.util.cluster.TestStandaloneBroker;
++import io.camunda.zeebe.qa.util.junit.ZeebeIntegration;
++import io.camunda.zeebe.qa.util.junit.ZeebeIntegration.TestZeebe;
++import org.junit.jupiter.api.AutoClose;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++/**
++ * Verifies that the client-side load balancing option can be enabled without breaking gRPC or HTTP
++ * communication. With a single-node setup the round-robin behaviour is transparent, so we simply
++ * assert that requests succeed over both protocols.
++ */
++@ZeebeIntegration
++class ClientSideLoadBalancingIT {
++
++  @TestZeebe
++  private final TestStandaloneBroker broker =
++      new TestStandaloneBroker().withUnauthenticatedAccess();
++
++  @AutoClose private CamundaClient camundaClient;
++
++  @BeforeEach
++  void beforeEach() {
++    camundaClient = broker.newClientBuilder().useClientSideLoadBalancing(true).build();
++  }
++
++  @Test
++  void shouldSucceedWithGrpcWhenClientSideLoadBalancingEnabled() {
++    // when
++    final var topology = camundaClient.newTopologyRequest().useGrpc().send().join();
++
++    // then
++    assertThat(topology.getBrokers()).hasSize(1);
++  }
++
++  @Test
++  void shouldSucceedWithRestWhenClientSideLoadBalancingEnabled() {
++    // when
++    final var topology = camundaClient.newTopologyRequest().useRest().send().join();
++
++    // then
++    assertThat(topology.getBrokers()).hasSize(1);
++  }
++}

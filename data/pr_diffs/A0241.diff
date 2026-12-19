@@ -1,0 +1,343 @@
+diff --git a/NuSpecs/Humanizer.nuspec b/NuSpecs/Humanizer.nuspec
+index b6f3190ac..27bc77e5c 100644
+--- a/NuSpecs/Humanizer.nuspec
++++ b/NuSpecs/Humanizer.nuspec
+@@ -1,73 +1,73 @@
+-﻿<?xml version="1.0" encoding="utf-8"?>
+-<package>
+-  <metadata minClientVersion="2.12">
+-    <id>Humanizer</id>
+-    <version>$version$</version>
+-    <title>Humanizer</title>
+-    <authors>Claire Novotny, Mehdi Khalili</authors>
+-    <projectUrl>https://github.com/Humanizr/Humanizer</projectUrl>
+-    <icon>logo.png</icon>
+-    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+-    <description>Humanizer meets all your .NET needs for manipulating and displaying strings, enums, dates, times, timespans, numbers and quantities</description>
+-    <copyright>Copyright (c) .NET Foundation and Contributors</copyright>
+-    <license type="expression">MIT</license>
+-    <repository type="$RepositoryType$" url="$RepositoryUrl$" commit="$RepositoryCommit$" />
+-    <dependencies>
+-      <dependency id="Humanizer.Core.af" version="$version$" />
+-      <dependency id="Humanizer.Core.ar" version="$version$" />
+-      <dependency id="Humanizer.Core.az" version="$version$" />
+-      <dependency id="Humanizer.Core.bg" version="$version$" />
+-      <dependency id="Humanizer.Core.bn" version="$version$" />
+-      <dependency id="Humanizer.Core.ca" version="$version$" />
+-      <dependency id="Humanizer.Core.cs" version="$version$" />
+-      <dependency id="Humanizer.Core.da" version="$version$" />
+-      <dependency id="Humanizer.Core.de" version="$version$" />
+-      <dependency id="Humanizer.Core.el" version="$version$" />
+-      <dependency id="Humanizer.Core.es" version="$version$" />
+-      <dependency id="Humanizer.Core.fa" version="$version$" />
+-      <dependency id="Humanizer.Core.fi" version="$version$" />
+-      <dependency id="Humanizer.Core.fil" version="$version$" />
+-      <dependency id="Humanizer.Core.fr" version="$version$" />
+-      <dependency id="Humanizer.Core.he" version="$version$" />
+-      <dependency id="Humanizer.Core.hr" version="$version$" />
+-      <dependency id="Humanizer.Core.hu" version="$version$" />
+-      <dependency id="Humanizer.Core.hy" version="$version$" />
+-      <dependency id="Humanizer.Core.id" version="$version$" />
+-      <dependency id="Humanizer.Core.is" version="$version$" />
+-      <dependency id="Humanizer.Core.it" version="$version$" />
+-      <dependency id="Humanizer.Core.ja" version="$version$" />
+-      <dependency id="Humanizer.Core.ko" version="$version$" />
+-      <dependency id="Humanizer.Core.ku" version="$version$" />
+-      <dependency id="Humanizer.Core.lb" version="$version$" />
+-      <dependency id="Humanizer.Core.lt" version="$version$" />
+-      <dependency id="Humanizer.Core.lv" version="$version$" />
+-      <dependency id="Humanizer.Core.ms" version="$version$" />
+-      <dependency id="Humanizer.Core.mt" version="$version$" />
+-      <dependency id="Humanizer.Core.nb" version="$version$" />
+-      <dependency id="Humanizer.Core.nl" version="$version$" />
+-      <dependency id="Humanizer.Core.pl" version="$version$" />
+-      <dependency id="Humanizer.Core.pt" version="$version$" />
+-      <dependency id="Humanizer.Core.pt-BR" version="$version$" />
+-      <dependency id="Humanizer.Core.ro" version="$version$" />
+-      <dependency id="Humanizer.Core.ru" version="$version$" />
+-      <dependency id="Humanizer.Core.sk" version="$version$" />
+-      <dependency id="Humanizer.Core.sl" version="$version$" />
+-      <dependency id="Humanizer.Core.sr" version="$version$" />
+-      <dependency id="Humanizer.Core.sr-Latn" version="$version$" />
+-      <dependency id="Humanizer.Core.sv" version="$version$" />
+-      <!--<dependency id="Humanizer.Core.ta" version="$version$" /> no resources yet -->
+-      <dependency id="Humanizer.Core.th" version="$version$" />
+-      <dependency id="Humanizer.Core.tr" version="$version$" />
+-      <dependency id="Humanizer.Core.uk" version="$version$" />
+-      <dependency id="Humanizer.Core.uz-Cyrl-UZ" version="$version$" />
+-      <dependency id="Humanizer.Core.uz-Latn-UZ" version="$version$" />
+-      <dependency id="Humanizer.Core.vi" version="$version$" />
+-      <dependency id="Humanizer.Core.zh-CN" version="$version$" />
+-      <dependency id="Humanizer.Core.zh-Hans" version="$version$" />
+-      <dependency id="Humanizer.Core.zh-Hant" version="$version$" />
+-    </dependencies>
+-  </metadata>
+-  <files>
+-    <file src="..\logo.png" target="logo.png" />
+-  </files>
+-</package>
++﻿<?xml version="1.0" encoding="utf-8"?>
++<package>
++  <metadata minClientVersion="6.13">
++    <id>Humanizer</id>
++    <version>$version$</version>
++    <title>Humanizer</title>
++    <authors>Claire Novotny, Mehdi Khalili</authors>
++    <projectUrl>https://github.com/Humanizr/Humanizer</projectUrl>
++    <icon>logo.png</icon>
++    <requireLicenseAcceptance>false</requireLicenseAcceptance>
++    <description>Humanizer meets all your .NET needs for manipulating and displaying strings, enums, dates, times, timespans, numbers and quantities</description>
++    <copyright>Copyright (c) .NET Foundation and Contributors</copyright>
++    <license type="expression">MIT</license>
++    <repository type="$RepositoryType$" url="$RepositoryUrl$" commit="$RepositoryCommit$" />
++    <dependencies>
++      <dependency id="Humanizer.Core.af" version="$version$" />
++      <dependency id="Humanizer.Core.ar" version="$version$" />
++      <dependency id="Humanizer.Core.az" version="$version$" />
++      <dependency id="Humanizer.Core.bg" version="$version$" />
++      <dependency id="Humanizer.Core.bn" version="$version$" />
++      <dependency id="Humanizer.Core.ca" version="$version$" />
++      <dependency id="Humanizer.Core.cs" version="$version$" />
++      <dependency id="Humanizer.Core.da" version="$version$" />
++      <dependency id="Humanizer.Core.de" version="$version$" />
++      <dependency id="Humanizer.Core.el" version="$version$" />
++      <dependency id="Humanizer.Core.es" version="$version$" />
++      <dependency id="Humanizer.Core.fa" version="$version$" />
++      <dependency id="Humanizer.Core.fi" version="$version$" />
++      <dependency id="Humanizer.Core.fil" version="$version$" />
++      <dependency id="Humanizer.Core.fr" version="$version$" />
++      <dependency id="Humanizer.Core.he" version="$version$" />
++      <dependency id="Humanizer.Core.hr" version="$version$" />
++      <dependency id="Humanizer.Core.hu" version="$version$" />
++      <dependency id="Humanizer.Core.hy" version="$version$" />
++      <dependency id="Humanizer.Core.id" version="$version$" />
++      <dependency id="Humanizer.Core.is" version="$version$" />
++      <dependency id="Humanizer.Core.it" version="$version$" />
++      <dependency id="Humanizer.Core.ja" version="$version$" />
++      <dependency id="Humanizer.Core.ko" version="$version$" />
++      <dependency id="Humanizer.Core.ku" version="$version$" />
++      <dependency id="Humanizer.Core.lb" version="$version$" />
++      <dependency id="Humanizer.Core.lt" version="$version$" />
++      <dependency id="Humanizer.Core.lv" version="$version$" />
++      <dependency id="Humanizer.Core.ms" version="$version$" />
++      <dependency id="Humanizer.Core.mt" version="$version$" />
++      <dependency id="Humanizer.Core.nb" version="$version$" />
++      <dependency id="Humanizer.Core.nl" version="$version$" />
++      <dependency id="Humanizer.Core.pl" version="$version$" />
++      <dependency id="Humanizer.Core.pt" version="$version$" />
++      <dependency id="Humanizer.Core.pt-BR" version="$version$" />
++      <dependency id="Humanizer.Core.ro" version="$version$" />
++      <dependency id="Humanizer.Core.ru" version="$version$" />
++      <dependency id="Humanizer.Core.sk" version="$version$" />
++      <dependency id="Humanizer.Core.sl" version="$version$" />
++      <dependency id="Humanizer.Core.sr" version="$version$" />
++      <dependency id="Humanizer.Core.sr-Latn" version="$version$" />
++      <dependency id="Humanizer.Core.sv" version="$version$" />
++      <!--<dependency id="Humanizer.Core.ta" version="$version$" /> no resources yet -->
++      <dependency id="Humanizer.Core.th" version="$version$" />
++      <dependency id="Humanizer.Core.tr" version="$version$" />
++      <dependency id="Humanizer.Core.uk" version="$version$" />
++      <dependency id="Humanizer.Core.uz-Cyrl-UZ" version="$version$" />
++      <dependency id="Humanizer.Core.uz-Latn-UZ" version="$version$" />
++      <dependency id="Humanizer.Core.vi" version="$version$" />
++      <dependency id="Humanizer.Core.zh-CN" version="$version$" />
++      <dependency id="Humanizer.Core.zh-Hans" version="$version$" />
++      <dependency id="Humanizer.Core.zh-Hant" version="$version$" />
++    </dependencies>
++  </metadata>
++  <files>
++    <file src="..\logo.png" target="logo.png" />
++  </files>
++</package>
+diff --git a/verify-packages.ps1 b/verify-packages.ps1
+index f19dd948b..a3f90d23a 100644
+--- a/verify-packages.ps1
++++ b/verify-packages.ps1
+@@ -1,3 +1,35 @@
++<#
++.SYNOPSIS
++    Verifies Humanizer NuGet packages structure, dependencies, and SDK compatibility.
++
++.DESCRIPTION
++    This script validates that Humanizer NuGet packages are correctly built and can be restored
++    across multiple .NET SDK versions. It performs the following checks:
++    
++    1. Verifies all expected packages exist (main metapackage, core package, and satellite packages)
++    2. Tests package restoration on multiple .NET SDK versions (8, 9, and 10)
++       - Creates isolated test environments with global.json for each SDK version
++       - Validates that packages can be restored successfully
++    3. Verifies that the main Humanizer metapackage includes all satellite packages as dependencies
++    
++    The script is designed to run in CI/CD pipelines (Azure DevOps) and provides detailed
++    logging with Azure DevOps-specific formatting.
++
++.PARAMETER PackageVersion
++    The version of the Humanizer packages to verify (e.g., "3.0.0-rc.14").
++
++.PARAMETER PackagesDirectory
++    The directory containing the built NuGet packages (.nupkg files).
++
++.EXAMPLE
++    .\verify-packages.ps1 -PackageVersion "3.0.0" -PackagesDirectory ".\artifacts\packages"
++
++.NOTES
++    - The script requires .NET SDK 8, 9, and/or 10 to be installed
++    - SDKs that are not installed will be skipped with a warning
++    - MSBuild on .NET Framework testing could be added for Windows environments
++#>
++
+ param(
+     [Parameter(Mandatory=$true)]
+     [string]$PackageVersion,
+@@ -57,7 +89,8 @@ $satellitePackages | ForEach-Object { Write-Host "  - $($_.Name)" }
+ Write-Host ""
+ 
+ # Create a temporary test directory
+-$tempDir = Join-Path $env:TEMP "HumanizerPackageTest_$(New-Guid)"
++$tempPath = if ($env:TEMP) { $env:TEMP } elseif ($env:TMP) { $env:TMP } else { "/tmp" }
++$tempDir = Join-Path $tempPath "HumanizerPackageTest_$(New-Guid)"
+ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+ 
+ try {
+@@ -76,7 +109,133 @@ try {
+ "@
+     Set-Content -Path $nugetConfig -Value $nugetConfigContent
+ 
++    # Get list of installed SDKs
++    Write-Host "Detecting installed .NET SDKs..."
++    $installedSdks = dotnet --list-sdks 2>&1 | Out-String
++    Write-Host $installedSdks
++    
++    # Define SDK versions to test
++    # These versions will use rollForward to match any installed SDK in that major version
++    # Note: MSBuild on .NET Framework could be added here for Windows environments to test net48 compatibility
++    $sdkVersionsToTest = @(
++        @{ Version = "8.0.100"; RollForward = "latestFeature"; Name = "SDK 8"; MajorVersion = 8 },
++        @{ Version = "9.0.100"; RollForward = "latestFeature"; Name = "SDK 9"; MajorVersion = 9 },
++        @{ Version = "10.0.100-rc.2"; RollForward = "latestFeature"; Name = "SDK 10"; MajorVersion = 10 }
++    )
++
++    $sdkTestResults = @()
++    
++    # Filter to only test SDKs that are actually installed
++    $sdksToTest = $sdkVersionsToTest | Where-Object {
++        $majorVersion = $_.MajorVersion
++        $pattern = "(?m)^$majorVersion\."
++        if ($installedSdks -match $pattern) {
++            $true
++        } else {
++            Write-Host "##[warning]$($_.Name) not installed, skipping"
++            $false
++        }
++    }
++    
++    if ($sdksToTest.Count -eq 0) {
++        Write-AzureDevOpsWarning "No target SDK versions (8, 9, or 10) are installed"
++    }
++
++    # Test package restoration with each SDK version
++    foreach ($sdkConfig in $sdksToTest) {
++        Write-AzureDevOpsSection "Testing package restoration with $($sdkConfig.Name) (v$($sdkConfig.Version))"
++        
++        # Create a test folder for this SDK version
++        $sdkTestDir = Join-Path $tempDir "$($sdkConfig.Name -replace ' ', '')"
++        New-Item -ItemType Directory -Path $sdkTestDir -Force | Out-Null
++        
++        $currentLocation = Get-Location
++        try {
++            Set-Location $sdkTestDir
++            
++            # Create global.json for this SDK version
++            $globalJsonContent = @"
++{
++  "sdk": {
++    "version": "$($sdkConfig.Version)",
++    "rollForward": "$($sdkConfig.RollForward)"
++  }
++}
++"@
++            Set-Content -Path "global.json" -Value $globalJsonContent
++            Write-Host "Created global.json with SDK version $($sdkConfig.Version) and rollForward: $($sdkConfig.RollForward)"
++            
++            # Create test project
++            Write-Host "Creating test project..."
++            $output = dotnet new console -n MetaTest --force 2>&1
++            if ($LASTEXITCODE -ne 0) {
++                Write-AzureDevOpsWarning "Failed to create test project with $($sdkConfig.Name): $output"
++                $sdkTestResults += @{ SDK = $sdkConfig.Name; Success = $false; Error = "Failed to create test project" }
++                continue
++            }
++            
++            Set-Location MetaTest
++            
++            # Add Humanizer package reference
++            Write-Host "Adding Humanizer package reference..."
++            $output = dotnet add package Humanizer --version $PackageVersion --no-restore 2>&1
++            if ($LASTEXITCODE -ne 0) {
++                Write-AzureDevOpsWarning "Failed to add Humanizer package reference with $($sdkConfig.Name): $output"
++                $sdkTestResults += @{ SDK = $sdkConfig.Name; Success = $false; Error = "Failed to add package reference" }
++                continue
++            }
++            
++            # Restore packages
++            Write-Host "Restoring packages..."
++            $restoreOutput = dotnet restore --configfile $nugetConfig 2>&1
++            if ($LASTEXITCODE -ne 0) {
++                Write-AzureDevOpsWarning "Failed to restore Humanizer metapackage with $($sdkConfig.Name)"
++                Write-Host $restoreOutput
++                $sdkTestResults += @{ SDK = $sdkConfig.Name; Success = $false; Error = "Failed to restore packages" }
++                continue
++            }
++            
++            # Verify restore succeeded
++            $objPath = "obj/project.assets.json"
++            if (-not (Test-Path $objPath)) {
++                Write-AzureDevOpsWarning "project.assets.json not found after restore with $($sdkConfig.Name)"
++                $sdkTestResults += @{ SDK = $sdkConfig.Name; Success = $false; Error = "project.assets.json not found" }
++                continue
++            }
++            
++            Write-Host "##[command]✓ Package restoration succeeded with $($sdkConfig.Name)"
++            $sdkTestResults += @{ SDK = $sdkConfig.Name; Success = $true }
++            
++        } catch {
++            Write-AzureDevOpsWarning "Exception testing $($sdkConfig.Name): $($_.Exception.Message)"
++            $sdkTestResults += @{ SDK = $sdkConfig.Name; Success = $false; Error = $_.Exception.Message }
++        } finally {
++            Set-Location $currentLocation
++        }
++    }
++
++    # Report SDK test results
++    Write-Host ""
++    Write-AzureDevOpsSection "SDK Version Test Results"
++    $allSdksPassed = $true
++    foreach ($result in $sdkTestResults) {
++        if ($result.Success) {
++            Write-Host "  ✓ $($result.SDK): Passed"
++        } else {
++            Write-Host "  ✗ $($result.SDK): Failed - $($result.Error)"
++            $allSdksPassed = $false
++        }
++    }
++    
++    if ($sdkTestResults.Count -eq 0) {
++        Write-AzureDevOpsWarning "No SDK versions were tested"
++    } elseif (-not $allSdksPassed) {
++        Write-AzureDevOpsError "Not all SDK versions passed package restoration tests"
++        throw "SDK version testing failed"
++    }
++
+     # Verify main metapackage can be restored and pulls in satellites
++    Write-Host ""
+     Write-AzureDevOpsSection "Verifying Humanizer metapackage dependencies"
+     Push-Location $tempDir
+     
+@@ -144,6 +303,7 @@ try {
+     Write-Host "  - Core package (Humanizer.Core): ✓"
+     Write-Host "  - Satellite packages verified: $($satellitePackages.Count)"
+     Write-Host "  - All satellites are dependencies of metapackage: ✓"
++    Write-Host "  - SDK version tests passed: $($sdkTestResults | Where-Object Success | Measure-Object | Select-Object -ExpandProperty Count)/$($sdkTestResults.Count)"
+     
+ } catch {
+     Write-AzureDevOpsError $_.Exception.Message

@@ -1,0 +1,726 @@
+diff --git a/cmd/ai-proxy/integration-tests/Makefile b/cmd/ai-proxy/integration-tests/Makefile
+index 861aa458276..61cc27984b9 100644
+--- a/cmd/ai-proxy/integration-tests/Makefile
++++ b/cmd/ai-proxy/integration-tests/Makefile
+@@ -1,6 +1,6 @@
+ # AI Proxy Integration Tests Makefile
+ 
+-.PHONY: help test test-chat test-embeddings test-audio test-audio-stt test-audio-tts test-images test-responses test-verbose test-concurrent test-quick clean setup
++.PHONY: help test test-chat test-embeddings test-audio test-audio-stt test-audio-tts test-images test-responses test-verbose test-concurrent test-quick clean setup test-template-list
+ 
+ # Default target
+ .DEFAULT_GOAL := help
+@@ -31,6 +31,7 @@ help:
+ 	@echo "  test-responses-nonstream - Run responses non-stream tests"
+ 	@echo "  test-responses-stream  - Run responses stream tests"
+ 	@echo "  test-openai-v1-models  - Run OpenAI v1/models tests"
++	@echo "  test-template-list     - Run model/provider template list tests (auth + no-auth)"
+ 	@echo "  test-rich-client       - Run rich client API tests"
+ 	@echo "  test-thinking-curl     - Run thinking-handler curl-based tests"
+ 	@echo "  test-chat              - Alias for test-chat-completions"
+@@ -54,19 +55,19 @@ setup:
+ 	fi
+ 
+ ## Run all tests
+-test: test-chat-completions test-audio-stt test-audio-tts test-images test-embeddings test-responses test-openai-v1-models test-rich-client test-thinking-curl
++test: test-chat-completions test-audio-stt test-audio-tts test-images test-embeddings test-responses test-openai-v1-models test-template-list test-rich-client test-thinking-curl
+ 	@echo "✓ All tests completed!"
+ 
+ ## Run all tests except image generation (faster execution)
+-test-except-images: test-chat-completions test-audio-stt test-audio-tts test-embeddings test-responses test-openai-v1-models test-rich-client test-thinking-curl
++test-except-images: test-chat-completions test-audio-stt test-audio-tts test-embeddings test-responses test-openai-v1-models test-template-list test-rich-client test-thinking-curl
+ 	@echo "✓ All tests completed (excluding image generation)!"
+ 
+ ## Run all tests except audio (STT + TTS)
+-test-except-audio: test-chat-completions test-images test-embeddings test-responses test-openai-v1-models test-rich-client test-thinking-curl
++test-except-audio: test-chat-completions test-images test-embeddings test-responses test-openai-v1-models test-template-list test-rich-client test-thinking-curl
+ 	@echo "✓ All tests completed (excluding audio)!"
+ 
+ ## Run all tests except images and audio
+-test-except-image-audio: test-chat-completions test-embeddings test-responses test-openai-v1-models test-rich-client test-thinking-curl
++test-except-image-audio: test-chat-completions test-embeddings test-responses test-openai-v1-models test-template-list test-rich-client test-thinking-curl
+ 	@echo "✓ All tests completed (excluding images and audio)!"
+ 
+ 
+@@ -135,6 +136,12 @@ test-openai-v1-models: setup mod-init
+ 	go test -v -count=1 -timeout 300s -failfast -run "^TestV1Models" ./...
+ 	@echo "✓ All OpenAI v1/models tests completed!"
+ 
++## Run template list tests
++test-template-list: setup mod-init
++	@echo "Running Template List API tests..."
++	go test -v -count=1 -timeout 300s -failfast -run "^TestTemplateList" ./...
++	@echo "✓ Template List API tests completed!"
++
+ ## Run rich client API tests
+ test-rich-client: setup mod-init
+ 	@echo "Running Rich Client API tests..."
+diff --git a/cmd/ai-proxy/integration-tests/template_list_test.go b/cmd/ai-proxy/integration-tests/template_list_test.go
+new file mode 100644
+index 00000000000..a3cc1da0483
+--- /dev/null
++++ b/cmd/ai-proxy/integration-tests/template_list_test.go
+@@ -0,0 +1,191 @@
++// Copyright (c) 2021 Terminus, Inc.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package integration_tests
++
++import (
++	"context"
++	"fmt"
++	"strings"
++	"testing"
++
++	"github.com/erda-project/erda/cmd/ai-proxy/integration-tests/common"
++	"github.com/erda-project/erda/cmd/ai-proxy/integration-tests/config"
++)
++
++type templateListResp struct {
++	Success bool `json:"success"`
++	Data    struct {
++		Total int64            `json:"total"`
++		List  []map[string]any `json:"list"`
++	} `json:"data"`
++	Message string `json:"message"`
++}
++
++func TestTemplateListAuthAndNoAuth(t *testing.T) {
++	client := common.NewClient()
++	cfg := config.Get()
++
++	cases := []struct {
++		name string
++		path string
++	}{
++		{name: "ModelTemplates", path: "/api/ai-proxy/templates/types/model"},
++		{name: "ProviderTemplates", path: "/api/ai-proxy/templates/types/service-provider"},
++	}
++
++	for _, tc := range cases {
++		tc := tc
++		t.Run(tc.name+"_NoAuth", func(t *testing.T) {
++			resp := requestTemplateList(t, client, tc.path, true)
++			data := decodeTemplateList(t, resp)
++			if data.Data.Total <= 0 || len(data.Data.List) == 0 {
++				t.Fatalf("expected non-empty template list, total=%d len=%d", data.Data.Total, len(data.Data.List))
++			}
++		})
++
++		t.Run(tc.name+"_Auth", func(t *testing.T) {
++			if cfg.Token == "" {
++				t.Skip("No token configured, skipping auth case")
++			}
++			resp := requestTemplateList(t, client, tc.path, false)
++			data := decodeTemplateList(t, resp)
++			if data.Data.Total <= 0 || len(data.Data.List) == 0 {
++				t.Fatalf("expected non-empty template list, total=%d len=%d", data.Data.Total, len(data.Data.List))
++			}
++		})
++	}
++}
++
++func TestTemplateListNoAuthNoSensitiveInfo(t *testing.T) {
++	client := common.NewClient()
++	// Use a fake UUID-format clientId to detect leakage in response body.
++	fakeClientID := "11111111-2222-3333-4444-555555555555"
++	query := fmt.Sprintf("?checkInstance=true&clientId=%s&showDeprecated=true&renderTemplate=true", fakeClientID)
++
++	cases := []struct {
++		name                 string
++		path                 string
++		checkDeprecatedField bool
++	}{
++		{name: "ModelTemplates", path: "/api/ai-proxy/templates/types/model", checkDeprecatedField: true},
++		{name: "ProviderTemplates", path: "/api/ai-proxy/templates/types/service-provider", checkDeprecatedField: false},
++	}
++
++	for _, tc := range cases {
++		tc := tc
++		t.Run(tc.name, func(t *testing.T) {
++			resp := requestTemplateList(t, client, tc.path+query, true)
++			data := decodeTemplateList(t, resp)
++
++			if hasAnyField(data.Data.List, "instanceCount") || hasAnyField(data.Data.List, "enabledInstanceCount") {
++				t.Fatalf("no-auth response should not contain instance count fields")
++			}
++
++			if tc.checkDeprecatedField && hasDeprecatedTrue(data.Data.List) {
++				t.Fatalf("no-auth response should not include deprecated templates")
++			}
++
++			if strings.Contains(string(resp.Body), fakeClientID) {
++				t.Fatalf("no-auth response should not leak user-provided clientId")
++			}
++		})
++	}
++}
++
++func TestTemplateListAuthCheckInstanceVisible(t *testing.T) {
++	cfg := config.Get()
++	if cfg.Token == "" {
++		t.Skip("No token configured, skipping auth case")
++	}
++
++	client := common.NewClient()
++	cases := []struct {
++		name string
++		path string
++	}{
++		{name: "ModelTemplates", path: "/api/ai-proxy/templates/types/model?checkInstance=true"},
++		{name: "ProviderTemplates", path: "/api/ai-proxy/templates/types/service-provider?checkInstance=true"},
++	}
++
++	for _, tc := range cases {
++		tc := tc
++		t.Run(tc.name, func(t *testing.T) {
++			resp := requestTemplateList(t, client, tc.path, false)
++			data := decodeTemplateList(t, resp)
++			if len(data.Data.List) == 0 {
++				t.Fatalf("expected non-empty template list")
++			}
++			if !hasAnyField(data.Data.List, "instanceCount") || !hasAnyField(data.Data.List, "enabledInstanceCount") {
++				t.Fatalf("auth response with checkInstance=true should contain instance count fields")
++			}
++		})
++	}
++}
++
++func requestTemplateList(t *testing.T, client *common.Client, path string, noAuth bool) *common.APIResponse {
++	t.Helper()
++	ctx, cancel := context.WithTimeout(context.Background(), config.Get().Timeout)
++	defer cancel()
++
++	var resp *common.APIResponse
++	if noAuth {
++		resp = client.GetWithHeaders(ctx, path, map[string]string{"Authorization": ""})
++	} else {
++		resp = client.Get(ctx, path)
++	}
++
++	if resp.Error != nil {
++		t.Fatalf("request failed: %v", resp.Error)
++	}
++	if !resp.IsSuccess() {
++		t.Fatalf("request failed with status %d: %s", resp.StatusCode, string(resp.Body))
++	}
++	return resp
++}
++
++func decodeTemplateList(t *testing.T, resp *common.APIResponse) *templateListResp {
++	t.Helper()
++	var out templateListResp
++	if err := resp.GetJSON(&out); err != nil {
++		t.Fatalf("failed to parse template list response: %v", err)
++	}
++	if !out.Success {
++		t.Fatalf("API returned success=false: %s", out.Message)
++	}
++	return &out
++}
++
++func hasAnyField(list []map[string]any, field string) bool {
++	for _, item := range list {
++		if _, ok := item[field]; ok {
++			return true
++		}
++	}
++	return false
++}
++
++func hasDeprecatedTrue(list []map[string]any) bool {
++	for _, item := range list {
++		v, ok := item["deprecated"]
++		if !ok {
++			continue
++		}
++		b, ok := v.(bool)
++		if ok && b {
++			return true
++		}
++	}
++	return false
++}
+diff --git a/internal/apps/ai-proxy/common/auth/akutil/ak.go b/internal/apps/ai-proxy/common/auth/akutil/ak.go
+index cb25fcf4071..20e53b4acab 100644
+--- a/internal/apps/ai-proxy/common/auth/akutil/ak.go
++++ b/internal/apps/ai-proxy/common/auth/akutil/ak.go
+@@ -92,6 +92,11 @@ func (util *AKUtil) GetAkFromHTTPHeader(req any) (string, bool) {
+ 	return v, v != ""
+ }
+ 
++func CheckNoAuth(ctx context.Context, req any, cacheManager cachetypes.Manager) bool {
++	ak, ok := New(cacheManager).GetAkFromHeader(ctx, req)
++	return !ok || ak == ""
++}
++
+ func CheckAdmin(ctx context.Context, req any, cacheManager cachetypes.Manager) (bool, error) {
+ 	ak, ok := New(cacheManager).GetAkFromHeader(ctx, req)
+ 	if !ok || ak == "" {
+diff --git a/internal/apps/ai-proxy/common/auth/akutil/ak_test.go b/internal/apps/ai-proxy/common/auth/akutil/ak_test.go
+index 5d8f327509d..a9de72efd52 100644
+--- a/internal/apps/ai-proxy/common/auth/akutil/ak_test.go
++++ b/internal/apps/ai-proxy/common/auth/akutil/ak_test.go
+@@ -15,7 +15,10 @@
+ package akutil
+ 
+ import (
++	"context"
+ 	"errors"
++	"net/http"
++	"net/http/httptest"
+ 	"testing"
+ 
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/handlers"
+@@ -177,3 +180,45 @@ func TestAutoCheckAndSetClientInfoUnexportedFields(t *testing.T) {
+ 		t.Fatalf("expected unexported clientTokenId to remain empty, got %q", req.clientTokenId)
+ 	}
+ }
++
++func TestCheckNoAuth(t *testing.T) {
++	tests := []struct {
++		name          string
++		authorization string
++		want          bool
++	}{
++		{
++			name: "no authorization header",
++			want: true,
++		},
++		{
++			name:          "empty authorization header",
++			authorization: "",
++			want:          true,
++		},
++		{
++			name:          "bearer ak",
++			authorization: "Bearer ak_xxx",
++			want:          false,
++		},
++		{
++			name:          "raw ak",
++			authorization: "ak_xxx",
++			want:          false,
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			req := httptest.NewRequest(http.MethodGet, "/test", nil)
++			if tt.name != "no authorization header" {
++				req.Header.Set("Authorization", tt.authorization)
++			}
++
++			got := CheckNoAuth(context.Background(), req, nil)
++			if got != tt.want {
++				t.Fatalf("CheckNoAuth() = %v, want %v", got, tt.want)
++			}
++		})
++	}
++}
+diff --git a/internal/apps/ai-proxy/handlers/handler_template/auth_sanitize_test.go b/internal/apps/ai-proxy/handlers/handler_template/auth_sanitize_test.go
+new file mode 100644
+index 00000000000..e4f90fff4fe
+--- /dev/null
++++ b/internal/apps/ai-proxy/handlers/handler_template/auth_sanitize_test.go
+@@ -0,0 +1,91 @@
++// Copyright (c) 2021 Terminus, Inc.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package handler_template
++
++import (
++	"context"
++	"testing"
++
++	clientpb "github.com/erda-project/erda-proto-go/apps/aiproxy/client/pb"
++	templatepb "github.com/erda-project/erda-proto-go/apps/aiproxy/template/pb"
++	"github.com/erda-project/erda/internal/apps/ai-proxy/common/ctxhelper"
++)
++
++func TestSanitizeTemplateListRequestByAuth(t *testing.T) {
++	t.Run("anonymous request should be restricted", func(t *testing.T) {
++		ctx := ctxhelper.InitCtxMapIfNeed(context.Background())
++		req := &templatepb.TemplateListRequest{
++			ClientId:       "7d6f4e70-08ba-4ff4-8d6e-1f4f2e3885ad",
++			CheckInstance:  true,
++			ShowDeprecated: true,
++		}
++
++		sanitizeTemplateListRequestByAuth(ctx, req)
++
++		if req.ClientId != "" {
++			t.Fatalf("expected ClientId to be cleared for anonymous request, got %q", req.ClientId)
++		}
++		if req.CheckInstance {
++			t.Fatalf("expected CheckInstance to be false for anonymous request")
++		}
++		if req.ShowDeprecated {
++			t.Fatalf("expected ShowDeprecated to be false for anonymous request")
++		}
++	})
++
++	t.Run("logged-in non-admin should not see deprecated", func(t *testing.T) {
++		ctx := ctxhelper.InitCtxMapIfNeed(context.Background())
++		ctxhelper.PutClient(ctx, &clientpb.Client{Id: "client-1"})
++		req := &templatepb.TemplateListRequest{
++			ClientId:       "client-1",
++			CheckInstance:  true,
++			ShowDeprecated: true,
++		}
++
++		sanitizeTemplateListRequestByAuth(ctx, req)
++
++		if !req.CheckInstance {
++			t.Fatalf("expected CheckInstance to remain true for logged-in request")
++		}
++		if req.ClientId != "client-1" {
++			t.Fatalf("expected ClientId to remain unchanged, got %q", req.ClientId)
++		}
++		if req.ShowDeprecated {
++			t.Fatalf("expected ShowDeprecated to be false for non-admin request")
++		}
++	})
++
++	t.Run("admin can keep deprecated and check instance", func(t *testing.T) {
++		ctx := ctxhelper.InitCtxMapIfNeed(context.Background())
++		ctxhelper.PutIsAdmin(ctx, true)
++		req := &templatepb.TemplateListRequest{
++			ClientId:       "8c97f830-9ee4-4ac9-96f1-9d7fffd4fa49",
++			CheckInstance:  true,
++			ShowDeprecated: true,
++		}
++
++		sanitizeTemplateListRequestByAuth(ctx, req)
++
++		if req.ClientId == "" {
++			t.Fatalf("expected ClientId to remain unchanged for admin")
++		}
++		if !req.CheckInstance {
++			t.Fatalf("expected CheckInstance to remain true for admin")
++		}
++		if !req.ShowDeprecated {
++			t.Fatalf("expected ShowDeprecated to remain true for admin")
++		}
++	})
++}
+diff --git a/internal/apps/ai-proxy/handlers/handler_template/handler.go b/internal/apps/ai-proxy/handlers/handler_template/handler.go
+index 508f3b6b9fd..6e4f8571f64 100644
+--- a/internal/apps/ai-proxy/handlers/handler_template/handler.go
++++ b/internal/apps/ai-proxy/handlers/handler_template/handler.go
+@@ -28,6 +28,7 @@ import (
+ 	_ "github.com/erda-project/erda-proto-go/apps/aiproxy/template/pb"
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/cache/cachehelpers"
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/cache/cachetypes"
++	"github.com/erda-project/erda/internal/apps/ai-proxy/common/auth"
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/common/ctxhelper"
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/common/template"
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/common/template/templatetypes"
+@@ -41,6 +42,8 @@ type TemplateHandler struct {
+ }
+ 
+ func (t *TemplateHandler) ListServiceProviderTemplates(ctx context.Context, req *pb.TemplateListRequest) (*pb.TemplateListResponse, error) {
++	sanitizeTemplateListRequestByAuth(ctx, req)
++
+ 	_, allTemplatesV, err := t.Cache.ListAll(ctx, cachetypes.ItemTypeTemplate)
+ 	if err != nil {
+ 		return nil, err
+@@ -124,6 +127,8 @@ func (t *TemplateHandler) ListServiceProviderTemplates(ctx context.Context, req
+ }
+ 
+ func (t *TemplateHandler) ListModelTemplates(ctx context.Context, req *pb.TemplateListRequest) (*pb.TemplateListResponse, error) {
++	sanitizeTemplateListRequestByAuth(ctx, req)
++
+ 	_, allTemplatesV, err := t.Cache.ListAll(ctx, cachetypes.ItemTypeTemplate)
+ 	if err != nil {
+ 		return nil, err
+@@ -266,6 +271,23 @@ func convertPlaceholdersForCreate(src []*pb.Placeholder) []*pb.PlaceholderForCre
+ 	return result
+ }
+ 
++func sanitizeTemplateListRequestByAuth(ctx context.Context, req *pb.TemplateListRequest) {
++	if req == nil {
++		return
++	}
++	// Anonymous callers can query public templates only.
++	if !auth.IsLoggedIn(ctx) {
++		req.ClientId = ""
++		req.CheckInstance = false
++		req.ShowDeprecated = false
++		return
++	}
++	// Deprecated templates are visible to admin only.
++	if req.ShowDeprecated && !ctxhelper.MustGetIsAdmin(ctx) {
++		req.ShowDeprecated = false
++	}
++}
++
+ func stringPtrValue(val *string) string {
+ 	if val == nil {
+ 		return ""
+diff --git a/internal/apps/ai-proxy/handlers/permission/define.go b/internal/apps/ai-proxy/handlers/permission/define.go
+index f30a8717eb4..abf7f262907 100644
+--- a/internal/apps/ai-proxy/handlers/permission/define.go
++++ b/internal/apps/ai-proxy/handlers/permission/define.go
+@@ -16,6 +16,7 @@ package permission
+ 
+ import (
+ 	"context"
++	"sync"
+ 
+ 	"github.com/sirupsen/logrus"
+ 
+@@ -28,6 +29,11 @@ import (
+ 	"github.com/erda-project/erda/internal/pkg/audit"
+ )
+ 
++var (
++	noAuthMethodsMu sync.RWMutex
++	noAuthMethods   = map[string]struct{}{}
++)
++
+ type MethodPermission struct {
+ 	Method            interface{}
+ 	OnlyAdmin         bool
+@@ -43,6 +49,11 @@ func CheckPermissions(perms ...*MethodPermission) transport.ServiceOption {
+ 	for _, perm := range perms {
+ 		methodName := audit.GetMethodName(perm.Method)
+ 		methods[methodName] = perm
++		if perm.NoAuth {
++			noAuthMethodsMu.Lock()
++			noAuthMethods[methodName] = struct{}{}
++			noAuthMethodsMu.Unlock()
++		}
+ 	}
+ 	return transport.WithInterceptors(
+ 		checkOneMethodPermission(methods),
+@@ -50,6 +61,21 @@ func CheckPermissions(perms ...*MethodPermission) transport.ServiceOption {
+ 	)
+ }
+ 
++func IsNoAuthMethod(ctx context.Context) bool {
++	info := transport.ContextServiceInfo(ctx)
++	if info == nil {
++		return false
++	}
++	return IsNoAuthMethodName(info.Method())
++}
++
++func IsNoAuthMethodName(methodName string) bool {
++	noAuthMethodsMu.RLock()
++	_, ok := noAuthMethods[methodName]
++	noAuthMethodsMu.RUnlock()
++	return ok
++}
++
+ var checkOneMethodPermission = func(methods map[string]*MethodPermission) interceptor.Interceptor {
+ 	return func(h interceptor.Handler) interceptor.Handler {
+ 		return func(ctx context.Context, req interface{}) (interface{}, error) {
+diff --git a/internal/apps/ai-proxy/handlers/permission/define_noauth_test.go b/internal/apps/ai-proxy/handlers/permission/define_noauth_test.go
+new file mode 100644
+index 00000000000..32f61ace714
+--- /dev/null
++++ b/internal/apps/ai-proxy/handlers/permission/define_noauth_test.go
+@@ -0,0 +1,40 @@
++// Copyright (c) 2021 Terminus, Inc.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package permission
++
++import (
++	"testing"
++
++	clientpb "github.com/erda-project/erda-proto-go/apps/aiproxy/client/pb"
++	templatepb "github.com/erda-project/erda-proto-go/apps/aiproxy/template/pb"
++	"github.com/erda-project/erda/internal/pkg/audit"
++)
++
++func TestIsNoAuthMethodName(t *testing.T) {
++	modelTplMethod := audit.GetMethodName(templatepb.TemplateServiceServer.ListModelTemplates)
++	if !IsNoAuthMethodName(modelTplMethod) {
++		t.Fatalf("expected template list-model method to be no-auth")
++	}
++
++	spTplMethod := audit.GetMethodName(templatepb.TemplateServiceServer.ListServiceProviderTemplates)
++	if !IsNoAuthMethodName(spTplMethod) {
++		t.Fatalf("expected template list-service-provider method to be no-auth")
++	}
++
++	clientGetMethod := audit.GetMethodName(clientpb.ClientServiceServer.Get)
++	if IsNoAuthMethodName(clientGetMethod) {
++		t.Fatalf("expected client get method not to be no-auth")
++	}
++}
+diff --git a/internal/apps/ai-proxy/handlers/permission/method.go b/internal/apps/ai-proxy/handlers/permission/method.go
+index 57327417ff3..696f4df1b6e 100644
+--- a/internal/apps/ai-proxy/handlers/permission/method.go
++++ b/internal/apps/ai-proxy/handlers/permission/method.go
+@@ -143,8 +143,8 @@ var CheckTokenUsagePerm = CheckPermissions(
+ )
+ 
+ var CheckTemplatePerm = CheckPermissions(
+-	&MethodPermission{Method: templatepb.TemplateServiceServer.ListServiceProviderTemplates, LoggedIn: true},
+-	&MethodPermission{Method: templatepb.TemplateServiceServer.ListModelTemplates, LoggedIn: true},
++	&MethodPermission{Method: templatepb.TemplateServiceServer.ListServiceProviderTemplates, NoAuth: true},
++	&MethodPermission{Method: templatepb.TemplateServiceServer.ListModelTemplates, NoAuth: true},
+ )
+ 
+ var CheckPolicyGroupPerm = CheckPermissions(
+diff --git a/internal/apps/ai-proxy/providers/reverseproxy/provider.go b/internal/apps/ai-proxy/providers/reverseproxy/provider.go
+index 499fd92e1c9..0e761ecd856 100644
+--- a/internal/apps/ai-proxy/providers/reverseproxy/provider.go
++++ b/internal/apps/ai-proxy/providers/reverseproxy/provider.go
+@@ -34,6 +34,7 @@ import (
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/common/ctxhelper"
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/config"
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/handlers/handler_rich_client"
++	"github.com/erda-project/erda/internal/apps/ai-proxy/handlers/permission"
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/providers/dao"
+ 	"github.com/erda-project/erda/internal/apps/ai-proxy/route/router_define"
+ 	"github.com/erda-project/erda/internal/pkg/gorilla/mux"
+@@ -67,6 +68,9 @@ var (
+ 		return transport.WithInterceptors(func(h interceptor.Handler) interceptor.Handler {
+ 			return func(ctx context.Context, req interface{}) (interface{}, error) {
+ 				ctx = ctxhelper.InitCtxMapIfNeed(ctx)
++				if akutil.CheckNoAuth(ctx, req, cacheManager) && permission.IsNoAuthMethod(ctx) {
++					return h(ctx, req)
++				}
+ 				// check admin key first
+ 				isAdmin, err := akutil.CheckAdmin(ctx, req, cacheManager)
+ 				if err != nil {
+diff --git a/internal/apps/ai-proxy/providers/reverseproxy/provider_trysetauth_test.go b/internal/apps/ai-proxy/providers/reverseproxy/provider_trysetauth_test.go
+new file mode 100644
+index 00000000000..d9ee7f4f975
+--- /dev/null
++++ b/internal/apps/ai-proxy/providers/reverseproxy/provider_trysetauth_test.go
+@@ -0,0 +1,97 @@
++// Copyright (c) 2021 Terminus, Inc.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package reverseproxy
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/erda-project/erda-infra/pkg/transport"
++	transhttp "github.com/erda-project/erda-infra/pkg/transport/http"
++	"github.com/erda-project/erda-infra/pkg/transport/interceptor"
++	clientpb "github.com/erda-project/erda-proto-go/apps/aiproxy/client/pb"
++	templatepb "github.com/erda-project/erda-proto-go/apps/aiproxy/template/pb"
++	"github.com/erda-project/erda/internal/apps/ai-proxy/handlers"
++	"github.com/erda-project/erda/internal/pkg/audit"
++)
++
++func TestTrySetAuth_NoAKBehavior(t *testing.T) {
++	inter := buildTrySetAuthInterceptor(t)
++
++	t.Run("non-noauth method should reject when no ak", func(t *testing.T) {
++		ctx := transport.WithServiceInfo(context.Background(), transport.NewServiceInfo(
++			"test",
++			audit.GetMethodName(clientpb.ClientServiceServer.Get),
++			nil,
++		))
++		req := httptest.NewRequest(http.MethodGet, "/test", nil)
++		called := false
++
++		_, err := inter(func(ctx context.Context, req interface{}) (interface{}, error) {
++			called = true
++			return "ok", nil
++		})(ctx, req)
++		if err != handlers.ErrAkNotFound {
++			t.Fatalf("expected ErrAkNotFound, got %v", err)
++		}
++		if called {
++			t.Fatalf("handler should not be called on auth-required method without ak")
++		}
++	})
++
++	t.Run("noauth method should pass when no ak", func(t *testing.T) {
++		ctx := transport.WithServiceInfo(context.Background(), transport.NewServiceInfo(
++			"test",
++			audit.GetMethodName(templatepb.TemplateServiceServer.ListModelTemplates),
++			nil,
++		))
++		req := httptest.NewRequest(http.MethodGet, "/test", nil)
++		called := false
++
++		got, err := inter(func(ctx context.Context, req interface{}) (interface{}, error) {
++			called = true
++			return "ok", nil
++		})(ctx, req)
++		if err != nil {
++			t.Fatalf("expected nil error, got %v", err)
++		}
++		if !called {
++			t.Fatalf("handler should be called for no-auth method without ak")
++		}
++		if got != "ok" {
++			t.Fatalf("unexpected response: %v", got)
++		}
++	})
++}
++
++func buildTrySetAuthInterceptor(t *testing.T) interceptor.Interceptor {
++	t.Helper()
++	svcOpts := transport.DefaultServiceOptions()
++	TrySetAuth(nil)(svcOpts)
++	if len(svcOpts.HTTP) == 0 {
++		t.Fatalf("expected trySetAuth to inject http options")
++	}
++
++	hOpts := &transhttp.HandleOptions{}
++	for _, opt := range svcOpts.HTTP {
++		opt(hOpts)
++	}
++	if hOpts.Interceptor == nil {
++		t.Fatalf("expected interceptor to be set")
++	}
++	return hOpts.Interceptor
++}

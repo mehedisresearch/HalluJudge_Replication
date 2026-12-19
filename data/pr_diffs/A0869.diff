@@ -1,0 +1,29 @@
+diff --git a/docs/content/docs/guide/incoming_webhook.md b/docs/content/docs/guide/incoming_webhook.md
+index ef5fe8ce11..783fb0d140 100644
+--- a/docs/content/docs/guide/incoming_webhook.md
++++ b/docs/content/docs/guide/incoming_webhook.md
+@@ -59,6 +59,8 @@ spec:
+       type: webhook-url
+ ```
+ 
++**Note:** If no secret key is specified in the Repository CR, the default key `secret` will be used to retrieve the secret value from the `repo-incoming-secret` Secret resource.
++
+ A PipelineRun is then annotated to target the incoming event and the main branch:
+ 
+ ```yaml
+diff --git a/pkg/adapter/incoming.go b/pkg/adapter/incoming.go
+index 2869995f54..7ff11e5065 100644
+--- a/pkg/adapter/incoming.go
++++ b/pkg/adapter/incoming.go
+@@ -122,6 +122,11 @@ func (l *listener) detectIncoming(ctx context.Context, req *http.Request, payloa
+ 		Name:      hook.Secret.Name,
+ 		Key:       hook.Secret.Key,
+ 	}
++
++	if secretOpts.Key == "" {
++		secretOpts.Key = "secret"
++	}
++
+ 	secretValue, err := l.kint.GetSecret(ctx, secretOpts)
+ 	if err != nil {
+ 		return false, nil, fmt.Errorf("error getting secret referenced in incoming-webhook: %w", err)

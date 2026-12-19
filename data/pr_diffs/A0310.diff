@@ -1,0 +1,13 @@
+diff --git a/src/modules/Elsa.EntityFrameworkCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs b/src/modules/Elsa.EntityFrameworkCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+index edbdd4c219..ddfc393182 100644
+--- a/src/modules/Elsa.EntityFrameworkCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
++++ b/src/modules/Elsa.EntityFrameworkCore.Oracle/Migrations/Runtime/RuntimeElsaDbContextModelSnapshot.cs
+@@ -84,7 +84,7 @@ protected override void BuildModel(ModelBuilder modelBuilder)
+                         .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedMetadata")
+-                        .HasColumnType("NVARCHAR2(2000)");
++                        .HasColumnType("NCLOB");
+ 
+                     b.Property<string>("SerializedOutputs")
+                         .HasColumnType("NCLOB");

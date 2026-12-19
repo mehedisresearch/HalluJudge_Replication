@@ -1,0 +1,363 @@
+diff --git a/packages/process/src/resolve-windows-command-path.test.js b/packages/process/src/resolve-windows-command-path.test.js
+new file mode 100644
+index 00000000..a4b2da87
+--- /dev/null
++++ b/packages/process/src/resolve-windows-command-path.test.js
+@@ -0,0 +1,87 @@
++import { strictEqual, throws } from "node:assert";
++import path from "node:path";
++import { describe, it, mock } from "node:test";
++
++const execFileSyncMock = mock.fn();
++
++mock.module("node:child_process", {
++  namedExports: {
++    execFileSync: execFileSyncMock,
++  },
++});
++
++const { resolveWindowsCommandPath } = await import(
++  "./resolve-windows-command-path.ts",
++);
++
++describe("resolveWindowsCommandPath", () => {
++  it("should throw when called on non-Windows platforms", () => {
++    const originalPlatformDescriptor =
++      Object.getOwnPropertyDescriptor(process, "platform");
++
++    Object.defineProperty(process, "platform", {
++      value: "darwin",
++      configurable: true,
++    });
++
++    try {
++      throws(() => resolveWindowsCommandPath("npm"));
++      strictEqual(execFileSyncMock.mock.calls.length, 0);
++    } finally {
++      if (originalPlatformDescriptor) {
++        Object.defineProperty(process, "platform", originalPlatformDescriptor);
++      }
++    }
++  });
++
++  it("should resolve extensionless commands on Windows using where.exe", () => {
++    const originalPlatformDescriptor =
++      Object.getOwnPropertyDescriptor(process, "platform");
++    execFileSyncMock.mock.resetCalls();
++
++    execFileSyncMock.mock.mockImplementation(() =>
++      Buffer.from("C:/Program Files/nodejs/npm.cmd\r\n"),
++    );
++
++    Object.defineProperty(process, "platform", {
++      value: "win32",
++      configurable: true,
++    });
++
++    try {
++      const resolved = resolveWindowsCommandPath("npm");
++      strictEqual(
++        path.normalize(resolved),
++        path.normalize("C:/Program Files/nodejs/npm.cmd"),
++      );
++      strictEqual(execFileSyncMock.mock.calls.length > 0, true);
++    } finally {
++      if (originalPlatformDescriptor) {
++        Object.defineProperty(process, "platform", originalPlatformDescriptor);
++      }
++    }
++  });
++
++  it("should bypass resolution when a directory is provided", () => {
++    const originalPlatformDescriptor =
++      Object.getOwnPropertyDescriptor(process, "platform");
++    execFileSyncMock.mock.resetCalls();
++
++    Object.defineProperty(process, "platform", {
++      value: "win32",
++      configurable: true,
++    });
++
++    try {
++      const result = resolveWindowsCommandPath(
++        "C:/Program Files/nodejs/npm.cmd",
++      );
++      strictEqual(result, "C:/Program Files/nodejs/npm.cmd");
++      strictEqual(execFileSyncMock.mock.calls.length, 0);
++    } finally {
++      if (originalPlatformDescriptor) {
++        Object.defineProperty(process, "platform", originalPlatformDescriptor);
++      }
++    }
++  });
++});
+diff --git a/packages/process/src/resolve-windows-command-path.ts b/packages/process/src/resolve-windows-command-path.ts
+new file mode 100644
+index 00000000..d93da6e0
+--- /dev/null
++++ b/packages/process/src/resolve-windows-command-path.ts
+@@ -0,0 +1,29 @@
++import { execFileSync } from "node:child_process";
++import path from "node:path";
++
++export function resolveWindowsCommandPath(commandOrPath: string): string {
++  if (process.platform !== "win32") {
++    throw new Error("resolveWindowsCommandPath is only supported on Windows");
++  }
++
++  if (path.dirname(commandOrPath) !== ".") {
++    return commandOrPath;
++  }
++
++  try {
++    const stdout = execFileSync("where.exe", [commandOrPath], {
++      windowsHide: true,
++      stdio: ["ignore", "pipe", "pipe"],
++    });
++
++    const executablePath = stdout.toString().trim();
++
++    if (executablePath) {
++      return executablePath;
++    }
++  } catch {
++    // Swallow errors and fall back to the provided command.
++  }
++
++  return commandOrPath;
++}
+diff --git a/packages/process/src/spawn.test.js b/packages/process/src/spawn.test.js
+index f3a84ddb..68ea14aa 100644
+--- a/packages/process/src/spawn.test.js
++++ b/packages/process/src/spawn.test.js
+@@ -1,6 +1,7 @@
+ import { deepStrictEqual, strictEqual } from "node:assert";
+ // import type { ChildProcess } from "node:child_process";
+ import { EventEmitter } from "node:events";
++import path from "node:path";
+ import { describe, it, mock } from "node:test";
+ import { isErr, isOk } from "@aku11i/phantom-shared";
+ import {
+@@ -10,6 +11,7 @@ import {
+ } from "./errors.ts";
+ 
+ const spawnMock = mock.fn();
++const resolveWindowsCommandPathMock = mock.fn((command) => command);
+ 
+ mock.module("node:child_process", {
+   namedExports: {
+@@ -17,12 +19,19 @@ mock.module("node:child_process", {
+   },
+ });
+ 
++mock.module("./resolve-windows-command-path.ts", {
++  namedExports: {
++    resolveWindowsCommandPath: resolveWindowsCommandPathMock,
++  },
++});
++
+ const { spawnProcess } = await import("./spawn.ts");
+ 
+ describe("spawnProcess", () => {
+   it("should spawn a process successfully with exit code 0", async () => {
+     const mockChildProcess = new EventEmitter();
+     spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
+     spawnMock.mock.mockImplementation(() => {
+       setTimeout(() => {
+         mockChildProcess.emit("exit", 0, null);
+@@ -52,6 +61,7 @@ describe("spawnProcess", () => {
+   it("should handle process with non-zero exit code", async () => {
+     const mockChildProcess = new EventEmitter();
+     spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
+     spawnMock.mock.mockImplementation(() => {
+       setTimeout(() => {
+         mockChildProcess.emit("exit", 1, null);
+@@ -86,6 +96,7 @@ describe("spawnProcess", () => {
+   it("should handle process termination by SIGTERM signal", async () => {
+     const mockChildProcess = new EventEmitter();
+     spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
+     spawnMock.mock.mockImplementation(() => {
+       setTimeout(() => {
+         mockChildProcess.emit("exit", null, "SIGTERM");
+@@ -114,6 +125,7 @@ describe("spawnProcess", () => {
+   it("should handle process termination by other signals", async () => {
+     const mockChildProcess = new EventEmitter();
+     spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
+     spawnMock.mock.mockImplementation(() => {
+       setTimeout(() => {
+         mockChildProcess.emit("exit", null, "SIGKILL");
+@@ -142,6 +154,7 @@ describe("spawnProcess", () => {
+   it("should handle spawn errors", async () => {
+     const mockChildProcess = new EventEmitter();
+     spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
+     spawnMock.mock.mockImplementation(() => {
+       setTimeout(() => {
+         mockChildProcess.emit("error", new Error("Command not found"));
+@@ -167,6 +180,7 @@ describe("spawnProcess", () => {
+   it("should use default values when args and options are not provided", async () => {
+     const mockChildProcess = new EventEmitter();
+     spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
+     spawnMock.mock.mockImplementation(() => {
+       setTimeout(() => {
+         mockChildProcess.emit("exit", 0, null);
+@@ -194,6 +208,7 @@ describe("spawnProcess", () => {
+   it("should handle null exit code0", async () => {
+     const mockChildProcess = new EventEmitter();
+     spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
+     spawnMock.mock.mockImplementation(() => {
+       setTimeout(() => {
+         mockChildProcess.emit("exit", null, null);
+@@ -214,6 +229,7 @@ describe("spawnProcess", () => {
+   it("should merge provided options with default stdio option", async () => {
+     const mockChildProcess = new EventEmitter();
+     spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
+     spawnMock.mock.mockImplementation(() => {
+       setTimeout(() => {
+         mockChildProcess.emit("exit", 0, null);
+@@ -245,4 +261,88 @@ describe("spawnProcess", () => {
+       },
+     ]);
+   });
++
++  it("should resolve extensionless commands on Windows using where.exe", async () => {
++    const mockChildProcess = new EventEmitter();
++    const originalPlatformDescriptor =
++      Object.getOwnPropertyDescriptor(process, "platform");
++    spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.mockImplementation(() =>
++      path.normalize("C:/Program Files/nodejs/npm.cmd"),
++    );
++
++    spawnMock.mock.mockImplementation(() => {
++      setTimeout(() => {
++        mockChildProcess.emit("exit", 0, null);
++      }, 0);
++      return mockChildProcess;
++    });
++
++    Object.defineProperty(process, "platform", {
++      value: "win32",
++      configurable: true,
++    });
++
++    try {
++      const result = await spawnProcess({
++        command: "npm",
++        args: ["test"],
++      });
++
++      strictEqual(isOk(result), true);
++      strictEqual(resolveWindowsCommandPathMock.mock.calls.length > 0, true);
++
++      const resolvedPath = spawnMock.mock.calls[0].arguments[0];
++      strictEqual(
++        path.normalize(resolvedPath),
++        path.normalize("C:/Program Files/nodejs/npm.cmd"),
++      );
++      deepStrictEqual(spawnMock.mock.calls[0].arguments[1], ["test"]);
++    } finally {
++      if (originalPlatformDescriptor) {
++        Object.defineProperty(process, "platform", originalPlatformDescriptor);
++      }
++    }
++  });
++
++  it("should resolve commands with extensions on Windows", async () => {
++    const mockChildProcess = new EventEmitter();
++    const originalPlatformDescriptor =
++      Object.getOwnPropertyDescriptor(process, "platform");
++    spawnMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.resetCalls();
++    resolveWindowsCommandPathMock.mock.mockImplementation((command) => command);
++
++    spawnMock.mock.mockImplementation(() => {
++      setTimeout(() => {
++        mockChildProcess.emit("exit", 0, null);
++      }, 0);
++      return mockChildProcess;
++    });
++
++    Object.defineProperty(process, "platform", {
++      value: "win32",
++      configurable: true,
++    });
++
++    try {
++      await spawnProcess({
++        command: "npm.cmd",
++        args: ["run", "build"],
++      });
++
++      strictEqual(resolveWindowsCommandPathMock.mock.calls.length, 1);
++      strictEqual(spawnMock.mock.calls.length, 1);
++      deepStrictEqual(spawnMock.mock.calls[0].arguments, [
++        "npm.cmd",
++        ["run", "build"],
++        { stdio: "inherit" },
++      ]);
++    } finally {
++      if (originalPlatformDescriptor) {
++        Object.defineProperty(process, "platform", originalPlatformDescriptor);
++      }
++    }
++  });
+ });
+diff --git a/packages/process/src/spawn.ts b/packages/process/src/spawn.ts
+index 60e09918..ee3d5f64 100644
+--- a/packages/process/src/spawn.ts
++++ b/packages/process/src/spawn.ts
+@@ -1,8 +1,4 @@
+-import {
+-  type ChildProcess,
+-  spawn as nodeSpawn,
+-  type SpawnOptions,
+-} from "node:child_process";
++import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+ import { err, ok, type Result } from "@aku11i/phantom-shared";
+ import {
+   type ProcessError,
+@@ -10,6 +6,7 @@ import {
+   ProcessSignalError,
+   ProcessSpawnError,
+ } from "./errors.ts";
++import { resolveWindowsCommandPath } from "./resolve-windows-command-path.ts";
+ 
+ export interface SpawnSuccess {
+   exitCode: number;
+@@ -26,14 +23,16 @@ export async function spawnProcess(
+ ): Promise<Result<SpawnSuccess, ProcessError>> {
+   return new Promise((resolve) => {
+     const { command, args = [], options = {} } = config;
++    const file =
++      process.platform === "win32" ? resolveWindowsCommandPath(command) : command;
+ 
+-    const childProcess: ChildProcess = nodeSpawn(command, args, {
++    const childProcess: ChildProcess = nodeSpawn(file, args, {
+       stdio: "inherit",
+       ...options,
+     });
+ 
+     childProcess.on("error", (error) => {
+-      resolve(err(new ProcessSpawnError(command, error.message)));
++      resolve(err(new ProcessSpawnError(file, error.message)));
+     });
+ 
+     childProcess.on("exit", (code, signal) => {
+@@ -44,7 +43,7 @@ export async function spawnProcess(
+         if (exitCode === 0) {
+           resolve(ok({ exitCode }));
+         } else {
+-          resolve(err(new ProcessExecutionError(command, exitCode)));
++          resolve(err(new ProcessExecutionError(file, exitCode)));
+         }
+       }
+     });

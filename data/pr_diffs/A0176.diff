@@ -1,0 +1,328 @@
+diff --git a/PySubtitle/Formats/AssFileHandler.py b/PySubtitle/Formats/AssFileHandler.py
+index afc5c77f..38744a15 100644
+--- a/PySubtitle/Formats/AssFileHandler.py
++++ b/PySubtitle/Formats/AssFileHandler.py
+@@ -5,7 +5,11 @@
+ from typing import TextIO
+ 
+ from PySubtitle.Helpers.Color import Color
+-from PySubtitle.SubtitleFileHandler import SubtitleFileHandler
++from PySubtitle.SubtitleFileHandler import (
++    SubtitleFileHandler,
++    default_encoding,
++    fallback_encoding,
++)
+ from PySubtitle.SubtitleLine import SubtitleLine
+ from PySubtitle.SubtitleData import SubtitleData
+ from PySubtitle.SubtitleError import SubtitleParseError
+@@ -49,6 +53,14 @@ class AssFileHandler(SubtitleFileHandler):
+     """
+     
+     SUPPORTED_EXTENSIONS = {'.ass': 10, '.ssa': 10}
++
++    def load_file(self, path: str) -> SubtitleData:
++        try:
++            with open(path, 'r', encoding=default_encoding, newline='') as f:
++                return self.parse_file(f)
++        except UnicodeDecodeError:
++            with open(path, 'r', encoding=fallback_encoding, newline='') as f:
++                return self.parse_file(f)
+     
+     def parse_file(self, file_obj: TextIO) -> SubtitleData:
+         """
+diff --git a/PySubtitle/Formats/SrtFileHandler.py b/PySubtitle/Formats/SrtFileHandler.py
+index cbfc0fc7..8968ef28 100644
+--- a/PySubtitle/Formats/SrtFileHandler.py
++++ b/PySubtitle/Formats/SrtFileHandler.py
+@@ -2,7 +2,11 @@
+ from collections.abc import Iterator
+ from typing import TextIO
+ 
+-from PySubtitle.SubtitleFileHandler import SubtitleFileHandler
++from PySubtitle.SubtitleFileHandler import (
++    SubtitleFileHandler,
++    default_encoding,
++    fallback_encoding,
++)
+ from PySubtitle.SubtitleLine import SubtitleLine
+ from PySubtitle.SubtitleData import SubtitleData
+ from PySubtitle.SubtitleError import SubtitleParseError
+@@ -16,6 +20,14 @@ class SrtFileHandler(SubtitleFileHandler):
+     """
+     
+     SUPPORTED_EXTENSIONS = {'.srt': 10}
++
++    def load_file(self, path: str) -> SubtitleData:
++        try:
++            with open(path, 'r', encoding=default_encoding, newline='') as f:
++                return self.parse_file(f)
++        except UnicodeDecodeError:
++            with open(path, 'r', encoding=fallback_encoding, newline='') as f:
++                return self.parse_file(f)
+     
+     def parse_file(self, file_obj: TextIO) -> SubtitleData:
+         """
+diff --git a/PySubtitle/SubtitleFileHandler.py b/PySubtitle/SubtitleFileHandler.py
+index a7851396..ddcb8d75 100644
+--- a/PySubtitle/SubtitleFileHandler.py
++++ b/PySubtitle/SubtitleFileHandler.py
+@@ -1,79 +1,43 @@
+ from abc import ABC, abstractmethod
+-from collections.abc import Iterator
+-from typing import Any, TextIO
++from typing import TextIO
++import os
+ 
+-from PySubtitle.SubtitleLine import SubtitleLine
+ from PySubtitle.SubtitleData import SubtitleData
+ 
++# Default encodings for reading subtitle files
++default_encoding = os.getenv('DEFAULT_ENCODING', 'utf-8')
++fallback_encoding = os.getenv('FALLBACK_ENCODING', 'iso-8859-1')
++
++
+ class SubtitleFileHandler(ABC):
+-    """
+-    Abstract interface for reading and writing subtitle files.
+-    Implementations handle format-specific operations while business logic
+-    remains format-agnostic.
+-    """
+-    
+-    SUPPORTED_EXTENSIONS : dict[str, int] = {}
+-    
++    """Abstract interface for reading and writing subtitle files."""
++
++    SUPPORTED_EXTENSIONS: dict[str, int] = {}
++
+     @abstractmethod
+     def parse_file(self, file_obj: TextIO) -> SubtitleData:
+-        """
+-        Parse subtitle file content and return lines with file-level metadata.
+-        
+-        Args:
+-            file_obj: Open file object to read from
+-            
+-        Returns:
+-            SubtitleData: Container with parsed lines and file metadata
+-            
+-        Raises:
+-            SubtitleParseError: If file cannot be parsed
+-        """
+-        pass
+-    
++        """Parse subtitle file content and return lines with file-level metadata."""
++        raise NotImplementedError
++
+     @abstractmethod
+     def parse_string(self, content: str) -> SubtitleData:
+-        """
+-        Parse subtitle string content and return lines with file-level metadata.
+-        
+-        Args:
+-            content: String content to parse
+-            
+-        Returns:
+-            SubtitleData: Container with parsed lines and file metadata
+-            
+-        Raises:
+-            SubtitleParseError: If content cannot be parsed
+-        """
+-        pass
+-    
++        """Parse subtitle string content and return lines with file-level metadata."""
++        raise NotImplementedError
++
+     @abstractmethod
+     def compose(self, data: SubtitleData) -> str:
+-        """
+-        Compose subtitle lines into file format string using file-level metadata.
+-        
+-        Args:
+-            data: Container with subtitle lines and file metadata
+-            
+-        Returns:
+-            str: Formatted subtitle content
+-        """
+-        pass
++        """Compose subtitle lines into file format string using file-level metadata."""
++        raise NotImplementedError
++
++    @abstractmethod
++    def load_file(self, path: str) -> SubtitleData:
++        """Open a subtitle file and parse it, handling encoding fallbacks as needed."""
++        raise NotImplementedError
+ 
+     def get_file_extensions(self) -> list[str]:
+-        """
+-        Get file extensions supported by this handler.
+-        
+-        Returns:
+-            list[str]: List of file extensions (e.g., ['.srt'])
+-        """
++        """Get file extensions supported by this handler."""
+         return list(self.__class__.SUPPORTED_EXTENSIONS.keys())
+-    
++
+     def get_extension_priorities(self) -> dict[str, int]:
+-        """
+-        Get priority for each supported extension.
+-        Higher priority handlers override lower priority ones.
+-        
+-        Returns:
+-            dict[str, int]: Mapping of extensions to priorities
+-        """
+-        return self.__class__.SUPPORTED_EXTENSIONS.copy()
+\ No newline at end of file
++        """Get priority for each supported extension."""
++        return self.__class__.SUPPORTED_EXTENSIONS.copy()
+diff --git a/PySubtitle/SubtitleFormatRegistry.py b/PySubtitle/SubtitleFormatRegistry.py
+index 69c5a7ba..ecc2f1df 100644
+--- a/PySubtitle/SubtitleFormatRegistry.py
++++ b/PySubtitle/SubtitleFormatRegistry.py
+@@ -4,8 +4,16 @@
+ import pkgutil
+ from pathlib import Path
+ 
++import pysubs2
++
+ from PySubtitle.Helpers.Localization import _
+-from PySubtitle.SubtitleFileHandler import SubtitleFileHandler
++from PySubtitle.SubtitleFileHandler import (
++    SubtitleFileHandler,
++    default_encoding,
++    fallback_encoding,
++)
++from PySubtitle.SubtitleData import SubtitleData
++from PySubtitle.SubtitleError import SubtitleParseError
+ 
+ 
+ class SubtitleFormatRegistry:
+@@ -82,3 +90,21 @@ def discover(cls) -> None:
+     def _ensure_discovered(cls) -> None:
+         if not cls._discovered:
+             cls.discover()
++
++    @classmethod
++    def detect_format_and_load_file(cls, path: str) -> SubtitleData:
++        """Detect subtitle format using content and load file accordingly."""
++        cls._ensure_discovered()
++        try:
++            try:
++                subs = pysubs2.load(path, encoding=default_encoding)
++            except UnicodeDecodeError:
++                subs = pysubs2.load(path, encoding=fallback_encoding)
++        except Exception as e:
++            raise SubtitleParseError(_("Failed to detect subtitle format: {}" ).format(str(e)), e)
++
++        detected_extension = f".{getattr(subs, 'format', 'srt').lower()}"
++        handler = cls.create_handler(detected_extension)
++        data = handler.load_file(path)
++        data.metadata['detected_extension'] = detected_extension
++        return data
+diff --git a/PySubtitle/Subtitles.py b/PySubtitle/Subtitles.py
+index 3ead8941..7b6d30b3 100644
+--- a/PySubtitle/Subtitles.py
++++ b/PySubtitle/Subtitles.py
+@@ -25,7 +25,6 @@
+ from PySubtitle.SubtitleBatcher import SubtitleBatcher
+ 
+ default_encoding = os.getenv('DEFAULT_ENCODING', 'utf-8')
+-fallback_encoding = os.getenv('DEFAULT_ENCODING', 'iso-8859-1')
+ 
+ class Subtitles:
+     """
+@@ -273,19 +272,12 @@ def LoadSubtitles(self, filepath: str|None = None) -> None:
+             raise ValueError("No source path set for subtitles")
+ 
+         file_handler: SubtitleFileHandler = SubtitleFormatRegistry.create_handler(filename=self.sourcepath)
+-    
+-        try:
+-            with open(self.sourcepath, 'r', encoding=default_encoding, newline='') as f:
+-                data = file_handler.parse_file(f)
+ 
++        try:
++            data = file_handler.load_file(self.sourcepath)
+         except SubtitleParseError as e:
+-            logging.warning(_("Error parsing file... trying with fallback encoding: {}").format(str(e)))
+-            try:
+-                with open(self.sourcepath, 'r', encoding=fallback_encoding) as f:
+-                    data = file_handler.parse_file(f)
+-            except SubtitleParseError as e2:
+-                logging.error(_("Failed to parse file with fallback encoding: {}").format(str(e2)))
+-                raise e2
++            logging.warning(_("Error parsing file... attempting format detection: {}").format(str(e)))
++            data = SubtitleFormatRegistry.detect_format_and_load_file(self.sourcepath)
+ 
+         with self.lock:
+             self._renumber_if_needed(data.lines)
+diff --git a/PySubtitle/UnitTests/test_AssFileHandler.py b/PySubtitle/UnitTests/test_AssFileHandler.py
+index 0395662c..1001b064 100644
+--- a/PySubtitle/UnitTests/test_AssFileHandler.py
++++ b/PySubtitle/UnitTests/test_AssFileHandler.py
+@@ -1,6 +1,7 @@
+ import unittest
+-from io import StringIO
+ from datetime import timedelta
++import tempfile
++import os
+ 
+ from PySubtitle.Formats.AssFileHandler import AssFileHandler
+ from PySubtitle.SubtitleLine import SubtitleLine
+@@ -112,14 +113,20 @@ def test_parse_string_basic(self):
+                 self.assertEqual(actual.text, expected.text)
+                 self.assertEqual(actual.metadata['style'], expected.metadata['style'])
+     
+-    def test_parse_file(self):
+-        """Test parsing from file object."""
+-        log_test_name("AssFileHandler.parse_file")
+-        
+-        file_obj = StringIO(self.sample_ass_content)
+-        data = self.handler.parse_file(file_obj)
++    def test_load_file(self):
++        """Test parsing from file path."""
++        log_test_name("AssFileHandler.load_file")
++
++        with tempfile.NamedTemporaryFile('w', delete=False, suffix='.ass', encoding='utf-8') as f:
++            f.write(self.sample_ass_content)
++            temp_path = f.name
++
++        try:
++            data = self.handler.load_file(temp_path)
++        finally:
++            os.remove(temp_path)
++
+         lines = data.lines
+-        
+         log_input_expected_result("File content", 3, len(lines))
+         self.assertEqual(len(lines), 3)
+         self.assertEqual(lines[0].text, "First subtitle line")
+diff --git a/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+index d4fb10d2..d754ff97 100644
+--- a/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
++++ b/PySubtitle/UnitTests/test_SubtitleFormatRegistry.py
+@@ -1,5 +1,5 @@
+-from typing import TextIO
+ import unittest
++from typing import TextIO
+ 
+ from PySubtitle.SubtitleFileHandler import SubtitleFileHandler
+ from PySubtitle.SubtitleFormatRegistry import SubtitleFormatRegistry
+@@ -15,7 +15,7 @@
+ 
+ class DummySrtHandler(SubtitleFileHandler):
+     SUPPORTED_EXTENSIONS = {'.srt': 5}
+-    
++
+     def parse_file(self, file_obj : TextIO) -> SubtitleData:
+         return SubtitleData(lines=[], metadata={})
+ 
+@@ -25,6 +25,9 @@ def parse_string(self, content : str) -> SubtitleData:
+     def compose(self, data : SubtitleData) -> str:
+         return ""
+ 
++    def load_file(self, path: str) -> SubtitleData:
++        return self.parse_string("")
++
+ 
+ class TestSubtitleFormatRegistry(unittest.TestCase):
+     def setUp(self):

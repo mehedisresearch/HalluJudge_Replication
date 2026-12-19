@@ -1,0 +1,25 @@
+diff --git a/libs/vite-plugin-gen-jarmn/gen_jarmanifest.ts b/libs/vite-plugin-gen-jarmn/gen_jarmanifest.ts
+index b2fc0147d6980..97e2c30971496 100644
+--- a/libs/vite-plugin-gen-jarmn/gen_jarmanifest.ts
++++ b/libs/vite-plugin-gen-jarmn/gen_jarmanifest.ts
+@@ -15,6 +15,9 @@ export async function generateJarManifest(
+   for (const i of Object.values(viteManifest)) {
+     arr.push((i as { fileName: string })["fileName"].replaceAll("\\", "/"));
+   }
++  // Vite emits the HTML entry point outside of the Rollup bundle.
++  arr.push("index.html");
++
+   console.log("generate end jar.mn");
+ 
+   return `noraneko.jar:\n% ${options.register_type} ${options.namespace} %nora-${options.prefix}/ contentaccessible=yes\n ${Array.from(
+diff --git a/libs/vite-plugin-gen-jarmn/plugin.ts b/libs/vite-plugin-gen-jarmn/plugin.ts
+index fe8b745d62176..f87bb274b7cdb 100644
+--- a/libs/vite-plugin-gen-jarmn/plugin.ts
++++ b/libs/vite-plugin-gen-jarmn/plugin.ts
+@@ -23,4 +23,4 @@ export function genJarmnPlugin(prefix:string,namespace:string,register_type:"con
+       });
+     },
+   } satisfies Plugin
+-};
+\ No newline at end of file
++};

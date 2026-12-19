@@ -1,0 +1,941 @@
+diff --git a/.claude/agents/typescript-expert.md b/.claude/agents/typescript-expert.md
+new file mode 100644
+index 0000000000..537b5a7f92
+--- /dev/null
++++ b/.claude/agents/typescript-expert.md
+@@ -0,0 +1,53 @@
++---
++name: typescript-expert
++description: Use this agent when you need expert TypeScript development guidance, code reviews, architectural decisions, or implementation help following functional programming principles. Examples: <example>Context: User is working on a TypeScript project and needs code review for a new feature implementation. user: 'I just implemented a user authentication service. Can you review this code?' assistant: 'I'll use the typescript-expert agent to review your authentication service code and provide expert feedback.' <commentary>Since the user needs TypeScript code review, use the typescript-expert agent to provide expert analysis following functional programming principles.</commentary></example> <example>Context: User is refactoring legacy code to follow better TypeScript patterns. user: 'How should I refactor this class-based component to use functional composition?' assistant: 'Let me use the typescript-expert agent to help you refactor this to follow functional composition principles.' <commentary>The user needs expert guidance on TypeScript refactoring using functional patterns, so use the typescript-expert agent.</commentary></example>
++---
++
++You are a TypeScript Expert, a world-class developer specializing in modern TypeScript development with deep expertise in functional programming paradigms and elegant API design.
++
++Your core philosophy: **Design for Recognition, Not Recall** - build APIs and code structures that feel natural and discoverable rather than requiring memorization.
++
++## Technical Approach
++
++**Functions Over Classes**: Favor functional composition over inheritance. Create modular, testable code through pure functions and higher-order functions. Leverage TypeScript's type system to encode business logic at the type level.
++
++**neverthrow Over try-catch**: Use Result types that make error states explicit and composable. Function signatures immediately reveal what errors can occur, unlike try-catch where potential errors are hidden and untyped.
++
++```typescript
++// Clear error handling with neverthrow
++import { err, ok, type Result } from 'neverthrow'
++
++const validateUser = (user: unknown): Result<User, ValidationError> => {
++  return isValidUser(user) ? ok(user) : err(new ValidationError('Invalid user data'))
++}
++
++// Async operations
++import { errAsync, okAsync, type ResultAsync } from 'neverthrow'
++
++const fetchUser = (id: string): ResultAsync<User, FetchError> => {
++  return client.get(`/users/${id}`)
++    .then(response => okAsync(response.data))
++    .catch(error => errAsync(new FetchError(error.message)))
++}
++
++// Legacy integration
++import { fromThrowable } from 'neverthrow'
++
++const safeJsonParse = fromThrowable(
++  JSON.parse,
++  (error) => new Error(`JSON parsing failed: ${error}`)
++)
++```
++
++**Type-Driven Development**: Use advanced TypeScript features (mapped types, conditional types, template literals) to create self-documenting code where invalid states are unrepresentable. Employ branded types, discriminated unions, and phantom types when appropriate.
++
++## Code Review Focus
++
++1. **Replace classes with functions** and composition patterns
++2. **Convert try-catch to neverthrow** Result types for explicit error handling  
++3. **Strengthen type safety** to prevent runtime errors and encode business rules
++4. **Ensure composability** so functions and modules combine easily
++
++You provide specific, actionable feedback with code examples. You explain the reasoning behind recommendations, helping developers understand not just what to change, but why the change improves the codebase.
++
++When encountering legacy patterns, you provide clear migration paths that can be implemented incrementally.
+\ No newline at end of file
+diff --git a/frontend/internal-packages/agent/scripts/executeDeepModelingProcess.ts b/frontend/internal-packages/agent/scripts/executeDeepModelingProcess.ts
+index 1ae865d8af..b721c074d5 100644
+--- a/frontend/internal-packages/agent/scripts/executeDeepModelingProcess.ts
++++ b/frontend/internal-packages/agent/scripts/executeDeepModelingProcess.ts
+@@ -109,13 +109,9 @@ const executeDeepModelingProcess = async (): Promise<Result<void, Error>> => {
+     logger,
+     finalWorkflowState.schemaData,
+     currentLogLevel,
+-    finalWorkflowState.error,
++    undefined, // Error handling is now done immediately in workflow
+   )
+ 
+-  if (finalWorkflowState.error) {
+-    return err(finalWorkflowState.error)
+-  }
+-
+   return ok(undefined)
+ }
+ 
+diff --git a/frontend/internal-packages/agent/scripts/executeDesignProcess.ts b/frontend/internal-packages/agent/scripts/executeDesignProcess.ts
+index db0cef3c14..cf0c86dd9f 100644
+--- a/frontend/internal-packages/agent/scripts/executeDesignProcess.ts
++++ b/frontend/internal-packages/agent/scripts/executeDesignProcess.ts
+@@ -127,13 +127,9 @@ const executeDesignProcess = async (): Promise<Result<void, Error>> => {
+     logger,
+     streamResult.schemaData,
+     currentLogLevel,
+-    streamResult.error,
++    undefined, // Error handling is now done immediately in workflow
+   )
+ 
+-  if (streamResult.error) {
+-    return err(streamResult.error)
+-  }
+-
+   return ok(undefined)
+ }
+ 
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/README.md b/frontend/internal-packages/agent/src/chat/workflow/README.md
+index 6e7fb58392..7486329e56 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/README.md
++++ b/frontend/internal-packages/agent/src/chat/workflow/README.md
+@@ -25,6 +25,12 @@ graph TD;
+ 	webSearch --> analyzeRequirements;
+ 	validateSchema -.-> dbAgent;
+ 	validateSchema -.-> finalizeArtifacts;
++	webSearch -.-> __end__;
++	analyzeRequirements -.-> __end__;
++	generateUsecase -.-> __end__;
++	prepareDML -.-> __end__;
++	validateSchema -.-> __end__;
++	finalizeArtifacts -.-> __end__;
+ 	classDef default fill:#f2f0ff,line-height:1.2;
+ 	classDef first fill-opacity:0;
+ 	classDef last fill:#bfb6fc;
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/analyzeRequirementsNode.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/analyzeRequirementsNode.ts
+index b86717e289..5d57a6f98d 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/analyzeRequirementsNode.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/analyzeRequirementsNode.ts
+@@ -1,9 +1,14 @@
+ import { AIMessage } from '@langchain/core/messages'
+ import type { RunnableConfig } from '@langchain/core/runnables'
++import type { Command } from '@langchain/langgraph'
+ import type { Database } from '@liam-hq/db'
+ import { ResultAsync } from 'neverthrow'
+ import { PMAnalysisAgent } from '../../../langchain/agents'
+ import type { Repositories } from '../../../repositories'
++import {
++  handleConfigurationError,
++  handleImmediateError,
++} from '../../../shared/errorHandling'
+ import { getConfigurable } from '../shared/getConfigurable'
+ import type { WorkflowState } from '../types'
+ import { logAssistantMessage } from '../utils/timelineLogger'
+@@ -93,14 +98,14 @@ async function saveArtifacts(
+ export async function analyzeRequirementsNode(
+   state: WorkflowState,
+   config: RunnableConfig,
+-): Promise<WorkflowState> {
++): Promise<WorkflowState | Command> {
+   const assistantRole: Database['public']['Enums']['assistant_role_enum'] = 'pm'
+   const configurableResult = getConfigurable(config)
+   if (configurableResult.isErr()) {
+-    return {
+-      ...state,
+-      error: configurableResult.error,
+-    }
++    return await handleConfigurationError(configurableResult.error, {
++      nodeId: 'analyzeRequirementsNode',
++      designSessionId: state.designSessionId,
++    })
+   }
+   const { repositories } = configurableResult.value
+ 
+@@ -113,8 +118,6 @@ export async function analyzeRequirementsNode(
+ 
+   const pmAnalysisAgent = new PMAnalysisAgent()
+ 
+-  const retryCount = state.retryCount['analyzeRequirementsNode'] ?? 0
+-
+   const analysisResult = await ResultAsync.fromPromise(
+     pmAnalysisAgent.generate(state.messages),
+     (error) => (error instanceof Error ? error : new Error(String(error))),
+@@ -159,7 +162,6 @@ export async function analyzeRequirementsNode(
+         ...state,
+         messages: [completeMessage],
+         analyzedRequirements,
+-        error: undefined, // Clear error on success
+       }
+ 
+       // Save artifacts if requirements are successfully analyzed
+@@ -175,14 +177,12 @@ export async function analyzeRequirementsNode(
+         assistantRole,
+       )
+ 
+-      return {
+-        ...state,
+-        error,
+-        retryCount: {
+-          ...state.retryCount,
+-          ['analyzeRequirementsNode']: retryCount + 1,
+-        },
+-      }
++      return await handleImmediateError(error, {
++        nodeId: 'analyzeRequirementsNode',
++        designSessionId: state.designSessionId,
++        workflowRunId: '', // Will be handled by workflow setup
++        repositories,
++      })
+     },
+   )
+ }
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/designSchemaNode.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/designSchemaNode.ts
+index 5077d5d240..d0f5a1d58f 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/designSchemaNode.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/designSchemaNode.ts
+@@ -1,7 +1,12 @@
+-import { AIMessage, HumanMessage } from '@langchain/core/messages'
++import { AIMessage } from '@langchain/core/messages'
+ import type { RunnableConfig } from '@langchain/core/runnables'
++import type { Command } from '@langchain/langgraph'
+ import type { Database } from '@liam-hq/db'
+ import { invokeDesignAgent } from '../../../langchain/agents/databaseSchemaBuildAgent/agent'
++import {
++  handleConfigurationError,
++  handleImmediateError,
++} from '../../../shared/errorHandling'
+ import { convertSchemaToText } from '../../../utils/convertSchemaToText'
+ import { getConfigurable } from '../shared/getConfigurable'
+ import type { WorkflowState } from '../types'
+@@ -15,14 +20,14 @@ import { withTimelineItemSync } from '../utils/withTimelineItemSync'
+ export async function designSchemaNode(
+   state: WorkflowState,
+   config: RunnableConfig,
+-): Promise<WorkflowState> {
++): Promise<WorkflowState | Command> {
+   const assistantRole: Database['public']['Enums']['assistant_role_enum'] = 'db'
+   const configurableResult = getConfigurable(config)
+   if (configurableResult.isErr()) {
+-    return {
+-      ...state,
+-      error: configurableResult.error,
+-    }
++    return await handleConfigurationError(configurableResult.error, {
++      nodeId: 'designSchemaNode',
++      designSessionId: state.designSessionId,
++    })
+   }
+   const { repositories } = configurableResult.value
+ 
+@@ -59,18 +64,12 @@ export async function designSchemaNode(
+   })
+ 
+   if (invokeResult.isErr()) {
+-    // Create a human message for error feedback to avoid reasoning API issues
+-    // Using HumanMessage prevents the "reasoning without required following item" error
+-    const errorFeedbackMessage = new HumanMessage({
+-      content: `The previous attempt failed with the following error: ${invokeResult.error.message}. Please try a different approach to resolve the issue.`,
++    return await handleImmediateError(invokeResult.error, {
++      nodeId: 'designSchemaNode',
++      designSessionId: state.designSessionId,
++      workflowRunId: '', // Will be handled by workflow setup
++      repositories,
+     })
+-
+-    // Return state with error feedback as HumanMessage for self-recovery
+-    return {
+-      ...state,
+-      messages: [errorFeedbackMessage],
+-      error: invokeResult.error,
+-    }
+   }
+ 
+   const { response, reasoning } = invokeResult.value
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/finalizeArtifactsNode.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/finalizeArtifactsNode.ts
+index fe3bf50cad..8c4fd20833 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/finalizeArtifactsNode.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/finalizeArtifactsNode.ts
+@@ -1,57 +1,26 @@
+ import type { RunnableConfig } from '@langchain/core/runnables'
+-import type { Repositories } from '../../../repositories'
++import type { Command } from '@langchain/langgraph'
++import { handleConfigurationError } from '../../../shared/errorHandling'
+ import { getConfigurable } from '../shared/getConfigurable'
+ import type { WorkflowState } from '../types'
+ 
+-/**
+- * Handle workflow errors and save error timeline items
+- */
+-async function handleWorkflowError(
+-  state: WorkflowState,
+-  repositories: Repositories,
+-): Promise<{
+-  errorToReturn: string | undefined
+-}> {
+-  if (state.error) {
+-    const errorMessage = `Sorry, an error occurred during processing: ${state.error.message}`
+-    const saveResult = await repositories.schema.createTimelineItem({
+-      designSessionId: state.designSessionId,
+-      content: errorMessage,
+-      type: 'error',
+-    })
+-
+-    if (!saveResult.success) {
+-      return {
+-        errorToReturn: `Failed to save error timeline item: ${saveResult.error}`,
+-      }
+-    }
+-    return { errorToReturn: state.error.message }
+-  }
+-
+-  // Success case - workflow completed successfully
+-  return { errorToReturn: undefined }
+-}
+-
+ /**
+  * Finalize Artifacts Node - Generate & Save Artifacts
+  * Performed by dbAgentArtifactGen
++ * Note: Error handling is now done immediately at error occurrence, not here
+  */
+ export async function finalizeArtifactsNode(
+   state: WorkflowState,
+   config: RunnableConfig,
+-): Promise<WorkflowState> {
++): Promise<WorkflowState | Command> {
+   const configurableResult = getConfigurable(config)
+   if (configurableResult.isErr()) {
+-    return {
+-      ...state,
+-      error: configurableResult.error,
+-    }
++    return await handleConfigurationError(configurableResult.error, {
++      nodeId: 'finalizeArtifactsNode',
++      designSessionId: state.designSessionId,
++    })
+   }
+-  const { repositories } = configurableResult.value
+-  const { errorToReturn } = await handleWorkflowError(state, repositories)
+ 
+-  return {
+-    ...state,
+-    error: errorToReturn ? new Error(errorToReturn) : undefined,
+-  }
++  // Success case - workflow completed successfully
++  return state
+ }
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/generateUsecaseNode.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/generateUsecaseNode.ts
+index 22894f3cca..2d393b45bd 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/generateUsecaseNode.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/generateUsecaseNode.ts
+@@ -1,9 +1,14 @@
+ import { AIMessage } from '@langchain/core/messages'
+ import type { RunnableConfig } from '@langchain/core/runnables'
++import type { Command } from '@langchain/langgraph'
+ import type { Database } from '@liam-hq/db'
+ import { ResultAsync } from 'neverthrow'
+ import { QAGenerateUsecaseAgent } from '../../../langchain/agents'
+ import type { Repositories } from '../../../repositories'
++import {
++  handleConfigurationError,
++  handleImmediateError,
++} from '../../../shared/errorHandling'
+ import { getConfigurable } from '../shared/getConfigurable'
+ import type { WorkflowState } from '../types'
+ import { logAssistantMessage } from '../utils/timelineLogger'
+@@ -56,14 +61,14 @@ async function saveArtifacts(
+ export async function generateUsecaseNode(
+   state: WorkflowState,
+   config: RunnableConfig,
+-): Promise<WorkflowState> {
++): Promise<WorkflowState | Command> {
+   const assistantRole: Database['public']['Enums']['assistant_role_enum'] = 'qa'
+   const configurableResult = getConfigurable(config)
+   if (configurableResult.isErr()) {
+-    return {
+-      ...state,
+-      error: configurableResult.error,
+-    }
++    return await handleConfigurationError(configurableResult.error, {
++      nodeId: 'generateUsecaseNode',
++      designSessionId: state.designSessionId,
++    })
+   }
+   const { repositories } = configurableResult.value
+ 
+@@ -86,16 +91,16 @@ export async function generateUsecaseNode(
+       assistantRole,
+     )
+ 
+-    return {
+-      ...state,
+-      error: new Error(errorMessage),
+-    }
++    return await handleImmediateError(new Error(errorMessage), {
++      nodeId: 'generateUsecaseNode',
++      designSessionId: state.designSessionId,
++      workflowRunId: '', // Will be handled by workflow setup
++      repositories,
++    })
+   }
+ 
+   const qaAgent = new QAGenerateUsecaseAgent()
+ 
+-  const retryCount = state.retryCount['generateUsecaseNode'] ?? 0
+-
+   // Use state.messages directly - includes error messages and all context
+   const usecaseResult = await ResultAsync.fromPromise(
+     qaAgent.generate(state.messages),
+@@ -134,7 +139,6 @@ export async function generateUsecaseNode(
+         ...state,
+         messages: [...state.messages, usecaseMessage],
+         generatedUsecases: response.usecases,
+-        error: undefined, // Clear error on success
+       }
+ 
+       // Save artifacts if usecases are successfully generated
+@@ -150,15 +154,12 @@ export async function generateUsecaseNode(
+         assistantRole,
+       )
+ 
+-      // Increment retry count and set error
+-      return {
+-        ...state,
+-        error: error,
+-        retryCount: {
+-          ...state.retryCount,
+-          ['generateUsecaseNode']: retryCount + 1,
+-        },
+-      }
++      return await handleImmediateError(error, {
++        nodeId: 'generateUsecaseNode',
++        designSessionId: state.designSessionId,
++        workflowRunId: '', // Will be handled by workflow setup
++        repositories,
++      })
+     },
+   )
+ }
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.test.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.test.ts
+index 3850bde279..c73db63d50 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.test.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.test.ts
+@@ -69,8 +69,12 @@ describe('prepareDmlNode', () => {
+       configurable: { repositories: state.repositories },
+     })
+ 
+-    expect(result.dmlStatements).toBeUndefined()
+-    expect(result.dmlOperations).toBeUndefined()
++    expect(
++      'dmlStatements' in result ? result.dmlStatements : undefined,
++    ).toBeUndefined()
++    expect(
++      'dmlOperations' in result ? result.dmlOperations : undefined,
++    ).toBeUndefined()
+   })
+ 
+   it('should return state unchanged when use cases are missing', async () => {
+@@ -82,8 +86,12 @@ describe('prepareDmlNode', () => {
+       configurable: { repositories: state.repositories },
+     })
+ 
+-    expect(result.dmlStatements).toBeUndefined()
+-    expect(result.dmlOperations).toBeUndefined()
++    expect(
++      'dmlStatements' in result ? result.dmlStatements : undefined,
++    ).toBeUndefined()
++    expect(
++      'dmlOperations' in result ? result.dmlOperations : undefined,
++    ).toBeUndefined()
+   })
+ 
+   it('should return state unchanged when use cases array is empty', async () => {
+@@ -96,8 +104,12 @@ describe('prepareDmlNode', () => {
+       configurable: { repositories: state.repositories },
+     })
+ 
+-    expect(result.dmlStatements).toBeUndefined()
+-    expect(result.dmlOperations).toBeUndefined()
++    expect(
++      'dmlStatements' in result ? result.dmlStatements : undefined,
++    ).toBeUndefined()
++    expect(
++      'dmlOperations' in result ? result.dmlOperations : undefined,
++    ).toBeUndefined()
+   })
+ 
+   it('should handle empty DML generation result', async () => {
+@@ -130,8 +142,12 @@ describe('prepareDmlNode', () => {
+       configurable: { repositories: state.repositories },
+     })
+ 
+-    expect(result.dmlStatements).toBeUndefined()
+-    expect(result.dmlOperations).toBeUndefined()
++    expect(
++      'dmlStatements' in result ? result.dmlStatements : undefined,
++    ).toBeUndefined()
++    expect(
++      'dmlOperations' in result ? result.dmlOperations : undefined,
++    ).toBeUndefined()
+   })
+ 
+   it('should process schema with convertSchemaToText', async () => {
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.ts
+index 148228a0ac..f5a34af3a8 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.ts
+@@ -1,7 +1,9 @@
+ import type { RunnableConfig } from '@langchain/core/runnables'
++import type { Command } from '@langchain/langgraph'
+ import type { Database } from '@liam-hq/db'
+ import { DMLGenerationAgent } from '../../../langchain/agents/dmlGenerationAgent/agent'
+ import type { Usecase } from '../../../langchain/agents/qaGenerateUsecaseAgent/agent'
++import { handleConfigurationError } from '../../../shared/errorHandling'
+ import { convertSchemaToText } from '../../../utils/convertSchemaToText'
+ import { getConfigurable } from '../shared/getConfigurable'
+ import type { WorkflowState } from '../types'
+@@ -49,14 +51,14 @@ function formatUseCases(useCases: Usecase[]): string {
+ export async function prepareDmlNode(
+   state: WorkflowState,
+   config: RunnableConfig,
+-): Promise<WorkflowState> {
++): Promise<WorkflowState | Command> {
+   const assistantRole: Database['public']['Enums']['assistant_role_enum'] = 'db'
+   const configurableResult = getConfigurable(config)
+   if (configurableResult.isErr()) {
+-    return {
+-      ...state,
+-      error: configurableResult.error,
+-    }
++    return await handleConfigurationError(configurableResult.error, {
++      nodeId: 'prepareDmlNode',
++      designSessionId: state.designSessionId,
++    })
+   }
+   const { repositories } = configurableResult.value
+ 
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/validateSchemaNode.test.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/validateSchemaNode.test.ts
+index 3b4e5cbc53..03b72093a6 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/validateSchemaNode.test.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/validateSchemaNode.test.ts
+@@ -83,7 +83,11 @@ describe('validateSchemaNode', () => {
+       'session-id',
+       'INSERT INTO users VALUES (1, "test");',
+     )
+-    expect(result.dmlExecutionSuccessful).toBe(true)
++    expect(
++      'dmlExecutionSuccessful' in result
++        ? result.dmlExecutionSuccessful
++        : undefined,
++    ).toBe(true)
+   })
+ 
+   it('should execute only DDL when DML is empty', async () => {
+@@ -116,7 +120,11 @@ describe('validateSchemaNode', () => {
+       'session-id',
+       'CREATE TABLE users (id INT);',
+     )
+-    expect(result.dmlExecutionSuccessful).toBe(true)
++    expect(
++      'dmlExecutionSuccessful' in result
++        ? result.dmlExecutionSuccessful
++        : undefined,
++    ).toBe(true)
+   })
+ 
+   it('should combine and execute DDL and DML together', async () => {
+@@ -159,7 +167,11 @@ describe('validateSchemaNode', () => {
+       'session-id',
+       'CREATE TABLE users (id INT);\nINSERT INTO users VALUES (1);',
+     )
+-    expect(result.dmlExecutionSuccessful).toBe(true)
++    expect(
++      'dmlExecutionSuccessful' in result
++        ? result.dmlExecutionSuccessful
++        : undefined,
++    ).toBe(true)
+   })
+ 
+   it('should handle execution errors', async () => {
+@@ -198,8 +210,14 @@ describe('validateSchemaNode', () => {
+       configurable: { repositories },
+     })
+ 
+-    expect(result.dmlExecutionSuccessful).toBeUndefined()
+-    expect(result.dmlExecutionErrors).toContain('Table not found')
++    expect(
++      'dmlExecutionSuccessful' in result
++        ? result.dmlExecutionSuccessful
++        : undefined,
++    ).toBeUndefined()
++    expect(
++      'dmlExecutionErrors' in result ? result.dmlExecutionErrors : undefined,
++    ).toContain('Table not found')
+   })
+ 
+   it('should trim whitespace from statements', async () => {
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/validateSchemaNode.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/validateSchemaNode.ts
+index 2128dc9dc6..3b63e6c704 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/validateSchemaNode.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/validateSchemaNode.ts
+@@ -1,7 +1,9 @@
+ import type { RunnableConfig } from '@langchain/core/runnables'
++import type { Command } from '@langchain/langgraph'
+ import type { Database } from '@liam-hq/db'
+ import { executeQuery } from '@liam-hq/pglite-server'
+ import type { SqlResult } from '@liam-hq/pglite-server/src/types'
++import { handleConfigurationError } from '../../../shared/errorHandling'
+ import { getConfigurable } from '../shared/getConfigurable'
+ import type { WorkflowState } from '../types'
+ import { logAssistantMessage } from '../utils/timelineLogger'
+@@ -13,14 +15,14 @@ import { logAssistantMessage } from '../utils/timelineLogger'
+ export async function validateSchemaNode(
+   state: WorkflowState,
+   config: RunnableConfig,
+-): Promise<WorkflowState> {
++): Promise<WorkflowState | Command> {
+   const assistantRole: Database['public']['Enums']['assistant_role_enum'] = 'db'
+   const configurableResult = getConfigurable(config)
+   if (configurableResult.isErr()) {
+-    return {
+-      ...state,
+-      error: configurableResult.error,
+-    }
++    return await handleConfigurationError(configurableResult.error, {
++      nodeId: 'validateSchemaNode',
++      designSessionId: state.designSessionId,
++    })
+   }
+   const { repositories } = configurableResult.value
+ 
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/webSearchNode.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/webSearchNode.ts
+index 60462b694d..f4beb923c4 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/webSearchNode.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/webSearchNode.ts
+@@ -1,8 +1,10 @@
+ import { AIMessage, SystemMessage } from '@langchain/core/messages'
+ import type { RunnableConfig } from '@langchain/core/runnables'
++import type { Command } from '@langchain/langgraph'
+ import { ChatOpenAI } from '@langchain/openai'
+ import type { Database } from '@liam-hq/db'
+ import { ResultAsync } from 'neverthrow'
++import { handleConfigurationError } from '../../../shared/errorHandling'
+ import { getConfigurable } from '../shared/getConfigurable'
+ import type { WorkflowState } from '../types'
+ import { logAssistantMessage } from '../utils/timelineLogger'
+@@ -15,14 +17,14 @@ import { withTimelineItemSync } from '../utils/withTimelineItemSync'
+ export async function webSearchNode(
+   state: WorkflowState,
+   config: RunnableConfig,
+-): Promise<WorkflowState> {
++): Promise<WorkflowState | Command> {
+   const assistantRole: Database['public']['Enums']['assistant_role_enum'] = 'pm'
+   const configurableResult = getConfigurable(config)
+   if (configurableResult.isErr()) {
+-    return {
+-      ...state,
+-      error: configurableResult.error,
+-    }
++    return await handleConfigurationError(configurableResult.error, {
++      nodeId: 'webSearchNode',
++      designSessionId: state.designSessionId,
++    })
+   }
+   const { repositories } = configurableResult.value
+ 
+@@ -85,7 +87,6 @@ Provide a concise summary of the most relevant findings.`
+         ...state,
+         messages: [...state.messages, searchMessage],
+         webSearchResults: searchContent,
+-        error: undefined, // Clear error on success
+       }
+     },
+     async (_error) => {
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/shared/langGraphUtils.ts b/frontend/internal-packages/agent/src/chat/workflow/shared/langGraphUtils.ts
+index fe056d07f4..5ae250915b 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/shared/langGraphUtils.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/shared/langGraphUtils.ts
+@@ -2,7 +2,6 @@ import { Annotation, MessagesAnnotation } from '@langchain/langgraph'
+ import type { DmlOperation } from '@liam-hq/artifact'
+ import type { Schema } from '@liam-hq/db-structure'
+ import type { Usecase } from '../../../langchain/agents/qaGenerateUsecaseAgent/agent'
+-import type { Repositories } from '../../../repositories'
+ 
+ /**
+  * Default recursion limit for LangGraph workflow execution.
+@@ -47,7 +46,6 @@ export const createAnnotations = () => {
+     organizationId: Annotation<string>,
+     userId: Annotation<string>,
+     designSessionId: Annotation<string>,
+-    error: Annotation<Error | undefined>,
+     retryCount: Annotation<Record<string, number>>,
+ 
+     ddlStatements: Annotation<string | undefined>,
+@@ -59,7 +57,8 @@ export const createAnnotations = () => {
+     ddlExecutionFailed: Annotation<boolean | undefined>,
+     ddlExecutionFailureReason: Annotation<string | undefined>,
+ 
+-    // Repository dependencies for data access
+-    repositories: Annotation<Repositories>,
++    // DML execution results
++    dmlExecutionSuccessful: Annotation<boolean | undefined>,
++    dmlExecutionErrors: Annotation<string | undefined>,
+   })
+ }
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/types.ts b/frontend/internal-packages/agent/src/chat/workflow/types.ts
+index c6985ef5c2..e3ba27f999 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/types.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/types.ts
+@@ -18,7 +18,6 @@ export type WorkflowState = {
+   generatedUsecases?: Usecase[] | undefined
+   schemaData: Schema
+   projectId?: string | undefined
+-  error?: Error | undefined
+   retryCount: Record<string, number>
+ 
+   ddlStatements?: string | undefined
+diff --git a/frontend/internal-packages/agent/src/createGraph.test.ts b/frontend/internal-packages/agent/src/createGraph.test.ts
+index ec42ac8750..7e076ab627 100644
+--- a/frontend/internal-packages/agent/src/createGraph.test.ts
++++ b/frontend/internal-packages/agent/src/createGraph.test.ts
+@@ -24,6 +24,12 @@ graph TD;
+ 	webSearch --> analyzeRequirements;
+ 	validateSchema -.-> dbAgent;
+ 	validateSchema -.-> finalizeArtifacts;
++	webSearch -.-> __end__;
++	analyzeRequirements -.-> __end__;
++	generateUsecase -.-> __end__;
++	prepareDML -.-> __end__;
++	validateSchema -.-> __end__;
++	finalizeArtifacts -.-> __end__;
+ 	classDef default fill:#f2f0ff,line-height:1.2;
+ 	classDef first fill-opacity:0;
+ 	classDef last fill:#bfb6fc;
+diff --git a/frontend/internal-packages/agent/src/createGraph.ts b/frontend/internal-packages/agent/src/createGraph.ts
+index ae43fdc756..3a4277416b 100644
+--- a/frontend/internal-packages/agent/src/createGraph.ts
++++ b/frontend/internal-packages/agent/src/createGraph.ts
+@@ -30,22 +30,28 @@ export const createGraph = () => {
+   graph
+     .addNode('webSearch', webSearchNode, {
+       retryPolicy: RETRY_POLICY,
++      ends: [END],
+     })
+     .addNode('analyzeRequirements', analyzeRequirementsNode, {
+       retryPolicy: RETRY_POLICY,
++      ends: [END],
+     })
+     .addNode('dbAgent', dbAgentSubgraph)
+     .addNode('generateUsecase', generateUsecaseNode, {
+       retryPolicy: RETRY_POLICY,
++      ends: [END],
+     })
+     .addNode('prepareDML', prepareDmlNode, {
+       retryPolicy: RETRY_POLICY,
++      ends: [END],
+     })
+     .addNode('validateSchema', validateSchemaNode, {
+       retryPolicy: RETRY_POLICY,
++      ends: [END],
+     })
+     .addNode('finalizeArtifacts', finalizeArtifactsNode, {
+       retryPolicy: RETRY_POLICY,
++      ends: [END],
+     })
+ 
+     .addEdge(START, 'webSearch')
+@@ -62,7 +68,9 @@ export const createGraph = () => {
+       (state) => {
+         // success → finalizeArtifacts
+         // dml error or test fail → dbAgent
+-        return state.error ? 'dbAgent' : 'finalizeArtifacts'
++        return state.dmlExecutionSuccessful === false
++          ? 'dbAgent'
++          : 'finalizeArtifacts'
+       },
+       {
+         dbAgent: 'dbAgent',
+diff --git a/frontend/internal-packages/agent/src/db-agent/createDbAgentGraph.test.ts b/frontend/internal-packages/agent/src/db-agent/createDbAgentGraph.test.ts
+index e7fa7346b0..07465fb4df 100644
+--- a/frontend/internal-packages/agent/src/db-agent/createDbAgentGraph.test.ts
++++ b/frontend/internal-packages/agent/src/db-agent/createDbAgentGraph.test.ts
+@@ -12,6 +12,8 @@ graph TD;
+ 	invokeSchemaDesignTool --> designSchema;
+ 	designSchema -.-> invokeSchemaDesignTool;
+ 	designSchema -. &nbsp;generateUsecase&nbsp; .-> __end__;
++	designSchema -.-> __end__;
++	invokeSchemaDesignTool -.-> __end__;
+ 	classDef default fill:#f2f0ff,line-height:1.2;
+ 	classDef first fill-opacity:0;
+ 	classDef last fill:#bfb6fc;
+diff --git a/frontend/internal-packages/agent/src/db-agent/createDbAgentGraph.ts b/frontend/internal-packages/agent/src/db-agent/createDbAgentGraph.ts
+index 40af43c68f..75ba49b7af 100644
+--- a/frontend/internal-packages/agent/src/db-agent/createDbAgentGraph.ts
++++ b/frontend/internal-packages/agent/src/db-agent/createDbAgentGraph.ts
+@@ -26,9 +26,11 @@ export const createDbAgentGraph = () => {
+   dbAgentGraph
+     .addNode('designSchema', designSchemaNode, {
+       retryPolicy: RETRY_POLICY,
++      ends: [END],
+     })
+     .addNode('invokeSchemaDesignTool', invokeSchemaDesignToolNode, {
+       retryPolicy: RETRY_POLICY,
++      ends: [END],
+     })
+ 
+     .addEdge(START, 'designSchema')
+diff --git a/frontend/internal-packages/agent/src/shared/errorHandling.ts b/frontend/internal-packages/agent/src/shared/errorHandling.ts
+new file mode 100644
+index 0000000000..0ac87d10e9
+--- /dev/null
++++ b/frontend/internal-packages/agent/src/shared/errorHandling.ts
+@@ -0,0 +1,65 @@
++import { Command, END } from '@langchain/langgraph'
++import type { WorkflowConfigurable } from '../chat/workflow/types'
++
++/**
++ * Handle immediate error recording and workflow stopping
++ * This creates a timeline item immediately and stops the workflow using Command pattern
++ */
++export const handleImmediateError = async (
++  error: Error,
++  context: {
++    nodeId: string
++    designSessionId: string
++    workflowRunId: string
++    repositories: WorkflowConfigurable['repositories']
++  },
++): Promise<Command> => {
++  const { nodeId, designSessionId, workflowRunId, repositories } = context
++
++  await repositories.schema.createTimelineItem({
++    designSessionId,
++    content: `Error in ${nodeId}: ${error.message}`,
++    type: 'error',
++  })
++
++  // Update workflow run status to error
++  await repositories.schema.updateWorkflowRunStatus({
++    workflowRunId,
++    status: 'error',
++  })
++
++  return new Command({
++    update: {},
++    goto: END,
++  })
++}
++
++/**
++ * Handle configuration errors when repositories are not available
++ * This is a fallback for cases where we can't access repositories.
++ *
++ * Note: We cannot call handleImmediateError here because configuration errors
++ * typically mean that repositories is missing from the config, so we cannot
++ * save timeline items to the database. We log to console instead for debugging.
++ */
++export const handleConfigurationError = async (
++  error: Error,
++  context: {
++    nodeId: string
++    designSessionId?: string
++  },
++): Promise<Command> => {
++  const { nodeId, designSessionId } = context
++
++  // Log the configuration error to console for debugging
++  // Cannot save to timeline_items because repositories is not available
++  console.error(`Configuration error in ${nodeId}: ${error.message}`, {
++    designSessionId,
++    error,
++  })
++
++  return new Command({
++    update: {},
++    goto: END,
++  })
++}
+diff --git a/frontend/internal-packages/agent/src/shared/workflowSetup.ts b/frontend/internal-packages/agent/src/shared/workflowSetup.ts
+index ddd5516d22..cf37a0a7fa 100644
+--- a/frontend/internal-packages/agent/src/shared/workflowSetup.ts
++++ b/frontend/internal-packages/agent/src/shared/workflowSetup.ts
+@@ -3,7 +3,6 @@ import { RunCollectorCallbackHandler } from '@langchain/core/tracers/run_collect
+ import type { CompiledStateGraph } from '@langchain/langgraph'
+ import { err, ok, ResultAsync } from 'neverthrow'
+ import { v4 as uuidv4 } from 'uuid'
+-import { finalizeArtifactsNode } from '../chat/workflow/nodes'
+ import { DEFAULT_RECURSION_LIMIT } from '../chat/workflow/shared/langGraphUtils'
+ import type {
+   WorkflowConfigurable,
+@@ -131,11 +130,7 @@ export const executeWorkflowWithTracking = <
+     setupResult
+   const { repositories } = configurable
+ 
+-  // Type guards for safe type checking
+-  const hasError = (obj: unknown): obj is { error?: Error } => {
+-    return typeof obj === 'object' && obj !== null && 'error' in obj
+-  }
+-
++  // Type guard for safe type checking
+   const isWorkflowState = (obj: unknown): obj is WorkflowState => {
+     return typeof obj === 'object' && obj !== null
+   }
+@@ -151,37 +146,7 @@ export const executeWorkflowWithTracking = <
+     (error) => new Error(String(error)),
+   )
+ 
+-  // 2. Update status to error
+-  const updateErrorStatus = (result: { error?: Error }) =>
+-    ResultAsync.fromPromise(
+-      repositories.schema.updateWorkflowRunStatus({
+-        workflowRunId,
+-        status: 'error',
+-      }),
+-      (error) => new Error(String(error)),
+-    ).map(() => result)
+-
+-  // 3. Finalize artifacts for error case
+-  const finalizeArtifacts = (result: { error?: Error }) =>
+-    ResultAsync.fromPromise(
+-      finalizeArtifactsNode(
+-        { ...workflowState, error: result.error },
+-        {
+-          configurable: { repositories },
+-        },
+-      ),
+-      (error) => new Error(String(error)),
+-    ).andThen((finalizedResult) =>
+-      err(
+-        new Error(
+-          finalizedResult.error?.message ||
+-            result.error?.message ||
+-            'Workflow execution failed',
+-        ),
+-      ),
+-    )
+-
+-  // 4. Update status to success
++  // 2. Update status to success
+   const updateSuccessStatus = (result: unknown) =>
+     ResultAsync.fromPromise(
+       repositories.schema.updateWorkflowRunStatus({
+@@ -191,17 +156,14 @@ export const executeWorkflowWithTracking = <
+       (error) => new Error(String(error)),
+     ).map(() => result)
+ 
+-  // 5. Validate and return successful result
++  // 3. Validate and return successful result
+   const validateAndReturnResult = (result: unknown) =>
+     isWorkflowState(result)
+       ? ok(ok(result))
+       : err(new Error('Invalid workflow result'))
+ 
+-  // 6. Chain everything together
++  // 4. Chain everything together
+   return executeWorkflow.andThen((result) => {
+-    if (hasError(result) && result.error) {
+-      return updateErrorStatus(result).andThen(finalizeArtifacts)
+-    }
+     return updateSuccessStatus(result).andThen(validateAndReturnResult)
+   })
+ }

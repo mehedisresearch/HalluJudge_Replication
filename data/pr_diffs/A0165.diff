@@ -1,0 +1,49 @@
+diff --git a/init.tf b/init.tf
+index 7475947d1..6d69adec9 100644
+--- a/init.tf
++++ b/init.tf
+@@ -84,6 +84,7 @@ resource "null_resource" "first_control_plane" {
+     agent_identity = local.ssh_agent_identity
+     host           = local.first_control_plane_ip
+     port           = var.ssh_port
++    timeout        = "10m"  # Extended timeout to handle network migrations during upgrades
+ 
+     bastion_host        = local.ssh_bastion.bastion_host
+     bastion_port        = local.ssh_bastion.bastion_port
+@@ -223,6 +224,7 @@ resource "null_resource" "kustomization" {
+     agent_identity = local.ssh_agent_identity
+     host           = local.first_control_plane_ip
+     port           = var.ssh_port
++    timeout        = "10m"  # Extended timeout to handle network migrations during upgrades
+ 
+     bastion_host        = local.ssh_bastion.bastion_host
+     bastion_port        = local.ssh_bastion.bastion_port
+@@ -416,9 +418,25 @@ resource "null_resource" "kustomization" {
+   # Deploy secrets, logging is automatically disabled due to sensitive variables
+   provisioner "remote-exec" {
+     inline = [
+-      "set -ex",
+-      "kubectl -n kube-system create secret generic hcloud --from-literal=token=${var.hcloud_token} --from-literal=network=${data.hcloud_network.k3s.name} --dry-run=client -o yaml | kubectl apply -f -",
+-      "kubectl -n kube-system create secret generic hcloud-csi --from-literal=token=${var.hcloud_token} --dry-run=client -o yaml | kubectl apply -f -",
++      "set -e",
++      # Retry logic to handle temporary network connectivity issues during upgrades
++      "for attempt in $(seq 1 30); do",
++      "  echo \"Attempt $attempt: Checking kubectl connectivity...\"",
++      "  if kubectl get nodes &>/dev/null; then",
++      "    echo \"kubectl connectivity established, deploying secrets...\"",
++      "    kubectl -n kube-system create secret generic hcloud --from-literal=token=${var.hcloud_token} --from-literal=network=${data.hcloud_network.k3s.name} --dry-run=client -o yaml | kubectl apply -f -",
++      "    kubectl -n kube-system create secret generic hcloud-csi --from-literal=token=${var.hcloud_token} --dry-run=client -o yaml | kubectl apply -f -",
++      "    echo \"Secrets deployed successfully\"",
++      "    break",
++      "  else",
++      "    echo \"kubectl not ready yet, waiting 10 seconds...\"",
++      "    sleep 10",
++      "  fi",
++      "  if [ $attempt -eq 30 ]; then",
++      "    echo \"Failed to establish kubectl connectivity after 30 attempts\"",
++      "    exit 1",
++      "  fi",
++      "done",
+     ]
+   }
+ 

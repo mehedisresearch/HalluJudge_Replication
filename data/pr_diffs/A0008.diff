@@ -1,0 +1,215 @@
+diff --git a/.claude/commands/check-test-coverage.md b/.claude/commands/check-test-coverage.md
+new file mode 100644
+index 0000000000..e1a31cef51
+--- /dev/null
++++ b/.claude/commands/check-test-coverage.md
+@@ -0,0 +1,17 @@
++---
++description: Analyze input and report whether behavior-guaranteeing tests are present
++---
++
++## Task
++Analyze the provided input and create a report on whether behavior-guaranteeing tests exist.
++
++When analyzing tests, refer to the test principles in @docs/test-principles.md for guidance on what constitutes good test coverage.
++
++Investigate the relevant code and tests, then report:
++- What tests exist for the specified functionality
++- What behavior they guarantee
++- Test coverage and quality based on the test principles
++- Gaps or missing test scenarios
++
++### Arguments
++$ARGUMENTS
+\ No newline at end of file
+diff --git a/.claude/commands/implement-regression-tests.md b/.claude/commands/implement-regression-tests.md
+new file mode 100644
+index 0000000000..cb83f35939
+--- /dev/null
++++ b/.claude/commands/implement-regression-tests.md
+@@ -0,0 +1,41 @@
++---
++name: implement-regression-tests
++description: Implement regression tests marked with it.skip
++---
++
++# Implement Regression Tests Command
++
++Implement tests marked with `it.skip`. Test current behavior as it exists today.
++
++Arguments: $ARGUMENTS
++
++## Task
++
++1. Find `it.skip` tests in the specified file/directory
++2. Change `it.skip` to `it`
++3. Implement test body based on CURRENT behavior
++4. Run tests to verify they pass
++
++## Critical Rules
++
++- **Test CURRENT behavior** - Not ideal behavior
++- **Tests MUST pass** - They document what IS
++- **Follow test principles** - See @docs/test-principles.md
++- **Minimal mocking** - Only at external boundaries
++
++## Example
++
++```typescript
++// Before (it.skip)
++it.skip("returns null when user not found (current behavior)", () => {
++  // TODO: Implement test
++});
++
++// After (implemented)
++it("returns null when user not found (current behavior)", () => {
++  const result = getUserById("non-existent-id");
++  expect(result).toBeNull();
++});
++```
++
++Remember: These are regression tests - they protect existing behavior from breaking.
+diff --git a/.claude/commands/plan-regression-tests.md b/.claude/commands/plan-regression-tests.md
+new file mode 100644
+index 0000000000..cc87892f39
+--- /dev/null
++++ b/.claude/commands/plan-regression-tests.md
+@@ -0,0 +1,35 @@
++---
++name: plan-regression-tests
++description: Plan regression tests for existing code with it.skip statements
++---
++
++# Plan Regression Tests Command
++
++Create `it.skip` test proposals for existing code. Document current behavior, not ideal behavior.
++
++Arguments: $ARGUMENTS
++
++## Task
++
++1. Run: `cd frontend/packages/[package-name] && pnpm test:coverage`
++2. Find files <80% coverage
++3. Skip low-value targets (see @docs/test-principles.md)
++4. Write `it.skip` statements only
++
++## Critical Rules
++
++- **ONLY `it.skip`** - No implementation
++- **Document WHAT IS** - Current behavior, even if "wrong"
++- **No test code** - Just descriptions
++
++## Example
++
++```typescript
++describe("Component", () => {
++  it.skip("returns null when user not found (current behavior)", () => {
++    // TODO: Implement test
++  });
++});
++```
++
++For principles and detailed guidance: @docs/test-principles.md
+diff --git a/docs/test-principles.md b/docs/test-principles.md
+new file mode 100644
+index 0000000000..2ff843f11a
+--- /dev/null
++++ b/docs/test-principles.md
+@@ -0,0 +1,97 @@
++# Test Principles
++
++Core testing principles that apply to all tests - whether adding regression tests to existing code or writing tests for new features.
++
++## The Four Pillars of Good Tests (Khorikkov)
++
++All tests should maximize:
++
++1. **Protection against regressions** - Catch breaking changes
++2. **Resistance to refactoring** - Don't break when internals change
++3. **Fast feedback** - Run quickly for rapid iteration
++4. **Maintainability** - Easy to understand and modify
++
++## Core Principle: Test Observable Behavior
++
++Per Khorikkov's "observable behavior" principle:
++
++- Test what consumers can see and use
++- Test the contract, not the implementation
++- Tests should survive refactoring of internals
++
++## Test Pain Reveals Design Issues (t-wada)
++
++"Test pain indicates design problems" - When tests are hard to write:
++
++- Difficult setup → Too many dependencies
++- Many mocks → Poor boundaries
++- Brittle tests → Testing implementation details
++
++## What Makes a Good Test Target?
++
++✅ **High Value**: Code with observable behavior that consumers rely on
++
++- Business logic and algorithms
++- Data transformations
++- State management
++- Public API contracts
++
++❌ **Low Value**: Code without meaningful runtime behavior
++
++- Re-exports (module organization only)
++- Type definitions (compile-time only)
++- Simple constants (no computation)
++- Pure configuration (static data)
++
++## Test Priority
++
++🔴 **Critical**:
++
++- Core business logic that affects users
++- Frequently used, complex logic
++- Code scheduled for refactoring
++- Data integrity and persistence
++- Security boundaries
++- Money/payment related code
++
++🟡 **Medium**:
++
++- Shared utilities and data transformations
++- User interactions and workflows
++- Integration points between modules
++- Error handling paths
++
++🟢 **Low**:
++
++- Simple code with trivial logic
++- Code already covered by integration tests
++- Simple getters/setters
++- Pure UI styling
++- Configuration constants
++
++## What to Test vs What Not to Test
++
++✅ **Test**:
++
++- Business rules and logic
++- Edge cases and error conditions
++- Integration points
++- Public API contracts
++- Complex algorithms
++- Data transformations
++
++❌ **Don't test**:
++
++- Framework code
++- Third-party libraries
++- Simple getters/setters
++- Private implementation details
++- Re-export modules
++- Type-only files
++
++## Key Takeaways
++
++1. **One behavior per test** - Each test should verify one specific behavior
++2. **Test public interfaces** - Focus on what consumers can observe
++3. **Avoid implementation details** - Tests shouldn't break when refactoring
++4. **Document behavior, not ideals** - Tests describe what IS, not what should be

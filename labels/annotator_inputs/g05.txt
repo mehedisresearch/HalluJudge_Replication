@@ -1,0 +1,2364 @@
+===== ITEM A0315 =====
+FILE: frontend/src/components/DevicePanel.tsx
+COMMENT IS ON: lines 470-474, RIGHT (new code) side
+PR DIFF (147 lines, all files):
+diff --git a/frontend/src/components/DevicePanel.tsx b/frontend/src/components/DevicePanel.tsx
+index 9620c346..22115302 100644
+--- a/frontend/src/components/DevicePanel.tsx
++++ b/frontend/src/components/DevicePanel.tsx
+@@ -163,9 +163,12 @@ export function DevicePanel({
+   const chatStreamRef = useRef<{ close: () => void } | null>(null);
+   const videoStreamRef = useRef<{ close: () => void } | null>(null);
+   const messagesEndRef = useRef<HTMLDivElement>(null);
++  const messagesContainerRef = useRef<HTMLDivElement>(null);
+   const screenshotFetchingRef = useRef(false);
+   const hasAutoInited = useRef(false);
+   const prevConfigRef = useRef<GlobalConfig | null>(null);
++  const [isAtBottom, setIsAtBottom] = useState(true);
++  const [showNewMessageNotice, setShowNewMessageNotice] = useState(false);
+ 
+   const handleInit = useCallback(async () => {
+     if (!config) return;
+@@ -225,6 +228,8 @@ export function DevicePanel({
+       isStreaming: false,
+     };
+     setMessages([userMessage, agentMessage]);
++    setShowNewMessageNotice(false);
++    setIsAtBottom(true);
+     setShowHistoryPopover(false);
+   };
+ 
+@@ -240,6 +245,19 @@ export function DevicePanel({
+     // 从列表中移除已删除的项
+     setHistoryItems(prev => prev.filter(item => item.id !== itemId));
+   };
++
++  const updateScrollState = useCallback(() => {
++    const container = messagesContainerRef.current;
++    if (!container) return;
++    const threshold = 80;
++    const distanceFromBottom =
++      container.scrollHeight - container.scrollTop - container.clientHeight;
++    const atBottom = distanceFromBottom <= threshold;
++    setIsAtBottom(atBottom);
++    if (atBottom) {
++      setShowNewMessageNotice(false);
++    }
++  }, []);
+   // Re-initialize when config changes (for already initialized devices)
+   useEffect(() => {
+     // Skip if not initialized yet or no config
+@@ -452,18 +470,23 @@ export function DevicePanel({
+     setMessages([]);
+     setLoading(false);
+     setError(null);
++    setShowNewMessageNotice(false);
+     chatStreamRef.current = null;
+ 
+     await resetChat(deviceId);
+   }, [deviceId]);
+ 
+-  const scrollToBottom = () => {
++  const scrollToBottom = useCallback(() => {
+     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+-  };
++  }, []);
+ 
+   useEffect(() => {
+-    scrollToBottom();
+-  }, [messages]);
++    if (isAtBottom) {
++      scrollToBottom();
++    } else if (messages.length > 0) {
++      setShowNewMessageNotice(true);
++    }
++  }, [messages, isAtBottom, scrollToBottom]);
+ 
+   useEffect(() => {
+     return () => {
+@@ -494,6 +517,16 @@ export function DevicePanel({
+     setShowWorkflowPopover(false);
+   };
+ 
++  const handleMessagesScroll = () => {
++    updateScrollState();
++  };
++
++  const handleScrollToLatest = () => {
++    scrollToBottom();
++    setShowNewMessageNotice(false);
++    setIsAtBottom(true);
++  };
++
+   useEffect(() => {
+     if (!deviceId) return;
+ 
+@@ -677,7 +710,11 @@ export function DevicePanel({
+         )}
+ 
+         {/* Messages */}
+-        <div className="flex-1 overflow-y-auto p-4 min-h-0">
++        <div
++          className="flex-1 overflow-y-auto p-4 min-h-0 relative"
++          ref={messagesContainerRef}
++          onScroll={handleMessagesScroll}
++        >
+           {messages.length === 0 ? (
+             <div className="h-full flex flex-col items-center justify-center text-center min-h-[calc(100%-1rem)]">
+               <div className="flex h-16 w-16 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 mb-4">
+@@ -803,6 +840,18 @@ export function DevicePanel({
+             ))
+           )}
+           <div ref={messagesEndRef} />
++          {showNewMessageNotice && (
++            <div className="absolute bottom-4 left-1/2 -translate-x-1/2">
++              <Button
++                onClick={handleScrollToLatest}
++                size="sm"
++                variant="secondary"
++                className="shadow-lg"
++              >
++                {t.devicePanel.newMessages}
++              </Button>
++            </div>
++          )}
+         </div>
+ 
+         {/* Input area */}
+diff --git a/frontend/src/lib/locales/en.ts b/frontend/src/lib/locales/en.ts
+index f20bd079..52bca157 100644
+--- a/frontend/src/lib/locales/en.ts
++++ b/frontend/src/lib/locales/en.ts
+@@ -126,6 +126,7 @@ export const en = {
+     tapError: 'Error: {error}',
+     swiped: 'Swiped',
+     swipeError: 'Swipe error: {error}',
++    newMessages: 'New messages. Click to view latest',
+   },
+   deviceCard: {
+     unknownDevice: 'Unknown Device',
+diff --git a/frontend/src/lib/locales/zh.ts b/frontend/src/lib/locales/zh.ts
+index 751e9d92..322d3e5b 100644
+--- a/frontend/src/lib/locales/zh.ts
++++ b/frontend/src/lib/locales/zh.ts
+@@ -124,6 +124,7 @@ export const zh = {
+     tapError: '错误: {error}',
+     swiped: '已滑动',
+     swipeError: '滑动错误: {error}',
++    newMessages: '有新消息，点击查看最新',
+   },
+   deviceCard: {
+     unknownDevice: '未知设备',
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Reset scroll state when clearing chat**
+
+When a user has scrolled up (so `isAtBottom` is false) and then clicks Reset, the handler clears messages and hides the notice but never restores `isAtBottom` to `true`. The next incoming message will hit the `messages` effect with `isAtBottom` still false, so it will skip auto-scrolling and show the “new messages” notice even though the user hasn’t scrolled in the new, empty chat. This makes the first messages after a reset easy to miss until the user manually clicks the notice; resetting `isAtBottom` alongside `setShowNewMessageNotice(false)` avoids this regression.
+
+Useful? React with 👍 / 👎.
+===== END A0315 =====
+
+===== ITEM A0316 =====
+FILE: docs/release-notes/v0.3.0.md
+COMMENT IS ON: lines 1-5, RIGHT (new code) side
+PR DIFF (21 lines, all files):
+diff --git a/docs/release-notes/v0.3.0.md b/docs/release-notes/v0.3.0.md
+new file mode 100644
+index 00000000..0b6c8b7d
+--- /dev/null
++++ b/docs/release-notes/v0.3.0.md
+@@ -0,0 +1,15 @@
++# v0.3.0 Release Notes
++
++This release delivers a large internal refactor (PR #23) to improve
++maintainability and prepare the codebase for future features. There are no
++intended user-facing API changes in this release.
++
++## Highlights
++
++- Internal processing pipeline refactored for clearer responsibilities and
++  easier extension.
++- Code organization and structure improved to support ongoing maintenance.
++
++## Compatibility Notes
++
++- No expected behavioral or API changes compared to v0.2.90.
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Add release note to MkDocs navigation**
+
+This new release note won’t appear in the rendered documentation site unless it is linked in the MkDocs nav. I checked `mkdocs.yml` and the `release-notes` list still ends at `v0.2.90`, so `v0.3.0.md` is effectively hidden from users unless they know the URL. If the intent is to “keep the release-notes collection up to date,” please add this file to the nav list.
+
+Useful? React with 👍 / 👎.
+===== END A0316 =====
+
+===== ITEM A0319 =====
+FILE: tests/client/schemas/test_deployments.py
+COMMENT IS ON: lines 1-5, RIGHT (new code) side
+PR DIFF (33 lines, all files):
+diff --git a/src/prefect/client/schemas/objects.py b/src/prefect/client/schemas/objects.py
+index 3f82b59f3a5b..9c05e6143689 100644
+--- a/src/prefect/client/schemas/objects.py
++++ b/src/prefect/client/schemas/objects.py
+@@ -132,6 +132,7 @@ class DeploymentStatus(AutoEnum):
+ 
+     READY = AutoEnum.auto()
+     NOT_READY = AutoEnum.auto()
++    DISABLED = AutoEnum.auto()
+ 
+ 
+ class WorkQueueStatus(AutoEnum):
+diff --git a/tests/client/schemas/test_deployments.py b/tests/client/schemas/test_deployments.py
+new file mode 100644
+index 000000000000..ed221ad291d9
+--- /dev/null
++++ b/tests/client/schemas/test_deployments.py
+@@ -0,0 +1,15 @@
++from prefect.client.schemas.objects import DeploymentStatus
++from prefect.client.schemas.responses import DeploymentResponse
++
++
++def test_deployment_response_accepts_disabled_status():
++    """DeploymentResponse accepts DISABLED status for Cloud compatibility."""
++    response = DeploymentResponse.model_validate(
++        {
++            "id": "00000000-0000-0000-0000-000000000000",
++            "name": "test",
++            "flow_id": "00000000-0000-0000-0000-000000000001",
++            "status": "DISABLED",
++        }
++    )
++    assert response.status == DeploymentStatus.DISABLED
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Add required future import and type hints**
+
+The new test file does not follow the test-suite guidelines in `tests/AGENTS.md`, which require `from __future__ import annotations` and full type hints on test functions; the current definition `def test_deployment_response_accepts_disabled_status():` has no annotations and the file has no future import. This violates the documented standards for tests and can break or block type-checking/linting in the test suite; please add the future import and annotate the test function.
+
+Useful? React with 👍 / 👎.
+===== END A0319 =====
+
+===== ITEM A0322 =====
+FILE: _scripts/search.liquid.js
+COMMENT IS ON: line 9, RIGHT (new code) side
+PR DIFF (15 lines, all files):
+diff --git a/_scripts/search.liquid.js b/_scripts/search.liquid.js
+index e43540c1c6eaa..946a5898b202c 100644
+--- a/_scripts/search.liquid.js
++++ b/_scripts/search.liquid.js
+@@ -6,9 +6,7 @@ const ninja = document.querySelector('ninja-keys');
+ 
+ // add the home and posts menu items
+ ninja.data = [
+-  {%- for page in site.pages -%}
+-    {%- if page.permalink == '/' -%}{%- assign about_title = page.title | strip -%}{%- endif -%}
+-  {%- endfor -%}
++  {%- assign about_title = site.pages | where: "permalink", "/" | first.title | strip -%}
+   {
+     id: "nav-{{ about_title | slugify }}",
+     title: "{{ about_title | truncatewords: 13 }}",
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Replace invalid `first.title` filter usage**
+
+In Liquid 4, filter names cannot contain dots, so `| first.title` is parsed as a single filter name and Jekyll will raise an “undefined filter `first.title`” error when rendering this file. The old loop avoided this by assigning the title directly. To keep the refactor, assign the first page to a variable (`assign home = ... | first`) and then read `home.title`, or use `| map: "title" | first` before `strip`.
+
+Useful? React with 👍 / 👎.
+===== END A0322 =====
+
+===== ITEM A0324 =====
+FILE: projects/plugins/crm/modules/woo-sync/includes/class-woo-sync-woo-admin-integration.php
+COMMENT IS ON: lines 183-187, RIGHT (new code) side
+PR DIFF (144 lines, all files):
+diff --git a/projects/plugins/crm/changelog/fix-woosync-contact-identification-by-wp-user b/projects/plugins/crm/changelog/fix-woosync-contact-identification-by-wp-user
+new file mode 100644
+index 000000000000..e09a8253d9a5
+--- /dev/null
++++ b/projects/plugins/crm/changelog/fix-woosync-contact-identification-by-wp-user
+@@ -0,0 +1,4 @@
++Significance: patch
++Type: fixed
++
++WooSync: Fix CRM contact identification on orders where customer used a different billing email.
+diff --git a/projects/plugins/crm/modules/woo-sync/includes/class-woo-sync-woo-admin-integration.php b/projects/plugins/crm/modules/woo-sync/includes/class-woo-sync-woo-admin-integration.php
+index 175830c4309f..359cda7fa5b9 100644
+--- a/projects/plugins/crm/modules/woo-sync/includes/class-woo-sync-woo-admin-integration.php
++++ b/projects/plugins/crm/modules/woo-sync/includes/class-woo-sync-woo-admin-integration.php
+@@ -113,13 +113,8 @@ public function render_orders_column_content( $column, $order_or_post_id ) {
+ 					$order = wc_get_order( $order_or_post_id );
+ 				}
+ 
+-				$email = $order->get_billing_email();
+-
+-				if ( empty( $email ) ) {
+-					return;
+-				}
+-
+-				$contact_id = zeroBS_getCustomerIDWithEmail( $email );
++				// Use the helper method to find contact by email or WordPress user ID.
++				$contact_id = $this->get_contact_id_from_order( $order );
+ 
+ 				if ( $contact_id > 0 ) {
+ 					$url   = jpcrm_esc_link( 'view', $contact_id, 'zerobs_customer' );
+@@ -185,10 +180,10 @@ public function render_woo_order_page_contact_box( $order_or_post ) {
+ 		$this->render_metabox_styles();
+ 
+ 		// the customer information pane
+-		$email = $order->get_billing_email();
++		$billing_email = $order->get_billing_email();
+ 
+ 		// No billing email found, so render message and return.
+-		if ( empty( $email ) ) {
++		if ( empty( $billing_email ) ) {
+ 			?>
+ 			<div class="jpcrm-contact-metabox">
+ 				<div class="no-crm-contact">
+@@ -201,11 +196,23 @@ public function render_woo_order_page_contact_box( $order_or_post ) {
+ 			return;
+ 		}
+ 
+-		// retrieve contact id
+-		$contact_id = zeroBS_getCustomerIDWithEmail( $email );
++		// Use the helper method to find contact by email or WordPress user ID.
++		$contact_id = $this->get_contact_id_from_order( $order );
+ 
+-		// Can't find a contact under that email, so return.
++		// Can't find a contact, show "Add Contact" button.
+ 		if ( $contact_id <= 0 ) {
++			?>
++			<div class="jpcrm-contact-metabox">
++				<div class="no-crm-contact">
++					<p style="margin-top:20px;">
++					<?php esc_html_e( 'No CRM contact found for this order.', 'zero-bs-crm' ); ?>
++					</p>
++					<div class="panel-edit-contact">
++						<a class="view-contact-link button button-secondary" href="<?php echo esc_url( admin_url( 'admin.php?page=' . $zbs->modules->woosync->slugs['hub'] ) ); ?>"><?php echo esc_html__( 'Add Contact', 'zero-bs-crm' ); ?></a>
++					</div>
++				</div>
++			</div>
++			<?php
+ 			return;
+ 		}
+ 
+@@ -214,6 +221,9 @@ public function render_woo_order_page_contact_box( $order_or_post ) {
+ 		$contact_name              = $zbs->DAL->contacts->getContactFullNameEtc( $contact_id, $crm_contact, array( false, false ) );
+ 		$contact_transaction_count = $zbs->DAL->specific_obj_type_count_for_assignee( $contact_id, ZBS_TYPE_TRANSACTION, ZBS_TYPE_CONTACT ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+ 
++		// Use contact email from CRM if available, otherwise fallback to billing email.
++		$display_email = ! empty( $crm_contact['email'] ) ? $crm_contact['email'] : $billing_email;
++
+ 		// check avatar mode
+ 		$avatar      = '';
+ 		$avatar_mode = zeroBSCRM_getSetting( 'avatarmode' );
+@@ -236,7 +246,7 @@ public function render_woo_order_page_contact_box( $order_or_post ) {
+ 			</div>
+ 
+ 			<div class="panel-left-info cust-email">
+-				<i class="ui icon envelope outline"></i> <span class="panel-customer-email"><?php echo esc_html( $email ); ?></span>
++				<i class="ui icon envelope outline"></i> <span class="panel-customer-email"><?php echo esc_html( $display_email ); ?></span>
+ 			</div>
+ 
+ 			<div class="panel-edit-contact">
+@@ -247,6 +257,54 @@ public function render_woo_order_page_contact_box( $order_or_post ) {
+ 		// phpcs:enable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+ 	}
+ 
++	/**
++	 * Get CRM contact ID from WooCommerce order.
++	 *
++	 * This method attempts to identify the CRM contact associated with a WooCommerce order.
++	 *
++	 * Priority order:
++	 * 1. If order has a customer (WordPress user), use that to find CRM contact
++	 * 2. If order is from a guest (no WordPress user), use billing email
++	 *
++	 * This ensures that logged-in customers are always identified by their account,
++	 * even if they use a different billing email on the order.
++	 *
++	 * @param \WC_Order $order WooCommerce order object.
++	 * @return int CRM contact ID, or 0 if not found.
++	 */
++	public function get_contact_id_from_order( $order ) {
++		// First, check if the order has a customer (WordPress user).
++		// If so, use their account to find the CRM contact.
++		$customer_id = $order->get_customer_id();
++		if ( $customer_id > 0 ) {
++			// Try to find CRM contact linked to this WordPress user.
++			$contact_id = zeroBS_getCustomerIDFromWPID( $customer_id );
++			if ( $contact_id > 0 ) {
++				return $contact_id;
++			}
++
++			// If no CRM contact is linked to WP user, try the WP user's email.
++			$wp_user = get_user_by( 'id', $customer_id );
++			if ( $wp_user && ! empty( $wp_user->user_email ) ) {
++				$contact_id = zeroBS_getCustomerIDWithEmail( $wp_user->user_email );
++				if ( $contact_id > 0 ) {
++					return $contact_id;
++				}
++			}
++		}
++
++		// Fallback for guest orders: use billing email.
++		$billing_email = $order->get_billing_email();
++		if ( ! empty( $billing_email ) ) {
++			$contact_id = zeroBS_getCustomerIDWithEmail( $billing_email );
++			if ( $contact_id > 0 ) {
++				return $contact_id;
++			}
++		}
++
++		return 0;
++	}
++
+ 	/**
+ 	 * Renders metabox styles.
+ 	 *
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Avoid early return for logged-in orders missing billing email**
+
+The metabox now uses `get_contact_id_from_order()`, but it still returns early when `billing_email` is empty. For logged‑in customers (or admin‑created orders) where the billing email is blank, the helper could still find the CRM contact via the WP user, yet this early return prevents it and shows the “save order to a customer with a billing email” message. This means the new identification logic won’t run in that scenario, so the metabox still fails to show the existing contact; consider only showing this message when there is no WP user and no billing email, or moving the billing‑email check into the guest‑order fallback.
+
+Useful? React with 👍 / 👎.
+===== END A0324 =====
+
+===== ITEM A0326 =====
+FILE: package.json
+COMMENT IS ON: line 26, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/package.json b/package.json
+index 2be5b7230..bbf54c52f 100644
+--- a/package.json
++++ b/package.json
+@@ -23,7 +23,7 @@
+     "build:package": "pnpm -r --parallel build",
+     "build:extensionReplace": "jscodeshift -t ./bin/outputExtensionReplace.js packages/*/dist/** --extensions=mjs",
+     "prepare": "is-ci || husky install",
+-    "version-packages": "changeset version",
++    "version-packages": "changeset version && pnpm install --lockfile-only",
+     "release": "changeset publish"
+   },
+   "devDependencies": {
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Allow lockfile update in CI for version-packages**
+
+Because `pnpm install` defaults to `--frozen-lockfile` in CI (per `pnpm install --help`: `--[no-]frozen-lockfile` is “on by default in CI environments”), the added `pnpm install --lockfile-only` (which “only `pnpm-lock.yaml` is updated”) will error whenever the lockfile needs updating. `changeset version` changes package versions, so a lockfile update is expected; the release workflow calls `pnpm version-packages`, so in GitHub Actions (CI=true) this step will fail unless you pass `--no-frozen-lockfile` or otherwise disable frozen lockfile behavior.
+
+Useful? React with 👍 / 👎.
+===== END A0326 =====
+
+===== ITEM A0327 =====
+FILE: play/src/front/Phaser/Game/RemotePlayersRepository.ts
+COMMENT IS ON: lines 149-151, RIGHT (new code) side
+PR DIFF (69 lines, all files):
+diff --git a/play/src/front/Phaser/Entity/RemotePlayer.ts b/play/src/front/Phaser/Entity/RemotePlayer.ts
+index d32eab63560..a660486a7ae 100644
+--- a/play/src/front/Phaser/Entity/RemotePlayer.ts
++++ b/play/src/front/Phaser/Entity/RemotePlayer.ts
+@@ -82,6 +82,11 @@ export class RemotePlayer extends Character implements ActivatableInterface {
+         return this.visitCardUrl;
+     }
+ 
++    public setChatID(chatID: string | undefined): void {
++        this.chatID = chatID;
++        this.setClickable(this.getDefaultWokaMenuActions().length > 0);
++    }
++
+     public registerWokaMenuAction(action: WokaMenuAction): void {
+         wokaMenuStore.addAction({
+             ...action,
+diff --git a/play/src/front/Phaser/Game/GameScene.ts b/play/src/front/Phaser/Game/GameScene.ts
+index cfe4402c457..4b47d50649b 100644
+--- a/play/src/front/Phaser/Game/GameScene.ts
++++ b/play/src/front/Phaser/Game/GameScene.ts
+@@ -1426,6 +1426,9 @@ export class GameScene extends DirtyScene {
+         if (update.updated.availabilityStatus) {
+             character.setAvailabilityStatus(update.player.availabilityStatus);
+         }
++        if (update.updated.chatID) {
++            character.setChatID(update.player.chatID);
++        }
+         if (update.updated.outlineColor) {
+             if (update.player.outlineColor === undefined) {
+                 character.removeApiOutlineColor();
+diff --git a/play/src/front/Phaser/Game/RemotePlayersRepository.ts b/play/src/front/Phaser/Game/RemotePlayersRepository.ts
+index 97763bfaa24..3628b977a72 100644
+--- a/play/src/front/Phaser/Game/RemotePlayersRepository.ts
++++ b/play/src/front/Phaser/Game/RemotePlayersRepository.ts
+@@ -17,6 +17,7 @@ export type PlayerDetailsUpdate = {
+         outlineColor: boolean;
+         showVoiceIndicator: boolean;
+         availabilityStatus: boolean;
++        chatID: boolean;
+         sayMessage: boolean;
+     };
+ };
+@@ -55,6 +56,7 @@ export class RemotePlayersRepository {
+                     availabilityStatus: true,
+                     outlineColor: true,
+                     showVoiceIndicator: true,
++                    chatID: true,
+                     sayMessage: true,
+                 },
+                 player,
+@@ -116,6 +118,7 @@ export class RemotePlayersRepository {
+                     availabilityStatus: false,
+                     outlineColor: false,
+                     showVoiceIndicator: false,
++                    chatID: false,
+                     sayMessage: false,
+                 },
+                 player,
+@@ -143,6 +146,10 @@ export class RemotePlayersRepository {
+             player.availabilityStatus = details.availabilityStatus;
+             updateStruct.updated.availabilityStatus = true;
+         }
++        if (details.chatID !== undefined) {
++            player.chatID = details.chatID ?? undefined;
++            updateStruct.updated.chatID = true;
++        }
+         if (details.setVariable !== undefined) {
+             const value = RoomConnection.unserializeVariable(details.setVariable.value);
+             player.variables.set(details.setVariable.name, value);
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Ignore empty chatID updates**
+
+In `SetPlayerDetailsMessage` the `chatID` field is a non-optional proto string (`string chatID = 8;`), so when a details update does not include chatID the decoded value is the default empty string rather than `undefined`. With the new guard `details.chatID !== undefined`, every player-details update (e.g., availability status or voice indicator changes) will now overwrite an existing `player.chatID` with `""` and mark it updated. After the first such update, remote players will lose the real chat ID and the “Send Message” action will try to open a room with an empty ID. Consider checking `details.chatID !== ""` (or using an explicit update mask) before mutating `player.chatID`.
+
+Useful? React with 👍 / 👎.
+===== END A0327 =====
+
+===== ITEM A0329 =====
+FILE: .github/workflows/publish.yml
+COMMENT IS ON: lines 404-406, RIGHT (new code) side
+PR DIFF (46 lines, all files):
+diff --git a/.github/workflows/publish.yml b/.github/workflows/publish.yml
+index 2c3479071a6..4cdbca01afa 100644
+--- a/.github/workflows/publish.yml
++++ b/.github/workflows/publish.yml
+@@ -349,12 +349,19 @@ jobs:
+       - name: Bump pre-release version
+         run: |
+            VERSION_FILE="config/initializers/version.rb"
++           CHART_FILE="charts/sure/Chart.yaml"
+ 
+            # Ensure version file exists
+            if [ ! -f "$VERSION_FILE" ]; then
+              echo "ERROR: Version file not found: $VERSION_FILE"
+              exit 1
+            fi
++
++           # Ensure chart file exists
++           if [ ! -f "$CHART_FILE" ]; then
++             echo "ERROR: Chart file not found: $CHART_FILE"
++             exit 1
++           fi
+  
+            # Extract current version
+            CURRENT_VERSION=$(grep -oP '"\K[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+' "$VERSION_FILE")
+@@ -394,12 +401,21 @@ jobs:
+            echo "Updated version.rb:"
+            grep "semver" "$VERSION_FILE"
+ 
++           # Update Helm chart version and appVersion
++           sed -i -E "s/^version: .*/version: ${NEW_VERSION}/" "$CHART_FILE"
++           sed -i -E "s/^appVersion: .*/appVersion: \"${NEW_VERSION}\"/" "$CHART_FILE"
++
++           # Verify the change
++           echo "Updated Chart.yaml:"
++           grep -E "^(version|appVersion):" "$CHART_FILE"
++
+       - name: Commit and push version bump
+         run: |
+           git config user.name "github-actions[bot]"
+           git config user.email "github-actions[bot]@users.noreply.github.com"
+ 
+           git add config/initializers/version.rb
++          git add charts/sure/Chart.yaml
+ 
+           # Check if there are changes to commit
+           if git diff --cached --quiet; then
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Avoid triggering nightly Helm release on pre-release bump**
+
+By updating `charts/sure/Chart.yaml` in the pre-release bump job, the subsequent commit to `main` will now match the `helm-release.yaml` trigger (`on.push.paths: charts/**` in `.github/workflows/helm-release.yaml` lines 3–9). That workflow always overwrites the chart version with a nightly string and publishes to `gh-pages` (lines 35–46, 69–79), so any pre-release tag bump will now also produce a nightly Helm release even though the change was only to increment app pre-release versions. This is a behavioral regression introduced by the new chart update; it will occur whenever a pre-release tag triggers `bump-pre_release-version` and can publish unintended nightly charts.
+
+Useful? React with 👍 / 👎.
+===== END A0329 =====
+
+===== ITEM A0331 =====
+FILE: mriqc/utils/misc.py
+COMMENT IS ON: lines 201-203, RIGHT (new code) side
+PR DIFF (84 lines, all files):
+diff --git a/mriqc/utils/misc.py b/mriqc/utils/misc.py
+index 9a06fd20..834bfb25 100644
+--- a/mriqc/utils/misc.py
++++ b/mriqc/utils/misc.py
+@@ -26,6 +26,7 @@
+ 
+ import asyncio
+ import json
++import logging
+ from collections import OrderedDict
+ from collections.abc import Iterable
+ from functools import partial
+@@ -191,25 +192,58 @@ def generate_pred(derivatives_dir, output_dir, mod):
+ 
+ def generate_tsv(output_dir, mod):
+     """
+-    Generates a tsv file from all json files in the derivatives directory
++    Generates a tsv file from IQM parquet files with sidecar JSON.
+     """
+ 
+     # If some were found, generate the CSV file and group report
++    logger = logging.getLogger(__name__)
+     out_tsv = output_dir / (f'group_{mod}.tsv')
+-    jsonfiles = list(output_dir.glob(f'sub-*/**/{IMTYPES[mod]}/sub-*_{mod}.json'))
+-    if not jsonfiles:
+-        return None, out_tsv
++    parquet_files = list(output_dir.glob(f'sub-*/**/{IMTYPES[mod]}/*_{mod}+iqms.parquet'))
++    if not parquet_files:
++        raise FileNotFoundError(f'No parquet IQM files found for modality {mod}')
+ 
+     datalist = []
+-    for jsonfile in jsonfiles:
+-        dfentry = _read_and_save(jsonfile)
+-
+-        if dfentry is not None:
+-            bids_name = str(Path(jsonfile.name).stem)
+-            dfentry.pop('bids_meta', None)
+-            dfentry.pop('provenance', None)
+-            dfentry['bids_name'] = bids_name
+-            datalist.append(dfentry)
++    for parquet_file in parquet_files:
++        try:
++            parquet_df = pd.read_parquet(parquet_file)
++        except Exception as err:
++            logger.warning(
++                'Skipping parquet IQM file %s due to error: %s',
++                parquet_file,
++                err,
++            )
++            continue
++
++        sidecar = parquet_file.with_suffix('.json')
++        if not sidecar.exists():
++            logger.warning('Missing sidecar JSON for %s', parquet_file)
++            continue
++
++        try:
++            sidecar_data = json.loads(sidecar.read_text())
++        except Exception as err:
++            logger.warning(
++                'Skipping sidecar JSON %s due to error: %s',
++                sidecar,
++                err,
++            )
++            continue
++
++        bids_meta = sidecar_data.get('bids_meta') or {}
++        flat_bids_meta = _flatten(bids_meta)
++        records = parquet_df.to_dict(orient='records')
++        for record in records:
++            record.update(flat_bids_meta)
++            bids_name = parquet_file.stem
++            if bids_name.endswith('+iqms'):
++                bids_name = bids_name[: -len('+iqms')]
++            record['bids_name'] = bids_name
++            datalist.append(record)
++
++    if not datalist:
++        raise RuntimeError(
++            f'No valid parquet IQM data found for modality {mod}; check logs for skipped files.'
++        )
+ 
+     dataframe = pd.DataFrame(datalist)
+     cols = dataframe.columns.tolist()  # pylint: disable=no-member
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Avoid aborting group run when a modality is absent**
+
+Because `generate_tsv` now raises when no parquet files are found, a default run with `--modalities` left at its default (all supported suffixes) will crash on datasets that only contain a subset (e.g., T1w-only). `mriqc/cli/run.py` calls `generate_tsv` for each modality and only skips when it returns `None`, so this exception now aborts the entire group-level workflow for missing modalities rather than skipping them. This is a regression in common cases where not every supported modality exists in the dataset.
+
+Useful? React with 👍 / 👎.
+===== END A0331 =====
+
+===== ITEM A0332 =====
+FILE: src/CoreFtp/Infrastructure/Stream/FtpControlStream.cs
+COMMENT IS ON: lines 119-121, RIGHT (new code) side
+PR DIFF (51 lines, all files):
+diff --git a/src/CoreFtp/CoreFtp.csproj b/src/CoreFtp/CoreFtp.csproj
+index 2f6d91a..85143a3 100644
+--- a/src/CoreFtp/CoreFtp.csproj
++++ b/src/CoreFtp/CoreFtp.csproj
+@@ -24,6 +24,7 @@
+     <PackageReference Include="Microsoft.Extensions.Caching.Abstractions" Version="1.0.2" />
+     <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="1.0.2" />
+     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="1.0.2" />
++    <PackageReference Include="System.Memory" Version="4.5.5" />
+   </ItemGroup>
+ 
+   <ItemGroup Condition=" '$(TargetFramework)' == 'netstandard1.6' ">
+diff --git a/src/CoreFtp/Infrastructure/Stream/FtpControlStream.cs b/src/CoreFtp/Infrastructure/Stream/FtpControlStream.cs
+index 0d83c71..40706e9 100644
+--- a/src/CoreFtp/Infrastructure/Stream/FtpControlStream.cs
++++ b/src/CoreFtp/Infrastructure/Stream/FtpControlStream.cs
+@@ -111,6 +111,19 @@ public override int Read( byte[] buffer, int offset, int count )
+             return NetworkStream?.Read( buffer, offset, count ) ?? 0;
+         }
+ 
++        private int Read( Span<byte> buffer )
++        {
++            if ( buffer.IsEmpty )
++                return 0;
++
++            var value = ReadByte();
++            if ( value == -1 )
++                return 0;
++
++            buffer[ 0 ] = (byte) value;
++            return 1;
++        }
++
+ 
+         public override void Write( byte[] buffer, int offset, int count )
+         {
+@@ -171,12 +184,12 @@ protected string ReadLine( Encoding encoding, CancellationToken token )
+                 throw new ArgumentNullException( nameof( encoding ) );
+ 
+             var data = new List<byte>();
+-            var buffer = new byte[ 1 ];
++            Span<byte> buffer = stackalloc byte[ 1 ];
+             string line = null;
+ 
+             token.ThrowIfCancellationRequested();
+ 
+-            while ( Read( buffer, 0, buffer.Length ) > 0 )
++            while ( Read( buffer ) > 0 )
+             {
+                 token.ThrowIfCancellationRequested();
+                 data.Add( buffer[ 0 ] );
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Avoid per-byte allocation by not using Stream.ReadByte**
+
+The new helper calls `ReadByte()`, but `Stream.ReadByte()` allocates a new one-byte array on each call before delegating to `Read(byte[], int, int)`. In this loop, that means a heap allocation per byte read, which is a regression from the previous single-buffer reuse and defeats the stated GC/perf motivation. This will be most visible when reading long control responses. Consider calling the existing `Read(byte[], int, int)`/`NetworkStream.Read` with the provided buffer instead of `ReadByte()` to keep the stackalloc benefit.
+
+Useful? React with 👍 / 👎.
+===== END A0332 =====
+
+===== ITEM A0334 =====
+FILE: src/iPhoto/infrastructure/repositories/sqlite_asset_repository.py
+COMMENT IS ON: lines 234-236, RIGHT (new code) side
+PR DIFF (80 lines, all files):
+diff --git a/src/iPhoto/gui/viewmodels/asset_data_source.py b/src/iPhoto/gui/viewmodels/asset_data_source.py
+index 752e4d6e1..ad63216ae 100644
+--- a/src/iPhoto/gui/viewmodels/asset_data_source.py
++++ b/src/iPhoto/gui/viewmodels/asset_data_source.py
+@@ -173,6 +173,11 @@ def _to_dto(self, asset: Asset) -> AssetDTO:
+         is_video = (mt == "video")
+         # Live photo check: if asset has live_photo_group_id or explicit type
+         is_live = (mt == "live") or (asset.live_photo_group_id is not None)
++        if not is_live and asset.metadata:
++            live_partner = asset.metadata.get("live_partner_rel")
++            live_role = asset.metadata.get("live_role")
++            if live_partner and live_role != 1:
++                is_live = True
+ 
+         # Pano check: usually in metadata
+         is_pano = False
+diff --git a/src/iPhoto/infrastructure/repositories/sqlite_asset_repository.py b/src/iPhoto/infrastructure/repositories/sqlite_asset_repository.py
+index f73af641f..0d7f6dc01 100644
+--- a/src/iPhoto/infrastructure/repositories/sqlite_asset_repository.py
++++ b/src/iPhoto/infrastructure/repositories/sqlite_asset_repository.py
+@@ -77,7 +77,9 @@ def _migrate_schema(self):
+                 "content_identifier": "TEXT",
+                 "is_favorite": "INTEGER DEFAULT 0",
+                 "parent_album_path": "TEXT",
+-                "media_type": "INTEGER"
++                "media_type": "INTEGER",
++                "live_role": "INTEGER DEFAULT 0",
++                "live_partner_rel": "TEXT",
+             }
+ 
+             for col, dtype in missing_cols.items():
+@@ -225,10 +227,21 @@ def _build_sql(self, query: AssetQuery, count_only: bool = False) -> Tuple[str,
+             params.extend([RECENTLY_DELETED_DIR_NAME, f"{RECENTLY_DELETED_DIR_NAME}/%"])
+ 
+         if query.media_types:
+-            placeholders = ','.join('?' * len(query.media_types))
+-            sql += f" AND media_type IN ({placeholders})"
+-            # Map Enum to Int: IMAGE=0, VIDEO=1
+-            params.extend([1 if mt == MediaType.VIDEO else 0 for mt in query.media_types])
++            includes_live = MediaType.LIVE_PHOTO in query.media_types
++            includes_image = MediaType.IMAGE in query.media_types or MediaType.PHOTO in query.media_types
++            includes_video = MediaType.VIDEO in query.media_types
++
++            media_clauses: list[str] = []
++            if includes_live and not includes_image:
++                media_clauses.append("live_role = 0 AND live_partner_rel IS NOT NULL")
++
++            if includes_image:
++                media_clauses.append("media_type = 0")
++            if includes_video:
++                media_clauses.append("media_type = 1")
++
++            if media_clauses:
++                sql += " AND (" + " OR ".join(media_clauses) + ")"
+ 
+         if query.is_favorite is not None:
+             sql += " AND is_favorite = ?"
+@@ -302,6 +315,8 @@ def _map_row_to_asset(self, row) -> Asset:
+         is_favorite = bool(row["is_favorite"]) if "is_favorite" in keys and row["is_favorite"] else False
+         album_id = row["album_id"] if "album_id" in keys else None
+         live_group = row["live_photo_group_id"] if "live_photo_group_id" in keys else None
++        live_partner_rel = row["live_partner_rel"] if "live_partner_rel" in keys else None
++        live_role = row["live_role"] if "live_role" in keys else None
+         content_id = row["content_identifier"] if "content_identifier" in keys else row.get("content_id")
+         location = row["location"] if "location" in keys else None
+         micro_thumbnail = row["micro_thumbnail"] if "micro_thumbnail" in keys else None
+@@ -312,6 +327,13 @@ def _map_row_to_asset(self, row) -> Asset:
+             meta["location"] = location
+         if micro_thumbnail and "micro_thumbnail" not in meta:
+             meta["micro_thumbnail"] = micro_thumbnail
++        if live_partner_rel:
++            meta["live_partner_rel"] = live_partner_rel
++        if live_role is not None:
++            meta["live_role"] = live_role
++
++        if not live_group and live_partner_rel and live_role != 1:
++            live_group = live_partner_rel
+ 
+         return Asset(
+             id=row["id"],
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Include live_photo_group_id in live-photo filter**
+
+The Live Photos query now only matches `live_role = 0 AND live_partner_rel IS NOT NULL`, but in the MVVM flow `PairLivePhotosUseCase` assigns only `live_photo_group_id` and `SQLiteAssetRepository.save_batch` persists that field without populating the live-role columns. As a result, Live Photos view (which uses `media_types=[MediaType.LIVE_PHOTO]`) will return zero rows for legitimately paired items that only have `live_photo_group_id` set. Consider adding a `live_photo_group_id IS NOT NULL` predicate (or persisting live_role/live_partner_rel during save) so the live filter still includes group-id–paired assets.
+
+Useful? React with 👍 / 👎.
+===== END A0334 =====
+
+===== ITEM A0355 =====
+FILE: src-tauri/src/shared/git_ui_core.rs
+COMMENT IS ON: lines 812-814, RIGHT (new code) side
+PR DIFF (75 lines, all files):
+diff --git a/src-tauri/src/shared/git_ui_core.rs b/src-tauri/src/shared/git_ui_core.rs
+index f7eaa7f4de..48a15966a7 100644
+--- a/src-tauri/src/shared/git_ui_core.rs
++++ b/src-tauri/src/shared/git_ui_core.rs
+@@ -3,7 +3,7 @@ use std::fs;
+ use std::path::{Path, PathBuf};
+ 
+ use base64::{engine::general_purpose::STANDARD, Engine as _};
+-use git2::{BranchType, DiffOptions, Repository, Sort, Status, StatusOptions};
++use git2::{BranchType, DiffOptions, ErrorCode, Repository, Sort, Status, StatusOptions};
+ use serde_json::{json, Value};
+ use tokio::sync::Mutex;
+ 
+@@ -81,6 +81,45 @@ fn read_text_lines(path: &Path) -> Option<Vec<String>> {
+     Some(split_lines_preserving_newlines(content.as_ref()))
+ }
+ 
++fn resolve_excludes_path(path: &Path) -> PathBuf {
++    // Expand common home shorthands because git config can store ~/$HOME values.
++    let path_str = path.to_string_lossy();
++    if let Some(stripped) = path_str.strip_prefix("~/").or_else(|| path_str.strip_prefix("~\\")) {
++        if let Some(home) = std::env::var_os("HOME") {
++            return PathBuf::from(home).join(stripped);
++        }
++    }
++    if let Some(stripped) = path_str
++        .strip_prefix("$HOME/")
++        .or_else(|| path_str.strip_prefix("$HOME\\"))
++    {
++        if let Some(home) = std::env::var_os("HOME") {
++            return PathBuf::from(home).join(stripped);
++        }
++    }
++    path.to_path_buf()
++}
++
++fn apply_global_gitignore(repo: &Repository) -> Result<(), String> {
++    // Match git's global ignore behavior by honoring core.excludesfile when set.
++    let config = repo.config().map_err(|err| err.to_string())?;
++    let excludes_path = match config.get_path("core.excludesfile") {
++        Ok(path) => path,
++        Err(err) if err.code() == ErrorCode::NotFound => return Ok(()),
++        Err(err) => return Err(err.to_string()),
++    };
++    let resolved_path = resolve_excludes_path(&excludes_path);
++    let content = match fs::read_to_string(&resolved_path) {
++        Ok(content) => content,
++        Err(_) => return Ok(()),
++    };
++    if content.trim().is_empty() {
++        return Ok(());
++    }
++    repo.add_ignore_rule(&content)
++        .map_err(|err| err.to_string())
++}
++
+ async fn run_git_command(repo_root: &Path, args: &[&str]) -> Result<(), String> {
+     let git_bin = resolve_git_binary().map_err(|e| format!("Failed to run git: {e}"))?;
+     let output = tokio_command(git_bin)
+@@ -342,6 +381,7 @@ fn build_combined_diff(diff: &git2::Diff) -> String {
+ 
+ fn collect_workspace_diff(repo_root: &Path) -> Result<String, String> {
+     let repo = Repository::open(repo_root).map_err(|e| e.to_string())?;
++    let _ = apply_global_gitignore(&repo);
+     let head_tree = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
+ 
+     let mut options = DiffOptions::new();
+@@ -770,6 +810,7 @@ async fn get_git_diffs_inner(
+ 
+     tokio::task::spawn_blocking(move || {
+         let repo = Repository::open(&repo_root).map_err(|e| e.to_string())?;
++        let _ = apply_global_gitignore(&repo);
+         let head_tree = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
+ 
+         let mut options = DiffOptions::new();
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Apply global ignores to status to avoid empty diffs**
+
+Because global ignores are now applied only in the diff path, globally ignored files can still appear in the status list (see `get_git_status_inner`, which still calls `repo.statuses` without the ignore rules). In repos with `core.excludesfile` entries (e.g., `*.log`), the UI will list those files but the per-file diff generated here will be empty, and staging actions may silently skip them. To keep UI behavior consistent with `git status`, apply the same ignore rules before collecting statuses or filter those entries out.
+
+Useful? React with 👍 / 👎.
+===== END A0355 =====
+
+===== ITEM A0364 =====
+FILE: src/prebid.ts
+COMMENT IS ON: lines 961-963, RIGHT (new code) side
+PR DIFF (35 lines, all files):
+diff --git a/src/prebid.ts b/src/prebid.ts
+index 34d6208970a..e662a0e178c 100644
+--- a/src/prebid.ts
++++ b/src/prebid.ts
+@@ -70,7 +70,7 @@ const pbjsInstance = getGlobal();
+ const { triggerUserSyncs } = userSync;
+ 
+ /* private variables */
+-const { ADD_AD_UNITS, REQUEST_BIDS, SET_TARGETING } = EVENTS;
++const { REQUEST_BIDS, SET_TARGETING } = EVENTS;
+ 
+ // initialize existing debugging sessions if present
+ loadSession();
+@@ -954,21 +954,12 @@ export function executeCallbacks(fn, reqBidsConfigObj) {
+ // This hook will execute all storage callbacks which were registered before gdpr enforcement hook was added. Some bidders, user id modules use storage functions when module is parsed but gdpr enforcement hook is not added at that stage as setConfig callbacks are yet to be called. Hence for such calls we execute all the stored callbacks just before requestBids. At this hook point we will know for sure that tcfControl module is added or not
+ requestBids.before(executeCallbacks, 49);
+ 
+-declare module './events' {
+-  interface Events {
+-    /**
+-     * Fired when `.addAdUniuts` is called.
+-     */
+-    [ADD_AD_UNITS]: [];
+-  }
+-}
+ /**
+  * Add ad unit(s)
+  * @param adUnits
+  */
+ function addAdUnits(adUnits: AdUnitDefinition | AdUnitDefinition[]) {
+   pbjsInstance.adUnits.push(...(Array.isArray(adUnits) ? adUnits : [adUnits]))
+-  events.emit(ADD_AD_UNITS);
+ }
+ 
+ addApiMethod('addAdUnits', addAdUnits);
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Restore addAdUnits event emission**
+
+Removing `events.emit(ADD_AD_UNITS)` means `pbjs.addAdUnits()` no longer produces the `addAdUnits` analytics event, but analytics adapters still subscribe to this event path (e.g. default subscription includes all `EVENTS` in `libraries/analyticsAdapter/AnalyticsAdapter.ts:35` and adapters like `modules/hadronAnalyticsAdapter.js:114` handle `EVENTS.ADD_AD_UNITS`). In deployments that track ad-unit registration timing/content, this silently drops telemetry and changes adapter behavior whenever ad units are added at runtime.
+
+Useful? React with 👍 / 👎.
+===== END A0364 =====
+
+===== ITEM A0365 =====
+FILE: codex-rs/core/src/codex.rs
+COMMENT IS ON: line 4392, RIGHT (new code) side
+PR DIFF (125 lines, all files):
+diff --git a/codex-rs/core/config.schema.json b/codex-rs/core/config.schema.json
+index 5fb67c22b4f7..c4159e92b8de 100644
+--- a/codex-rs/core/config.schema.json
++++ b/codex-rs/core/config.schema.json
+@@ -248,9 +248,6 @@
+             "runtime_metrics": {
+               "type": "boolean"
+             },
+-            "search_tool": {
+-              "type": "boolean"
+-            },
+             "shell_snapshot": {
+               "type": "boolean"
+             },
+@@ -1332,9 +1329,6 @@
+         "runtime_metrics": {
+           "type": "boolean"
+         },
+-        "search_tool": {
+-          "type": "boolean"
+-        },
+         "shell_snapshot": {
+           "type": "boolean"
+         },
+diff --git a/codex-rs/core/src/codex.rs b/codex-rs/core/src/codex.rs
+index 21daadb74746..75a7a40e46fb 100644
+--- a/codex-rs/core/src/codex.rs
++++ b/codex-rs/core/src/codex.rs
+@@ -4389,7 +4389,7 @@ async fn built_tools(
+         None
+     };
+ 
+-    if turn_context.config.features.enabled(Feature::SearchTool) {
++    if turn_context.config.features.enabled(Feature::Apps) {
+         let mut selected_mcp_tools =
+             if let Some(selected_tools) = sess.get_mcp_tool_selection().await {
+                 filter_mcp_tools_by_name(mcp_tools.clone(), &selected_tools)
+diff --git a/codex-rs/core/src/features.rs b/codex-rs/core/src/features.rs
+index 56aa2881331f..5be9b67c0282 100644
+--- a/codex-rs/core/src/features.rs
++++ b/codex-rs/core/src/features.rs
+@@ -89,8 +89,6 @@ pub enum Feature {
+     /// Allow the model to request web searches that fetch cached content.
+     /// Takes precedence over `WebSearchRequest`.
+     WebSearchCached,
+-    /// Allow the model to search MCP tools via BM25 before exposing them.
+-    SearchTool,
+     /// Use the bubblewrap-based Linux sandbox pipeline.
+     UseLinuxSandboxBwrap,
+     /// Allow the model to request approval and propose exec rules.
+@@ -442,12 +440,6 @@ pub const FEATURES: &[FeatureSpec] = &[
+         stage: Stage::Deprecated,
+         default_enabled: false,
+     },
+-    FeatureSpec {
+-        id: Feature::SearchTool,
+-        key: "search_tool",
+-        stage: Stage::UnderDevelopment,
+-        default_enabled: false,
+-    },
+     // Experimental program. Rendered in the `/experimental` menu for users.
+     FeatureSpec {
+         id: Feature::RuntimeMetrics,
+diff --git a/codex-rs/core/src/tools/spec.rs b/codex-rs/core/src/tools/spec.rs
+index 80fd103b2fd6..098f640690ff 100644
+--- a/codex-rs/core/src/tools/spec.rs
++++ b/codex-rs/core/src/tools/spec.rs
+@@ -58,7 +58,7 @@ impl ToolsConfig {
+         let include_collab_tools = features.enabled(Feature::Collab);
+         let include_collaboration_modes_tools = features.enabled(Feature::CollaborationModes);
+         let request_rule_enabled = features.enabled(Feature::RequestRule);
+-        let include_search_tool = features.enabled(Feature::SearchTool);
++        let include_search_tool = features.enabled(Feature::Apps);
+ 
+         let shell_type = if !features.enabled(Feature::ShellTool) {
+             ConfigShellToolType::Disabled
+diff --git a/codex-rs/core/tests/suite/search_tool.rs b/codex-rs/core/tests/suite/search_tool.rs
+index fae5956168a6..c819c03b2510 100644
+--- a/codex-rs/core/tests/suite/search_tool.rs
++++ b/codex-rs/core/tests/suite/search_tool.rs
+@@ -111,7 +111,7 @@ async fn search_tool_flag_adds_tool() -> Result<()> {
+     .await;
+ 
+     let mut builder = test_codex().with_config(|config| {
+-        config.features.enable(Feature::SearchTool);
++        config.features.enable(Feature::Apps);
+     });
+     let test = builder.build(&server).await?;
+ 
+@@ -148,7 +148,7 @@ async fn search_tool_adds_developer_instructions() -> Result<()> {
+     .await;
+ 
+     let mut builder = test_codex().with_config(|config| {
+-        config.features.enable(Feature::SearchTool);
++        config.features.enable(Feature::Apps);
+     });
+     let test = builder.build(&server).await?;
+ 
+@@ -190,7 +190,7 @@ async fn search_tool_hides_mcp_tools_without_search() -> Result<()> {
+ 
+     let rmcp_test_server_bin = stdio_server_bin()?;
+     let mut builder = test_codex().with_config(move |config| {
+-        config.features.enable(Feature::SearchTool);
++        config.features.enable(Feature::Apps);
+         let mut servers = config.mcp_servers.get().clone();
+         servers.insert(
+             "rmcp".to_string(),
+@@ -273,7 +273,7 @@ async fn search_tool_selection_persists_within_turn_and_resets_next_turn() -> Re
+ 
+     let rmcp_test_server_bin = stdio_server_bin()?;
+     let mut builder = test_codex().with_config(move |config| {
+-        config.features.enable(Feature::SearchTool);
++        config.features.enable(Feature::Apps);
+         let mut servers = config.mcp_servers.get().clone();
+         servers.insert(
+             "rmcp".to_string(),
+@@ -401,7 +401,7 @@ async fn search_tool_selection_unions_results_within_turn() -> Result<()> {
+ 
+     let rmcp_test_server_bin = stdio_server_bin()?;
+     let mut builder = test_codex().with_config(move |config| {
+-        config.features.enable(Feature::SearchTool);
++        config.features.enable(Feature::Apps);
+         let mut servers = config.mcp_servers.get().clone();
+         servers.insert(
+             "rmcp".to_string(),
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Preserve compatibility for existing `search_tool` configs**
+
+Switching this gate to `Feature::Apps` means sessions only enter the MCP selection flow when `apps` is enabled, but this change also removes `search_tool` from the registered feature keys without adding a legacy alias to `Apps`. Because `Features::apply_map` drops unknown keys, users upgrading with `[features].search_tool = true` will silently lose search-tool behavior until they manually migrate their config, which is a regression for existing setups.
+
+Useful? React with 👍 / 👎.
+===== END A0365 =====
+
+===== ITEM A0378 =====
+FILE: app/src/main/java/com/theveloper/pixelplay/data/service/player/DualPlayerEngine.kt
+COMMENT IS ON: lines 378-379, RIGHT (new code) side
+PR DIFF (59 lines, all files):
+diff --git a/app/src/main/java/com/theveloper/pixelplay/PixelPlayApplication.kt b/app/src/main/java/com/theveloper/pixelplay/PixelPlayApplication.kt
+index be9b9ffa05..75993ec472 100644
+--- a/app/src/main/java/com/theveloper/pixelplay/PixelPlayApplication.kt
++++ b/app/src/main/java/com/theveloper/pixelplay/PixelPlayApplication.kt
+@@ -25,6 +25,9 @@ class PixelPlayApplication : Application(), ImageLoaderFactory, Configuration.Pr
+ 
+     @Inject
+     lateinit var telegramStreamProxy: com.theveloper.pixelplay.data.telegram.TelegramStreamProxy
++
++    @Inject
++    lateinit var neteaseStreamProxy: com.theveloper.pixelplay.data.netease.NeteaseStreamProxy
+     
+     @Inject
+     lateinit var telegramCacheManager: com.theveloper.pixelplay.data.telegram.TelegramCacheManager
+@@ -64,6 +67,7 @@ class PixelPlayApplication : Application(), ImageLoaderFactory, Configuration.Pr
+         }
+         
+         telegramStreamProxy.start()
++        neteaseStreamProxy.start()
+         
+         // Trigger robust cache cleanup on startup to remove orphaned files from previous sessions
+         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+diff --git a/app/src/main/java/com/theveloper/pixelplay/data/service/player/DualPlayerEngine.kt b/app/src/main/java/com/theveloper/pixelplay/data/service/player/DualPlayerEngine.kt
+index 3e2130448b..fbc5a7e21f 100644
+--- a/app/src/main/java/com/theveloper/pixelplay/data/service/player/DualPlayerEngine.kt
++++ b/app/src/main/java/com/theveloper/pixelplay/data/service/player/DualPlayerEngine.kt
+@@ -38,6 +38,7 @@ import javax.inject.Singleton
+ import kotlin.coroutines.resume
+ 
+ import com.theveloper.pixelplay.data.telegram.TelegramRepository
++import com.theveloper.pixelplay.data.netease.NeteaseStreamProxy
+ import androidx.media3.datasource.ResolvingDataSource
+ import androidx.media3.datasource.DefaultDataSource
+ import androidx.media3.datasource.DataSpec
+@@ -58,6 +59,7 @@ class DualPlayerEngine @Inject constructor(
+     @ApplicationContext private val context: Context,
+     private val telegramRepository: TelegramRepository,
+     private val telegramStreamProxy: com.theveloper.pixelplay.data.telegram.TelegramStreamProxy,
++    private val neteaseStreamProxy: NeteaseStreamProxy,
+     private val telegramCacheManager: com.theveloper.pixelplay.data.telegram.TelegramCacheManager,
+     private val connectivityStateHolder: com.theveloper.pixelplay.presentation.viewmodel.ConnectivityStateHolder
+ ) {
+@@ -370,6 +372,16 @@ class DualPlayerEngine @Inject constructor(
+                              return dataSpec.buildUpon().setUri(android.net.Uri.parse(proxyUrl)).build()
+                          }
+                      }
++                 } else if (dataSpec.uri.scheme == "netease") {
++                     val neteaseSongId = dataSpec.uri.host?.toLongOrNull()
++                     if (neteaseSongId != null) {
++                         val proxyUrl = neteaseStreamProxy.getProxyUrl(neteaseSongId)
++                         if (proxyUrl.isNotEmpty()) {
++                             Timber.tag("DualPlayerEngine").d("Resolving Netease URI for songId: $neteaseSongId")
++                             return dataSpec.buildUpon().setUri(android.net.Uri.parse(proxyUrl)).build()
++                         }
++                         Timber.tag("DualPlayerEngine").w("Netease proxy not ready for songId=$neteaseSongId; playback may fail")
++                     }
+                  }
+                  return dataSpec
+             }
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Wait for Netease proxy readiness before resolving URI**
+
+This resolver calls `neteaseStreamProxy.getProxyUrl(...)` immediately, but `NeteaseStreamProxy.start()` is asynchronous, so on cold start `actualPort` can still be `0` and this returns an empty URL. In that case the code falls through and returns the original `netease://...` `DataSpec`, which `DefaultDataSource` cannot stream, causing the first Netease playback attempt after launch to fail intermittently until a retry. Please gate this branch on proxy readiness (similar to the Telegram path) before returning.
+
+Useful? React with 👍 / 👎.
+===== END A0378 =====
+
+===== ITEM A0382 =====
+FILE: codex-rs/linux-sandbox/src/bwrap.rs
+COMMENT IS ON: lines 201-202, RIGHT (new code) side
+PR DIFF (83 lines, all files):
+diff --git a/codex-rs/linux-sandbox/src/bwrap.rs b/codex-rs/linux-sandbox/src/bwrap.rs
+index 7ff7acf5ef61..30c82b666646 100644
+--- a/codex-rs/linux-sandbox/src/bwrap.rs
++++ b/codex-rs/linux-sandbox/src/bwrap.rs
+@@ -138,8 +138,8 @@ fn create_bwrap_flags(
+ /// 2. `--bind <root> <root>` re-enables writes for allowed roots.
+ /// 3. `--ro-bind <subpath> <subpath>` re-applies read-only protections under
+ ///    those writable roots so protected subpaths win.
+-/// 4. `--dev-bind /dev/null /dev/null` preserves the common sink even under a
+-///    read-only root.
++/// 4. `--dev /dev` mounts a minimal writable `/dev` with standard device nodes
++///    (including `/dev/urandom`) even under a read-only root.
+ fn create_filesystem_args(sandbox_policy: &SandboxPolicy, cwd: &Path) -> Result<Vec<String>> {
+     if !sandbox_policy.has_full_disk_read_access() {
+         return Err(CodexErr::UnsupportedOperation(
+@@ -197,10 +197,9 @@ fn create_filesystem_args(sandbox_policy: &SandboxPolicy, cwd: &Path) -> Result<
+         }
+     }
+ 
+-    // Ensure `/dev/null` remains usable regardless of the root bind.
+-    args.push("--dev-bind".to_string());
+-    args.push("/dev/null".to_string());
+-    args.push("/dev/null".to_string());
++    // Ensure standard device nodes (including `/dev/urandom`) are available.
++    args.push("--dev".to_string());
++    args.push("/dev".to_string());
+ 
+     Ok(args)
+ }
+@@ -368,4 +367,37 @@ mod tests {
+             ]
+         );
+     }
++
++    #[test]
++    fn read_only_policy_mounts_dev_tree() {
++        let command = vec!["/bin/true".to_string()];
++        let args = create_bwrap_command_args(
++            command,
++            &SandboxPolicy::new_read_only_policy(),
++            Path::new("/"),
++            BwrapOptions {
++                mount_proc: true,
++                network_mode: BwrapNetworkMode::FullAccess,
++            },
++        )
++        .expect("create bwrap args");
++
++        assert_eq!(
++            args,
++            vec![
++                "--new-session".to_string(),
++                "--die-with-parent".to_string(),
++                "--ro-bind".to_string(),
++                "/".to_string(),
++                "/".to_string(),
++                "--dev".to_string(),
++                "/dev".to_string(),
++                "--unshare-pid".to_string(),
++                "--proc".to_string(),
++                "/proc".to_string(),
++                "--".to_string(),
++                "/bin/true".to_string(),
++            ]
++        );
++    }
+ }
+diff --git a/codex-rs/linux-sandbox/src/linux_run_main.rs b/codex-rs/linux-sandbox/src/linux_run_main.rs
+index 1df9a54438ea..38823e17640c 100644
+--- a/codex-rs/linux-sandbox/src/linux_run_main.rs
++++ b/codex-rs/linux-sandbox/src/linux_run_main.rs
+@@ -407,9 +407,8 @@ mod tests {
+                 "--ro-bind".to_string(),
+                 "/".to_string(),
+                 "/".to_string(),
+-                "--dev-bind".to_string(),
+-                "/dev/null".to_string(),
+-                "/dev/null".to_string(),
++                "--dev".to_string(),
++                "/dev".to_string(),
+                 "--unshare-pid".to_string(),
+                 "--proc".to_string(),
+                 "/proc".to_string(),
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Preserve writable /dev submounts when adding device tree**
+
+Mounting `--dev /dev` at the end overrides any earlier bind mounts beneath `/dev`. In workspace-write mode, `get_writable_roots_with_cwd` can include paths like `TMPDIR=/dev/shm`; those binds are hidden after this line, so temp paths under `/dev` become missing or read-only and sandboxed commands may fail.
+
+Useful? React with 👍 / 👎.
+===== END A0382 =====
+
+===== ITEM A0384 =====
+FILE: packages/server/src/sdk/workspace/ai/agents/utils.ts
+COMMENT IS ON: line 139, RIGHT (new code) side
+PR DIFF (66 lines, all files):
+diff --git a/packages/server/src/sdk/workspace/ai/agents/getAvailableTools.spec.ts b/packages/server/src/sdk/workspace/ai/agents/getAvailableTools.spec.ts
+index cffff90efb69..d9b0e3f89042 100644
+--- a/packages/server/src/sdk/workspace/ai/agents/getAvailableTools.spec.ts
++++ b/packages/server/src/sdk/workspace/ai/agents/getAvailableTools.spec.ts
+@@ -30,6 +30,20 @@ describe("getAvailableToolsMetadata", () => {
+     jest.spyOn(sdk.automations, "fetch").mockResolvedValue([])
+   })
+ 
++  it("does not expose helper tools in metadata", async () => {
++    jest.spyOn(sdk.datasources, "fetch").mockResolvedValue([])
++    jest.spyOn(sdk.queries, "fetch").mockResolvedValue([])
++
++    const tools = await getAvailableToolsMetadata()
++    const helperTools = tools.filter(tool =>
++      ["list_tables", "get_table", "list_automations", "get_automation"].includes(
++        tool.name
++      )
++    )
++
++    expect(helperTools).toHaveLength(0)
++  })
++
+   it("keeps REST queries as REST_QUERY tools", async () => {
+     jest.spyOn(sdk.datasources, "fetch").mockResolvedValue([
+       makeDatasource({
+diff --git a/packages/server/src/sdk/workspace/ai/agents/utils.ts b/packages/server/src/sdk/workspace/ai/agents/utils.ts
+index f3fbba84101a..98a188c12a1a 100644
+--- a/packages/server/src/sdk/workspace/ai/agents/utils.ts
++++ b/packages/server/src/sdk/workspace/ai/agents/utils.ts
+@@ -18,6 +18,16 @@ import {
+ import sdk from "../../.."
+ import { createExaTool, createParallelTool } from "../../../../ai/tools/search"
+ 
++const HELPER_TOOL_NAMES = new Set([
++  "list_tables",
++  "get_table",
++  "list_automations",
++  "get_automation",
++])
++
++const isHelperTool = (tool: Pick<AiToolDefinition, "name">) =>
++  HELPER_TOOL_NAMES.has(tool.name)
++
+ export function toToolMetadata(tool: AiToolDefinition): ToolMetadata {
+   return {
+     name: tool.name,
+@@ -105,7 +115,7 @@ export async function getAvailableToolsMetadata(
+   aiconfigId?: string
+ ): Promise<ToolMetadata[]> {
+   const tools = await getAvailableTools(aiconfigId)
+-  return tools.map(toToolMetadata)
++  return tools.filter(tool => !isHelperTool(tool)).map(toToolMetadata)
+ }
+ 
+ export interface BuildPromptAndToolsOptions {
+@@ -125,7 +135,9 @@ export async function buildPromptAndTools(
+   const allTools = await getAvailableTools(agent.aiconfig)
+   const enabledToolNames = new Set(agent.enabledTools || [])
+   const enabledTools = addHelperTools(
+-    allTools.filter(tool => enabledToolNames.has(tool.name)),
++    allTools.filter(
++      tool => enabledToolNames.has(tool.name) && !isHelperTool(tool)
++    ),
+     allTools
+   )
+ 
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Preserve persisted helper tool selections for existing agents**
+
+The new `!isHelperTool(tool)` predicate drops helper tool names from `agent.enabledTools` even when they were explicitly saved on existing agents, and `addHelperTools` only restores helpers when another non-helper table/automation tool is already selected. As a result, agents that were previously configured with only `list_tables`/`get_table`/`list_automations`/`get_automation` now execute with an empty toolset, which is a backward-compatibility regression after this change.
+
+Useful? React with 👍 / 👎.
+===== END A0384 =====
+
+===== ITEM A0385 =====
+FILE: examples/fastapi_integration/server.py
+COMMENT IS ON: line 64, RIGHT (new code) side
+PR DIFF (81 lines, all files):
+diff --git a/examples/fastapi_integration/server.py b/examples/fastapi_integration/server.py
+index 4c558392b..75800c37d 100644
+--- a/examples/fastapi_integration/server.py
++++ b/examples/fastapi_integration/server.py
+@@ -12,6 +12,7 @@
+ 
+ import os
+ import sys
++from typing import Literal
+ 
+ # Path setup for standalone examples
+ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "src")))
+@@ -22,10 +23,23 @@
+ 
+ 
+ @function_tool
+-def ExampleTool(name: str, greeting_type: str = "Hello") -> str:
+-    """A tool that provides a simple greeting message with customization options.
+-    This tool can be used to generate personalized greetings for users."""
+-    return f"{greeting_type}, {name}!"
++def CalculationTool(
++    a: float,
++    b: float,
++    operation: Literal["add", "subtract", "multiply", "divide"] = "add",
++) -> str:
++    """Perform a basic arithmetic operation on two numbers."""
++    if operation == "add":
++        result = a + b
++    elif operation == "subtract":
++        result = a - b
++    elif operation == "multiply":
++        result = a * b
++    elif operation == "divide":
++        if b == 0:
++            return "Error: Cannot divide by zero."
++        result = a / b
++    return f"Result: {result}"
+ 
+ 
+ # --- Agent Setup --- #
+@@ -36,24 +50,18 @@ def create_agency(load_threads_callback=None):
+ 
+     # First agent - receives user requests
+     agent = Agent(
+-        name="ExampleAgent",
+-        description="Primary agent that handles user requests",
+-        instructions="""You are the primary agent. When asked to call the second agent:
+-        1. Use the send_message tool to communicate with ExampleAgent2
+-        2. Have ExampleAgent2 use the ExampleTool
+-        3. Return the result to the user""",
++        name="UserSupportAgent",
++        description="Receives and coordinates user requests.",
++        instructions="You are UserSupportAgent. Route and handle user requests as needed.",
+         tools=[],
+     )
+ 
+     # Second agent - performs tasks
+     agent2 = Agent(
+-        name="ExampleAgent2",
+-        description=(
+-            "A helpful and knowledgeable assistant that provides "
+-            "comprehensive support and guidance across various domains."
+-        ),
+-        instructions="You are a helpful assistant. Use the ExampleTool when asked to greet someone.",
+-        tools=[ExampleTool],
++        name="MathAgent",
++        description="Handles all math queries using CalculationTool.",
++        instructions="You are MathAgent. Use CalculationTool for arithmetic questions.",
++        tools=[CalculationTool],
+     )
+ 
+     # Create agency with communication flow
+@@ -61,7 +69,7 @@ def create_agency(load_threads_callback=None):
+         agent,
+         agent2,
+         communication_flows=[agent > agent2],
+-        shared_instructions="Be helpful and demonstrate inter-agent communication.",
++        shared_instructions="Demonstrate inter-agent communication.",
+         load_threads_callback=load_threads_callback,
+     )
+ 
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Align server tool API with bundled client workflow**
+
+This change swaps the server’s exposed tool to `CalculationTool`, but `examples/fastapi_integration/client.py` still sends the default prompt "ask the second agent to call ExampleTool" (line 35), which means the documented `server.py` → `client.py` flow no longer exercises a valid tool path out of the box. Users following the example instructions can now get a mismatch response instead of a successful demo of inter-agent tool use, so the server/client example pair should be updated together.
+
+Useful? React with 👍 / 👎.
+===== END A0385 =====
+
+===== ITEM A0391 =====
+FILE: internal/services/automations/tag_reset.go
+COMMENT IS ON: line 19, RIGHT (new code) side
+PR DIFF (180 lines, all files):
+diff --git a/documentation/docs/features/automations.md b/documentation/docs/features/automations.md
+index 52cf38a04d..936fd23e5a 100644
+--- a/documentation/docs/features/automations.md
++++ b/documentation/docs/features/automations.md
+@@ -468,12 +468,29 @@ Manage tags on torrents. You can add multiple Tag actions in one workflow.
+ `mode: remove` removes tags from torrents that match the tag action condition. It does not remove from non-matches.
+ :::
+ 
++`mode: full` is evaluated within the rule's scope for that run (enabled rule, tracker pattern match, and run eligibility). It is not a client-wide sweep by itself.
++
+ Options:
+ 
+-- **Managed / Replace in Client** - `Managed` (default) keeps tag set in sync without hard-resetting client tags. `Replace in client` deletes managed tags from qBittorrent first, then reapplies to current matches.
++- **Managed / Replace in Client** - `Managed` (default) applies per-torrent add/remove diffs only. `Replace in client` deletes managed tags from qBittorrent first, then reapplies to current matches.
+ - **Use Tracker as Tag** - Derive tag from tracker domain
+ - **Use Display Name** - Use tracker customization display name instead of raw domain
+ 
++Behavior reference:
++
++| Configuration                  | Behavior |
++| ----------------------------- | -------- |
++| `mode: full` + `Managed`      | Adds/removes tag for torrents this rule evaluates. No client-wide reset. |
++| `mode: full` + `Replace in client` | Deletes selected tag(s) client-wide first, then re-adds only current matches. |
++
++If you see repeated activity like `+tag=696` every run, that usually means **Replace in client** is enabled for that tag action.
++
++Quick troubleshooting:
++
++1. Check logs for `automations: deleted managed tags from client before retagging`.
++2. In Automations UI, open enabled rules and verify whether "Replace in client" is enabled on any tag action.
++3. Confirm the activity entry's rule list matches the rule you expect.
++
+ ### Category
+ 
+ Move torrents to a different category.
+diff --git a/internal/services/automations/processor_test.go b/internal/services/automations/processor_test.go
+index 8673a8628a..f8b5179eca 100644
+--- a/internal/services/automations/processor_test.go
++++ b/internal/services/automations/processor_test.go
+@@ -1934,7 +1934,7 @@ func TestProcessTorrents_Tag_DeleteFromClient_ReaddsForMatchingTorrents(t *testi
+ 	require.Equal(t, "add", action, "expected managed tag to be re-added after client reset")
+ }
+ 
+-func TestProcessTorrents_Tag_FullMode_ReaddsForMatchingTorrents(t *testing.T) {
++func TestProcessTorrents_Tag_FullMode_NoOpForAlreadyMatchingTag(t *testing.T) {
+ 	sm := qbittorrent.NewSyncManager(nil, nil)
+ 
+ 	torrents := []qbt.Torrent{
+@@ -1966,12 +1966,8 @@ func TestProcessTorrents_Tag_FullMode_ReaddsForMatchingTorrents(t *testing.T) {
+ 	}
+ 
+ 	states := processTorrents(torrents, []*models.Automation{rule}, nil, sm, nil, nil)
+-	state, ok := states["abc123"]
+-	require.True(t, ok, "expected state to be recorded for torrent")
+-
+-	action, hasTag := state.tagActions["managed"]
+-	require.True(t, hasTag, "expected tag action to be recorded")
+-	require.Equal(t, "add", action, "expected full mode managed tag to be re-added after client reset")
++	_, ok := states["abc123"]
++	require.False(t, ok, "expected no state changes when managed full mode tag already matches")
+ }
+ 
+ func TestProcessTorrents_ExternalProgram_CombinedWithOtherActions(t *testing.T) {
+diff --git a/internal/services/automations/service.go b/internal/services/automations/service.go
+index 4bf90cdc3d..e15d04c723 100644
+--- a/internal/services/automations/service.go
++++ b/internal/services/automations/service.go
+@@ -5219,7 +5219,7 @@ func collectManagedTagsForClientReset(rules []*models.Automation) []string {
+ 
+ 	unique := make(map[string]struct{})
+ 	for _, rule := range rules {
+-		if rule == nil || rule.Conditions == nil {
++		if rule == nil || !rule.Enabled || rule.Conditions == nil {
+ 			continue
+ 		}
+ 		for _, action := range rule.Conditions.TagActions() {
+diff --git a/internal/services/automations/service_test.go b/internal/services/automations/service_test.go
+index a159e1fbcf..0d5e1eb837 100644
+--- a/internal/services/automations/service_test.go
++++ b/internal/services/automations/service_test.go
+@@ -411,6 +411,7 @@ func TestApplyRuleDryRun_NoServiceOrRule(t *testing.T) {
+ func TestCollectManagedTagsForClientReset(t *testing.T) {
+ 	rules := []*models.Automation{
+ 		{
++			Enabled: true,
+ 			Conditions: &models.ActionConditions{
+ 				Tag: &models.TagAction{
+ 					Enabled: true,
+@@ -420,6 +421,7 @@ func TestCollectManagedTagsForClientReset(t *testing.T) {
+ 			},
+ 		},
+ 		{
++			Enabled: true,
+ 			Conditions: &models.ActionConditions{
+ 				Tag: &models.TagAction{
+ 					Enabled:          true,
+@@ -430,6 +432,7 @@ func TestCollectManagedTagsForClientReset(t *testing.T) {
+ 			},
+ 		},
+ 		{
++			Enabled: true,
+ 			Conditions: &models.ActionConditions{
+ 				Tag: &models.TagAction{
+ 					Enabled:          false,
+@@ -439,6 +442,7 @@ func TestCollectManagedTagsForClientReset(t *testing.T) {
+ 			},
+ 		},
+ 		{
++			Enabled: true,
+ 			Conditions: &models.ActionConditions{
+ 				Tag: &models.TagAction{
+ 					Enabled: true,
+@@ -448,6 +452,7 @@ func TestCollectManagedTagsForClientReset(t *testing.T) {
+ 			},
+ 		},
+ 		{
++			Enabled: true,
+ 			Conditions: &models.ActionConditions{
+ 				Tag: &models.TagAction{
+ 					Enabled:          true,
+@@ -456,10 +461,20 @@ func TestCollectManagedTagsForClientReset(t *testing.T) {
+ 				},
+ 			},
+ 		},
++		{
++			Enabled: false,
++			Conditions: &models.ActionConditions{
++				Tag: &models.TagAction{
++					Enabled:          true,
++					DeleteFromClient: true,
++					Tags:             []string{"disabled-rule"},
++				},
++			},
++		},
+ 	}
+ 
+ 	got := collectManagedTagsForClientReset(rules)
+-	require.Equal(t, []string{"managed", "stale"}, got)
++	require.Equal(t, []string{"managed"}, got)
+ }
+ 
+ // -----------------------------------------------------------------------------
+diff --git a/internal/services/automations/tag_reset.go b/internal/services/automations/tag_reset.go
+index 0afb7d59f2..eecc02ef6b 100644
+--- a/internal/services/automations/tag_reset.go
++++ b/internal/services/automations/tag_reset.go
+@@ -4,8 +4,6 @@
+ package automations
+ 
+ import (
+-	"strings"
+-
+ 	"github.com/autobrr/qui/internal/models"
+ )
+ 
+@@ -18,10 +16,5 @@ func shouldResetTagActionInClient(action *models.TagAction) bool {
+ 		return false
+ 	}
+ 
+-	mode := strings.ToLower(strings.TrimSpace(action.Mode))
+-	if mode == "" {
+-		mode = models.TagModeFull
+-	}
+-
+-	return action.DeleteFromClient || mode == models.TagModeFull
++	return action.DeleteFromClient
+ }
+diff --git a/web/src/components/instances/preferences/WorkflowDialog.tsx b/web/src/components/instances/preferences/WorkflowDialog.tsx
+index 90b086ba56..1d2cc807ab 100644
+--- a/web/src/components/instances/preferences/WorkflowDialog.tsx
++++ b/web/src/components/instances/preferences/WorkflowDialog.tsx
+@@ -2540,7 +2540,7 @@ export function WorkflowDialog({ open, onOpenChange, instanceId, rule, onSuccess
+                                 </div>
+                               ) : (
+                                 <div className="text-xs text-muted-foreground">
+-                                  Managed mode keeps tags accurate; with Full sync it resets selected tags and re-adds only current matches.
++                                  Managed mode keeps tags accurate with diff-based updates; Full sync adds tags to matches and removes them from non-matches.
+                                 </div>
+                               )}
+                               <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Restore full-mode stale tag cleanup across rule-scope changes**
+
+Changing `shouldResetTagActionInClient` to only return `action.DeleteFromClient` means default `mode: full` no longer performs pre-run cleanup, but the normal remove path only executes for torrents that still pass `selectMatchingRules` in `processTorrents`. When a rule’s tracker pattern/schedule eligibility changes (or a previously tagged torrent otherwise falls out of the rule’s evaluated set), that torrent is never revisited for removal and keeps stale managed tags indefinitely, so full-mode results drift over time unless users enable replace mode.
+
+Useful? React with 👍 / 👎.
+===== END A0391 =====
+
+===== ITEM A0394 =====
+FILE: fireflyiii_data_importer/rootfs/etc/cont-init.d/99-run.sh
+COMMENT IS ON: line 33, RIGHT (new code) side
+PR DIFF (50 lines, all files):
+diff --git a/fireflyiii_data_importer/Dockerfile b/fireflyiii_data_importer/Dockerfile
+index 6a82d6ebcbb..764437b5d77 100644
+--- a/fireflyiii_data_importer/Dockerfile
++++ b/fireflyiii_data_importer/Dockerfile
+@@ -168,7 +168,7 @@ RUN \
+     \
+     # Handle Nginx configuration
+     if [ -f /etc/nginx/nginx.conf ]; then \
+-        awk '/http \{/{print; print "map $http_user_agent $dontlog {\n  default 0;\n  \"~*HealthCheck\" 1;\n}\naccess_log /var/log/nginx/access.log combined if=$dontlog;"; next}1' /etc/nginx/nginx.conf > /etc/nginx/nginx.conf.new && \
++        awk '/http \{/{print; print "map $http_user_agent $loggable {\n  default 1;\n  \"~*HealthCheck\" 0;\n}\naccess_log /var/log/nginx/access.log combined if=$loggable;"; next}1' /etc/nginx/nginx.conf > /etc/nginx/nginx.conf.new && \
+         mv /etc/nginx/nginx.conf.new /etc/nginx/nginx.conf; \
+     fi
+ 
+diff --git a/fireflyiii_data_importer/rootfs/etc/cont-init.d/99-run.sh b/fireflyiii_data_importer/rootfs/etc/cont-init.d/99-run.sh
+index 1448cc1dc25..7e5e1cbcad9 100755
+--- a/fireflyiii_data_importer/rootfs/etc/cont-init.d/99-run.sh
++++ b/fireflyiii_data_importer/rootfs/etc/cont-init.d/99-run.sh
+@@ -25,6 +25,17 @@ export CAN_POST_FILES="$(bashio::config "CAN_POST_FILES")"
+ # shellcheck disable=SC2155
+ export CAN_POST_AUTOIMPORT="$(bashio::config "CAN_POST_AUTOIMPORT")"
+ 
++# Persist variables to /etc/environment for cron jobs
++{
++    [ -n "$JSON_CONFIGURATION_DIR" ] && echo "JSON_CONFIGURATION_DIR=\"$JSON_CONFIGURATION_DIR\""
++    echo "IMPORT_DIR_ALLOWLIST=\"$IMPORT_DIR_ALLOWLIST\""
++    echo "IMPORT_DIR_WHITELIST=\"$IMPORT_DIR_WHITELIST\""
++    echo "AUTO_IMPORT_SECRET=\"$AUTO_IMPORT_SECRET\""
++    echo "CAN_POST_FILES=\"$CAN_POST_FILES\""
++    echo "CAN_POST_AUTOIMPORT=\"$CAN_POST_AUTOIMPORT\""
++} >> /etc/environment
++chmod 600 /etc/environment
++
+ ################
+ # CRON OPTIONS #
+ ################
+diff --git a/fireflyiii_data_importer/rootfs/templates/cronupdate b/fireflyiii_data_importer/rootfs/templates/cronupdate
+index 61de301cdd7..b9e8db10a32 100644
+--- a/fireflyiii_data_importer/rootfs/templates/cronupdate
++++ b/fireflyiii_data_importer/rootfs/templates/cronupdate
+@@ -2,6 +2,10 @@
+ # shellcheck shell=bash
+ set -e
+ 
++# Source environment variables for cron context
++# shellcheck disable=SC1091
++if [ -f /etc/environment ]; then set -a; . /etc/environment; set +a; fi
++
+ CONFIGSOURCE="$(bashio::config "CONFIG_LOCATION")"
+ 
+ (
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Escape env values written to /etc/environment**
+
+The appended assignments are written with raw interpolation inside double quotes, so a value containing `"` (most likely from `AUTO_IMPORT_SECRET`, but also possible for other fields) produces an invalid `/etc/environment` line; `cronupdate` then sources that file under `set -e` and exits before running `artisan importer:auto-import`, which breaks scheduled imports for those configurations. Please escape/sanitize values before writing (similar to `.templates/00-global_var.sh`’s `dotenv_quote`) instead of writing them verbatim.
+
+Useful? React with 👍 / 👎.
+===== END A0394 =====
+
+===== ITEM A0400 =====
+FILE: apps/developer-hub/src/components/Playground/CodeGenerators/go.ts
+COMMENT IS ON: line 68, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/apps/developer-hub/src/components/Playground/CodeGenerators/go.ts b/apps/developer-hub/src/components/Playground/CodeGenerators/go.ts
+index 206bf7673e..4e2b616f0a 100644
+--- a/apps/developer-hub/src/components/Playground/CodeGenerators/go.ts
++++ b/apps/developer-hub/src/components/Playground/CodeGenerators/go.ts
+@@ -65,7 +65,7 @@ type PriceFeed struct {
+ 	Confidence     int64  \`json:"confidence,omitempty"\`
+ 	Exponent       int    \`json:"exponent,omitempty"\`
+ 	PublisherCount int    \`json:"publisherCount,omitempty"\`
+-	FeedUpdateTimestamp  string \`json:"feedUpdateTimestamp,omitempty"\`
++	FeedUpdateTimestamp int64  \`json:"feedUpdateTimestamp,omitempty"\`
+ }
+ 
+ type BinaryData struct {
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Update generated Printf verb for integer timestamps**
+
+After changing `FeedUpdateTimestamp` to `int64`, the generated sample still logs it with `%s` in `fmt.Printf` (later in `main`), so runtime output becomes `%!s(int64=...)` instead of the timestamp value. This affects every stream update print path and makes the generated Go example misleading unless the format verb is switched to an integer verb (for example `%d`).
+
+Useful? React with 👍 / 👎.
+===== END A0400 =====
+
+===== ITEM A0401 =====
+FILE: src/agents/pi-embedded-subscribe.ts
+COMMENT IS ON: lines 213-214, RIGHT (new code) side
+PR DIFF (194 lines, all files):
+diff --git a/src/agents/pi-embedded-runner/run/attempt.ts b/src/agents/pi-embedded-runner/run/attempt.ts
+index 25d8528fc48a9..875a084e9a3eb 100644
+--- a/src/agents/pi-embedded-runner/run/attempt.ts
++++ b/src/agents/pi-embedded-runner/run/attempt.ts
+@@ -920,6 +920,9 @@ export async function runEmbeddedAttempt(
+       const subscription = subscribeEmbeddedPiSession({
+         session: activeSession,
+         runId: params.runId,
++        messageProvider: params.messageChannel ?? params.messageProvider,
++        originatingTo: params.messageTo ?? undefined,
++        accountId: params.agentAccountId ?? undefined,
+         hookRunner: getGlobalHookRunner() ?? undefined,
+         verboseLevel: params.verboseLevel,
+         reasoningMode: params.reasoningLevel ?? "off",
+diff --git a/src/agents/pi-embedded-subscribe.handlers.messages.ts b/src/agents/pi-embedded-subscribe.handlers.messages.ts
+index a32c9fdf2195c..9468971e71ba0 100644
+--- a/src/agents/pi-embedded-subscribe.handlers.messages.ts
++++ b/src/agents/pi-embedded-subscribe.handlers.messages.ts
+@@ -1,5 +1,6 @@
+ import type { AgentEvent, AgentMessage } from "@mariozechner/pi-agent-core";
+ import { parseReplyDirectives } from "../auto-reply/reply/reply-directives.js";
++import { shouldSuppressMessagingToolReplies } from "../auto-reply/reply/reply-payloads.js";
+ import { SILENT_REPLY_TOKEN } from "../auto-reply/tokens.js";
+ import { emitAgentEvent } from "../infra/agent-events.js";
+ import { createInlineCodeState } from "../markdown/code-spans.js";
+@@ -358,7 +359,21 @@ export function handleMessageEnd(
+     } else if (text !== ctx.state.lastBlockReplyText) {
+       // Check for duplicates before emitting (same logic as emitBlockChunk).
+       const normalizedText = normalizeTextForComparison(text);
++      const hasRoutingScope =
++        typeof ctx.params.messageProvider === "string" &&
++        ctx.params.messageProvider.trim().length > 0 &&
++        typeof ctx.params.originatingTo === "string" &&
++        ctx.params.originatingTo.trim().length > 0;
++      const shouldSuppressBlockReply = hasRoutingScope
++        ? shouldSuppressMessagingToolReplies({
++            messageProvider: ctx.params.messageProvider,
++            messagingToolSentTargets: ctx.state.messagingToolSentTargets,
++            originatingTo: ctx.params.originatingTo,
++            accountId: ctx.params.accountId,
++          })
++        : true;
+       if (
++        shouldSuppressBlockReply &&
+         isMessagingToolDuplicateNormalized(
+           normalizedText,
+           ctx.state.messagingToolSentTextsNormalized,
+diff --git a/src/agents/pi-embedded-subscribe.subscribe-embedded-pi-session.suppresses-message-end-block-replies-message-tool.test.ts b/src/agents/pi-embedded-subscribe.subscribe-embedded-pi-session.suppresses-message-end-block-replies-message-tool.test.ts
+index 737edc7fda223..ebc1313b2f12f 100644
+--- a/src/agents/pi-embedded-subscribe.subscribe-embedded-pi-session.suppresses-message-end-block-replies-message-tool.test.ts
++++ b/src/agents/pi-embedded-subscribe.subscribe-embedded-pi-session.suppresses-message-end-block-replies-message-tool.test.ts
+@@ -13,6 +13,8 @@ function createBlockReplyHarness(blockReplyBreak: "message_end" | "text_end") {
+   subscribeEmbeddedPiSession({
+     session,
+     runId: "run",
++    messageProvider: "bluebubbles",
++    originatingTo: "+14155592088",
+     onBlockReply,
+     blockReplyBreak,
+   });
+@@ -22,6 +24,7 @@ function createBlockReplyHarness(blockReplyBreak: "message_end" | "text_end") {
+ async function emitMessageToolLifecycle(params: {
+   emit: (evt: unknown) => void;
+   toolCallId: string;
++  to?: string;
+   message: string;
+   result: unknown;
+ }) {
+@@ -29,7 +32,7 @@ async function emitMessageToolLifecycle(params: {
+     type: "tool_execution_start",
+     toolName: "message",
+     toolCallId: params.toolCallId,
+-    args: { action: "send", to: "+1555", message: params.message },
++    args: { action: "send", to: params.to ?? "+1555", message: params.message },
+   });
+   // Wait for async handler to complete.
+   await Promise.resolve();
+@@ -64,6 +67,7 @@ describe("subscribeEmbeddedPiSession", () => {
+     await emitMessageToolLifecycle({
+       emit,
+       toolCallId: "tool-message-1",
++      to: "+14155592088",
+       message: messageText,
+       result: "ok",
+     });
+@@ -78,6 +82,7 @@ describe("subscribeEmbeddedPiSession", () => {
+     await emitMessageToolLifecycle({
+       emit,
+       toolCallId: "tool-message-err",
++      to: "+14155592088",
+       message: messageText,
+       result: { details: { status: "error" } },
+     });
+@@ -85,6 +90,36 @@ describe("subscribeEmbeddedPiSession", () => {
+ 
+     expect(onBlockReply).toHaveBeenCalledTimes(1);
+   });
++  it("does not suppress message_end replies when message tool sent to a different target", async () => {
++    const { emit, onBlockReply } = createBlockReplyHarness("message_end");
++
++    const messageText = "Done - I replied in Juan chat.";
++    await emitMessageToolLifecycle({
++      emit,
++      toolCallId: "tool-message-other-chat",
++      to: "any;+;c9e1c78203f74195b1db32e57529fb6a",
++      message: messageText,
++      result: "ok",
++    });
++    emitAssistantMessageEnd(emit, messageText);
++
++    expect(onBlockReply).toHaveBeenCalledTimes(1);
++  });
++  it("does not suppress text_end block replies when message tool sent to a different target", async () => {
++    const { emit, onBlockReply } = createBlockReplyHarness("text_end");
++
++    const messageText = "Done - I replied in Juan chat.";
++    await emitMessageToolLifecycle({
++      emit,
++      toolCallId: "tool-message-other-chat-text-end",
++      to: "any;+;c9e1c78203f74195b1db32e57529fb6a",
++      message: messageText,
++      result: "ok",
++    });
++    emitAssistantTextEndBlock(emit, messageText);
++
++    expect(onBlockReply).toHaveBeenCalledTimes(1);
++  });
+   it("clears block reply state on message_start", () => {
+     const { emit, onBlockReply } = createBlockReplyHarness("text_end");
+     emitAssistantTextEndBlock(emit, "OK");
+diff --git a/src/agents/pi-embedded-subscribe.ts b/src/agents/pi-embedded-subscribe.ts
+index 7d2195b98cecf..93504d9063e29 100644
+--- a/src/agents/pi-embedded-subscribe.ts
++++ b/src/agents/pi-embedded-subscribe.ts
+@@ -1,5 +1,6 @@
+ import type { AgentMessage } from "@mariozechner/pi-agent-core";
+ import { parseReplyDirectives } from "../auto-reply/reply/reply-directives.js";
++import { shouldSuppressMessagingToolReplies } from "../auto-reply/reply/reply-payloads.js";
+ import { createStreamingDirectiveAccumulator } from "../auto-reply/reply/streaming-directives.js";
+ import { formatToolAggregate } from "../auto-reply/tool-meta.js";
+ import { emitAgentEvent } from "../infra/agent-events.js";
+@@ -199,6 +200,23 @@ export function subscribeEmbeddedPiSession(params: SubscribeEmbeddedPiSessionPar
+   const MAX_MESSAGING_SENT_TEXTS = 200;
+   const MAX_MESSAGING_SENT_TARGETS = 200;
+   const MAX_MESSAGING_SENT_MEDIA_URLS = 200;
++  const shouldSuppressMessagingToolBlockReply = () => {
++    const hasRoutingScope =
++      typeof params.messageProvider === "string" &&
++      params.messageProvider.trim().length > 0 &&
++      typeof params.originatingTo === "string" &&
++      params.originatingTo.trim().length > 0;
++    if (!hasRoutingScope) {
++      // Backward-compatible fallback when upstream caller does not provide routing context.
++      return true;
++    }
++    return shouldSuppressMessagingToolReplies({
++      messageProvider: params.messageProvider,
++      messagingToolSentTargets,
++      originatingTo: params.originatingTo,
++      accountId: params.accountId,
++    });
++  };
+   const trimMessagingToolSent = () => {
+     if (messagingToolSentTexts.length > MAX_MESSAGING_SENT_TEXTS) {
+       const overflow = messagingToolSentTexts.length - MAX_MESSAGING_SENT_TEXTS;
+@@ -479,7 +497,10 @@ export function subscribeEmbeddedPiSession(params: SubscribeEmbeddedPiSessionPar
+     // Only check committed (successful) messaging tool texts - checking pending texts
+     // is risky because if the tool fails after suppression, the user gets no response
+     const normalizedChunk = normalizeTextForComparison(chunk);
+-    if (isMessagingToolDuplicateNormalized(normalizedChunk, messagingToolSentTextsNormalized)) {
++    if (
++      shouldSuppressMessagingToolBlockReply() &&
++      isMessagingToolDuplicateNormalized(normalizedChunk, messagingToolSentTextsNormalized)
++    ) {
+       log.debug(`Skipping block reply - already sent via messaging tool: ${chunk.slice(0, 50)}...`);
+       return;
+     }
+diff --git a/src/agents/pi-embedded-subscribe.types.ts b/src/agents/pi-embedded-subscribe.types.ts
+index afa635d730745..d37337a5cda6a 100644
+--- a/src/agents/pi-embedded-subscribe.types.ts
++++ b/src/agents/pi-embedded-subscribe.types.ts
+@@ -10,6 +10,12 @@ export type ToolResultFormat = "markdown" | "plain";
+ export type SubscribeEmbeddedPiSessionParams = {
+   session: AgentSession;
+   runId: string;
++  /** Originating message channel/provider (e.g. telegram, bluebubbles). */
++  messageProvider?: string;
++  /** Originating delivery target for the current run (chat/user/thread key). */
++  originatingTo?: string;
++  /** Originating account id for provider-scoped sends (optional). */
++  accountId?: string;
+   hookRunner?: HookRunner;
+   verboseLevel?: VerboseLevel;
+   reasoningMode?: ReasoningLevel;
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Preserve dedupe when message tool omits channel/provider**
+
+This new gate turns off duplicate suppression unless `shouldSuppressMessagingToolReplies(...)` finds a target with the same provider as `params.messageProvider`, but `extractMessagingToolSend` records `provider: "message"` when the `message` tool call omits `channel/provider` even though `runMessageAction` can still infer channel/target from tool context and send successfully. In that valid flow, same-chat sends are no longer considered suppressible here, so identical assistant text is emitted again as a block reply (user sees duplicate messages).
+
+Useful? React with 👍 / 👎.
+===== END A0401 =====
+
+===== ITEM A0406 =====
+FILE: packages/gitbook/src/components/Search/useSearchResults.ts
+COMMENT IS ON: lines 137-139, RIGHT (new code) side
+PR DIFF (64 lines, all files):
+diff --git a/.changeset/chatty-webs-reply.md b/.changeset/chatty-webs-reply.md
+new file mode 100644
+index 0000000000..bc8909e9a8
+--- /dev/null
++++ b/.changeset/chatty-webs-reply.md
+@@ -0,0 +1,5 @@
++---
++"gitbook": patch
++---
++
++Show "Ask Assistant" search result immediately
+diff --git a/packages/gitbook/src/components/Search/SearchResults.tsx b/packages/gitbook/src/components/Search/SearchResults.tsx
+index cadcd62fbd..52803241cc 100644
+--- a/packages/gitbook/src/components/Search/SearchResults.tsx
++++ b/packages/gitbook/src/components/Search/SearchResults.tsx
+@@ -77,13 +77,6 @@ export const SearchResults = React.forwardRef(function SearchResults(
+ 
+     const { assistants } = useAI();
+ 
+-    if (fetching) {
+-        return (
+-            <div className={tcls('flex', 'items-center', 'justify-center', 'py-8', 'h-full')}>
+-                <Loading className={tcls('w-6', 'text-tint/6')} />
+-            </div>
+-        );
+-    }
+     if (error) {
+         return (
+             <div
+@@ -227,9 +220,16 @@ export const SearchResults = React.forwardRef(function SearchResults(
+                             }
+                         })}
+                     </div>
+-                    {!results.some((result) => result.type !== 'question') && noResults}
++                    {!fetching && !results.some((result) => result.type !== 'question')
++                        ? noResults
++                        : null}
+                 </>
+             )}
++            {fetching ? (
++                <div className={tcls('flex', 'items-center', 'justify-center', 'py-4')}>
++                    <Loading className={tcls('w-6', 'text-tint/6')} />
++                </div>
++            ) : null}
+         </div>
+     );
+ });
+diff --git a/packages/gitbook/src/components/Search/useSearchResults.ts b/packages/gitbook/src/components/Search/useSearchResults.ts
+index 694df23dc4..b95df9d694 100644
+--- a/packages/gitbook/src/components/Search/useSearchResults.ts
++++ b/packages/gitbook/src/components/Search/useSearchResults.ts
+@@ -134,7 +134,11 @@ export function useSearchResults(props: {
+                 clearTimeout(timeout);
+             };
+         }
+-        setResultsState((prev) => ({ results: prev.results, fetching: true, error: false }));
++        setResultsState({
++            results: withAI ? withAskTriggers([], query, assistants) : [],
++            fetching: true,
++            error: false,
++        });
+         let cancelled = false;
+         const timeout = setTimeout(async () => {
+             try {
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Avoid clearing results before non-AI fetch completes**
+
+When no assistants are configured, this update resets `results` to an empty list at query start. Because `SearchResults` now renders while `fetching` is true, the empty-state branch shows “no results” before `searchSiteContent` returns, so non-AI users get a misleading no-results message on each new query (with only a spinner below it) even when matches exist. Keeping previous results during fetch (or suppressing the empty state while fetching) would prevent this regression.
+
+Useful? React with 👍 / 👎.
+===== END A0406 =====
+
+===== ITEM A0414 =====
+FILE: .github/workflows/ai_claude-orchestrator.yml
+COMMENT IS ON: lines 20-21, RIGHT (new code) side
+PR DIFF (52 lines, all files):
+diff --git a/.github/workflows/issue_comment_claude-code-review.yaml b/.github/workflows/ai_claude-orchestrator.yml
+similarity index 70%
+rename from .github/workflows/issue_comment_claude-code-review.yaml
+rename to .github/workflows/ai_claude-orchestrator.yml
+index aa09ff499648..b7b632697065 100644
+--- a/.github/workflows/issue_comment_claude-code-review.yaml
++++ b/.github/workflows/ai_claude-orchestrator.yml
+@@ -1,4 +1,4 @@
+-name: Claude-Code When Mentioned
++name: Claude AI Orchestrator
+ 
+ # Concurrency control to prevent multiple jobs running for the same PR/issue
+ concurrency:
+@@ -17,6 +17,8 @@ on:
+     types: [created]
+   pull_request_review_comment:
+     types: [created]
++  pull_request:
++    types: [opened, synchronize]
+ 
+ jobs:
+   # Security gate: Check if user is dotCMS organization member
+@@ -77,3 +79,29 @@ jobs:
+       #   your custom condition here
+     secrets:
+       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
++
++  # Automatic PR reviews (no @claude mention)
++  claude-automatic-review:
++    needs: security-check
++    if: |
++      needs.security-check.outputs.authorized == 'true' &&
++      github.event_name == 'pull_request' &&
++      !contains(github.event.pull_request.title, '@claude') &&
++      !contains(github.event.pull_request.title, '@Claude') &&
++      !contains(github.event.pull_request.title, '@CLAUDE') &&
++      !contains(github.event.pull_request.body, '@claude') &&
++      !contains(github.event.pull_request.body, '@Claude') &&
++      !contains(github.event.pull_request.body, '@CLAUDE')
++    uses: dotCMS/ai-workflows/.github/workflows/claude-orchestrator.yml@v1.0.0
++    with:
++      trigger_mode: automatic
++      direct_prompt: |
++        Review this PR. Flag anything that looks wrong, risky, or worth a second look: bad assumptions, missing edge cases, design problems, security issues. Skip praise. If it is clean, say so in one line.
++      allowed_tools: |
++        Bash(git status)
++        Bash(git diff)
++      timeout_minutes: 15
++      runner: ubuntu-latest
++      enable_mention_detection: false
++    secrets:
++      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Scope pull_request trigger away from interactive path**
+
+Adding `pull_request` at the workflow level causes every authorized PR open/synchronize event to enter `claude-interactive` as well, because that job only checks the security output and has no event filter. On normal PR updates (no `@claude` mention), this run now dispatches the reusable orchestrator twice (interactive + automatic), which increases runner/API usage and undermines the commit’s “avoid double-triggering” behavior. Add a job-level guard so `claude-interactive` only runs for comment-driven events (or only when a PR mention is actually present).
+
+Useful? React with 👍 / 👎.
+===== END A0414 =====
+
+===== ITEM A0424 =====
+FILE: crates/but-db/src/migration.rs
+COMMENT IS ON: lines 43-44, RIGHT (new code) side
+PR DIFF (144 lines, all files):
+diff --git a/crates/but-db/src/migration.rs b/crates/but-db/src/migration.rs
+index 7ad1c067079..744f9e9415b 100644
+--- a/crates/but-db/src/migration.rs
++++ b/crates/but-db/src/migration.rs
+@@ -8,6 +8,11 @@ pub type Error = backoff::Error<rusqlite::Error>;
+ 
+ /// The time we wait at most if the database is locked or busy before giving up acquiring a lock.
+ pub(crate) const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
++/// Monotonic forward-compatibility marker stored in `PRAGMA user_version`.
++///
++/// Increase this only when a newer database must not be opened by older binaries, even when
++/// migrations are otherwise compatible.
++const FORWARD_COMPATIBILITY_VERSION: u32 = 0;
+ 
+ /// Return a sequence of our own, well known migrations.
+ ///
+@@ -35,6 +40,23 @@ pub fn run<'m>(
+     conn: &mut rusqlite::Connection,
+     migrations: impl IntoIterator<Item = M<'m>>,
+ ) -> Result<usize, Error> {
++    let db_forward_compatibility_version = db_forward_compatibility_version(conn)?;
++    if db_forward_compatibility_version > FORWARD_COMPATIBILITY_VERSION {
++        return Err(backoff::Error::permanent(
++            rusqlite::Error::ToSqlConversionFailure(
++                format!(
++                    "Database forward-compatibility version is {actual}, but this binary only supports up to {expected}",
++                    actual = db_forward_compatibility_version,
++                    expected = FORWARD_COMPATIBILITY_VERSION
++                )
++                .into(),
++            ),
++        ));
++    }
++
++    let should_bump_forward_compatibility_version =
++        db_forward_compatibility_version < FORWARD_COMPATIBILITY_VERSION;
++
+     let trans = conn
+         // Use deferred to allow ourselves to read first without running into locks.
+         // That read can determine that nothing needs to be done, saving a lot of time.
+@@ -50,6 +72,10 @@ pub fn run<'m>(
+     if let Some(count) = maybe_num_applied_versions
+         && count == migrations.len()
+     {
++        if should_bump_forward_compatibility_version {
++            set_db_forward_compatibility_version(&trans)?;
++            trans.commit().map_err(transient_if_locked)?;
++        }
+         return Ok(0);
+     }
+ 
+@@ -82,10 +108,27 @@ pub fn run<'m>(
+         count += 1;
+     }
+ 
++    if should_bump_forward_compatibility_version {
++        set_db_forward_compatibility_version(&trans)?;
++    }
++
+     trans.commit().map_err(transient_if_locked)?;
+     Ok(count)
+ }
+ 
++fn db_forward_compatibility_version(conn: &rusqlite::Connection) -> Result<u32, Error> {
++    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
++        .map_err(transient_if_locked)
++}
++
++fn set_db_forward_compatibility_version(conn: &rusqlite::Connection) -> Result<(), Error> {
++    conn.execute_batch(&format!(
++        "PRAGMA user_version = {FORWARD_COMPATIBILITY_VERSION};"
++    ))
++    .map_err(transient_if_locked)?;
++    Ok(())
++}
++
+ fn num_applied_versions(conn: &rusqlite::Connection, migrations: &[M]) -> Result<usize, Error> {
+     let existing_versions = {
+         let mut stmt = conn
+@@ -105,14 +148,7 @@ fn num_applied_versions(conn: &rusqlite::Connection, migrations: &[M]) -> Result
+             .parse()
+             .map_err(|_| backoff::Error::permanent(rusqlite::Error::InvalidQuery))?;
+ 
+-        let err: Option<String> = if idx >= migrations.len() {
+-            format!(
+-                "Cannot reduce migration count: database has {num_existing} migrations but only {actual} provided",
+-                actual = migrations.len(),
+-                num_existing = existing_versions.len()
+-            )
+-            .into()
+-        } else {
++        let err: Option<String> = if idx < migrations.len() {
+             let candidate_m = migrations[idx];
+             (candidate_m.up_created_at != existing_version).then(|| {
+                 format!(
+@@ -121,6 +157,8 @@ fn num_applied_versions(conn: &rusqlite::Connection, migrations: &[M]) -> Result
+                     actual = candidate_m.up_created_at
+                 )
+             })
++        } else {
++            None
+         };
+         if let Some(err) = err {
+             return Err(backoff::Error::permanent(
+diff --git a/crates/but-db/tests/db/migration.rs b/crates/but-db/tests/db/migration.rs
+index 36bb79ec90f..a68f6e50da3 100644
+--- a/crates/but-db/tests/db/migration.rs
++++ b/crates/but-db/tests/db/migration.rs
+@@ -174,8 +174,12 @@ mod run {
+         first | two
+         "#);
+ 
+-        let err = migration::run(&mut db, [old]).expect_err("cannot omit prior migrations");
+-        assert!(matches!(err, backoff::Error::Permanent(_)));
++        let count = migration::run(&mut db, [old])
++            .expect("older migration list is accepted if DB is compatible");
++        assert_eq!(
++            count, 0,
++            "extra migrations in the DB are tolerated when forward-compatibility allows it"
++        );
+ 
+         let newer_new = M::up(2, "ALTER TABLE `T1` ADD COLUMN `two` TEXT");
+         let err = migration::run(&mut db, [old, /* 'new' missing */ newer_new])
+@@ -184,6 +188,20 @@ mod run {
+         Ok(())
+     }
+ 
++    #[test]
++    fn rejects_forward_incompatible_database() -> anyhow::Result<()> {
++        let mut db = rusqlite::Connection::open_in_memory()?;
++
++        db.execute_batch("PRAGMA user_version = 2147483647;")?;
++        let err = migration::run(
++            &mut db,
++            [M::up(0, "CREATE TABLE T1 ( first TEXT PRIMARY KEY );")],
++        )
++        .expect_err("future forward-compatibility version must be rejected");
++        assert!(matches!(err, backoff::Error::Permanent(_)));
++        Ok(())
++    }
++
+     #[test]
+     fn run_ours() -> anyhow::Result<()> {
+         // See all of our schema combined in the latest version, along with
+
+REVIEW COMMENT:
+**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Re-check forward-compatibility version in the same transaction**
+
+The forward-compatibility decision is made from `PRAGMA user_version` before opening the migration transaction, so in a mixed-version concurrent startup a newer process can raise `user_version` after this read and before this run writes. In that case this run can proceed against a now-incompatible DB and, once `FORWARD_COMPATIBILITY_VERSION` is bumped above 0, may even write a lower value back via `should_bump_forward_compatibility_version`, undoing the newer marker. Reading and comparing `user_version` inside the same transaction used for migration decisions avoids this TOCTOU race.
+
+Useful? React with 👍 / 👎.
+===== END A0424 =====
+
+===== ITEM A0428 =====
+FILE: src/cli/program/help.ts
+COMMENT IS ON: line 114, RIGHT (new code) side
+PR DIFF (60 lines, all files):
+diff --git a/src/cli/program/help.test.ts b/src/cli/program/help.test.ts
+index 0a68fae5ef648..b9be2ead1a90f 100644
+--- a/src/cli/program/help.test.ts
++++ b/src/cli/program/help.test.ts
+@@ -5,6 +5,7 @@ import type { ProgramContext } from "./context.js";
+ const hasEmittedCliBannerMock = vi.fn(() => false);
+ const formatCliBannerLineMock = vi.fn(() => "BANNER-LINE");
+ const formatDocsLinkMock = vi.fn((_path: string, full: string) => `https://${full}`);
++const resolveCommitHashMock = vi.fn(() => "abc1234");
+ 
+ vi.mock("../../terminal/links.js", () => ({
+   formatDocsLink: formatDocsLinkMock,
+@@ -26,6 +27,10 @@ vi.mock("../banner.js", () => ({
+   hasEmittedCliBanner: hasEmittedCliBannerMock,
+ }));
+ 
++vi.mock("../../infra/git-commit.js", () => ({
++  resolveCommitHash: resolveCommitHashMock,
++}));
++
+ vi.mock("../cli-name.js", () => ({
+   resolveCliName: () => "openclaw",
+   replaceCliName: (cmd: string) => cmd,
+@@ -55,6 +60,7 @@ describe("configureProgramHelp", () => {
+     vi.clearAllMocks();
+     originalArgv = [...process.argv];
+     hasEmittedCliBannerMock.mockReturnValue(false);
++    resolveCommitHashMock.mockReturnValue("abc1234");
+   });
+ 
+   afterEach(() => {
+@@ -116,7 +122,7 @@ describe("configureProgramHelp", () => {
+ 
+     const program = makeProgramWithCommands();
+     expect(() => configureProgramHelp(program, testProgramContext)).toThrow("exit:0");
+-    expect(logSpy).toHaveBeenCalledWith("9.9.9-test");
++    expect(logSpy).toHaveBeenCalledWith("OpenClaw 9.9.9-test (abc1234)");
+     expect(exitSpy).toHaveBeenCalledWith(0);
+ 
+     logSpy.mockRestore();
+diff --git a/src/cli/program/help.ts b/src/cli/program/help.ts
+index 87ef63d8d2e04..689179a33fd13 100644
+--- a/src/cli/program/help.ts
++++ b/src/cli/program/help.ts
+@@ -1,4 +1,5 @@
+ import type { Command } from "commander";
++import { resolveCommitHash } from "../../infra/git-commit.js";
+ import { formatDocsLink } from "../../terminal/links.js";
+ import { isRich, theme } from "../../terminal/theme.js";
+ import { escapeRegExp } from "../../utils.js";
+@@ -109,7 +110,8 @@ export function configureProgramHelp(program: Command, ctx: ProgramContext) {
+     hasFlag(process.argv, "--version") ||
+     hasRootVersionAlias(process.argv)
+   ) {
+-    console.log(ctx.programVersion);
++    const commit = resolveCommitHash();
++    console.log(commit ? `OpenClaw ${ctx.programVersion} (${commit})` : ctx.programVersion);
+     process.exit(0);
+   }
+ 
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Keep --version output machine-readable semver**
+
+Changing the top-level version output to `OpenClaw <version> (<sha>)` breaks existing installer and verification flows that compare `openclaw --version` directly against an npm semver string; for example `scripts/docker/install-sh-common/cli-verify.sh:30-37` and `scripts/docker/install-sh-e2e/run.sh:71-77` both do exact string equality with `npm view ... version`. In any environment where `resolveCommitHash()` returns a value (git checkout or npm package with `gitHead`), these checks will now fail even when the correct version is installed.
+
+Useful? React with 👍 / 👎.
+===== END A0428 =====
+
+===== ITEM A0432 =====
+FILE: docs/wall-of-apps.json
+COMMENT IS ON: line 3, RIGHT (new code) side
+PR DIFF (30 lines, all files):
+diff --git a/docs/wall-of-apps.json b/docs/wall-of-apps.json
+index 37f5e964a5..48f831a736 100644
+--- a/docs/wall-of-apps.json
++++ b/docs/wall-of-apps.json
+@@ -1,4 +1,11 @@
+ [
++  {
++    "app": "66-Day Streak: Habit Builder",
++    "link": "https://apps.apple.com/us/app/66-day-streak-habit-builder/id6759220059",
++    "creator": "buraksh",
++    "icon": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/5c/ce/67/5cce6782-729c-07af-1e0b-7322b8ffd914/SixtysixStreaksIcon-0-0-1x_U007emarketing-0-9-0-85-220.png/512x512bb.jpg",
++    "platform": ["iOS"]
++  },
+   {
+     "app": "Audio Horoscope · Astrologica",
+     "link": "https://apps.apple.com/app/id6754387408",
+@@ -402,6 +409,13 @@
+     "icon": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/43/b8/67/43b86702-f67b-c314-f65b-cd60980205b0/Icon-0-1x_U007epad-0-1-85-220-0.png/512x512bb.jpg",
+     "platform": ["iOS"]
+   },
++  {
++    "app": "Thought Ease: End Overthinking",
++    "link": "https://apps.apple.com/us/app/thought-ease-end-overthinking/id6759291269",
++    "creator": "buraksh",
++    "icon": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/38/89/82/3889821a-7a9e-d068-89ca-937b482923ed/AppIcon-0-0-1x_U007emarketing-0-7-0-85-220.png/512x512bb.jpg",
++    "platform": ["iOS"]
++  },
+   {
+     "app": "Unlimited Clipboard History",
+     "link": "https://apps.apple.com/us/app/unlimited-clipboard-history/id6705136056",
+
+REVIEW COMMENT:
+**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  Regenerate README wall snippet after adding entries**
+
+Adding new entries here without syncing the generated README snippet leaves documentation out of date and will fail CI: `internal/wallgen/buildSnippet` derives the `**N apps ship with asc.**` line from `docs/wall-of-apps.json`, and `.github/workflows/pr-checks.yml` explicitly runs `make update-wall-of-apps` then `git diff --exit-code -- README.md`. With these two additions, the README count should change but this commit does not include that update.
+
+Useful? React with 👍 / 👎.
+===== END A0432 =====

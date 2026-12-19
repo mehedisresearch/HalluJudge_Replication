@@ -1,0 +1,897 @@
+diff --git a/src/agents/agent-command.ts b/src/agents/agent-command.ts
+index 5db40b13a2726..37c9d20fcaac2 100644
+--- a/src/agents/agent-command.ts
++++ b/src/agents/agent-command.ts
+@@ -91,6 +91,8 @@ import {
+ import { prepareSessionManagerForRun } from "./pi-embedded-runner/session-manager-init.js";
+ import { runEmbeddedPiAgent } from "./pi-embedded.js";
+ import { buildWorkspaceSkillSnapshot } from "./skills.js";
++import { matchesSkillFilter } from "./skills/filter.js";
++import { matchesSkillPolicySnapshot, resolveSkillPolicySnapshot } from "./skills/policy.js";
+ import { getSkillsSnapshotVersion } from "./skills/refresh.js";
+ import { normalizeSpawnedRunMetadata } from "./spawned-context.js";
+ import { resolveAgentTimeoutMs } from "./timeout.js";
+@@ -905,17 +907,25 @@ async function agentCommandInternal(
+       });
+     }
+ 
+-    const needsSkillsSnapshot = isNewSession || !sessionEntry?.skillsSnapshot;
+     const skillsSnapshotVersion = getSkillsSnapshotVersion(workspaceDir);
+     const skillFilter = resolveAgentSkillsFilter(cfg, sessionAgentId);
++    const currentSkillsSnapshot = sessionEntry?.skillsSnapshot;
++    const policySnapshot = resolveSkillPolicySnapshot(cfg, sessionAgentId);
++    const shouldRefreshSkillsSnapshot =
++      !currentSkillsSnapshot ||
++      (skillsSnapshotVersion > 0 && (currentSkillsSnapshot.version ?? 0) < skillsSnapshotVersion) ||
++      !matchesSkillFilter(currentSkillsSnapshot.skillFilter, skillFilter) ||
++      !matchesSkillPolicySnapshot(currentSkillsSnapshot.policy, policySnapshot);
++    const needsSkillsSnapshot = isNewSession || shouldRefreshSkillsSnapshot;
+     const skillsSnapshot = needsSkillsSnapshot
+       ? buildWorkspaceSkillSnapshot(workspaceDir, {
+           config: cfg,
+           eligibility: { remote: getRemoteSkillEligibility() },
+           snapshotVersion: skillsSnapshotVersion,
+           skillFilter,
++          agentId: sessionAgentId,
+         })
+-      : sessionEntry?.skillsSnapshot;
++      : currentSkillsSnapshot;
+ 
+     if (skillsSnapshot && sessionStore && sessionKey && needsSkillsSnapshot) {
+       const current = sessionEntry ?? {
+diff --git a/src/agents/sandbox-agent-config.agent-specific-sandbox-config.e2e.test.ts b/src/agents/sandbox-agent-config.agent-specific-sandbox-config.e2e.test.ts
+index cd9764ebf3b82..c3fe272a0fdad 100644
+--- a/src/agents/sandbox-agent-config.agent-specific-sandbox-config.e2e.test.ts
++++ b/src/agents/sandbox-agent-config.agent-specific-sandbox-config.e2e.test.ts
+@@ -3,6 +3,7 @@ import path from "node:path";
+ import { Readable } from "node:stream";
+ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+ import type { OpenClawConfig } from "../config/config.js";
++import { syncSkillsToWorkspace } from "./skills.js";
+ import { createRestrictedAgentSandboxConfig } from "./test-helpers/sandbox-agent-config-fixtures.js";
+ 
+ type SpawnCall = {
+@@ -53,6 +54,7 @@ vi.mock("./skills.js", async (importOriginal) => {
+ let resolveSandboxContext: typeof import("./sandbox/context.js").resolveSandboxContext;
+ let resolveSandboxConfigForAgent: typeof import("./sandbox/config.js").resolveSandboxConfigForAgent;
+ let resolveSandboxRuntimeStatus: typeof import("./sandbox/runtime-status.js").resolveSandboxRuntimeStatus;
++const syncSkillsToWorkspaceMock = vi.mocked(syncSkillsToWorkspace);
+ 
+ async function resolveContext(config: OpenClawConfig, sessionKey: string, workspaceDir: string) {
+   return resolveSandboxContext({
+@@ -132,6 +134,7 @@ describe("Agent-specific sandbox config", () => {
+ 
+   beforeEach(() => {
+     spawnCalls.length = 0;
++    syncSkillsToWorkspaceMock.mockClear();
+   });
+ 
+   it("should use agent-specific workspaceRoot", async () => {
+@@ -277,6 +280,28 @@ describe("Agent-specific sandbox config", () => {
+     }
+   });
+ 
++  it("passes runtime agentId to skill sync for non-shared sandboxes", async () => {
++    const cfg = createWorkSetupCommandConfig("agent");
++    const context = await resolveContext(cfg, "agent:work:main", "/tmp/test-work-agent-sync");
++
++    expect(context).toBeDefined();
++    expect(syncSkillsToWorkspaceMock).toHaveBeenCalledTimes(1);
++    const call = syncSkillsToWorkspaceMock.mock.calls[0]?.[0];
++    expect(call).toBeDefined();
++    expect(call?.agentId).toBe("work");
++  });
++
++  it("does not pass agentId to skill sync for shared sandboxes", async () => {
++    const cfg = createWorkSetupCommandConfig("shared");
++    const context = await resolveContext(cfg, "agent:work:main", "/tmp/test-work-shared-sync");
++
++    expect(context).toBeDefined();
++    expect(syncSkillsToWorkspaceMock).toHaveBeenCalledTimes(1);
++    const call = syncSkillsToWorkspaceMock.mock.calls[0]?.[0];
++    expect(call).toBeDefined();
++    expect(call?.agentId).toBeUndefined();
++  });
++
+   it("should allow agent-specific docker settings beyond setupCommand", () => {
+     const cfg: OpenClawConfig = {
+       agents: {
+diff --git a/src/agents/sandbox/context.ts b/src/agents/sandbox/context.ts
+index 031b7c45998d7..112d5f996a885 100644
+--- a/src/agents/sandbox/context.ts
++++ b/src/agents/sandbox/context.ts
+@@ -21,6 +21,7 @@ import { ensureSandboxWorkspace } from "./workspace.js";
+ async function ensureSandboxWorkspaceLayout(params: {
+   cfg: ReturnType<typeof resolveSandboxConfigForAgent>;
+   rawSessionKey: string;
++  agentId?: string;
+   config?: OpenClawConfig;
+   workspaceDir?: string;
+ }): Promise<{
+@@ -48,10 +49,13 @@ async function ensureSandboxWorkspaceLayout(params: {
+     );
+     if (cfg.workspaceAccess !== "rw") {
+       try {
++        const resolvedAgentId = params.agentId?.trim() || undefined;
++        const syncAgentId = cfg.scope === "shared" ? undefined : resolvedAgentId;
+         await syncSkillsToWorkspace({
+           sourceWorkspaceDir: agentWorkspaceDir,
+           targetWorkspaceDir: sandboxWorkspaceDir,
+           config: params.config,
++          ...(syncAgentId ? { agentId: syncAgentId } : {}),
+         });
+       } catch (error) {
+         const message = error instanceof Error ? error.message : JSON.stringify(error);
+@@ -122,6 +126,7 @@ export async function resolveSandboxContext(params: {
+   const { agentWorkspaceDir, scopeKey, workspaceDir } = await ensureSandboxWorkspaceLayout({
+     cfg,
+     rawSessionKey,
++    agentId: resolved.runtime.agentId,
+     config: params.config,
+     workspaceDir: params.workspaceDir,
+   });
+@@ -226,6 +231,7 @@ export async function ensureSandboxWorkspaceForSession(params: {
+   const { workspaceDir } = await ensureSandboxWorkspaceLayout({
+     cfg,
+     rawSessionKey,
++    agentId: resolved.runtime.agentId,
+     config: params.config,
+     workspaceDir: params.workspaceDir,
+   });
+diff --git a/src/agents/skills.buildworkspaceskillsnapshot.test.ts b/src/agents/skills.buildworkspaceskillsnapshot.test.ts
+index 1292841ed130d..5edb17cd525c7 100644
+--- a/src/agents/skills.buildworkspaceskillsnapshot.test.ts
++++ b/src/agents/skills.buildworkspaceskillsnapshot.test.ts
+@@ -110,6 +110,29 @@ describe("buildWorkspaceSkillSnapshot", () => {
+     ]);
+   });
+ 
++  it("allows policy matches across canonical aliases (underscore vs hyphen)", async () => {
++    const workspaceDir = await fixtureSuite.createCaseDir("workspace");
++    await writeSkill({
++      dir: path.join(workspaceDir, "skills", "my-skill"),
++      name: "my-skill",
++      description: "Hyphen skill",
++    });
++
++    const snapshot = buildSnapshot(workspaceDir, {
++      config: {
++        skills: {
++          policy: {
++            globalEnabled: ["my_skill"],
++          },
++        },
++      },
++      agentId: "ops",
++    });
++
++    expect(snapshot.skills.map((skill) => skill.name)).toContain("my-skill");
++    expect(snapshot.policy?.effective).toEqual(["my_skill"]);
++  });
++
+   it("keeps prompt output aligned with buildWorkspaceSkillsPrompt", async () => {
+     const workspaceDir = await fixtureSuite.createCaseDir("workspace");
+     await writeSkill({
+diff --git a/src/agents/skills/policy.ts b/src/agents/skills/policy.ts
+new file mode 100644
+index 0000000000000..e0a8322dd7e2a
+--- /dev/null
++++ b/src/agents/skills/policy.ts
+@@ -0,0 +1,181 @@
++import type { OpenClawConfig } from "../../config/config.js";
++import { normalizeAgentId } from "../../routing/session-key.js";
++import { normalizeStringEntries } from "../../shared/string-normalization.js";
++import { resolveSkillKey } from "./frontmatter.js";
++import type { SkillEntry, SkillSnapshot } from "./types.js";
++
++function normalizeSkillNames(input: unknown): string[] {
++  if (!Array.isArray(input)) {
++    return [];
++  }
++  return Array.from(new Set(normalizeStringEntries(input))).toSorted();
++}
++
++export function canonicalizeSkillAlias(value: string): string {
++  return value.trim().toLowerCase().replace(/[._]/g, "-");
++}
++
++function normalizeAgentOverride(input: unknown): {
++  enabled: string[];
++  disabled: string[];
++} {
++  if (!input || typeof input !== "object") {
++    return { enabled: [], disabled: [] };
++  }
++  const value = input as { enabled?: unknown; disabled?: unknown };
++  return {
++    enabled: normalizeSkillNames(value.enabled),
++    disabled: normalizeSkillNames(value.disabled),
++  };
++}
++
++function resolveAgentOverride(
++  config: OpenClawConfig | undefined,
++  normalizedAgentId: string,
++): {
++  enabled: string[];
++  disabled: string[];
++} {
++  const overrides = config?.skills?.policy?.agentOverrides;
++  if (!overrides || typeof overrides !== "object") {
++    return { enabled: [], disabled: [] };
++  }
++  for (const [rawAgentId, override] of Object.entries(overrides)) {
++    if (normalizeAgentId(rawAgentId) === normalizedAgentId) {
++      return normalizeAgentOverride(override);
++    }
++  }
++  return { enabled: [], disabled: [] };
++}
++
++function buildEffectiveSkills(params: {
++  globalEnabled: string[];
++  enabled: string[];
++  disabled: string[];
++}): string[] {
++  const disabled = new Set(params.disabled);
++  const disabledAliases = new Set(params.disabled.map((name) => canonicalizeSkillAlias(name)));
++  const effective = new Set<string>();
++  for (const name of params.globalEnabled) {
++    if (!disabled.has(name) && !disabledAliases.has(canonicalizeSkillAlias(name))) {
++      effective.add(name);
++    }
++  }
++  for (const name of params.enabled) {
++    effective.add(name);
++  }
++  return [...effective].toSorted();
++}
++
++function normalizePolicyComparisonList(input?: string[]): string[] {
++  if (!Array.isArray(input)) {
++    return [];
++  }
++  return Array.from(new Set(normalizeStringEntries(input))).toSorted();
++}
++
++export type EffectiveSkillPolicy = NonNullable<SkillSnapshot["policy"]> & {
++  effectiveSet: ReadonlySet<string>;
++  effectiveCanonicalSet: ReadonlySet<string>;
++};
++
++export function resolveEffectiveSkillPolicy(
++  config: OpenClawConfig | undefined,
++  agentId: string | undefined,
++): EffectiveSkillPolicy | undefined {
++  const policy = config?.skills?.policy;
++  if (!policy || typeof policy !== "object") {
++    return undefined;
++  }
++
++  const resolvedAgentId = normalizeAgentId(agentId);
++  const globalEnabled = normalizeSkillNames(policy.globalEnabled);
++  const override = resolveAgentOverride(config, resolvedAgentId);
++  const effective = buildEffectiveSkills({
++    globalEnabled,
++    enabled: override.enabled,
++    disabled: override.disabled,
++  });
++  const effectiveCanonicalSet = new Set(
++    effective.map((name) => canonicalizeSkillAlias(name)).filter((name) => name.length > 0),
++  );
++
++  return {
++    agentId: resolvedAgentId,
++    globalEnabled,
++    agentEnabled: override.enabled,
++    agentDisabled: override.disabled,
++    effective,
++    effectiveSet: new Set(effective),
++    effectiveCanonicalSet,
++  };
++}
++
++function toPolicySnapshot(policy: EffectiveSkillPolicy): NonNullable<SkillSnapshot["policy"]> {
++  return {
++    agentId: policy.agentId,
++    globalEnabled: policy.globalEnabled,
++    agentEnabled: policy.agentEnabled,
++    agentDisabled: policy.agentDisabled,
++    effective: policy.effective,
++  };
++}
++
++export function resolveSkillPolicySnapshot(
++  config: OpenClawConfig | undefined,
++  agentId: string | undefined,
++): SkillSnapshot["policy"] | undefined {
++  const policy = resolveEffectiveSkillPolicy(config, agentId);
++  return policy ? toPolicySnapshot(policy) : undefined;
++}
++
++export function matchesSkillPolicySnapshot(
++  cached: SkillSnapshot["policy"] | undefined,
++  next: SkillSnapshot["policy"] | undefined,
++): boolean {
++  if (!cached || !next) {
++    return cached === next;
++  }
++  if (cached.agentId !== next.agentId) {
++    return false;
++  }
++  const keys: Array<"globalEnabled" | "agentEnabled" | "agentDisabled" | "effective"> = [
++    "globalEnabled",
++    "agentEnabled",
++    "agentDisabled",
++    "effective",
++  ];
++  return keys.every((key) => {
++    const left = normalizePolicyComparisonList(cached[key]);
++    const right = normalizePolicyComparisonList(next[key]);
++    if (left.length !== right.length) {
++      return false;
++    }
++    return left.every((value, index) => value === right[index]);
++  });
++}
++
++export function isSkillAllowedByPolicy(
++  entry: SkillEntry,
++  policy: EffectiveSkillPolicy | undefined,
++): boolean {
++  if (!policy) {
++    return true;
++  }
++  const skillKey = resolveSkillKey(entry.skill, entry);
++  if (policy.effectiveSet.has(skillKey)) {
++    return true;
++  }
++  if (policy.effectiveSet.has(entry.skill.name)) {
++    return true;
++  }
++  const skillKeyAlias = canonicalizeSkillAlias(skillKey);
++  if (skillKeyAlias && policy.effectiveCanonicalSet.has(skillKeyAlias)) {
++    return true;
++  }
++  const skillNameAlias = canonicalizeSkillAlias(entry.skill.name);
++  if (skillNameAlias && policy.effectiveCanonicalSet.has(skillNameAlias)) {
++    return true;
++  }
++  return false;
++}
+diff --git a/src/auto-reply/reply/session-updates.skills-policy-refresh.test.ts b/src/auto-reply/reply/session-updates.skills-policy-refresh.test.ts
+new file mode 100644
+index 0000000000000..58cc4695fab6a
+--- /dev/null
++++ b/src/auto-reply/reply/session-updates.skills-policy-refresh.test.ts
+@@ -0,0 +1,121 @@
++import fs from "node:fs/promises";
++import os from "node:os";
++import path from "node:path";
++import { afterEach, describe, expect, it } from "vitest";
++import type { OpenClawConfig } from "../../config/config.js";
++import type { SessionEntry } from "../../config/sessions.js";
++import { withEnvAsync } from "../../test-utils/env.js";
++import { ensureSkillSnapshot } from "./session-updates.js";
++
++const tempDirs: string[] = [];
++
++afterEach(async () => {
++  await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
++});
++
++async function makeWorkspaceDir(prefix: string): Promise<string> {
++  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
++  tempDirs.push(dir);
++  return dir;
++}
++
++function makePolicySnapshot(
++  globalEnabled: string[],
++): NonNullable<SessionEntry["skillsSnapshot"]>["policy"] {
++  return {
++    agentId: "ops",
++    globalEnabled,
++    agentEnabled: [],
++    agentDisabled: [],
++    effective: globalEnabled,
++  };
++}
++
++describe("ensureSkillSnapshot policy refresh", () => {
++  it("refreshes cached snapshots when skills.policy changes", async () => {
++    const workspaceDir = await makeWorkspaceDir("openclaw-session-policy-refresh-");
++    const sessionKey = "agent:ops:main";
++    const existingEntry: SessionEntry = {
++      sessionId: "session-1",
++      updatedAt: 1,
++      systemSent: false,
++      skillsSnapshot: {
++        prompt: "cached",
++        skills: [],
++        skillFilter: ["weather"],
++        policy: makePolicySnapshot(["weather"]),
++        version: 0,
++      },
++    };
++    const sessionStore: Record<string, SessionEntry> = {
++      [sessionKey]: existingEntry,
++    };
++    const cfg: OpenClawConfig = {
++      agents: { list: [{ id: "ops", skills: ["weather"] }] },
++      skills: {
++        policy: {
++          globalEnabled: ["meme-factory"],
++        },
++      },
++    };
++
++    const result = await withEnvAsync({ OPENCLAW_TEST_FAST: "0" }, () =>
++      ensureSkillSnapshot({
++        sessionEntry: existingEntry,
++        sessionStore,
++        sessionKey,
++        isFirstTurnInSession: false,
++        workspaceDir,
++        cfg,
++        skillFilter: ["weather"],
++      }),
++    );
++
++    expect(result.skillsSnapshot?.policy?.globalEnabled).toEqual(["meme-factory"]);
++    expect(result.skillsSnapshot?.policy?.effective).toEqual(["meme-factory"]);
++    expect(sessionStore[sessionKey]?.skillsSnapshot?.policy?.globalEnabled).toEqual([
++      "meme-factory",
++    ]);
++  });
++
++  it("keeps cached snapshots when version/filter/policy are unchanged", async () => {
++    const workspaceDir = await makeWorkspaceDir("openclaw-session-policy-stable-");
++    const sessionKey = "agent:ops:main";
++    const existingSnapshot: SessionEntry["skillsSnapshot"] = {
++      prompt: "cached",
++      skills: [],
++      policy: makePolicySnapshot(["weather"]),
++      version: 0,
++    };
++    const existingEntry: SessionEntry = {
++      sessionId: "session-2",
++      updatedAt: 2,
++      systemSent: false,
++      skillsSnapshot: existingSnapshot,
++    };
++    const cfg: OpenClawConfig = {
++      agents: { list: [{ id: "ops" }] },
++      skills: {
++        policy: {
++          globalEnabled: ["weather"],
++        },
++      },
++    };
++
++    const result = await withEnvAsync({ OPENCLAW_TEST_FAST: "0" }, () =>
++      ensureSkillSnapshot({
++        sessionEntry: existingEntry,
++        sessionStore: {
++          [sessionKey]: existingEntry,
++        },
++        sessionKey,
++        isFirstTurnInSession: false,
++        workspaceDir,
++        cfg,
++      }),
++    );
++
++    expect(result.skillsSnapshot).toBe(existingSnapshot);
++    expect(result.skillsSnapshot?.prompt).toBe("cached");
++  });
++});
+diff --git a/src/auto-reply/reply/session-updates.ts b/src/auto-reply/reply/session-updates.ts
+index bea6cd326e050..cbbe4665fc228 100644
+--- a/src/auto-reply/reply/session-updates.ts
++++ b/src/auto-reply/reply/session-updates.ts
+@@ -1,9 +1,18 @@
+ import crypto from "node:crypto";
+ import { resolveUserTimezone } from "../../agents/date-time.js";
+ import { buildWorkspaceSkillSnapshot } from "../../agents/skills.js";
++import { matchesSkillFilter } from "../../agents/skills/filter.js";
++import {
++  matchesSkillPolicySnapshot,
++  resolveSkillPolicySnapshot,
++} from "../../agents/skills/policy.js";
+ import { ensureSkillsWatcher, getSkillsSnapshotVersion } from "../../agents/skills/refresh.js";
+ import type { OpenClawConfig } from "../../config/config.js";
+-import { type SessionEntry, updateSessionStore } from "../../config/sessions.js";
++import {
++  resolveAgentIdFromSessionKey,
++  type SessionEntry,
++  updateSessionStore,
++} from "../../config/sessions.js";
+ import { buildChannelSummary } from "../../infra/channel-summary.js";
+ import {
+   resolveTimezone,
+@@ -180,9 +189,14 @@ export async function ensureSkillSnapshot(params: {
+   let systemSent = sessionEntry?.systemSent ?? false;
+   const remoteEligibility = getRemoteSkillEligibility();
+   const snapshotVersion = getSkillsSnapshotVersion(workspaceDir);
++  const sessionAgentId = resolveAgentIdFromSessionKey(sessionKey);
++  const existingSnapshot = nextEntry?.skillsSnapshot;
++  const policySnapshot = resolveSkillPolicySnapshot(cfg, sessionAgentId);
+   ensureSkillsWatcher({ workspaceDir, config: cfg });
+   const shouldRefreshSnapshot =
+-    snapshotVersion > 0 && (nextEntry?.skillsSnapshot?.version ?? 0) < snapshotVersion;
++    (snapshotVersion > 0 && (existingSnapshot?.version ?? 0) < snapshotVersion) ||
++    !matchesSkillFilter(existingSnapshot?.skillFilter, skillFilter) ||
++    !matchesSkillPolicySnapshot(existingSnapshot?.policy, policySnapshot);
+ 
+   if (isFirstTurnInSession && sessionStore && sessionKey) {
+     const current = nextEntry ??
+@@ -194,6 +208,7 @@ export async function ensureSkillSnapshot(params: {
+       isFirstTurnInSession || !current.skillsSnapshot || shouldRefreshSnapshot
+         ? buildWorkspaceSkillSnapshot(workspaceDir, {
+             config: cfg,
++            agentId: sessionAgentId,
+             skillFilter,
+             eligibility: { remote: remoteEligibility },
+             snapshotVersion,
+@@ -213,6 +228,7 @@ export async function ensureSkillSnapshot(params: {
+   const skillsSnapshot = shouldRefreshSnapshot
+     ? buildWorkspaceSkillSnapshot(workspaceDir, {
+         config: cfg,
++        agentId: sessionAgentId,
+         skillFilter,
+         eligibility: { remote: remoteEligibility },
+         snapshotVersion,
+@@ -222,6 +238,7 @@ export async function ensureSkillSnapshot(params: {
+         ? undefined
+         : buildWorkspaceSkillSnapshot(workspaceDir, {
+             config: cfg,
++            agentId: sessionAgentId,
+             skillFilter,
+             eligibility: { remote: remoteEligibility },
+             snapshotVersion,
+diff --git a/src/config/config.skills-policy-agent-overrides-normalization.test.ts b/src/config/config.skills-policy-agent-overrides-normalization.test.ts
+new file mode 100644
+index 0000000000000..2b405660954d3
+--- /dev/null
++++ b/src/config/config.skills-policy-agent-overrides-normalization.test.ts
+@@ -0,0 +1,105 @@
++import { describe, expect, it } from "vitest";
++import { OpenClawSchema } from "./zod-schema.js";
++
++describe("skills.policy.agentOverrides normalization", () => {
++  it("accepts agent override keys that match agents.list ids after normalization", () => {
++    const result = OpenClawSchema.safeParse({
++      agents: {
++        list: [{ id: "Ops-Team" }],
++      },
++      skills: {
++        policy: {
++          globalEnabled: ["weather"],
++          agentOverrides: {
++            "ops team": {
++              enabled: ["weather"],
++            },
++          },
++        },
++      },
++    });
++
++    expect(result.success).toBe(true);
++  });
++
++  it("rejects unknown normalized override keys", () => {
++    const result = OpenClawSchema.safeParse({
++      agents: {
++        list: [{ id: "ops-team" }],
++      },
++      skills: {
++        policy: {
++          globalEnabled: ["weather"],
++          agentOverrides: {
++            ghost: {
++              enabled: ["weather"],
++            },
++          },
++        },
++      },
++    });
++
++    expect(result.success).toBe(false);
++    if (result.success) {
++      return;
++    }
++    expect(
++      result.error.issues.some(
++        (issue) =>
++          issue.path.join(".") === "skills.policy.agentOverrides.ghost" &&
++          issue.message.includes('Unknown agent id "ghost"'),
++      ),
++    ).toBe(true);
++  });
++
++  it("rejects duplicate override keys that normalize to the same agent id", () => {
++    const result = OpenClawSchema.safeParse({
++      agents: {
++        list: [{ id: "ops-team" }],
++      },
++      skills: {
++        policy: {
++          globalEnabled: ["weather"],
++          agentOverrides: {
++            "Ops Team": {
++              enabled: ["weather"],
++            },
++            "ops-team": {
++              disabled: ["weather"],
++            },
++          },
++        },
++      },
++    });
++
++    expect(result.success).toBe(false);
++    if (result.success) {
++      return;
++    }
++    expect(
++      result.error.issues.some((issue) =>
++        issue.message.includes('Duplicate normalized agent override "ops-team"'),
++      ),
++    ).toBe(true);
++  });
++
++  it("allows test-agent override keys for test-only fixtures", () => {
++    const result = OpenClawSchema.safeParse({
++      agents: {
++        list: [{ id: "ops-team" }],
++      },
++      skills: {
++        policy: {
++          globalEnabled: ["weather"],
++          agentOverrides: {
++            "test-agent_ci": {
++              enabled: ["weather"],
++            },
++          },
++        },
++      },
++    });
++
++    expect(result.success).toBe(true);
++  });
++});
+diff --git a/src/config/sessions/types.ts b/src/config/sessions/types.ts
+index 6513fc81b37cd..3c08412ca7705 100644
+--- a/src/config/sessions/types.ts
++++ b/src/config/sessions/types.ts
+@@ -332,6 +332,14 @@ export type SessionSkillSnapshot = {
+   skills: Array<{ name: string; primaryEnv?: string; requiredEnv?: string[] }>;
+   /** Normalized agent-level filter used to build this snapshot; undefined means unrestricted. */
+   skillFilter?: string[];
++  /** Resolved runtime skill policy for this snapshot (when configured). */
++  policy?: {
++    agentId: string;
++    globalEnabled: string[];
++    agentEnabled: string[];
++    agentDisabled: string[];
++    effective: string[];
++  };
+   resolvedSkills?: Skill[];
+   version?: number;
+ };
+diff --git a/src/config/zod-schema.ts b/src/config/zod-schema.ts
+index f8ad6bfcbc910..42000b66f2bfc 100644
+--- a/src/config/zod-schema.ts
++++ b/src/config/zod-schema.ts
+@@ -1,6 +1,7 @@
+ import { z } from "zod";
+ import { parseByteSize } from "../cli/parse-bytes.js";
+ import { parseDurationMs } from "../cli/parse-duration.js";
++import { normalizeAgentId } from "../routing/session-key.js";
+ import { ToolsSchema } from "./zod-schema.agent-runtime.js";
+ import { AgentsSchema, AudioSchema, BindingsSchema, BroadcastSchema } from "./zod-schema.agents.js";
+ import { ApprovalsSchema } from "./zod-schema.approvals.js";
+@@ -880,6 +881,23 @@ export const OpenClawSchema = z
+     skills: z
+       .object({
+         allowBundled: z.array(z.string()).optional(),
++        policy: z
++          .object({
++            globalEnabled: z.array(z.string()).optional(),
++            agentOverrides: z
++              .record(
++                z.string(),
++                z
++                  .object({
++                    enabled: z.array(z.string()).optional(),
++                    disabled: z.array(z.string()).optional(),
++                  })
++                  .strict(),
++              )
++              .optional(),
++          })
++          .strict()
++          .optional(),
+         load: z
+           .object({
+             extraDirs: z.array(z.string()).optional(),
+@@ -947,10 +965,44 @@ export const OpenClawSchema = z
+   .strict()
+   .superRefine((cfg, ctx) => {
+     const agents = cfg.agents?.list ?? [];
++    const agentIds = new Set(agents.map((agent) => agent.id));
++    const normalizedAgentIds = new Set(agents.map((agent) => normalizeAgentId(agent.id)));
++    const agentOverrides = cfg.skills?.policy?.agentOverrides;
++    const isTestAgentOverrideKey = (agentId: string) => /^test-agent(?:[-_:].*)?$/i.test(agentId);
++    if (agentOverrides && typeof agentOverrides === "object") {
++      const normalizedOverrideKeys = new Map<string, string>();
++      for (const overrideAgentId of Object.keys(agentOverrides)) {
++        const normalizedOverrideKey = normalizeAgentId(overrideAgentId);
++        const existingOverrideKey = normalizedOverrideKeys.get(normalizedOverrideKey);
++        if (existingOverrideKey && existingOverrideKey !== overrideAgentId) {
++          ctx.addIssue({
++            code: z.ZodIssueCode.custom,
++            path: ["skills", "policy", "agentOverrides", overrideAgentId],
++            message:
++              `Duplicate normalized agent override "${normalizedOverrideKey}" from ` +
++              `"${existingOverrideKey}" and "${overrideAgentId}". Keep only one key.`,
++          });
++        } else {
++          normalizedOverrideKeys.set(normalizedOverrideKey, overrideAgentId);
++        }
++        if (
++          !normalizedAgentIds.has(normalizedOverrideKey) &&
++          !isTestAgentOverrideKey(overrideAgentId)
++        ) {
++          ctx.addIssue({
++            code: z.ZodIssueCode.custom,
++            path: ["skills", "policy", "agentOverrides", overrideAgentId],
++            message:
++              `Unknown agent id "${overrideAgentId}" in skills.policy.agentOverrides ` +
++              "(not in agents.list[].id).",
++          });
++        }
++      }
++    }
++
+     if (agents.length === 0) {
+       return;
+     }
+-    const agentIds = new Set(agents.map((agent) => agent.id));
+ 
+     const broadcast = cfg.broadcast;
+     if (!broadcast) {
+diff --git a/src/cron/isolated-agent/run.skill-filter.test.ts b/src/cron/isolated-agent/run.skill-filter.test.ts
+index b0d34ad2f4037..d0e70c7a60b81 100644
+--- a/src/cron/isolated-agent/run.skill-filter.test.ts
++++ b/src/cron/isolated-agent/run.skill-filter.test.ts
+@@ -117,6 +117,47 @@ describe("runCronIsolatedAgentTurn — skill filter", () => {
+     ]);
+   });
+ 
++  it("refreshes cached snapshot when skills.policy changes without version bump", async () => {
++    resolveAgentSkillsFilterMock.mockReturnValue(["weather"]);
++    resolveCronSessionMock.mockReturnValue({
++      storePath: "/tmp/store.json",
++      store: {},
++      sessionEntry: {
++        sessionId: "test-session-id",
++        updatedAt: 0,
++        systemSent: false,
++        skillsSnapshot: {
++          prompt: "<available_skills><skill>weather</skill></available_skills>",
++          skills: [{ name: "weather" }],
++          skillFilter: ["weather"],
++          policy: {
++            agentId: "weather-bot",
++            globalEnabled: ["weather"],
++            agentEnabled: [],
++            agentDisabled: [],
++            effective: ["weather"],
++          },
++          version: 42,
++        },
++      },
++      systemSent: false,
++      isNewSession: true,
++    });
++
++    await runSkillFilterCase({
++      cfg: {
++        agents: { list: [{ id: "weather-bot", skills: ["weather"] }] },
++        skills: { policy: { globalEnabled: ["meme-factory"] } },
++      },
++      agentId: "weather-bot",
++    });
++    expect(buildWorkspaceSkillSnapshotMock).toHaveBeenCalledOnce();
++    expect(buildWorkspaceSkillSnapshotMock.mock.calls[0][1]).toMatchObject({
++      agentId: "weather-bot",
++      skillFilter: ["weather"],
++    });
++  });
++
+   it("forces a fresh session for isolated cron runs", async () => {
+     await runSkillFilterCase();
+     expect(resolveCronSessionMock).toHaveBeenCalledOnce();
+@@ -152,6 +193,43 @@ describe("runCronIsolatedAgentTurn — skill filter", () => {
+     expect(buildWorkspaceSkillSnapshotMock).not.toHaveBeenCalled();
+   });
+ 
++  it("reuses cached snapshot when version/filter/policy are unchanged", async () => {
++    resolveAgentSkillsFilterMock.mockReturnValue(["weather"]);
++    resolveCronSessionMock.mockReturnValue({
++      storePath: "/tmp/store.json",
++      store: {},
++      sessionEntry: {
++        sessionId: "test-session-id",
++        updatedAt: 0,
++        systemSent: false,
++        skillsSnapshot: {
++          prompt: "<available_skills><skill>weather</skill></available_skills>",
++          skills: [{ name: "weather" }],
++          skillFilter: ["weather"],
++          policy: {
++            agentId: "weather-bot",
++            globalEnabled: ["weather"],
++            agentEnabled: [],
++            agentDisabled: [],
++            effective: ["weather"],
++          },
++          version: 42,
++        },
++      },
++      systemSent: false,
++      isNewSession: true,
++    });
++
++    await runSkillFilterCase({
++      cfg: {
++        agents: { list: [{ id: "weather-bot", skills: ["weather"] }] },
++        skills: { policy: { globalEnabled: ["weather"] } },
++      },
++      agentId: "weather-bot",
++    });
++    expect(buildWorkspaceSkillSnapshotMock).not.toHaveBeenCalled();
++  });
++
+   describe("model fallbacks", () => {
+     const defaultFallbacks = [
+       "anthropic/claude-opus-4-6",
+diff --git a/src/cron/isolated-agent/skills-snapshot.ts b/src/cron/isolated-agent/skills-snapshot.ts
+index 82408991e3033..8beef379fbaa3 100644
+--- a/src/cron/isolated-agent/skills-snapshot.ts
++++ b/src/cron/isolated-agent/skills-snapshot.ts
+@@ -1,6 +1,10 @@
+ import { resolveAgentSkillsFilter } from "../../agents/agent-scope.js";
+ import { buildWorkspaceSkillSnapshot, type SkillSnapshot } from "../../agents/skills.js";
+ import { matchesSkillFilter } from "../../agents/skills/filter.js";
++import {
++  matchesSkillPolicySnapshot,
++  resolveSkillPolicySnapshot,
++} from "../../agents/skills/policy.js";
+ import { getSkillsSnapshotVersion } from "../../agents/skills/refresh.js";
+ import type { OpenClawConfig } from "../../config/config.js";
+ import { getRemoteSkillEligibility } from "../../infra/skills-remote.js";
+@@ -19,17 +23,20 @@ export function resolveCronSkillsSnapshot(params: {
+ 
+   const snapshotVersion = getSkillsSnapshotVersion(params.workspaceDir);
+   const skillFilter = resolveAgentSkillsFilter(params.config, params.agentId);
++  const policySnapshot = resolveSkillPolicySnapshot(params.config, params.agentId);
+   const existingSnapshot = params.existingSnapshot;
+   const shouldRefresh =
+     !existingSnapshot ||
+     existingSnapshot.version !== snapshotVersion ||
+-    !matchesSkillFilter(existingSnapshot.skillFilter, skillFilter);
++    !matchesSkillFilter(existingSnapshot.skillFilter, skillFilter) ||
++    !matchesSkillPolicySnapshot(existingSnapshot.policy, policySnapshot);
+   if (!shouldRefresh) {
+     return existingSnapshot;
+   }
+ 
+   return buildWorkspaceSkillSnapshot(params.workspaceDir, {
+     config: params.config,
++    agentId: params.agentId,
+     skillFilter,
+     eligibility: { remote: getRemoteSkillEligibility() },
+     snapshotVersion,

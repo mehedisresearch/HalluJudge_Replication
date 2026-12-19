@@ -1,0 +1,348 @@
+diff --git a/src/lib/utils/csvProcessor.ts b/src/lib/utils/csvProcessor.ts
+index 36e7bcf351..8fcac8f2df 100644
+--- a/src/lib/utils/csvProcessor.ts
++++ b/src/lib/utils/csvProcessor.ts
+@@ -86,6 +86,13 @@ export class CSVProcessor {
+ 
+     const maxRows = Math.max(1, Math.min(10000, rawMaxRows));
+ 
++    logger.debug("[CSVProcessor] Starting CSV processing", {
++      contentSize: content.length,
++      formatStyle,
++      maxRows,
++      includeHeaders,
++    });
++
+     const csvString = content.toString("utf-8");
+ 
+     // For raw format, return original CSV with row limit (no parsing needed)
+@@ -94,6 +101,12 @@ export class CSVProcessor {
+       const lines = csvString.split("\n");
+       const hasMetadataLine = isMetadataLine(lines);
+ 
++      if (hasMetadataLine) {
++        logger.debug(
++          "[CSVProcessor] Detected metadata line, skipping first line",
++        );
++      }
++
+       // Skip metadata line if present, then take header + maxRows data rows
+       const csvLines = hasMetadataLine
+         ? lines.slice(1) // Skip metadata line
+@@ -105,6 +118,13 @@ export class CSVProcessor {
+ 
+       const rowCount = limitedLines.length - 1; // Subtract header
+       const originalRowCount = csvLines.length - 1; // Subtract header from original
++      const wasTruncated = rowCount < originalRowCount;
++
++      if (wasTruncated) {
++        logger.warn(
++          `[CSVProcessor] CSV data truncated: showing ${rowCount} of ${originalRowCount} rows (limit: ${maxRows})`,
++        );
++      }
+ 
+       logger.debug(
+         `[CSVProcessor] raw format: ${rowCount} rows (original: ${originalRowCount}) → ${limitedCSV.length} chars`,
+@@ -115,6 +135,13 @@ export class CSVProcessor {
+         },
+       );
+ 
++      logger.info("[CSVProcessor] ✅ Processed CSV file", {
++        formatStyle: "raw",
++        rowCount,
++        columnCount: (limitedLines[0] || "").split(",").length,
++        truncated: wasTruncated,
++      });
++
+       return {
+         type: "csv",
+         content: limitedCSV,
+@@ -129,6 +156,14 @@ export class CSVProcessor {
+     }
+ 
+     // Parse CSV for JSON and Markdown formats only
++    logger.debug(
++      "[CSVProcessor] Parsing CSV for structured format conversion",
++      {
++        formatStyle,
++        maxRows,
++      },
++    );
++
+     const rows = await this.parseCSVString(csvString, maxRows);
+ 
+     // Extract metadata from parsed results
+@@ -145,13 +180,29 @@ export class CSVProcessor {
+         ? JSON.stringify(sampleRows, null, 2)
+         : "No data rows";
+ 
++    if (hasEmptyColumns) {
++      logger.warn("[CSVProcessor] CSV contains empty or blank column headers", {
++        columnNames,
++      });
++    }
++
++    if (rowCount === 0) {
++      logger.warn("[CSVProcessor] CSV file contains no data rows");
++    }
++
+     // Format parsed data
++    logger.debug(
++      `[CSVProcessor] Converting ${rowCount} rows to ${formatStyle} format`,
++    );
+     const formatted = this.formatForLLM(rows, formatStyle, includeHeaders);
+ 
+-    logger.info(
+-      `[CSVProcessor] ${formatStyle} format: ${rowCount} rows × ${columnCount} columns → ${formatted.length} chars`,
+-      { rowCount, columnCount, columns: columnNames, hasEmptyColumns },
+-    );
++    logger.info("[CSVProcessor] ✅ Processed CSV file", {
++      formatStyle,
++      rowCount,
++      columnCount,
++      outputLength: formatted.length,
++      hasEmptyColumns,
++    });
+ 
+     return {
+       type: "csv",
+@@ -187,6 +238,11 @@ export class CSVProcessor {
+     const clampedMaxRows = Math.max(1, Math.min(10000, maxRows));
+     const fs = await import("fs");
+ 
++    logger.debug("[CSVProcessor] Starting file parsing", {
++      filePath,
++      maxRows: clampedMaxRows,
++    });
++
+     // Read first 2 lines to detect metadata
+     const fileHandle = await fs.promises.open(filePath, "r");
+     const firstLines: string[] = [];
+@@ -211,6 +267,12 @@ export class CSVProcessor {
+     const hasMetadataLine = isMetadataLine(firstLines);
+     const skipLines = hasMetadataLine ? 1 : 0;
+ 
++    if (hasMetadataLine) {
++      logger.debug(
++        "[CSVProcessor] Detected metadata line in file, will skip first line",
++      );
++    }
++
+     return new Promise((resolve, reject) => {
+       const rows: unknown[] = [];
+       let count = 0;
+@@ -244,6 +306,9 @@ export class CSVProcessor {
+           }
+         })
+         .on("end", () => {
++          logger.debug(
++            `[CSVProcessor] File parsing complete: ${rows.length} rows parsed`,
++          );
+           resolve(rows);
+         })
+         .on("error", (error: Error) => {
+@@ -267,11 +332,20 @@ export class CSVProcessor {
+   ): Promise<unknown[]> {
+     const clampedMaxRows = Math.max(1, Math.min(10000, maxRows));
+ 
++    logger.debug("[CSVProcessor] Starting string parsing", {
++      inputLength: csvString.length,
++      maxRows: clampedMaxRows,
++    });
++
+     // Detect and skip metadata line
+     const lines = csvString.split("\n");
+     const hasMetadataLine = isMetadataLine(lines);
+     const csvData = hasMetadataLine ? lines.slice(1).join("\n") : csvString;
+ 
++    if (hasMetadataLine) {
++      logger.debug("[CSVProcessor] Detected metadata line in string, skipping");
++    }
++
+     return new Promise((resolve, reject) => {
+       const rows: unknown[] = [];
+       let count = 0;
+@@ -299,6 +373,9 @@ export class CSVProcessor {
+           }
+         })
+         .on("end", () => {
++          logger.debug(
++            `[CSVProcessor] String parsing complete: ${rows.length} rows parsed`,
++          );
+           resolve(rows);
+         })
+         .on("error", (error: Error) => {
+diff --git a/test/unit/utils/csvProcessor.test.ts b/test/unit/utils/csvProcessor.test.ts
+new file mode 100644
+index 0000000000..04597015ec
+--- /dev/null
++++ b/test/unit/utils/csvProcessor.test.ts
+@@ -0,0 +1,168 @@
++import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
++import { CSVProcessor } from "../../../src/lib/utils/csvProcessor.js";
++import { logger } from "../../../src/lib/utils/logger.js";
++
++// Mock the logger
++vi.mock("../../../src/lib/utils/logger.js", () => ({
++  logger: {
++    debug: vi.fn(),
++    info: vi.fn(),
++    warn: vi.fn(),
++    error: vi.fn(),
++  },
++}));
++
++describe("CSVProcessor", () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++  });
++
++  describe("process", () => {
++    it("should log debug when starting CSV processing", async () => {
++      const csvData = Buffer.from("name,age\nAlice,30\nBob,25");
++      await CSVProcessor.process(csvData, { formatStyle: "raw" });
++
++      expect(logger.debug).toHaveBeenCalledWith(
++        "[CSVProcessor] Starting CSV processing",
++        expect.objectContaining({
++          contentSize: expect.any(Number),
++          formatStyle: "raw",
++          maxRows: expect.any(Number),
++        }),
++      );
++    });
++
++    it("should log info on successful processing", async () => {
++      const csvData = Buffer.from("name,age\nAlice,30\nBob,25");
++      await CSVProcessor.process(csvData, { formatStyle: "raw" });
++
++      expect(logger.info).toHaveBeenCalledWith(
++        "[CSVProcessor] ✅ Processed CSV file",
++        expect.objectContaining({
++          formatStyle: "raw",
++          rowCount: 2,
++        }),
++      );
++    });
++
++    it("should log warn when CSV data is truncated", async () => {
++      const csvData = Buffer.from(
++        "name,age\nAlice,30\nBob,25\nCharlie,35\nDiana,40",
++      );
++      await CSVProcessor.process(csvData, { formatStyle: "raw", maxRows: 2 });
++
++      expect(logger.warn).toHaveBeenCalledWith(
++        expect.stringContaining("CSV data truncated"),
++      );
++    });
++
++    it("should log debug when metadata line is detected", async () => {
++      const csvData = Buffer.from("SEP=,\nname,age\nAlice,30\nBob,25");
++      await CSVProcessor.process(csvData, { formatStyle: "raw" });
++
++      expect(logger.debug).toHaveBeenCalledWith(
++        "[CSVProcessor] Detected metadata line, skipping first line",
++      );
++    });
++
++    it("should not warn when CSV is not truncated", async () => {
++      const csvData = Buffer.from("name,age\nAlice,30\nBob,25");
++      await CSVProcessor.process(csvData, { formatStyle: "raw", maxRows: 100 });
++
++      expect(logger.warn).not.toHaveBeenCalledWith(
++        expect.stringContaining("truncated"),
++      );
++    });
++
++    describe("JSON/Markdown format logging", () => {
++      it("should log debug when converting to JSON format", async () => {
++        const csvData = Buffer.from("name,age\nAlice,30\nBob,25");
++        await CSVProcessor.process(csvData, { formatStyle: "json" });
++
++        expect(logger.debug).toHaveBeenCalledWith(
++          "[CSVProcessor] Parsing CSV for structured format conversion",
++          expect.objectContaining({
++            formatStyle: "json",
++          }),
++        );
++      });
++
++      it("should log warn when CSV has empty column headers", async () => {
++        const csvData = Buffer.from("name,,city\nAlice,30,NYC\nBob,25,LA");
++        await CSVProcessor.process(csvData, { formatStyle: "json" });
++
++        expect(logger.warn).toHaveBeenCalledWith(
++          "[CSVProcessor] CSV contains empty or blank column headers",
++          expect.objectContaining({
++            columnNames: expect.any(Array),
++          }),
++        );
++      });
++
++      it("should log warn when CSV has no data rows", async () => {
++        const csvData = Buffer.from("name,age,city");
++        await CSVProcessor.process(csvData, { formatStyle: "json" });
++
++        expect(logger.warn).toHaveBeenCalledWith(
++          "[CSVProcessor] CSV file contains no data rows",
++        );
++      });
++
++      it("should log info with format details on completion", async () => {
++        const csvData = Buffer.from("name,age\nAlice,30\nBob,25");
++        await CSVProcessor.process(csvData, { formatStyle: "json" });
++
++        expect(logger.info).toHaveBeenCalledWith(
++          "[CSVProcessor] ✅ Processed CSV file",
++          expect.objectContaining({
++            formatStyle: "json",
++            rowCount: 2,
++            columnCount: 2,
++          }),
++        );
++      });
++    });
++  });
++
++  describe("parseCSVString", () => {
++    it("should log debug when starting string parsing", async () => {
++      const csvString = "name,age\nAlice,30\nBob,25";
++      await CSVProcessor.parseCSVString(csvString);
++
++      expect(logger.debug).toHaveBeenCalledWith(
++        "[CSVProcessor] Starting string parsing",
++        expect.objectContaining({
++          inputLength: csvString.length,
++          maxRows: expect.any(Number),
++        }),
++      );
++    });
++
++    it("should log debug when parsing is complete", async () => {
++      const csvString = "name,age\nAlice,30\nBob,25";
++      await CSVProcessor.parseCSVString(csvString);
++
++      expect(logger.debug).toHaveBeenCalledWith(
++        expect.stringContaining("String parsing complete"),
++      );
++    });
++
++    it("should log debug when row limit is reached", async () => {
++      const csvString = "name,age\nAlice,30\nBob,25\nCharlie,35\nDiana,40";
++      await CSVProcessor.parseCSVString(csvString, 2);
++
++      expect(logger.debug).toHaveBeenCalledWith(
++        expect.stringContaining("Reached row limit"),
++      );
++    });
++
++    it("should log debug when metadata line is detected in string", async () => {
++      const csvString = "SEP=,\nname,age\nAlice,30\nBob,25";
++      await CSVProcessor.parseCSVString(csvString);
++
++      expect(logger.debug).toHaveBeenCalledWith(
++        "[CSVProcessor] Detected metadata line in string, skipping",
++      );
++    });
++  });
++});

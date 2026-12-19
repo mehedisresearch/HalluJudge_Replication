@@ -1,0 +1,1 @@
+Judge only against the code diff shown. Answer with JSON only: {"score": <0-4>, "explanation": "<one or two sentences>"}

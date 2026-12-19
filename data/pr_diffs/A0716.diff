@@ -1,0 +1,119 @@
+diff --git a/.github/workflows/e2e.yml b/.github/workflows/e2e.yml
+new file mode 100644
+index 00000000..55bc5dd4
+--- /dev/null
++++ b/.github/workflows/e2e.yml
+@@ -0,0 +1,32 @@
++name: E2E Tests
++on:
++  push:
++    branches:
++      - main
++      - canary
++  pull_request:
++permissions:
++  contents: read
++  pull-requests: read
++concurrency:
++  group: ${{ github.workflow }}-${{ github.ref }}
++  cancel-in-progress: true
++jobs:
++  e2e:
++    runs-on: buildjet-4vcpu-ubuntu-2204
++    container:
++      image: node:24-slim
++      # credentials:
++      #   username: ${{ vars.DOCKER_HUB_USERNAME || '' }}
++      #   password: ${{ secrets.DOCKER_HUB_API_KEY || '' }}
++    steps:
++      - name: Checkout
++        uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
++      - name: pnpm setup
++        uses: pnpm/action-setup@9b5745cdf0a2e8c2620f0746130f809adb911c19
++      - name: Install packages
++        run: pnpm install
++      - name: Run build
++        run: pnpm build
++      - name: Run E2E Tests
++        run: pnpm test:e2e
+diff --git a/integrations/integrations.spec.ts b/e2e/e2e.spec.ts
+similarity index 98%
+rename from integrations/integrations.spec.ts
+rename to e2e/e2e.spec.ts
+index c05a8528..6d6c1336 100644
+--- a/integrations/integrations.spec.ts
++++ b/e2e/e2e.spec.ts
+@@ -3,7 +3,7 @@ import fs from 'node:fs';
+ import os from 'node:os';
+ import path from 'node:path';
+ 
+-describe('integrations', () => {
++describe('e2e', () => {
+   const sdkPath = path.resolve(__dirname, '..');
+ 
+   beforeAll(() => {
+diff --git a/integrations/esbuild/.gitignore b/e2e/esbuild/.gitignore
+similarity index 100%
+rename from integrations/esbuild/.gitignore
+rename to e2e/esbuild/.gitignore
+diff --git a/integrations/esbuild/index.ts b/e2e/esbuild/index.ts
+similarity index 100%
+rename from integrations/esbuild/index.ts
+rename to e2e/esbuild/index.ts
+diff --git a/integrations/esbuild/package.json b/e2e/esbuild/package.json
+similarity index 100%
+rename from integrations/esbuild/package.json
+rename to e2e/esbuild/package.json
+diff --git a/integrations/nextjs/.gitignore b/e2e/nextjs/.gitignore
+similarity index 100%
+rename from integrations/nextjs/.gitignore
+rename to e2e/nextjs/.gitignore
+diff --git a/integrations/nextjs/app/route.js b/e2e/nextjs/app/route.js
+similarity index 100%
+rename from integrations/nextjs/app/route.js
+rename to e2e/nextjs/app/route.js
+diff --git a/integrations/nextjs/next.config.js b/e2e/nextjs/next.config.js
+similarity index 100%
+rename from integrations/nextjs/next.config.js
+rename to e2e/nextjs/next.config.js
+diff --git a/integrations/nextjs/package.json b/e2e/nextjs/package.json
+similarity index 100%
+rename from integrations/nextjs/package.json
+rename to e2e/nextjs/package.json
+diff --git a/package.json b/package.json
+index 1613cc1c..bca90878 100644
+--- a/package.json
++++ b/package.json
+@@ -31,15 +31,15 @@
+   },
+   "scripts": {
+     "build": "tsdown src/index.ts --format esm,cjs --dts",
+-    "integration:nextjs": "cd ./integrations/nextjs && next build --turbopack",
++    "integration:nextjs": "cd ./e2e/nextjs && next build --turbopack",
+     "lint": "biome check .",
+     "lint:fix": "biome check . --write",
+     "prepublishOnly": "pnpm run build",
+-    "test": "vitest run",
+-    "test:dev": "cross-env TEST_MODE=dev vitest run",
+-    "test:integrations": "vitest run integrations",
+-    "test:record": "rimraf --glob \"**/__recordings__\" && cross-env TEST_MODE=record vitest run",
+-    "test:watch": "vitest",
++    "test": "vitest run --exclude e2e",
++    "test:dev": "cross-env TEST_MODE=dev vitest run --exclude e2e",
++    "test:e2e": "vitest run e2e",
++    "test:record": "rimraf --glob \"**/__recordings__\" && cross-env TEST_MODE=record vitest run --exclude e2e",
++    "test:watch": "vitest --exclude e2e",
+     "typecheck": "tsc --noEmit"
+   },
+   "repository": {
+diff --git a/tsconfig.json b/tsconfig.json
+index bd5290f8..ae391e4d 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -18,5 +18,5 @@
+     "target": "es2017",
+     "types": ["vitest/globals"]
+   },
+-  "include": ["src", "integrations"]
++  "include": ["src", "e2e"]
+ }

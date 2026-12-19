@@ -1,0 +1,461 @@
+diff --git a/src/cli/ask.rs b/src/cli/ask.rs
+index 9851f33a45..aa9dcaf3ec 100644
+--- a/src/cli/ask.rs
++++ b/src/cli/ask.rs
+@@ -1,13 +1,13 @@
+ use anyhow::{Context, Result};
+ use console::style;
++use futures::StreamExt;
++use std::io::{self, Write};
+ use vtcode_core::{
+     config::types::AgentConfig as CoreAgentConfig,
+     llm::{
+-        factory::create_provider_with_config,
+-        make_client,
+-        provider::{LLMRequest, Message, ToolChoice},
++        factory::{create_provider_for_model, create_provider_with_config},
++        provider::{LLMRequest, LLMStreamEvent, Message, ToolChoice},
+     },
+-    models::ModelId,
+ };
+ 
+ /// Handle the ask command - single prompt, no tools
+@@ -21,42 +21,64 @@ pub async fn handle_ask_command(config: &CoreAgentConfig, prompt: &str) -> Resul
+     println!("Model: {}", &config.model);
+     println!();
+ 
+-    if config.provider.trim().eq_ignore_ascii_case("openrouter") {
+-        let provider = create_provider_with_config(
+-            "openrouter",
++    let provider = match create_provider_for_model(&config.model, config.api_key.clone()) {
++        Ok(provider) => provider,
++        Err(_) => create_provider_with_config(
++            &config.provider,
+             Some(config.api_key.clone()),
+             None,
+             Some(config.model.clone()),
+         )
+-        .context("Failed to initialize OpenRouter provider")?;
+-
+-        let request = LLMRequest {
+-            messages: vec![Message::user(prompt.to_string())],
+-            system_prompt: None,
+-            tools: None,
+-            model: config.model.clone(),
+-            max_tokens: None,
+-            temperature: None,
+-            stream: false,
+-            tool_choice: Some(ToolChoice::none()),
+-            parallel_tool_calls: None,
+-            parallel_tool_config: None,
+-            reasoning_effort: None,
+-        };
+-
+-        let response = provider
+-            .generate(request)
+-            .await
+-            .context("OpenRouter request failed")?;
+-        println!("{}", response.content.unwrap_or_default());
+-        return Ok(());
+-    }
++        .context("Failed to initialize provider for ask command")?,
++    };
++
++    let request = LLMRequest {
++        messages: vec![Message::user(prompt.to_string())],
++        system_prompt: None,
++        tools: None,
++        model: config.model.clone(),
++        max_tokens: None,
++        temperature: None,
++        stream: true,
++        tool_choice: Some(ToolChoice::none()),
++        parallel_tool_calls: None,
++        parallel_tool_config: None,
++        reasoning_effort: None,
++    };
++
++    let mut stream = provider
++        .stream(request)
++        .await
++        .context("Streaming completion failed")?;
+ 
+-    let model_id: ModelId = config.model.parse()?;
++    let mut printed_any = false;
++    let mut final_response = None;
+ 
+-    let mut client = make_client(config.api_key.clone(), model_id);
+-    let resp = client.generate(prompt).await?;
+-    println!("{}", resp.content);
++    while let Some(event) = stream.next().await {
++        match event? {
++            LLMStreamEvent::Token { delta } => {
++                print!("{}", delta);
++                io::stdout().flush().ok();
++                printed_any = true;
++            }
++            LLMStreamEvent::Completed { response } => {
++                final_response = Some(response);
++            }
++        }
++    }
++
++    if let Some(response) = final_response {
++        match (printed_any, response.content) {
++            (false, Some(content)) => println!("{}", content),
++            (true, Some(content)) => {
++                if !content.ends_with('\n') {
++                    println!();
++                }
++            }
++            (true, None) => println!(),
++            (false, None) => {}
++        }
++    }
+ 
+     Ok(())
+ }
+diff --git a/vtcode-core/Cargo.toml b/vtcode-core/Cargo.toml
+index cfe2b38fbe..d1f657a715 100644
+--- a/vtcode-core/Cargo.toml
++++ b/vtcode-core/Cargo.toml
+@@ -28,6 +28,7 @@ tokio = { version = "1.37", features = [
+ ] }
+ tokio-stream = { version = "0.1", features = ["io-util"] }
+ futures = "0.3"
++async-stream = "0.3"
+ walkdir = "2.5"
+ glob = "0.3"
+ thiserror = "1.0"
+diff --git a/vtcode-core/src/llm/mod.rs b/vtcode-core/src/llm/mod.rs
+index e0a70ba255..64dada918a 100644
+--- a/vtcode-core/src/llm/mod.rs
++++ b/vtcode-core/src/llm/mod.rs
+@@ -173,5 +173,6 @@ mod error_display_test;
+ // Re-export main types for backward compatibility
+ pub use client::{AnyClient, make_client};
+ pub use factory::{create_provider_with_config, get_factory};
++pub use provider::{LLMStream, LLMStreamEvent};
+ pub use providers::{AnthropicProvider, GeminiProvider, OpenAIProvider};
+ pub use types::{BackendKind, LLMError, LLMResponse};
+diff --git a/vtcode-core/src/llm/provider.rs b/vtcode-core/src/llm/provider.rs
+index 01f1fd7eb4..779e294326 100644
+--- a/vtcode-core/src/llm/provider.rs
++++ b/vtcode-core/src/llm/provider.rs
+@@ -46,9 +46,11 @@
+ //! tool_response.validate_for_provider("openai").unwrap();
+ //! ```
+ 
++use async_stream::try_stream;
+ use async_trait::async_trait;
+ use serde::{Deserialize, Serialize};
+ use serde_json::{Value, json};
++use std::pin::Pin;
+ 
+ /// Universal LLM request structure
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+@@ -649,6 +651,14 @@ pub enum FinishReason {
+     Error(String),
+ }
+ 
++#[derive(Debug, Clone)]
++pub enum LLMStreamEvent {
++    Token { delta: String },
++    Completed { response: LLMResponse },
++}
++
++pub type LLMStream = Pin<Box<dyn futures::Stream<Item = Result<LLMStreamEvent, LLMError>> + Send>>;
++
+ /// Universal LLM provider trait
+ #[async_trait]
+ pub trait LLMProvider: Send + Sync {
+@@ -659,13 +669,13 @@ pub trait LLMProvider: Send + Sync {
+     async fn generate(&self, request: LLMRequest) -> Result<LLMResponse, LLMError>;
+ 
+     /// Stream completion (optional)
+-    async fn stream(
+-        &self,
+-        request: LLMRequest,
+-    ) -> Result<Box<dyn futures::Stream<Item = LLMResponse> + Unpin + Send>, LLMError> {
++    async fn stream(&self, request: LLMRequest) -> Result<LLMStream, LLMError> {
+         // Default implementation falls back to non-streaming
+         let response = self.generate(request).await?;
+-        Ok(Box::new(futures::stream::once(async { response }).boxed()))
++        let stream = try_stream! {
++            yield LLMStreamEvent::Completed { response };
++        };
++        Ok(Box::pin(stream))
+     }
+ 
+     /// Get supported models
+@@ -701,5 +711,3 @@ impl From<LLMError> for crate::llm::types::LLMError {
+         }
+     }
+ }
+-
+-use futures::StreamExt;
+diff --git a/vtcode-core/src/llm/providers/gemini.rs b/vtcode-core/src/llm/providers/gemini.rs
+index dc4b8c45d0..a430084f7d 100644
+--- a/vtcode-core/src/llm/providers/gemini.rs
++++ b/vtcode-core/src/llm/providers/gemini.rs
+@@ -3,21 +3,24 @@ use crate::gemini::function_calling::{
+     FunctionCall as GeminiFunctionCall, FunctionCallingConfig, FunctionResponse,
+ };
+ use crate::gemini::models::SystemInstruction;
++use crate::gemini::streaming::{StreamingError, StreamingProcessor, StreamingResponse};
+ use crate::gemini::{
+-    Content, FunctionDeclaration, GenerateContentRequest, GenerateContentResponse, Part, Tool,
+-    ToolConfig,
++    Candidate, Content, FunctionDeclaration, GenerateContentRequest, GenerateContentResponse, Part,
++    Tool, ToolConfig,
+ };
+ use crate::llm::client::LLMClient;
+ use crate::llm::error_display;
+ use crate::llm::provider::{
+-    FinishReason, FunctionCall, LLMError, LLMProvider, LLMRequest, LLMResponse, Message,
+-    MessageRole, ToolCall, ToolChoice,
++    FinishReason, FunctionCall, LLMError, LLMProvider, LLMRequest, LLMResponse, LLMStream,
++    LLMStreamEvent, Message, MessageRole, ToolCall, ToolChoice,
+ };
+ use crate::llm::types as llm_types;
++use async_stream::try_stream;
+ use async_trait::async_trait;
+ use reqwest::Client as HttpClient;
+ use serde_json::{Map, Value, json};
+ use std::collections::HashMap;
++use tokio::sync::mpsc;
+ 
+ pub struct GeminiProvider {
+     api_key: String,
+@@ -112,7 +115,111 @@ impl LLMProvider for GeminiProvider {
+             LLMError::Provider(formatted_error)
+         })?;
+ 
+-        self.convert_from_gemini_response(gemini_response)
++        Self::convert_from_gemini_response(gemini_response)
++    }
++
++    async fn stream(&self, request: LLMRequest) -> Result<LLMStream, LLMError> {
++        let gemini_request = self.convert_to_gemini_request(&request)?;
++
++        let url = format!(
++            "{}/models/{}:streamGenerateContent?key={}",
++            self.base_url, request.model, self.api_key
++        );
++
++        let response = self
++            .http_client
++            .post(&url)
++            .json(&gemini_request)
++            .send()
++            .await
++            .map_err(|e| {
++                let formatted_error =
++                    error_display::format_llm_error("Gemini", &format!("Network error: {}", e));
++                LLMError::Network(formatted_error)
++            })?;
++
++        if !response.status().is_success() {
++            let status = response.status();
++            let error_text = response.text().await.unwrap_or_default();
++
++            if status.as_u16() == 401 || status.as_u16() == 403 {
++                let formatted_error = error_display::format_llm_error(
++                    "Gemini",
++                    &format!("HTTP {}: {}", status, error_text),
++                );
++                return Err(LLMError::Authentication(formatted_error));
++            }
++
++            if status.as_u16() == 429
++                || error_text.contains("insufficient_quota")
++                || error_text.contains("quota")
++                || error_text.contains("rate limit")
++            {
++                return Err(LLMError::RateLimit);
++            }
++
++            let formatted_error = error_display::format_llm_error(
++                "Gemini",
++                &format!("HTTP {}: {}", status, error_text),
++            );
++            return Err(LLMError::Provider(formatted_error));
++        }
++
++        let (event_tx, event_rx) = mpsc::unbounded_channel::<Result<LLMStreamEvent, LLMError>>();
++        let completion_sender = event_tx.clone();
++
++        tokio::spawn(async move {
++            let mut processor = StreamingProcessor::new();
++            let token_sender = completion_sender.clone();
++            let mut on_chunk = move |chunk: &str| -> Result<(), StreamingError> {
++                if chunk.is_empty() {
++                    return Ok(());
++                }
++
++                token_sender
++                    .send(Ok(LLMStreamEvent::Token {
++                        delta: chunk.to_string(),
++                    }))
++                    .map_err(|_| StreamingError::StreamingError {
++                        message: "Streaming consumer dropped".to_string(),
++                        partial_content: Some(chunk.to_string()),
++                    })?;
++                Ok(())
++            };
++
++            let result = processor.process_stream(response, &mut on_chunk).await;
++            match result {
++                Ok(streaming_response) => {
++                    match Self::convert_from_streaming_response(streaming_response) {
++                        Ok(final_response) => {
++                            let _ = completion_sender.send(Ok(LLMStreamEvent::Completed {
++                                response: final_response,
++                            }));
++                        }
++                        Err(err) => {
++                            let _ = completion_sender.send(Err(err));
++                        }
++                    }
++                }
++                Err(error) => {
++                    let mapped = Self::map_streaming_error(error);
++                    let _ = completion_sender.send(Err(mapped));
++                }
++            }
++        });
++
++        drop(event_tx);
++
++        let stream = {
++            let mut receiver = event_rx;
++            try_stream! {
++                while let Some(event) = receiver.recv().await {
++                    yield event?;
++                }
++            }
++        };
++
++        Ok(Box::pin(stream))
+     }
+ 
+     fn supported_models(&self) -> Vec<String> {
+@@ -304,7 +411,6 @@ impl GeminiProvider {
+     }
+ 
+     fn convert_from_gemini_response(
+-        &self,
+         response: GenerateContentResponse,
+     ) -> Result<LLMResponse, LLMError> {
+         let mut candidates = response.candidates.into_iter();
+@@ -384,6 +490,92 @@ impl GeminiProvider {
+             reasoning: None,
+         })
+     }
++
++    fn convert_from_streaming_response(
++        response: StreamingResponse,
++    ) -> Result<LLMResponse, LLMError> {
++        let converted_candidates: Vec<Candidate> = response
++            .candidates
++            .into_iter()
++            .map(|candidate| Candidate {
++                content: candidate.content,
++                finish_reason: candidate.finish_reason,
++            })
++            .collect();
++
++        let converted = GenerateContentResponse {
++            candidates: converted_candidates,
++            prompt_feedback: None,
++            usage_metadata: response.usage_metadata,
++        };
++
++        Self::convert_from_gemini_response(converted)
++    }
++
++    fn map_streaming_error(error: StreamingError) -> LLMError {
++        match error {
++            StreamingError::NetworkError { message, .. } => {
++                let formatted = error_display::format_llm_error(
++                    "Gemini",
++                    &format!("Network error: {}", message),
++                );
++                LLMError::Network(formatted)
++            }
++            StreamingError::ApiError {
++                status_code,
++                message,
++                ..
++            } => {
++                if status_code == 401 || status_code == 403 {
++                    let formatted = error_display::format_llm_error(
++                        "Gemini",
++                        &format!("HTTP {}: {}", status_code, message),
++                    );
++                    LLMError::Authentication(formatted)
++                } else if status_code == 429 {
++                    LLMError::RateLimit
++                } else {
++                    let formatted = error_display::format_llm_error(
++                        "Gemini",
++                        &format!("API error ({}): {}", status_code, message),
++                    );
++                    LLMError::Provider(formatted)
++                }
++            }
++            StreamingError::ParseError { message, .. } => {
++                let formatted =
++                    error_display::format_llm_error("Gemini", &format!("Parse error: {}", message));
++                LLMError::Provider(formatted)
++            }
++            StreamingError::TimeoutError {
++                operation,
++                duration,
++            } => {
++                let formatted = error_display::format_llm_error(
++                    "Gemini",
++                    &format!(
++                        "Streaming timeout during {} after {:?}",
++                        operation, duration
++                    ),
++                );
++                LLMError::Network(formatted)
++            }
++            StreamingError::ContentError { message } => {
++                let formatted = error_display::format_llm_error(
++                    "Gemini",
++                    &format!("Content error: {}", message),
++                );
++                LLMError::Provider(formatted)
++            }
++            StreamingError::StreamingError { message, .. } => {
++                let formatted = error_display::format_llm_error(
++                    "Gemini",
++                    &format!("Streaming error: {}", message),
++                );
++                LLMError::Provider(formatted)
++            }
++        }
++    }
+ }
+ 
+ #[async_trait]
+@@ -661,7 +853,6 @@ mod tests {
+ 
+     #[test]
+     fn convert_from_gemini_response_extracts_tool_calls() {
+-        let provider = GeminiProvider::new("test-key".to_string());
+         let response = GenerateContentResponse {
+             candidates: vec![crate::gemini::Candidate {
+                 content: Content {
+@@ -685,8 +876,7 @@ mod tests {
+             usage_metadata: None,
+         };
+ 
+-        let llm_response = provider
+-            .convert_from_gemini_response(response)
++        let llm_response = GeminiProvider::convert_from_gemini_response(response)
+             .expect("conversion should succeed");
+ 
+         assert_eq!(llm_response.content.as_deref(), Some("Here you go"));

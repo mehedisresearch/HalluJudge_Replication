@@ -1,0 +1,2581 @@
+===== ITEM A0005 =====
+FILE: infra/terraform/modules/tunnel/ssh_tunnel.sh
+COMMENT IS ON: line 8, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/infra/terraform/modules/tunnel/ssh_tunnel.sh b/infra/terraform/modules/tunnel/ssh_tunnel.sh
+index b2fde86606f..390fb55c75d 100755
+--- a/infra/terraform/modules/tunnel/ssh_tunnel.sh
++++ b/infra/terraform/modules/tunnel/ssh_tunnel.sh
+@@ -6,7 +6,7 @@ TUNNEL_DEBUG=0
+ 
+ input="$(< /dev/stdin)"
+ 
+-if [ -n "$TUNNEL_DEBUG" ] ; then
++if [ "${TUNNEL_DEBUG:-0}" -ne 0 ]; then
+   exec 2>/tmp/tunnel_logs
+   set -x
+   env >&2
+
+REVIEW COMMENT:
+The explicit numeric comparison correctly fixes the debug flag bug. For future maintainability, consider adding an inline comment explaining the default fallback and the numeric check rationale.
+```suggestion
+
+# Check if debugging is enabled. The fallback `${TUNNEL_DEBUG:-0}` ensures a default value of 0
+# if `TUNNEL_DEBUG` is unset. A non-zero value enables debugging.
+```
+===== END A0005 =====
+
+===== ITEM A0006 =====
+FILE: packages/giselle-engine/src/core/generations/utils.ts
+COMMENT IS ON: line 226, RIGHT (new code) side
+PR DIFF (125 lines, all files):
+diff --git a/packages/giselle-engine/src/core/generations/utils.ts b/packages/giselle-engine/src/core/generations/utils.ts
+index 571e291203..9b857a3f4a 100644
+--- a/packages/giselle-engine/src/core/generations/utils.ts
++++ b/packages/giselle-engine/src/core/generations/utils.ts
+@@ -198,13 +198,48 @@ async function buildGenerationMessageForTextGeneration(
+ 					contextNode.content,
+ 					fileResolver,
+ 				);
+-				userMessage = userMessage.replace(
+-					replaceKeyword,
+-					getFilesDescription(attachedFiles.length, fileContents.length),
+-				);
++				switch (llmProvider) {
++					case "anthropic":
++					case "openai":
++					case "perplexity":
++						userMessage = userMessage.replace(
++							replaceKeyword,
++							fileContents
++								.map((fileContent) => {
++									console.log(fileContent);
++									if (fileContent.type !== "file") {
++										return null;
++									}
++									if (
++										!(
++											fileContent.data instanceof Uint8Array ||
++											fileContent.data instanceof ArrayBuffer
++										)
++									) {
++										console.log("?>?>");
++										return null;
++									}
++									const text = new TextDecoder().decode(fileContent.data);
++									return `<WebPage name=${fileContent.filename}>${text}</WebPage>`;
++								})
++								.filter((data): data is string => data !== null)
++								.join(),
++						);
++						break;
++					case "google":
++						userMessage = userMessage.replace(
++							replaceKeyword,
++							getFilesDescription(attachedFiles.length, fileContents.length),
++						);
+ 
+-				attachedFiles.push(...fileContents);
+-				attachedFileNodeIds.push(contextNode.id);
++						attachedFiles.push(...fileContents);
++						attachedFileNodeIds.push(contextNode.id);
++						break;
++					default: {
++						const _exhaustiveCheck: never = llmProvider;
++						throw new Error(`Unhandled type: ${_exhaustiveCheck}`);
++					}
++				}
+ 				break;
+ 			}
+ 
+@@ -226,55 +261,18 @@ async function buildGenerationMessageForTextGeneration(
+ 			}
+ 		}
+ 	}
+-
+-	switch (llmProvider) {
+-		case "openai": {
+-			return [
+-				{
+-					role: "user",
+-					content: [
+-						...attachedFiles,
+-						{
+-							type: "text",
+-							text: userMessage,
+-						},
+-					],
+-				},
+-			];
+-		}
+-		case "anthropic":
+-		case "google": {
+-			return [
+-				{
+-					role: "user",
+-					content: [
+-						...attachedFiles,
+-						{
+-							type: "text",
+-							text: userMessage,
+-						},
+-					],
+-				},
+-			];
+-		}
+-		case "perplexity": {
+-			return [
++	return [
++		{
++			role: "user",
++			content: [
++				...attachedFiles,
+ 				{
+-					role: "user",
+-					content: [
+-						{
+-							type: "text",
+-							text: userMessage,
+-						},
+-					],
++					type: "text",
++					text: userMessage,
+ 				},
+-			];
+-		}
+-		default: {
+-			const _exhaustiveCheck: never = llmProvider;
+-			throw new Error(`Unhandled provider: ${_exhaustiveCheck}`);
+-		}
+-	}
++			],
++		},
++	];
+ }
+ 
+ function getOrdinal(n: number): string {
+
+REVIEW COMMENT:
+Using `.join()` without a separator will insert commas between each `<WebPage>` fragment. Use `.join('')` to concatenate them without extra characters.
+```suggestion
+								.join(''),
+```
+===== END A0006 =====
+
+===== ITEM A0007 =====
+FILE: packages/giselle-engine/src/core/generations/utils.ts
+COMMENT IS ON: line 223, RIGHT (new code) side
+PR DIFF (125 lines, all files):
+diff --git a/packages/giselle-engine/src/core/generations/utils.ts b/packages/giselle-engine/src/core/generations/utils.ts
+index 571e291203..9b857a3f4a 100644
+--- a/packages/giselle-engine/src/core/generations/utils.ts
++++ b/packages/giselle-engine/src/core/generations/utils.ts
+@@ -198,13 +198,48 @@ async function buildGenerationMessageForTextGeneration(
+ 					contextNode.content,
+ 					fileResolver,
+ 				);
+-				userMessage = userMessage.replace(
+-					replaceKeyword,
+-					getFilesDescription(attachedFiles.length, fileContents.length),
+-				);
++				switch (llmProvider) {
++					case "anthropic":
++					case "openai":
++					case "perplexity":
++						userMessage = userMessage.replace(
++							replaceKeyword,
++							fileContents
++								.map((fileContent) => {
++									console.log(fileContent);
++									if (fileContent.type !== "file") {
++										return null;
++									}
++									if (
++										!(
++											fileContent.data instanceof Uint8Array ||
++											fileContent.data instanceof ArrayBuffer
++										)
++									) {
++										console.log("?>?>");
++										return null;
++									}
++									const text = new TextDecoder().decode(fileContent.data);
++									return `<WebPage name=${fileContent.filename}>${text}</WebPage>`;
++								})
++								.filter((data): data is string => data !== null)
++								.join(),
++						);
++						break;
++					case "google":
++						userMessage = userMessage.replace(
++							replaceKeyword,
++							getFilesDescription(attachedFiles.length, fileContents.length),
++						);
+ 
+-				attachedFiles.push(...fileContents);
+-				attachedFileNodeIds.push(contextNode.id);
++						attachedFiles.push(...fileContents);
++						attachedFileNodeIds.push(contextNode.id);
++						break;
++					default: {
++						const _exhaustiveCheck: never = llmProvider;
++						throw new Error(`Unhandled type: ${_exhaustiveCheck}`);
++					}
++				}
+ 				break;
+ 			}
+ 
+@@ -226,55 +261,18 @@ async function buildGenerationMessageForTextGeneration(
+ 			}
+ 		}
+ 	}
+-
+-	switch (llmProvider) {
+-		case "openai": {
+-			return [
+-				{
+-					role: "user",
+-					content: [
+-						...attachedFiles,
+-						{
+-							type: "text",
+-							text: userMessage,
+-						},
+-					],
+-				},
+-			];
+-		}
+-		case "anthropic":
+-		case "google": {
+-			return [
+-				{
+-					role: "user",
+-					content: [
+-						...attachedFiles,
+-						{
+-							type: "text",
+-							text: userMessage,
+-						},
+-					],
+-				},
+-			];
+-		}
+-		case "perplexity": {
+-			return [
++	return [
++		{
++			role: "user",
++			content: [
++				...attachedFiles,
+ 				{
+-					role: "user",
+-					content: [
+-						{
+-							type: "text",
+-							text: userMessage,
+-						},
+-					],
++					type: "text",
++					text: userMessage,
+ 				},
+-			];
+-		}
+-		default: {
+-			const _exhaustiveCheck: never = llmProvider;
+-			throw new Error(`Unhandled provider: ${_exhaustiveCheck}`);
+-		}
+-	}
++			],
++		},
++	];
+ }
+ 
+ function getOrdinal(n: number): string {
+
+REVIEW COMMENT:
+Wrap the `name` attribute value in quotes and escape special characters to generate valid XML and prevent injection, e.g., `<WebPage name="${escapeXml(fileContent.filename)}">`.
+```suggestion
+									return `<WebPage name="${escapeXml(fileContent.filename)}">${text}</WebPage>`;
+```
+===== END A0007 =====
+
+===== ITEM A0010 =====
+FILE: test/release-branch-test.sh
+COMMENT IS ON: line 1, RIGHT (new code) side
+PR DIFF (87 lines, all files):
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 9438425f0..782df23f7 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -24,6 +24,24 @@ jobs:
+         with:
+           fetch-depth: 0
+ 
++      - name: Create release branch
++        run: |
++          # Extract version from tag (e.g., v0.11.0 -> 0.11)
++          VERSION=$(echo "${{ github.ref }}" | sed 's/refs\/tags\/v//' | \
++            sed 's/\.[0-9]*$//')
++          BRANCH_NAME="release-${VERSION}"
++          
++          # Check if release branch already exists
++          if git show-ref --verify --quiet \
++            "refs/remotes/origin/${BRANCH_NAME}"; then
++            echo "Release branch ${BRANCH_NAME} already exists, skipping"
++          else
++            echo "Creating release branch ${BRANCH_NAME}"
++            git checkout -b "${BRANCH_NAME}"
++            git push origin "${BRANCH_NAME}"
++            echo "Created and pushed release branch ${BRANCH_NAME}"
++          fi
++
+       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+         with:
+           go-version: "1.24"
+diff --git a/test/release-branch-test.sh b/test/release-branch-test.sh
+new file mode 100755
+index 000000000..fafc7d66c
+--- /dev/null
++++ b/test/release-branch-test.sh
+@@ -0,0 +1,39 @@
++#!/bin/bash
++
++# Test script for release branch creation logic
++# This can be run locally to validate the version extraction logic
++
++test_version_extraction() {
++    local tag="$1"
++    local expected="$2"
++    
++    # Same logic as in the workflow
++    VERSION=$(echo "$tag" | sed 's/refs\/tags\/v//' | sed 's/\.[0-9]*$//')
++    BRANCH_NAME="release-${VERSION}"
++    
++    if [ "$VERSION" = "$expected" ]; then
++        echo "✓ PASS: $tag -> $VERSION (branch: $BRANCH_NAME)"
++        return 0
++    else
++        echo "✗ FAIL: $tag -> $VERSION (expected: $expected)"
++        return 1
++    fi
++}
++
++echo "Testing version extraction logic for release branch creation"
++echo "==========================================================="
++
++# Test all version patterns
++test_version_extraction "refs/tags/v0.11.0" "0.11"
++test_version_extraction "refs/tags/v0.10.0" "0.10"
++test_version_extraction "refs/tags/v0.9.0" "0.9"
++test_version_extraction "refs/tags/v0.8.0" "0.8"
++test_version_extraction "refs/tags/v0.7.0" "0.7"
++test_version_extraction "refs/tags/v0.6.2" "0.6"
++test_version_extraction "refs/tags/v0.6.1" "0.6"
++test_version_extraction "refs/tags/v0.6.0" "0.6"
++test_version_extraction "refs/tags/v0.5.1" "0.5"
++test_version_extraction "refs/tags/v0.5.0" "0.5"
++
++echo "==========================================================="
++echo "All tests passed! Version extraction logic is working correctly."
+\ No newline at end of file
+diff --git a/website/docs/release.md b/website/docs/release.md
+index 868130be8..7b47174ab 100644
+--- a/website/docs/release.md
++++ b/website/docs/release.md
+@@ -52,6 +52,7 @@ Copacetic uses [GoReleaser](https://goreleaser.com/) for automating releases.
+ 
+ 3. **Publishing**
+    - GoReleaser will automatically create a new release.
++   - **Release branches are automatically created** during the release process. When a tag is pushed, the GitHub workflow automatically creates a corresponding release branch (e.g., `release-0.11` for tag `v0.11.0`) if it doesn't already exist.
+    - Review and edit the release at: [GitHub Releases](https://github.com/project-copacetic/copacetic/releases)
+    - Review the respective copa-action image at: [GitHub Container Registry](https://github.com/orgs/project-copacetic/packages/container/package/copa-action)
+ 
+
+REVIEW COMMENT:
+Add `set -e` (or `set -o errexit`) after the shebang so the script exits immediately on a failed test, ensuring CI fails rather than always returning success.
+===== END A0010 =====
+
+===== ITEM A0011 =====
+FILE: test/release-branch-test.sh
+COMMENT IS ON: lines 11-12, RIGHT (new code) side
+PR DIFF (87 lines, all files):
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 9438425f0..782df23f7 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -24,6 +24,24 @@ jobs:
+         with:
+           fetch-depth: 0
+ 
++      - name: Create release branch
++        run: |
++          # Extract version from tag (e.g., v0.11.0 -> 0.11)
++          VERSION=$(echo "${{ github.ref }}" | sed 's/refs\/tags\/v//' | \
++            sed 's/\.[0-9]*$//')
++          BRANCH_NAME="release-${VERSION}"
++          
++          # Check if release branch already exists
++          if git show-ref --verify --quiet \
++            "refs/remotes/origin/${BRANCH_NAME}"; then
++            echo "Release branch ${BRANCH_NAME} already exists, skipping"
++          else
++            echo "Creating release branch ${BRANCH_NAME}"
++            git checkout -b "${BRANCH_NAME}"
++            git push origin "${BRANCH_NAME}"
++            echo "Created and pushed release branch ${BRANCH_NAME}"
++          fi
++
+       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+         with:
+           go-version: "1.24"
+diff --git a/test/release-branch-test.sh b/test/release-branch-test.sh
+new file mode 100755
+index 000000000..fafc7d66c
+--- /dev/null
++++ b/test/release-branch-test.sh
+@@ -0,0 +1,39 @@
++#!/bin/bash
++
++# Test script for release branch creation logic
++# This can be run locally to validate the version extraction logic
++
++test_version_extraction() {
++    local tag="$1"
++    local expected="$2"
++    
++    # Same logic as in the workflow
++    VERSION=$(echo "$tag" | sed 's/refs\/tags\/v//' | sed 's/\.[0-9]*$//')
++    BRANCH_NAME="release-${VERSION}"
++    
++    if [ "$VERSION" = "$expected" ]; then
++        echo "✓ PASS: $tag -> $VERSION (branch: $BRANCH_NAME)"
++        return 0
++    else
++        echo "✗ FAIL: $tag -> $VERSION (expected: $expected)"
++        return 1
++    fi
++}
++
++echo "Testing version extraction logic for release branch creation"
++echo "==========================================================="
++
++# Test all version patterns
++test_version_extraction "refs/tags/v0.11.0" "0.11"
++test_version_extraction "refs/tags/v0.10.0" "0.10"
++test_version_extraction "refs/tags/v0.9.0" "0.9"
++test_version_extraction "refs/tags/v0.8.0" "0.8"
++test_version_extraction "refs/tags/v0.7.0" "0.7"
++test_version_extraction "refs/tags/v0.6.2" "0.6"
++test_version_extraction "refs/tags/v0.6.1" "0.6"
++test_version_extraction "refs/tags/v0.6.0" "0.6"
++test_version_extraction "refs/tags/v0.5.1" "0.5"
++test_version_extraction "refs/tags/v0.5.0" "0.5"
++
++echo "==========================================================="
++echo "All tests passed! Version extraction logic is working correctly."
+\ No newline at end of file
+diff --git a/website/docs/release.md b/website/docs/release.md
+index 868130be8..7b47174ab 100644
+--- a/website/docs/release.md
++++ b/website/docs/release.md
+@@ -52,6 +52,7 @@ Copacetic uses [GoReleaser](https://goreleaser.com/) for automating releases.
+ 
+ 3. **Publishing**
+    - GoReleaser will automatically create a new release.
++   - **Release branches are automatically created** during the release process. When a tag is pushed, the GitHub workflow automatically creates a corresponding release branch (e.g., `release-0.11` for tag `v0.11.0`) if it doesn't already exist.
+    - Review and edit the release at: [GitHub Releases](https://github.com/project-copacetic/copacetic/releases)
+    - Review the respective copa-action image at: [GitHub Container Registry](https://github.com/orgs/project-copacetic/packages/container/package/copa-action)
+ 
+
+REVIEW COMMENT:
+[nitpick] Consider declaring `VERSION` and `BRANCH_NAME` as local variables within the function (e.g., `local VERSION` and `local BRANCH_NAME`) to avoid polluting the global namespace.
+```suggestion
+    local VERSION=$(echo "$tag" | sed 's/refs\/tags\/v//' | sed 's/\.[0-9]*$//')
+    local BRANCH_NAME="release-${VERSION}"
+```
+===== END A0011 =====
+
+===== ITEM A0012 =====
+FILE: frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
+COMMENT IS ON: line 10, RIGHT (new code) side
+PR DIFF (88 lines, all files):
+diff --git a/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts b/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
+index 207fc6c387..a94fc8e597 100644
+--- a/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
++++ b/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
+@@ -81,6 +81,7 @@ describe('checkSchemaChanges', () => {
+       .from('projects')
+       .insert({
+         name: 'Test Project for Schema Changes Test',
++        organization_id: '99999999-9999-9999-9999-999999999999',
+         updated_at: now,
+       })
+       .select()
+diff --git a/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts b/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
+index 0b389f5736..70cd4b1a00 100644
+--- a/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
++++ b/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
+@@ -7,6 +7,7 @@ describe('getProjects', () => {
+     const supabase = await createClient()
+     await supabase.from('projects').insert({
+       name: 'Test Project',
++      organization_id: '99999999-9999-9999-9999-999999999999',
+       updated_at: new Date().toISOString(),
+     })
+ 
+diff --git a/frontend/internal-packages/db/schema/schema.sql b/frontend/internal-packages/db/schema/schema.sql
+index bfbcbbf0cd..af65c34e41 100644
+--- a/frontend/internal-packages/db/schema/schema.sql
++++ b/frontend/internal-packages/db/schema/schema.sql
+@@ -1344,7 +1344,7 @@ CREATE TABLE IF NOT EXISTS "public"."projects" (
+     "name" "text" NOT NULL,
+     "created_at" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+     "updated_at" timestamp(3) with time zone NOT NULL,
+-    "organization_id" "uuid"
++    "organization_id" "uuid" NOT NULL
+ );
+ 
+ 
+diff --git a/frontend/internal-packages/db/supabase/database.types.ts b/frontend/internal-packages/db/supabase/database.types.ts
+index c2e9bfd3f3..316b829fbc 100644
+--- a/frontend/internal-packages/db/supabase/database.types.ts
++++ b/frontend/internal-packages/db/supabase/database.types.ts
+@@ -892,21 +892,21 @@ export type Database = {
+           created_at: string
+           id: string
+           name: string
+-          organization_id: string | null
++          organization_id: string
+           updated_at: string
+         }
+         Insert: {
+           created_at?: string
+           id?: string
+           name: string
+-          organization_id?: string | null
++          organization_id: string
+           updated_at: string
+         }
+         Update: {
+           created_at?: string
+           id?: string
+           name?: string
+-          organization_id?: string | null
++          organization_id?: string
+           updated_at?: string
+         }
+         Relationships: [
+diff --git a/frontend/internal-packages/db/supabase/migrations/20250722073422_fix_projects_organization_id_not_null.sql b/frontend/internal-packages/db/supabase/migrations/20250722073422_fix_projects_organization_id_not_null.sql
+new file mode 100644
+index 0000000000..a0a8d4c6ca
+--- /dev/null
++++ b/frontend/internal-packages/db/supabase/migrations/20250722073422_fix_projects_organization_id_not_null.sql
+@@ -0,0 +1,16 @@
++BEGIN;
++
++DO $$
++BEGIN
++  IF EXISTS (
++    SELECT 1 FROM public.projects 
++    WHERE organization_id IS NULL
++  ) THEN
++    RAISE EXCEPTION 'Found projects with NULL organization_id. Please fix data before applying this migration.';
++  END IF;
++END $$;
++
++ALTER TABLE public.projects 
++ALTER COLUMN organization_id SET NOT NULL;
++
++COMMIT;
+
+REVIEW COMMENT:
+Consider extracting this hardcoded UUID into a test constant or utility function to improve maintainability and avoid magic numbers.
+===== END A0012 =====
+
+===== ITEM A0013 =====
+FILE: frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
+COMMENT IS ON: line 84, RIGHT (new code) side
+PR DIFF (88 lines, all files):
+diff --git a/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts b/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
+index 207fc6c387..a94fc8e597 100644
+--- a/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
++++ b/frontend/apps/app/app/api/webhook/github/utils/__tests__/checkSchemaChanges.test.ts
+@@ -81,6 +81,7 @@ describe('checkSchemaChanges', () => {
+       .from('projects')
+       .insert({
+         name: 'Test Project for Schema Changes Test',
++        organization_id: '99999999-9999-9999-9999-999999999999',
+         updated_at: now,
+       })
+       .select()
+diff --git a/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts b/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
+index 0b389f5736..70cd4b1a00 100644
+--- a/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
++++ b/frontend/apps/app/components/ProjectsPage/services/getProjects.test.ts
+@@ -7,6 +7,7 @@ describe('getProjects', () => {
+     const supabase = await createClient()
+     await supabase.from('projects').insert({
+       name: 'Test Project',
++      organization_id: '99999999-9999-9999-9999-999999999999',
+       updated_at: new Date().toISOString(),
+     })
+ 
+diff --git a/frontend/internal-packages/db/schema/schema.sql b/frontend/internal-packages/db/schema/schema.sql
+index bfbcbbf0cd..af65c34e41 100644
+--- a/frontend/internal-packages/db/schema/schema.sql
++++ b/frontend/internal-packages/db/schema/schema.sql
+@@ -1344,7 +1344,7 @@ CREATE TABLE IF NOT EXISTS "public"."projects" (
+     "name" "text" NOT NULL,
+     "created_at" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+     "updated_at" timestamp(3) with time zone NOT NULL,
+-    "organization_id" "uuid"
++    "organization_id" "uuid" NOT NULL
+ );
+ 
+ 
+diff --git a/frontend/internal-packages/db/supabase/database.types.ts b/frontend/internal-packages/db/supabase/database.types.ts
+index c2e9bfd3f3..316b829fbc 100644
+--- a/frontend/internal-packages/db/supabase/database.types.ts
++++ b/frontend/internal-packages/db/supabase/database.types.ts
+@@ -892,21 +892,21 @@ export type Database = {
+           created_at: string
+           id: string
+           name: string
+-          organization_id: string | null
++          organization_id: string
+           updated_at: string
+         }
+         Insert: {
+           created_at?: string
+           id?: string
+           name: string
+-          organization_id?: string | null
++          organization_id: string
+           updated_at: string
+         }
+         Update: {
+           created_at?: string
+           id?: string
+           name?: string
+-          organization_id?: string | null
++          organization_id?: string
+           updated_at?: string
+         }
+         Relationships: [
+diff --git a/frontend/internal-packages/db/supabase/migrations/20250722073422_fix_projects_organization_id_not_null.sql b/frontend/internal-packages/db/supabase/migrations/20250722073422_fix_projects_organization_id_not_null.sql
+new file mode 100644
+index 0000000000..a0a8d4c6ca
+--- /dev/null
++++ b/frontend/internal-packages/db/supabase/migrations/20250722073422_fix_projects_organization_id_not_null.sql
+@@ -0,0 +1,16 @@
++BEGIN;
++
++DO $$
++BEGIN
++  IF EXISTS (
++    SELECT 1 FROM public.projects 
++    WHERE organization_id IS NULL
++  ) THEN
++    RAISE EXCEPTION 'Found projects with NULL organization_id. Please fix data before applying this migration.';
++  END IF;
++END $$;
++
++ALTER TABLE public.projects 
++ALTER COLUMN organization_id SET NOT NULL;
++
++COMMIT;
+
+REVIEW COMMENT:
+The same hardcoded UUID is used across multiple test files. Consider creating a shared test constant to maintain consistency and make updates easier.
+===== END A0013 =====
+
+===== ITEM A0015 =====
+FILE: frontend/internal-packages/agent/src/langchain/agents/qaGenerateUsecaseAgent/agent.ts
+COMMENT IS ON: line 11, RIGHT (new code) side
+PR DIFF (112 lines, all files):
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.test.ts b/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.test.ts
+index aa5db60fba..d1670557cc 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.test.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/nodes/prepareDmlNode.test.ts
+@@ -47,11 +47,13 @@ describe('prepareDmlNode', () => {
+     const state = createMockState({
+       generatedUsecases: [
+         {
++          id: 'test-id-1',
+           requirementType: 'functional',
+           requirementCategory: 'User Management',
+           requirement: 'Users should be able to register',
+           title: 'User Registration',
+           description: 'Allow users to create new accounts',
++          dmlOperations: [],
+         },
+       ],
+     })
+@@ -103,11 +105,13 @@ describe('prepareDmlNode', () => {
+       ddlStatements: 'CREATE TABLE users (id INT);',
+       generatedUsecases: [
+         {
++          id: 'test-id-1',
+           requirementType: 'functional',
+           requirementCategory: 'User Management',
+           requirement: 'Users should be able to register',
+           title: 'User Registration',
+           description: 'Allow users to create new accounts',
++          dmlOperations: [],
+         },
+       ],
+     })
+@@ -124,11 +128,13 @@ describe('prepareDmlNode', () => {
+       ddlStatements: 'CREATE TABLE users (id INT);',
+       generatedUsecases: [
+         {
++          id: 'test-id-1',
+           requirementType: 'functional',
+           requirementCategory: 'User Management',
+           requirement: 'Users should be able to register',
+           title: 'User Registration',
+           description: 'Allow users to create new accounts',
++          dmlOperations: [],
+         },
+       ],
+       schemaData: {
+diff --git a/frontend/internal-packages/agent/src/chat/workflow/utils/transformWorkflowStateToArtifact.ts b/frontend/internal-packages/agent/src/chat/workflow/utils/transformWorkflowStateToArtifact.ts
+index 9773c0ba57..4adcb7463e 100644
+--- a/frontend/internal-packages/agent/src/chat/workflow/utils/transformWorkflowStateToArtifact.ts
++++ b/frontend/internal-packages/agent/src/chat/workflow/utils/transformWorkflowStateToArtifact.ts
+@@ -1,5 +1,6 @@
+ import type {
+   Artifact,
++  DmlOperation,
+   FunctionalRequirement,
+   NonFunctionalRequirement,
+ } from '@liam-hq/artifact'
+@@ -48,10 +49,10 @@ const convertAnalyzedRequirementsToArtifact = (
+  */
+ const mapUseCasesToRequirements = (
+   usecase: Usecase,
+-): { title: string; description: string; dml_operations: never[] } => ({
++): { title: string; description: string; dml_operations: DmlOperation[] } => ({
+   title: usecase.title,
+   description: usecase.description,
+-  dml_operations: [], // Empty for now - to be populated when DML tracking is added
++  dml_operations: usecase.dmlOperations, // Use the actual dmlOperations from usecase
+ })
+ 
+ /**
+diff --git a/frontend/internal-packages/agent/src/langchain/agents/qaGenerateUsecaseAgent/agent.ts b/frontend/internal-packages/agent/src/langchain/agents/qaGenerateUsecaseAgent/agent.ts
+index 098daeee97..36b8113488 100644
+--- a/frontend/internal-packages/agent/src/langchain/agents/qaGenerateUsecaseAgent/agent.ts
++++ b/frontend/internal-packages/agent/src/langchain/agents/qaGenerateUsecaseAgent/agent.ts
+@@ -1,17 +1,20 @@
+ import { type BaseMessage, SystemMessage } from '@langchain/core/messages'
+ import { ChatOpenAI } from '@langchain/openai'
++import { dmlOperationSchema } from '@liam-hq/artifact'
+ import { toJsonSchema } from '@valibot/to-json-schema'
++import { v4 as uuidv4 } from 'uuid'
+ import * as v from 'valibot'
+ import { QA_GENERATE_USECASE_SYSTEM_MESSAGE } from './prompts'
+ 
+ // Single usecase schema
+ const usecaseSchema = v.object({
+-  // TODO: Replace with IDs (UUID) when DB is implemented
++  id: v.string(), // UUID
+   requirementType: v.picklist(['functional', 'non_functional']), // Type of requirement
+   requirementCategory: v.string(), // Category of the requirement
+   requirement: v.string(), // Content/text of the specific requirement
+   title: v.string(),
+   description: v.string(),
++  dmlOperations: v.array(dmlOperationSchema), // DML operations array
+ })
+ 
+ // Response schema for structured output
+@@ -41,6 +44,14 @@ export class QAGenerateUsecaseAgent {
+     ]
+ 
+     const rawResponse = await this.usecaseModel.invoke(allMessages)
+-    return v.parse(usecaseGenerationSchema, rawResponse)
++    const parsedResponse = v.parse(usecaseGenerationSchema, rawResponse)
++
++    const usecasesWithIds = parsedResponse.usecases.map((usecase) => ({
++      ...usecase,
++      id: uuidv4(),
++      dmlOperations: [], // Initialize as empty array
++    }))
++
++    return { usecases: usecasesWithIds }
+   }
+ }
+
+REVIEW COMMENT:
+The schema defines `id` as a generic string but the comment indicates it should be a UUID. Consider using a more specific validation like `v.pipe(v.string(), v.uuid())` to ensure the field contains a valid UUID format.
+```suggestion
+  id: v.pipe(v.string(), v.uuid()), // UUID
+```
+===== END A0015 =====
+
+===== ITEM A0017 =====
+FILE: .github/workflows/claude-security-review.yml
+COMMENT IS ON: lines 22-24, RIGHT (new code) side
+PR DIFF (38 lines, all files):
+diff --git a/.github/workflows/claude-security-review.yml b/.github/workflows/claude-security-review.yml
+new file mode 100644
+index 0000000000..58042fea5a
+--- /dev/null
++++ b/.github/workflows/claude-security-review.yml
+@@ -0,0 +1,32 @@
++name: Claude Code Security Review
++
++on:
++  pull_request:
++    types: [opened, synchronize, reopened]
++
++jobs:
++  security-review:
++    runs-on: ubuntu-latest
++    timeout-minutes: 30
++    permissions:
++      contents: read
++      pull-requests: write
++      issues: write
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
++        with:
++          fetch-depth: 0
++          persist-credentials: false
++
++      - name: Setup pnpm
++        uses: ./.github/actions/pnpm-setup
++
++      - name: Run Claude Code Security Review
++        uses: anthropics/claude-code-security-review@c19afa74097b892109a6598b94297280ce7d1beb
++        with:
++          claude-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
++          comment-pr: true
++          upload-results: true
++          exclude-directories: 'node_modules,dist,build,.next'
++          claudecode-timeout: 20
+
+REVIEW COMMENT:
+[nitpick] The pnpm setup step may be unnecessary for a security review workflow that only analyzes code changes. Consider removing this step unless the Claude security review action specifically requires package installation or dependency analysis.
+```suggestion
+
+```
+===== END A0017 =====
+
+===== ITEM A0019 =====
+FILE: modules/layers/src/text-layer/text-layer.ts
+COMMENT IS ON: line 409, RIGHT (new code) side
+PR DIFF (130 lines, all files):
+diff --git a/docs/api-reference/layers/geojson-layer.md b/docs/api-reference/layers/geojson-layer.md
+index 5a076a19abf..b0df1228814 100644
+--- a/docs/api-reference/layers/geojson-layer.md
++++ b/docs/api-reference/layers/geojson-layer.md
+@@ -448,6 +448,7 @@ The following props are forwarded to a `TextLayer` if `pointType` is `'text'`.
+ | `textFontWeight` | `'normal'` | [fontWeight](./text-layer.md#fontweight) |
+ | `textLineHeight` | `1` | [lineHeight](./text-layer.md#lineheight) |
+ | `textMaxWidth` | `-1` | [maxWidth](./text-layer.md#maxwidth) |
++| `getTextMaxWidth` | `-1` | [getMaxWidth](./text-layer.md#getmaxwidth) |
+ | `textWordBreak` | `'break-word'` | [wordBreak](./text-layer.md#wordbreak) |
+ | `textBackground` | `false` | [background](./text-layer.md#background) |
+ | `textBackgroundPadding` | `[0, 0]` | [backgroundPadding](./text-layer.md#backgroundpadding) |
+diff --git a/docs/api-reference/layers/text-layer.md b/docs/api-reference/layers/text-layer.md
+index bfc29b22085..d14a589aa22 100644
+--- a/docs/api-reference/layers/text-layer.md
++++ b/docs/api-reference/layers/text-layer.md
+@@ -273,6 +273,8 @@ Available options are `break-all` and `break-word`. A valid `maxWidth` has to be
+ 
+ A unitless number that will be multiplied with the current text size to set the width limit of a string. If specified, when the text is longer than the width limit, it will be wrapped into multiple lines using the strategy of `wordBreak`.
+ 
++Use the `getMaxWidth` accessor to supply this value per object.
++
+ For example, `maxWidth: 10.0` used with `getSize: 12` is roughly the equivalent of `max-width: 120px` in CSS.
+ 
+ #### `outlineWidth` (number, optional) {#outlinewidth}
+@@ -312,6 +314,12 @@ The font size of each text label, in units specified by `sizeUnits` (default pix
+ * If a number is provided, it is used as the size for all objects.
+ * If a function is provided, it is called on each object to retrieve its size.
+ 
++#### `getMaxWidth` ([Accessor<number>](../../developer-guide/using-layers.md#accessors), optional) {#getmaxwidth}
++
++* Default: `-1`
++
++Method called to retrieve the width limit of each text label. The value uses the same unit as `maxWidth`. A negative value disables the limit for the object.
++
+ 
+ #### `getColor` ([Accessor&lt;Color&gt;](../../developer-guide/using-layers.md#accessors), optional) ![transition-enabled](https://img.shields.io/badge/transition-enabled-green.svg?style=flat-square") {#getcolor}
+ 
+diff --git a/modules/layers/src/geojson-layer/sub-layer-map.ts b/modules/layers/src/geojson-layer/sub-layer-map.ts
+index 08aaa79dd7f..3500f07f426 100644
+--- a/modules/layers/src/geojson-layer/sub-layer-map.ts
++++ b/modules/layers/src/geojson-layer/sub-layer-map.ts
+@@ -68,6 +68,7 @@ export const POINT_LAYER = {
+       textFontWeight: 'fontWeight',
+       textLineHeight: 'lineHeight',
+       textMaxWidth: 'maxWidth',
++      getTextMaxWidth: 'getMaxWidth',
+       textOutlineColor: 'outlineColor',
+       textOutlineWidth: 'outlineWidth',
+       textWordBreak: 'wordBreak',
+diff --git a/modules/layers/src/text-layer/text-layer.ts b/modules/layers/src/text-layer/text-layer.ts
+index a69b5dfedbe..5f8c4a0a3f8 100644
+--- a/modules/layers/src/text-layer/text-layer.ts
++++ b/modules/layers/src/text-layer/text-layer.ts
+@@ -143,6 +143,11 @@ type _TextLayerProps<DataT> = {
+    * @default -1
+    */
+   maxWidth?: number;
++  /**
++   * Per-object width limit accessor. Returns the same unit as `maxWidth`.
++   * @default -1
++   */
++  getMaxWidth?: Accessor<DataT, number>;
+   /**
+    * Label text accessor
+    */
+@@ -214,6 +219,7 @@ const defaultProps: DefaultProps<TextLayerProps> = {
+   // auto wrapping options
+   wordBreak: 'break-word',
+   maxWidth: {type: 'number', value: -1},
++  getMaxWidth: {type: 'accessor', value: -1},
+ 
+   getText: {type: 'accessor', value: (x: any) => x.text},
+   getPosition: {type: 'accessor', value: (x: any) => x.position},
+@@ -274,7 +280,10 @@ export default class TextLayer<DataT = any, ExtraPropsT extends {} = {}> extends
+       fontChanged ||
+       props.lineHeight !== oldProps.lineHeight ||
+       props.wordBreak !== oldProps.wordBreak ||
+-      props.maxWidth !== oldProps.maxWidth;
++      props.maxWidth !== oldProps.maxWidth ||
++      props.getMaxWidth !== oldProps.getMaxWidth ||
++      (changeFlags.updateTriggersChanged &&
++        (changeFlags.updateTriggersChanged.all || changeFlags.updateTriggersChanged.getMaxWidth));
+ 
+     if (styleChanged) {
+       this.setState({
+@@ -387,14 +396,25 @@ export default class TextLayer<DataT = any, ExtraPropsT extends {} = {}> extends
+     const {fontAtlasManager} = this.state;
+     const iconMapping = fontAtlasManager.mapping!;
+     const getText = this.state.getText!;
+-    const {wordBreak, lineHeight, maxWidth} = this.props;
++    const {wordBreak, lineHeight, maxWidth, getMaxWidth} = this.props;
++
++    let objectMaxWidth = maxWidth;
++    const maxWidthAccessor = getMaxWidth;
++    if (typeof maxWidthAccessor === 'function') {
++      const value = maxWidthAccessor(object, objectInfo);
++      if (Number.isFinite(value) && value >= 0) {
++        objectMaxWidth = value;
++      }
++    } else if (Number.isFinite(maxWidthAccessor) && maxWidthAccessor >= 0) {
++      objectMaxWidth = maxWidthAccessor;
++    }
+ 
+     const paragraph = getText(object, objectInfo) || '';
+     return transformParagraph(
+       paragraph,
+       lineHeight,
+       wordBreak,
+-      maxWidth * fontAtlasManager.props.fontSize,
++      objectMaxWidth * fontAtlasManager.props.fontSize,
+       iconMapping
+     );
+   }
+@@ -549,6 +569,7 @@ export default class TextLayer<DataT = any, ExtraPropsT extends {} = {}> extends
+                 getText: updateTriggers.getText,
+                 getTextAnchor: updateTriggers.getTextAnchor,
+                 getAlignmentBaseline: updateTriggers.getAlignmentBaseline,
++                getMaxWidth: updateTriggers.getMaxWidth,
+                 styleVersion
+               }
+             }
+@@ -609,6 +630,7 @@ export default class TextLayer<DataT = any, ExtraPropsT extends {} = {}> extends
+             getIconOffsets: {
+               getTextAnchor: updateTriggers.getTextAnchor,
+               getAlignmentBaseline: updateTriggers.getAlignmentBaseline,
++              getMaxWidth: updateTriggers.getMaxWidth,
+               styleVersion
+             }
+           }
+
+REVIEW COMMENT:
+[nitpick] The variable `maxWidthAccessor` is unnecessary since `getMaxWidth` is already descriptive. Consider using `getMaxWidth` directly in the conditional checks below to reduce code complexity.
+```suggestion
+    if (typeof getMaxWidth === 'function') {
+      const value = getMaxWidth(object, objectInfo);
+      if (Number.isFinite(value) && value >= 0) {
+        objectMaxWidth = value;
+      }
+    } else if (Number.isFinite(getMaxWidth) && getMaxWidth >= 0) {
+      objectMaxWidth = getMaxWidth;
+```
+===== END A0019 =====
+
+===== ITEM A0021 =====
+FILE: packages/ui2/src/styles/globals.css
+COMMENT IS ON: line 38, RIGHT (new code) side
+PR DIFF (39 lines, all files):
+diff --git a/apps/comps/app/competitions/page.tsx b/apps/comps/app/competitions/page.tsx
+index 166238ff5..f94a08a18 100644
+--- a/apps/comps/app/competitions/page.tsx
++++ b/apps/comps/app/competitions/page.tsx
+@@ -337,11 +337,11 @@ const RainbowStripes: React.FC<RainbowStripesProps> = ({
+   className = "",
+ }) => {
+   const colors = [
+-    "#FF0000", // Red
+-    "#FFA500", // Orange/Yellow
+-    "#00FF00", // Green
+-    "#0000FF", // Blue
+-    "#000000", // Black
++    "var(--hero-red)", // Red
++    "var(--hero-yellow)", // Yellow
++    "var(--hero-green)", // Green
++    "var(--hero-blue)", // Blue
++    "var(--hero-black)", // Black
+   ];
+ 
+   // Create the clip-path for the triangular spike
+diff --git a/packages/ui2/src/styles/globals.css b/packages/ui2/src/styles/globals.css
+index 0752ee8bb..0cabf98c6 100644
+--- a/packages/ui2/src/styles/globals.css
++++ b/packages/ui2/src/styles/globals.css
+@@ -31,6 +31,13 @@
+   --color-red-500: oklch(0.6032 0.214 28.67);
+   --color-yellow-500: oklch(0.8188 0.1686 82.31);
+ 
++  /* Hero graphic colors */
++  --hero-red: oklch(0.6538 0.2342 33.367); /* #FF3D0C */
++  --hero-yellow: var(--color-yellow-500); /* #F9B700 */
++  --hero-green: var(--color-green-500); /* #38A430 */
++  --hero-blue: oklch(51.383% 0.17311 255.646); /* #0064C7 */
++  --hero-black: oklch(0 0 0); /* #000000 */
++
+   /* Trophy and rank colors */
+   --trophy-first: oklch(0.8799 0.1379 89.79);
+   --trophy-second: oklch(0.7149 0.0368 252.35);
+
+REVIEW COMMENT:
+The lightness value should be expressed as a decimal (0.51383) rather than a percentage (51.383%) for consistency with other OKLCH values in this file.
+```suggestion
+  --hero-blue: oklch(0.51383 0.17311 255.646); /* #0064C7 */
+```
+===== END A0021 =====
+
+===== ITEM A0025 =====
+FILE: react/src/components/ComputeSessionNodeItems/SessionActionButtons.tsx
+COMMENT IS ON: lines 86-87, RIGHT (new code) side
+PR DIFF (28 lines, all files):
+diff --git a/react/src/components/ComputeSessionNodeItems/SessionActionButtons.tsx b/react/src/components/ComputeSessionNodeItems/SessionActionButtons.tsx
+index 77b2605510f..d6203b2ffff 100644
+--- a/react/src/components/ComputeSessionNodeItems/SessionActionButtons.tsx
++++ b/react/src/components/ComputeSessionNodeItems/SessionActionButtons.tsx
+@@ -81,7 +81,10 @@ const SessionActionButtons: React.FC<SessionActionButtonsProps> = (props) => {
+         <Tooltip title={t('session.SeeAppDialog')}>
+           <Button
+             disabled={
+-              !isAppSupported(session) || !isActive(session) || !isOwner
++              !isAppSupported(session) ||
++              !isActive(session) ||
++              !isOwner ||
++              session.type === 'system'
+             }
+             icon={<BAIAppIcon />}
+             onClick={() => {
+@@ -101,7 +104,10 @@ const SessionActionButtons: React.FC<SessionActionButtonsProps> = (props) => {
+         <Tooltip title={t('session.ExecuteTerminalApp')}>
+           <Button
+             disabled={
+-              !isAppSupported(session) || !isActive(session) || !isOwner
++              !isAppSupported(session) ||
++              !isActive(session) ||
++              !isOwner ||
++              session.type === 'system'
+             }
+             icon={<BAITerminalAppIcon />}
+             onClick={() => {
+
+REVIEW COMMENT:
+The `isAppSupported` function already includes 'system' in its allowed types but checks for service ports. Adding an explicit `session.type === 'system'` condition creates conflicting logic - system sessions could be considered supported by `isAppSupported` but then disabled by this additional check. Consider updating the `isAppSupported` function instead to handle system session logic consistently.
+```suggestion
+              !isOwner
+```
+===== END A0025 =====
+
+===== ITEM A0030 =====
+FILE: docs/orleans/streaming/streams-quick-start.md
+COMMENT IS ON: line 21, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/docs/orleans/streaming/streams-quick-start.md b/docs/orleans/streaming/streams-quick-start.md
+index dfd736a622305..9c0b3b88bccad 100644
+--- a/docs/orleans/streaming/streams-quick-start.md
++++ b/docs/orleans/streaming/streams-quick-start.md
+@@ -18,6 +18,8 @@ This guide shows you a quick way to set up and use Orleans Streams. To learn mor
+ 
+ In this guide, you use a memory-based stream that uses grain messaging to send stream data to subscribers. You use the in-memory storage provider to store lists of subscriptions. Using memory-based mechanisms for streaming and storage is intended only for local development and testing, not for production environments.
+ 
++Orleans streaming requires the [Microsoft.Orleans.Streaming](https://www.nuget.org/packages/Microsoft.Orleans.Streaming) NuGet package. This package provides the streaming functionality for both the client and server, including the `AddMemoryStreams` extension method used in this guide.
++
+ On the silo, where `silo` is an <xref:Orleans.Hosting.ISiloBuilder>, call <xref:Orleans.Hosting.SiloBuilderExtensions.AddMemoryStreams%2A>:
+ 
+ ```csharp
+
+REVIEW COMMENT:
+AI-generated content must include the `ai-usage: ai-assisted` frontmatter key/value pair. Since this PR was created with AI assistance (as indicated by the Copilot coding agent suffix in the description), please add this frontmatter to the document if it's not already present.
+===== END A0030 =====
+
+===== ITEM A0044 =====
+FILE: crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/main.js
+COMMENT IS ON: line 9, RIGHT (new code) side
+PR DIFF (81 lines, all files):
+diff --git a/crates/rolldown/src/utils/pre_process_ecma_ast.rs b/crates/rolldown/src/utils/pre_process_ecma_ast.rs
+index fdc4623469ef..650b50c9ab28 100644
+--- a/crates/rolldown/src/utils/pre_process_ecma_ast.rs
++++ b/crates/rolldown/src/utils/pre_process_ecma_ast.rs
+@@ -132,6 +132,7 @@ impl PreProcessEcmaAst {
+         let scoping = self.recreate_scoping(&mut scoping, program, false);
+         // NOTE: `CompressOptions::dead_code_elimination` will remove `ParenthesizedExpression`s from the AST.
+         let options = CompressOptions {
++          target: bundle_options.transform_options.target.clone(),
+           treeshake: TreeShakeOptions::from(&bundle_options.treeshake),
+           ..CompressOptions::dce()
+         };
+diff --git a/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/_config.json b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/_config.json
+new file mode 100644
+index 000000000000..67830191026f
+--- /dev/null
++++ b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/_config.json
+@@ -0,0 +1,8 @@
++{
++  "config": {
++    "transform": {
++      "target": "es2015"
++    },
++    "minify": false
++  }
++}
+diff --git a/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/artifacts.snap b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/artifacts.snap
+new file mode 100644
+index 000000000000..f2f49f580cc4
+--- /dev/null
++++ b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/artifacts.snap
+@@ -0,0 +1,17 @@
++---
++source: crates/rolldown_testing/src/integration_test.rs
++---
++# Assets
++
++## main.js
++
++```js
++//#region main.js
++let x;
++null == x && (x = true);
++let y = { a: { b: 1 } };
++let z = y && y.a && y.a.b;
++
++//#endregion
++export { x, z };
++```
+diff --git a/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/main.js b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/main.js
+new file mode 100644
+index 000000000000..d89348e68b0f
+--- /dev/null
++++ b/crates/rolldown/tests/rolldown/issues/nullish_coalescing_es6/main.js
+@@ -0,0 +1,11 @@
++// Nullish coalescing was introduced in ES2020
++// With target es2015, this should not be converted to ??
++let x;
++null == x && (x = true);
++
++// Optional chaining was introduced in ES2020
++// This should not be transformed either
++let y = {a: {b: 1}};
++let z = y && y.a && y.a.b;
++
++export { x, z };
+diff --git a/crates/rolldown/tests/snapshots/integration_rolldown__filename_with_hash.snap b/crates/rolldown/tests/snapshots/integration_rolldown__filename_with_hash.snap
+index 9c9603d8a486..6a1134688dc4 100644
+--- a/crates/rolldown/tests/snapshots/integration_rolldown__filename_with_hash.snap
++++ b/crates/rolldown/tests/snapshots/integration_rolldown__filename_with_hash.snap
+@@ -4892,6 +4892,10 @@ expression: output
+ - file-!~{001}~.js => file-DkuDnLxQ.js
+ - file-!~{003}~.js => file-hC2GaOdU.js
+ 
++# tests/rolldown/issues/nullish_coalescing_es6
++
++- main-!~{000}~.js => main-DozygQqR.js
++
+ # tests/rolldown/issues/rolldown_vite_289
+ 
+ - main-!~{000}~.js => main-CX_hZBSn.js
+
+REVIEW COMMENT:
+This guard always evaluates to true.
+```suggestion
+let z = y.a.b;
+```
+===== END A0044 =====
+
+===== ITEM A0053 =====
+FILE: wp-multi-network/includes/functions.php
+COMMENT IS ON: lines 625-633, RIGHT (new code) side
+PR DIFF (28 lines, all files):
+diff --git a/wp-multi-network/includes/functions.php b/wp-multi-network/includes/functions.php
+index f8cd9ae..98cccae 100644
+--- a/wp-multi-network/includes/functions.php
++++ b/wp-multi-network/includes/functions.php
+@@ -622,15 +622,16 @@ function add_network( $args = array() ) {
+ 			}
+ 			$upload_dir .= '/uploads';
+ 
+-			if ( defined( 'MULTISITE' ) ) {
+-				$ms_dir = '/sites/' . $new_blog_id;
+-			} else {
+-				$ms_dir = '/' . $new_blog_id;
++			// Check if wpmu_create_blog() already set the site-specific path.
++			$existing_upload_path = get_blog_option( $new_blog_id, 'upload_path' );
++			$site_path_suffix     = defined( 'MULTISITE' ) ? '/sites/' . $new_blog_id : '/' . $new_blog_id;
++
++			// Only add the site-specific path if it's not already present.
++			if ( empty( $existing_upload_path ) || false === strpos( $existing_upload_path, $site_path_suffix ) ) {
++				$upload_dir .= $site_path_suffix;
++				$upload_url .= $site_path_suffix;
+ 			}
+ 
+-			$upload_dir .= $ms_dir;
+-			$upload_url .= $ms_dir;
+-
+ 			update_blog_option( $new_blog_id, 'upload_path', $upload_dir );
+ 			update_blog_option( $new_blog_id, 'upload_url_path', $upload_url );
+ 		}
+
+REVIEW COMMENT:
+Logic error: When `wpmu_create_blog()` has already set a site-specific path, the code correctly skips appending the suffix to `$upload_dir`, but then unconditionally overwrites the database value with the incomplete `$upload_dir` (line 635). This would replace a correct path like `wp-content/uploads/sites/136` with an incorrect path like `wp-content/uploads`.
+
+The fix should preserve the existing path when it's already correct:
+```php
+// Check if wpmu_create_blog() already set the site-specific path.
+$existing_upload_path = get_blog_option( $new_blog_id, 'upload_path' );
+$site_path_suffix     = defined( 'MULTISITE' ) ? '/sites/' . $new_blog_id : '/' . $new_blog_id;
+
+// Only add the site-specific path if it's not already present.
+if ( empty( $existing_upload_path ) || false === strpos( $existing_upload_path, $site_path_suffix ) ) {
+	$upload_dir .= $site_path_suffix;
+	$upload_url .= $site_path_suffix;
+	update_blog_option( $new_blog_id, 'upload_path', $upload_dir );
+	update_blog_option( $new_blog_id, 'upload_url_path', $upload_url );
+}
+```
+
+This way, the database is only updated when we're actually setting a new path.
+===== END A0053 =====
+
+===== ITEM A0054 =====
+FILE: wp-multi-network/includes/functions.php
+COMMENT IS ON: lines 625-633, RIGHT (new code) side
+PR DIFF (28 lines, all files):
+diff --git a/wp-multi-network/includes/functions.php b/wp-multi-network/includes/functions.php
+index f8cd9ae..98cccae 100644
+--- a/wp-multi-network/includes/functions.php
++++ b/wp-multi-network/includes/functions.php
+@@ -622,15 +622,16 @@ function add_network( $args = array() ) {
+ 			}
+ 			$upload_dir .= '/uploads';
+ 
+-			if ( defined( 'MULTISITE' ) ) {
+-				$ms_dir = '/sites/' . $new_blog_id;
+-			} else {
+-				$ms_dir = '/' . $new_blog_id;
++			// Check if wpmu_create_blog() already set the site-specific path.
++			$existing_upload_path = get_blog_option( $new_blog_id, 'upload_path' );
++			$site_path_suffix     = defined( 'MULTISITE' ) ? '/sites/' . $new_blog_id : '/' . $new_blog_id;
++
++			// Only add the site-specific path if it's not already present.
++			if ( empty( $existing_upload_path ) || false === strpos( $existing_upload_path, $site_path_suffix ) ) {
++				$upload_dir .= $site_path_suffix;
++				$upload_url .= $site_path_suffix;
+ 			}
+ 
+-			$upload_dir .= $ms_dir;
+-			$upload_url .= $ms_dir;
+-
+ 			update_blog_option( $new_blog_id, 'upload_path', $upload_dir );
+ 			update_blog_option( $new_blog_id, 'upload_url_path', $upload_url );
+ 		}
+
+REVIEW COMMENT:
+The new upload path deduplication logic lacks test coverage. Consider adding tests that verify:
+1. When `wpmu_create_blog()` already sets the site-specific path, it's not duplicated
+2. When the path is not set, the site-specific suffix is correctly appended
+3. The behavior in both MULTISITE and non-MULTISITE environments
+
+This is especially important given the complex conditional logic and the critical bug identified in this code block.
+===== END A0054 =====
+
+===== ITEM A0055 =====
+FILE: ludicrousdb/includes/class-ludicrousdb.php
+COMMENT IS ON: line 1321, RIGHT (new code) side
+PR DIFF (69 lines, all files):
+diff --git a/ludicrousdb/includes/class-ludicrousdb.php b/ludicrousdb/includes/class-ludicrousdb.php
+index 5df095c..a53d1de 100644
+--- a/ludicrousdb/includes/class-ludicrousdb.php
++++ b/ludicrousdb/includes/class-ludicrousdb.php
+@@ -270,6 +270,55 @@ class LudicrousDB extends wpdb {
+ 	 */
+ 	private $callback_result = null;
+ 
++	/**
++	 * The current table being queried.
++	 *
++	 * @var string|null Default null.
++	 */
++	private $table = null;
++
++	/**
++	 * The lag threshold for replica servers.
++	 *
++	 * @var float|null Default null.
++	 */
++	private $lag_threshold = null;
++
++	/**
++	 * The current database handle name.
++	 *
++	 * @var string|null Default null.
++	 */
++	private $dbhname = null;
++
++	/**
++	 * The current dataset being queried.
++	 *
++	 * @var string|null Default null.
++	 */
++	private $dataset = null;
++
++	/**
++	 * The current host being connected to.
++	 *
++	 * @var string|null Default null.
++	 */
++	private $current_host = null;
++
++	/**
++	 * The last database connection information.
++	 *
++	 * @var array|null Default null.
++	 */
++	private $last_connection = null;
++
++	/**
++	 * The cache key for lag information.
++	 *
++	 * @var string|null Default null.
++	 */
++	private $lag_cache_key = null;
++
+ 	/**
+ 	 * Array of renamed class variables.
+ 	 *
+@@ -1269,7 +1318,7 @@ protected function increment_db_connection( $connection = 0, $name = '' ) {
+ 	 * @return bool|mysqli|resource
+ 	 */
+ 	protected function single_db_connect( $dbhname, $host, $user, $password ) {
+-		$tcp_cache_key = $host;
++		$tcp_cache_key  = $host;
+ 		$this->is_mysql = true;
+ 
+ 		// Check client flags
+
+REVIEW COMMENT:
+[nitpick] This whitespace-only change (adding an extra space for alignment) is unrelated to fixing the PHP 8.2+ dynamic property deprecation warnings. Consider removing this formatting change to keep the PR focused on its stated purpose, or if intentional, mention it in the PR description.
+```suggestion
+		$tcp_cache_key = $host;
+```
+===== END A0055 =====
+
+===== ITEM A0056 =====
+FILE: TESTING.md
+COMMENT IS ON: line 30, RIGHT (new code) side
+PR DIFF (79 lines, all files):
+diff --git a/.github/workflows/phpunit-ci.yml b/.github/workflows/phpunit-ci.yml
+index 4135975..a3fb464 100644
+--- a/.github/workflows/phpunit-ci.yml
++++ b/.github/workflows/phpunit-ci.yml
+@@ -18,6 +18,36 @@ jobs:
+         # Based on WordPress version requirements and PHP compatibility
+         # Note: WordPress officially only supports PHPUnit up to 7.x
+         include:
++          # WordPress trunk (development) - PHP 7.2+
++          - wordpress: "trunk"
++            php: "8.3"
++            phpunit: "9"
++            wp-version: "trunk"
++
++          # WordPress 6.9 - PHP 7.2+
++          - wordpress: "6.9"
++            php: "8.3"
++            phpunit: "9"
++            wp-version: "6.9"
++          - wordpress: "6.9"
++            php: "8.2"
++            phpunit: "9"
++            wp-version: "6.9"
++
++          # WordPress 6.8 - PHP 7.2+
++          - wordpress: "6.8"
++            php: "8.3"
++            phpunit: "9"
++            wp-version: "6.8"
++          - wordpress: "6.8"
++            php: "8.2"
++            phpunit: "9"
++            wp-version: "6.8"
++          - wordpress: "6.8"
++            php: "8.1"
++            phpunit: "9"
++            wp-version: "6.8"
++
+           # WordPress 6.7+ (latest) - PHP 7.2+
+           - wordpress: "latest"
+             php: "8.3"
+diff --git a/TESTING.md b/TESTING.md
+index 459fb6f..c4ad81a 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -24,6 +24,9 @@ The testing matrix is designed to validate the plugin against various combinatio
+ 
+ | WordPress Version | Minimum PHP | Recommended PHP |
+ |------------------|-------------|-----------------|
++| trunk            | 7.2.24      | 8.0+           |
++| 6.9              | 7.2.24      | 8.0+           |
++| 6.8              | 7.2.24      | 8.0+           |
+ | 6.7 (latest)     | 7.2.24      | 8.0+           |
+ | 6.4 - 6.6        | 7.2.24      | 8.0+           |
+ | 6.0 - 6.3        | 7.2.24      | 7.4+           |
+@@ -34,7 +37,22 @@ The testing matrix is designed to validate the plugin against various combinatio
+ 
+ The GitHub Actions workflow (`.github/workflows/phpunit-ci.yml`) runs tests across the following combinations:
+ 
+-### Latest WordPress (6.7+)
++### WordPress trunk (development)
++
++- PHP 8.3 + PHPUnit 9
++
++### WordPress 6.9
++
++- PHP 8.3 + PHPUnit 9
++- PHP 8.2 + PHPUnit 9
++
++### WordPress 6.8
++
++- PHP 8.3 + PHPUnit 9
++- PHP 8.2 + PHPUnit 9
++- PHP 8.1 + PHPUnit 9
++
++### Latest WordPress (6.7)
+ 
+ - PHP 8.3 + PHPUnit 9
+ - PHP 8.2 + PHPUnit 9
+
+REVIEW COMMENT:
+WordPress 6.7 should no longer be marked as "(latest)" since WordPress 6.8 and 6.9 are now included in the test matrix above it. Consider either removing the "(latest)" designation from 6.7, or if 6.8/6.9 are not yet released, reconsider adding them to the matrix.
+```suggestion
+| 6.7              | 7.2.24      | 8.0+           |
+```
+===== END A0056 =====
+
+===== ITEM A0057 =====
+FILE: wp-multi-network/includes/functions.php
+COMMENT IS ON: lines 681-687, RIGHT (new code) side
+PR DIFF (62 lines, all files):
+diff --git a/tests/integration/tests/test-networkoperations.php b/tests/integration/tests/test-networkoperations.php
+index f61bd36..de8af1b 100644
+--- a/tests/integration/tests/test-networkoperations.php
++++ b/tests/integration/tests/test-networkoperations.php
+@@ -89,4 +89,37 @@ public function test_update_network_clears_cache() {
+ 		$this->assertEquals( 'newdomain.com', $updated_network->domain, 'Network should have updated domain without manual cache flush' );
+ 		$this->assertEquals( '/newpath/', $updated_network->path, 'Network should have updated path without manual cache flush' );
+ 	}
++
++	public function test_plugin_auto_activates_on_new_network() {
++		// Create a test user and grant super admin privileges.
++		$user_id = $this->factory->user->create(
++			array(
++				'role' => 'administrator',
++			)
++		);
++		grant_super_admin( $user_id );
++
++		// Create a test network using add_network().
++		$network_id = add_network(
++			array(
++				'domain'           => 'auto-activate-test.com',
++				'path'             => '/',
++				'site_name'        => 'Auto Activate Test',
++				'network_name'     => 'Test Network',
++				'user_id'          => $user_id,
++				'network_admin_id' => $user_id,
++			)
++		);
++
++		// Verify network was created successfully.
++		$this->assertNotWPError( $network_id, 'Network should be created successfully' );
++		$this->assertIsInt( $network_id, 'Network ID should be an integer' );
++
++		// Get the active sitewide plugins for the new network.
++		$active_plugins = get_network_option( $network_id, 'active_sitewide_plugins', array() );
++
++		// Verify the plugin is auto-activated.
++		$this->assertIsArray( $active_plugins, 'Active sitewide plugins should be an array' );
++		$this->assertArrayHasKey( 'wp-multi-network/wpmn-loader.php', $active_plugins, 'Plugin should be auto-activated on new network' );
++	}
+ }
+diff --git a/wp-multi-network/includes/functions.php b/wp-multi-network/includes/functions.php
+index a8afb59..9723f2b 100644
+--- a/wp-multi-network/includes/functions.php
++++ b/wp-multi-network/includes/functions.php
+@@ -677,6 +677,15 @@ function add_network( $args = array() ) {
+ 		// Clean the network cache.
+ 		clean_network_cache( $new_network_id );
+ 
++		// Self-activate on new network.
++		update_network_option(
++			$new_network_id,
++			'active_sitewide_plugins',
++			array(
++				'wp-multi-network/wpmn-loader.php' => time(),
++			)
++		);
++
+ 		/**
+ 		 * Fires after a new network has been added.
+ 		 *
+
+REVIEW COMMENT:
+The auto-activation implementation unconditionally overwrites the `active_sitewide_plugins` option, which will conflict with the network cloning feature. When `clone_network` is used with `active_sitewide_plugins` in the `options_to_clone` list (which is the default behavior since line 512 defaults to all options from `network_options_to_copy()`), this code will overwrite the cloned plugins with only this plugin.
+
+Consider either:
+1. Merging with existing plugins: `$existing_plugins = get_network_option($new_network_id, 'active_sitewide_plugins', array()); update_network_option($new_network_id, 'active_sitewide_plugins', array_merge($existing_plugins, array('wp-multi-network/wpmn-loader.php' => time())));`
+2. Or checking if the option was already cloned: `if (!get_network_option($new_network_id, 'active_sitewide_plugins', false)) { /* set it */ }`
+```suggestion
+		$existing_plugins = get_network_option( $new_network_id, 'active_sitewide_plugins', array() );
+		if ( ! isset( $existing_plugins['wp-multi-network/wpmn-loader.php'] ) ) {
+			$existing_plugins['wp-multi-network/wpmn-loader.php'] = time();
+			update_network_option( $new_network_id, 'active_sitewide_plugins', $existing_plugins );
+		}
+```
+===== END A0057 =====
+
+===== ITEM A0058 =====
+FILE: apps/studio.giselles.ai/app/(main)/playground/page.client.tsx
+COMMENT IS ON: line 518, RIGHT (new code) side
+PR DIFF (84 lines, all files):
+diff --git a/apps/studio.giselles.ai/app/(main)/playground/page.client.tsx b/apps/studio.giselles.ai/app/(main)/playground/page.client.tsx
+index 588495041f..903c44392a 100644
+--- a/apps/studio.giselles.ai/app/(main)/playground/page.client.tsx
++++ b/apps/studio.giselles.ai/app/(main)/playground/page.client.tsx
+@@ -510,11 +510,42 @@ function ChatInputArea({
+ 		});
+ 	};
+ 
+-	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+-		if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+-			e.preventDefault();
+-			handleSubmit();
++	const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
++		if (event.key !== "Enter") {
++			return;
++		}
++
++		if (event.shiftKey) {
++			event.preventDefault();
++			const textarea = textareaRef.current;
++			if (!textarea) {
++				setInputValue((currentValue) => `${currentValue}\n`);
++				requestAnimationFrame(() => {
++					resizeTextarea();
++				});
++				return;
++			}
++
++			const selectionStart = textarea.selectionStart ?? textarea.value.length;
++			const selectionEnd = textarea.selectionEnd ?? textarea.value.length;
++
++			setInputValue((currentValue) => {
++				const before = currentValue.slice(0, selectionStart);
++				const after = currentValue.slice(selectionEnd);
++				return `${before}\n${after}`;
++			});
++
++			requestAnimationFrame(() => {
++				const cursorPosition = selectionStart + 1;
++				textarea.selectionStart = cursorPosition;
++				textarea.selectionEnd = cursorPosition;
++				resizeTextarea();
++			});
++			return;
+ 		}
++
++		event.preventDefault();
++		handleSubmit();
+ 	};
+ 
+ 	return (
+@@ -598,11 +629,19 @@ function ChatInputArea({
+ 				</div>
+ 			</section>
+ 			{/* Keyboard shortcut hint (outside chat container, aligned bottom-right) */}
+-			<div className="mt-1 flex items-center justify-end gap-[6px] pr-0 text-[11px] text-blue-muted/60">
+-				<div className="flex items-center gap-[4px]">
++			<div className="mt-1 flex flex-wrap items-center justify-end gap-3 pr-0 text-[11px] text-blue-muted/60">
++				<div className="flex items-center gap-[6px]">
++					<div className="flex h-[18px] w-[18px] items-center justify-center rounded-[6px] border border-blue-muted/40 bg-blue-muted/10">
++						<span className="text-[10px] leading-none tracking-[0.08em]">
++							↵
++						</span>
++					</div>
++					<span className="leading-none">to send</span>
++				</div>
++				<div className="flex items-center gap-[6px]">
+ 					<div className="flex h-[18px] w-[18px] items-center justify-center rounded-[6px] border border-blue-muted/40 bg-blue-muted/10">
+ 						<span className="text-[10px] leading-none tracking-[0.08em]">
+-							⌘
++							⇧
+ 						</span>
+ 					</div>
+ 					<div className="flex h-[18px] w-[18px] items-center justify-center rounded-[6px] border border-blue-muted/40 bg-blue-muted/10">
+@@ -610,8 +649,8 @@ function ChatInputArea({
+ 							↵
+ 						</span>
+ 					</div>
++					<span className="leading-none">for newline</span>
+ 				</div>
+-				<span className="leading-none">to send</span>
+ 			</div>
+ 		</div>
+ 	);
+
+REVIEW COMMENT:
+The PR description states that `Cmd/Ctrl + Enter` inserts a newline, but the implementation uses `Shift + Enter` instead. Either the code or the documentation should be updated to match.
+```suggestion
+		if (event.metaKey || event.ctrlKey) {
+```
+===== END A0058 =====
+
+===== ITEM A0069 =====
+FILE: crates/oxc_linter/src/rules/eslint/capitalized_comments.rs
+COMMENT IS ON: lines 328-332, RIGHT (new code) side
+PR DIFF (92 lines, all files):
+diff --git a/crates/oxc_linter/src/rules/eslint/capitalized_comments.rs b/crates/oxc_linter/src/rules/eslint/capitalized_comments.rs
+index fd2464421a501..884abdc18c9eb 100644
+--- a/crates/oxc_linter/src/rules/eslint/capitalized_comments.rs
++++ b/crates/oxc_linter/src/rules/eslint/capitalized_comments.rs
+@@ -184,10 +184,15 @@ impl Rule for CapitalizedComments {
+                 continue; // No letter found, skip
+             };
+ 
+-            // Check if this is a directive comment (using original content, not normalized)
+-            // ESLint only ignores directives when they start at the beginning (after whitespace)
+-            // e.g., "// eslint-disable" is ignored, but "//* eslint-disable" is not
+-            if is_directive_comment(content) {
++            // Check if this is a directive comment
++            // For block comments, we need to check both raw and normalized content
++            // to handle URLs in multiline comments with * markers
++            let is_directive = if comment.is_block() {
++                is_directive_comment(content) || is_url_comment(&normalized)
++            } else {
++                is_directive_comment(content)
++            };
++            if is_directive {
+                 continue;
+             }
+ 
+@@ -257,8 +262,11 @@ fn normalize_comment_text(content: &str) -> String {
+         .lines()
+         .map(|line| {
+             let trimmed = line.trim_start();
+-            // Remove leading * and following whitespace
+-            trimmed.strip_prefix('*').map_or(trimmed, str::trim_start)
++            // Remove leading * and ONE following space (if present)
++            // This matches ESLint's behavior which only removes a single space
++            trimmed
++                .strip_prefix('*')
++                .map_or(trimmed, |after_star| after_star.strip_prefix(' ').unwrap_or(after_star))
+         })
+         .join("\n")
+ }
+@@ -301,9 +309,14 @@ fn is_directive_comment(content: &str) -> bool {
+ 
+     // Check if it looks like a URL (any scheme://)
+     // This matches ESLint's behavior which uses a general pattern
+-    trimmed.find(':').is_some_and(|colon_pos| {
+-        trimmed.get(colon_pos..colon_pos + 3) == Some("://") && {
+-            let scheme = &trimmed[..colon_pos];
++    is_url(trimmed)
++}
++
++/// Check if the text starts with a URL
++fn is_url(text: &str) -> bool {
++    text.find(':').is_some_and(|colon_pos| {
++        text.get(colon_pos..colon_pos + 3) == Some("://") && {
++            let scheme = &text[..colon_pos];
+             !scheme.is_empty()
+                 && scheme
+                     .chars()
+@@ -312,6 +325,12 @@ fn is_directive_comment(content: &str) -> bool {
+     })
+ }
+ 
++/// Check if the comment content starts with a URL (after trimming whitespace)
++fn is_url_comment(content: &str) -> bool {
++    let trimmed = content.trim_start();
++    is_url(trimmed)
++}
++
+ /// Check if a comment is inline (has code on the same line before AND after it)
+ fn is_inline_comment(source_text: &str, span: Span) -> bool {
+     let start = span.start as usize;
+@@ -598,6 +617,22 @@ fn test() {
+         ),
+         ("// https://github.com", Some(serde_json::json!(["always"]))),
+         ("// HTTPS://GITHUB.COM", Some(serde_json::json!(["never"]))),
++        // URLs in different comment types should all be ignored
++        ("// https://oxc.rs", None),
++        ("/* https://oxc.rs */", None),
++        (
++            "/*
++			 * https://oxc.rs
++			 */",
++            None,
++        ),
++        ("/** https://oxc.rs */", None),
++        (
++            "/**
++			 * https://oxc.rs
++			 */",
++            None,
++        ),
+         (
+             "// Valid capitalized line comment
+ 			/* Valid capitalized block comment */
+
+REVIEW COMMENT:
+The `is_url_comment` function is redundant. It performs the same operations as `is_directive_comment` does for URL checking (trim and call `is_url`). Consider either:
+1. Calling `is_url(&normalized.trim_start())` directly in line 191, or 
+2. If the wrapper function provides clarity, rename it to better indicate it's specifically for checking normalized content (e.g., `starts_with_url`).
+===== END A0069 =====
+
+===== ITEM A0071 =====
+FILE: data/graph.js
+COMMENT IS ON: line 117, RIGHT (new code) side
+PR DIFF (106 lines, all files):
+diff --git a/data/graph.js b/data/graph.js
+index 78f3912666..b1638f6c03 100644
+--- a/data/graph.js
++++ b/data/graph.js
+@@ -114,10 +114,7 @@ var OTGraph = {
+         });
+ 
+         // Throttle updates to chart: use requestAnimationFrame with throttling
+-        if (this.updateTimer) clearInterval(this.updateTimer);
+-        this.updateTimer = setInterval(() => {
+-            requestAnimationFrame(() => this.updateChart());
+-        }, this.updateInterval);
++        this.startTimer();
+     },
+ 
+     setTimeWindow: function(minutes) {
+@@ -127,16 +124,47 @@ var OTGraph = {
+         this.updateChart();
+     },
+ 
++    cleanup: function() {
++        // Clear the update timer to prevent memory leaks
++        if (this.updateTimer) {
++            clearInterval(this.updateTimer);
++            this.updateTimer = null;
++        }
++        this.running = false;
++    },
++
++    startTimer: function() {
++        // Start the update timer (or restart if already running)
++        if (this.updateTimer) clearInterval(this.updateTimer);
++        this.running = true;
++        this.updateTimer = setInterval(() => {
++            requestAnimationFrame(() => this.updateChart());
++        }, this.updateInterval);
++    },
++
++    destroy: function() {
++        // Full cleanup: stop updates and dispose chart
++        this.cleanup();
++        if (this.chart) {
++            this.chart.dispose();
++            this.chart = null;
++        }
++    },
++
+     setTheme: function(newTheme) {
+         if (this.currentTheme === newTheme) return;
+         this.currentTheme = newTheme;
+         
+         if (this.chart) {
++            // Clean up timer before disposing chart
++            this.cleanup();
+             this.chart.dispose();
+             var container = document.getElementById('otGraphCanvas');
+             this.chart = echarts.init(container, newTheme);
+             this.updateOption();
+             this.resize();
++            // Restart the update timer after re-initialization
++            this.startTimer();
+         }
+     },
+ 
+diff --git a/data/index.js b/data/index.js
+index 363fa2bebc..a428aaf4e4 100644
+--- a/data/index.js
++++ b/data/index.js
+@@ -29,6 +29,13 @@ window.onfocus = function () {
+   }
+ };
+ 
++window.onbeforeunload = function() {
++  // Clean up the graph before the page unloads to prevent memory leaks
++  if (typeof OTGraph !== 'undefined' && OTGraph.cleanup) {
++    OTGraph.cleanup();
++  }
++};
++
+ 
+ var tid = 0;
+ var timeupdate = setInterval(function () { refreshDevTime(); }, 1000); //delay is in milliseconds
+@@ -1536,13 +1543,22 @@ function openLogTab(evt, tabName) {
+   for (i = 0; i < tablinks.length; i++) {
+     tablinks[i].classList.remove('active');
+   }
++  
++  // Clean up the Graph tab when switching away from it
++  if (currentTab === 'Graph' && tabName !== 'Graph' && typeof OTGraph !== 'undefined') {
++      if (OTGraph.cleanup) OTGraph.cleanup();
++  }
++  
+   document.getElementById(tabName).classList.add('active');
+   evt.currentTarget.classList.add('active');
+   currentTab = tabName;
+   if (currentTab === 'Statistics') {
+       updateStatisticsDisplay();
+   } else if (currentTab === 'Graph' && typeof OTGraph !== 'undefined') {
+-      // Ensure the chart resizes when the tab becomes visible
++      // Restart the graph when the tab becomes visible
++      if (OTGraph.chart && OTGraph.startTimer) {
++          OTGraph.startTimer();
++      }
+       if (OTGraph.resize) OTGraph.resize();
+   }
+ }
+
+REVIEW COMMENT:
+The timer is started in init() which is called during page load, but the default tab is 'Log' (not 'Graph'). This means the graph update timer will run unnecessarily when the Graph tab is not visible. Consider moving the startTimer() call from init() to only when the Graph tab is first activated, or add a cleanup call after init() if currentTab is not 'Graph'.
+```suggestion
+        this.startTimer();
+
+        // If there is a global currentTab and it's not 'Graph', stop the timer to avoid
+        // running updates while the Graph tab is not visible.
+        if (typeof currentTab !== 'undefined' && currentTab !== 'Graph') {
+            this.cleanup();
+        }
+```
+===== END A0071 =====
+
+===== ITEM A0075 =====
+FILE: src/Margin/Browser.cs
+COMMENT IS ON: lines 481-485, RIGHT (new code) side
+PR DIFF (131 lines, all files):
+diff --git a/src/Margin/Browser.cs b/src/Margin/Browser.cs
+index 1f6fd34..18c272d 100644
+--- a/src/Margin/Browser.cs
++++ b/src/Margin/Browser.cs
+@@ -38,6 +38,7 @@ public class Browser : IDisposable
+ 
+         private const string _mappedMarkdownEditorVirtualHostName = "markdown-editor-host";
+         private const string _mappedBrowsingFileVirtualHostName = "browsing-file-host";
++        private static readonly string[] _markdownExtensions = [".md", ".markdown", ".mdown", ".mkd"];
+ 
+         public readonly WebView2 _browser = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0), Visibility = Visibility.Hidden };
+ 
+@@ -400,8 +401,7 @@ private void BrowserNavigationStarting(object sender, CoreWebView2NavigationStar
+                         // If still not found, try adding common markdown extensions
+                         if (targetPath == null && string.IsNullOrEmpty(Path.GetExtension(file)))
+                         {
+-                            string[] mdExtensions = [".md", ".markdown", ".mdown", ".mkd"];
+-                            foreach (string ext in mdExtensions)
++                            foreach (string ext in _markdownExtensions)
+                             {
+                                 string withExt = Path.Combine(currentDir, file + ext);
+                                 if (File.Exists(withExt))
+@@ -416,6 +416,11 @@ private void BrowserNavigationStarting(object sender, CoreWebView2NavigationStar
+                         {
+                             VS.Documents.OpenInPreviewTabAsync(targetPath).FireAndForget();
+                         }
++                        else
++                        {
++                            // If file doesn't exist, check if it's a markdown file and ask to create it
++                            await HandleNonExistentMarkdownLinkAsync(file, currentDir);
++                        }
+                     }
+                 }
+                 else if (uri.IsAbsoluteUri && uri.Scheme.StartsWith("http"))
+@@ -456,6 +461,96 @@ private async Task NavigateToFragmentAsync(string fragmentId)
+             await _browser.ExecuteScriptAsync(script);
+         }
+ 
++        private async Task HandleNonExistentMarkdownLinkAsync(string file, string currentDir)
++        {
++            // Check if the file has a markdown extension or no extension (so we can add .md)
++            string extension = Path.GetExtension(file);
++            
++            bool isMarkdownFile = !string.IsNullOrEmpty(extension) && Array.IndexOf(_markdownExtensions, extension.ToLowerInvariant()) >= 0;
++            bool noExtension = string.IsNullOrEmpty(extension);
++            
++            if (!isMarkdownFile && !noExtension)
++            {
++                // Not a markdown file, don't offer to create it
++                return;
++            }
++
++            // If no extension, add .md
++            string targetFile = noExtension ? file + ".md" : file;
++            
++            // Determine the full path where the file should be created
++            // Default to relative to current document's directory
++            string targetPath = Path.Combine(currentDir, targetFile);
++            targetPath = Path.GetFullPath(targetPath);
++
++            // Get the directory that needs to be created
++            string targetDirectory = Path.GetDirectoryName(targetPath);
++
++            // Create a user-friendly message
++            string fileName = Path.GetFileName(targetPath);
++            string relativePath = GetRelativePathForDisplay(targetPath, currentDir);
++            string message = $"The file '{relativePath}' does not exist.\n\nDo you want to create it?";
++            
++            if (!Directory.Exists(targetDirectory))
++            {
++                message = $"The file '{relativePath}' does not exist, and its directory doesn't exist either.\n\nDo you want to create the directory and file?";
++            }
++
++            // Show message box asking if user wants to create the file
++            bool result = await VS.MessageBox.ShowConfirmAsync("Create Markdown File", message);
++            
++            if (result)
++            {
++                try
++                {
++                    // Create directory if it doesn't exist
++                    if (!Directory.Exists(targetDirectory))
++                    {
++                        Directory.CreateDirectory(targetDirectory);
++                    }
++
++                    // Create the file with empty content (synchronous - .NET Framework 4.8 doesn't have WriteAllTextAsync)
++                    File.WriteAllText(targetPath, string.Empty);
++
++                    // Open the newly created file
++                    await VS.Documents.OpenAsync(targetPath);
++                    await VS.StatusBar.ShowMessageAsync($"Created and opened: {fileName}");
++                }
++                catch (Exception ex)
++                {
++                    await VS.StatusBar.ShowMessageAsync($"Failed to create file: {ex.Message}");
++                }
++            }
++        }
++
++        private string GetRelativePathForDisplay(string targetPath, string currentDir)
++        {
++            try
++            {
++                // Ensure currentDir ends with directory separator for proper URI construction
++                string normalizedCurrentDir = currentDir;
++                if (!normalizedCurrentDir.EndsWith(Path.DirectorySeparatorChar.ToString()))
++                {
++                    normalizedCurrentDir += Path.DirectorySeparatorChar;
++                }
++                
++                Uri targetUri = new Uri(targetPath);
++                Uri currentUri = new Uri(normalizedCurrentDir);
++                Uri relativeUri = currentUri.MakeRelativeUri(targetUri);
++                return Uri.UnescapeDataString(relativeUri.ToString().Replace('/', Path.DirectorySeparatorChar));
++            }
++            catch (UriFormatException)
++            {
++                // If we can't compute relative path due to URI issues, just return the file name
++                return Path.GetFileName(targetPath);
++            }
++            catch (InvalidOperationException)
++            {
++                // If MakeRelativeUri fails, return file name
++                return Path.GetFileName(targetPath);
++            }
++        }
++
+         /// <summary>
+         /// Adjust the file-based anchors so that they are navigable on the local file system
+         /// </summary>
+
+REVIEW COMMENT:
+When creating a new file for a non-existent link, `HandleNonExistentMarkdownLinkAsync` always combines the link path with `currentDir`, which means paths that conceptually resolve to a parent directory (e.g. `../notes/note`) will have the new file created under the current document directory instead of the parent directory. In `BrowserNavigationStarting` you already resolve existing files by checking both `currentDir` and its parent, but this creation logic ignores that second case, so the creation location can differ from where an existing file would be found. Consider reusing the same resolved base directory (or `parentDir`) when computing `targetPath` so that `../` and other parent-relative links create files in the expected folder.
+===== END A0075 =====
+
+===== ITEM A0076 =====
+FILE: .github/workflows/default.yml
+COMMENT IS ON: line 45, RIGHT (new code) side
+PR DIFF (28 lines, all files):
+diff --git a/.config/cspellignorewords.txt b/.config/cspellignorewords.txt
+index 1058d2373fdf0..781d46dab766c 100644
+--- a/.config/cspellignorewords.txt
++++ b/.config/cspellignorewords.txt
+@@ -137,3 +137,5 @@ amazonq
+ Edgi
+ dbtabpanel
+ dbtablist
++unstarted
++publishpackages
+diff --git a/.github/workflows/default.yml b/.github/workflows/default.yml
+index 96f194402f9fd..4ea21c3f0a4d4 100644
+--- a/.github/workflows/default.yml
++++ b/.github/workflows/default.yml
+@@ -37,6 +37,13 @@ concurrency:
+ 
+ jobs:
+   init:
++    # Skip the entire pipeline for changeset release PRs as they only contain version bumps
++    if: |
++      !(
++        github.event_name == 'pull_request' &&
++        github.event.pull_request.title == 'chore(release): version packages' &&
++        startsWith(github.head_ref, 'changeset-release/')
++      )
+     uses: ./.github/workflows/00-init.yml
+     secrets: inherit
+     with:
+
+REVIEW COMMENT:
+The skip condition can be spoofed by any PR author (including forks) by using the same title and a `changeset-release/*` branch name, which would bypass all CI checks. To avoid letting untrusted PRs skip the pipeline, add an additional guard that the PR comes from this repository (e.g., `github.event.pull_request.head.repo.full_name == github.repository` or `...owner.login == 'db-ux-design-system'`) and/or the expected bot/app actor.
+```suggestion
+        startsWith(github.head_ref, 'changeset-release/') &&
+        github.event.pull_request.head.repo.full_name == github.repository
+```
+===== END A0076 =====
+
+===== ITEM A0078 =====
+FILE: pkg/provider/gitlab/gitlab.go
+COMMENT IS ON: line 160, RIGHT (new code) side
+PR DIFF (101 lines, all files):
+diff --git a/pkg/provider/gitlab/gitlab.go b/pkg/provider/gitlab/gitlab.go
+index 38e54ba638..571ac58ad4 100644
+--- a/pkg/provider/gitlab/gitlab.go
++++ b/pkg/provider/gitlab/gitlab.go
+@@ -156,8 +156,12 @@ func (v *Provider) SetLogger(logger *zap.SugaredLogger) {
+ 
+ func (v *Provider) Validate(_ context.Context, _ *params.Run, event *info.Event) error {
+ 	token := event.Request.Header.Get("X-Gitlab-Token")
+-	if event.Provider.WebhookSecret == "" && token != "" {
+-		return fmt.Errorf("gitlab failed validation: failed to find webhook secret")
++	if token == "" {
++		return fmt.Errorf("no token has been detected, for security reason we are not allowing webhooks without a secret")
++	}
++
++	if event.Provider.WebhookSecret == "" {
++		return fmt.Errorf("no webhook secret has been set, in repository CR or secret")
+ 	}
+ 
+ 	if subtle.ConstantTimeCompare([]byte(event.Provider.WebhookSecret), []byte(token)) == 0 {
+diff --git a/pkg/provider/gitlab/gitlab_test.go b/pkg/provider/gitlab/gitlab_test.go
+index b2ec393315..8a89f9c701 100644
+--- a/pkg/provider/gitlab/gitlab_test.go
++++ b/pkg/provider/gitlab/gitlab_test.go
+@@ -1167,10 +1167,11 @@ func TestGetFileInsideRepo(t *testing.T) {
+ 
+ func TestValidate(t *testing.T) {
+ 	tests := []struct {
+-		name        string
+-		wantErr     bool
+-		secretToken string
+-		eventToken  string
++		name          string
++		wantErr       bool
++		secretToken   string
++		eventToken    string
++		errorContains string
+ 	}{
+ 		{
+ 			name:        "valid event",
+@@ -1179,22 +1180,32 @@ func TestValidate(t *testing.T) {
+ 			eventToken:  "test",
+ 		},
+ 		{
+-			name:        "fail validation, no secret defined",
+-			wantErr:     true,
+-			secretToken: "",
+-			eventToken:  "test",
++			name:          "fail validation, no secret defined",
++			wantErr:       true,
++			secretToken:   "",
++			eventToken:    "test",
++			errorContains: "no webhook secret",
+ 		},
+ 		{
+-			name:        "fail validation",
+-			wantErr:     true,
+-			secretToken: "secret",
+-			eventToken:  "test",
++			name:          "fail validation, token mismatch",
++			wantErr:       true,
++			secretToken:   "secret",
++			eventToken:    "test",
++			errorContains: "doesn't match",
+ 		},
+ 		{
+-			name:        "fail validation, missing event token",
+-			wantErr:     true,
+-			secretToken: "secret",
+-			eventToken:  "",
++			name:          "fail validation, missing event token",
++			wantErr:       true,
++			secretToken:   "secret",
++			eventToken:    "",
++			errorContains: "no token",
++		},
++		{
++			name:          "fail validation, both empty (security fix)",
++			wantErr:       true,
++			secretToken:   "",
++			eventToken:    "",
++			errorContains: "no token",
+ 		},
+ 	}
+ 	for _, tt := range tests {
+@@ -1212,9 +1223,15 @@ func TestValidate(t *testing.T) {
+ 				WebhookSecret: tt.secretToken,
+ 			}
+ 
+-			if err := v.Validate(context.TODO(), nil, event); (err != nil) != tt.wantErr {
++			err := v.Validate(context.TODO(), nil, event)
++			if (err != nil) != tt.wantErr {
+ 				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+ 			}
++			if tt.wantErr && tt.errorContains != "" {
++				if err == nil || !strings.Contains(err.Error(), tt.errorContains) {
++					t.Errorf("Validate() error = %v, want error containing %q", err, tt.errorContains)
++				}
++			}
+ 		})
+ 	}
+ }
+
+REVIEW COMMENT:
+The new error message is grammatically awkward ("for security reason" should be "for security reasons"), which can be confusing in user-facing logs; consider updating the string to use correct grammar while keeping the same meaning.
+```suggestion
+		return fmt.Errorf("no token has been detected, for security reasons we are not allowing webhooks without a secret")
+```
+===== END A0078 =====
+
+===== ITEM A0079 =====
+FILE: .github/workflows/codeql-analysis.yml
+COMMENT IS ON: lines 42-47, RIGHT (new code) side
+PR DIFF (114 lines, all files):
+diff --git a/.github/workflows/codeql-analysis.yml b/.github/workflows/codeql-analysis.yml
+index 71db85b70..e75654ab6 100644
+--- a/.github/workflows/codeql-analysis.yml
++++ b/.github/workflows/codeql-analysis.yml
+@@ -32,6 +32,20 @@ on:
+   schedule:
+     - cron: '17 9 * * 5'
+ 
++# Avoid duplicate runs for the same source branch and repository.
++# For pull_request events, uses the source repo name from
++# github.event.pull_request.head.repo.full_name; otherwise uses github.repository.
++# For push events, uses the branch name from github.ref_name.
++# For pull_request events, uses the source branch name from github.head_ref.
++# This ensures events for the same repo and branch share the same group,
++# and avoids cross-fork collisions when branch names are reused.
++concurrency:
++  group: >-
++    ${{ github.workflow }}-${{
++      github.event.pull_request.head.repo.full_name || github.repository
++    }}-${{ github.head_ref || github.ref_name }}
++  cancel-in-progress: true
++
+ jobs:
+   analyze:
+     name: Analyze
+diff --git a/.github/workflows/lint.yml b/.github/workflows/lint.yml
+index 7d88abf11..383158175 100644
+--- a/.github/workflows/lint.yml
++++ b/.github/workflows/lint.yml
+@@ -24,6 +24,20 @@ on:
+       - '**.yml'
+       - 'docs/**'
+ 
++# Avoid duplicate runs for the same source branch and repository.
++# For pull_request events, uses the source repo name from
++# github.event.pull_request.head.repo.full_name; otherwise uses github.repository.
++# For push events, uses the branch name from github.ref_name.
++# For pull_request events, uses the source branch name from github.head_ref.
++# This ensures events for the same repo and branch share the same group,
++# and avoids cross-fork collisions when branch names are reused.
++concurrency:
++  group: >-
++    ${{ github.workflow }}-${{
++      github.event.pull_request.head.repo.full_name || github.repository
++    }}-${{ github.head_ref || github.ref_name }}
++  cancel-in-progress: true
++
+ jobs:
+   ruff:
+     runs-on: ubuntu-latest
+diff --git a/.github/workflows/pypi-publish.yml b/.github/workflows/pypi-publish.yml
+index f3158dec1..de1461fe4 100644
+--- a/.github/workflows/pypi-publish.yml
++++ b/.github/workflows/pypi-publish.yml
+@@ -15,6 +15,21 @@ on:
+     types: [published]  # "Publish release" button
+   workflow_dispatch:    # Manual trigger to test wheel build
+ 
++# Avoid duplicate runs for the same source branch and repository.
++# For pull_request events, uses the source repo name from
++# github.event.pull_request.head.repo.full_name; otherwise uses github.repository.
++# For push events, uses the branch name from github.ref_name.
++# For pull_request events, uses the source branch name from github.head_ref.
++# This ensures events for the same repo and branch share the same group,
++# and avoids cross-fork collisions when branch names are reused.
++# Also applies to release (uses tag name) and workflow_dispatch (uses branch/tag name).
++concurrency:
++  group: >-
++    ${{ github.workflow }}-${{
++      github.event.pull_request.head.repo.full_name || github.repository
++    }}-${{ github.head_ref || github.ref_name }}
++  cancel-in-progress: true
++
+ jobs:
+   echo_github_env:
+     name: Echo env variables
+diff --git a/.github/workflows/unittest.yml b/.github/workflows/unittest.yml
+index 7e2a85328..b1b9f3ad5 100644
+--- a/.github/workflows/unittest.yml
++++ b/.github/workflows/unittest.yml
+@@ -27,6 +27,20 @@ on:
+       - "MANIFEST.in"
+       - "pyproject.toml"
+ 
++# Avoid duplicate runs for the same source branch and repository.
++# For pull_request events, uses the source repo name from
++# github.event.pull_request.head.repo.full_name; otherwise uses github.repository.
++# For push events, uses the branch name from github.ref_name.
++# For pull_request events, uses the source branch name from github.head_ref.
++# This ensures events for the same repo and branch share the same group,
++# and avoids cross-fork collisions when branch names are reused.
++concurrency:
++  group: >-
++    ${{ github.workflow }}-${{
++      github.event.pull_request.head.repo.full_name || github.repository
++    }}-${{ github.head_ref || github.ref_name }}
++  cancel-in-progress: true
++
+ jobs:
+   unittest:
+     strategy:
+diff --git a/examples/distributed_pyspark.py b/examples/distributed_pyspark.py
+index c078d9ab0..b070a5bfa 100644
+--- a/examples/distributed_pyspark.py
++++ b/examples/distributed_pyspark.py
+@@ -11,7 +11,7 @@
+ PyThaiNLP's core tokenization engines are thread-safe, making them suitable
+ for distributed computing environments where multiple threads may process
+ data concurrently. For detailed information about thread safety, see:
+-https://github.com/PyThaiNLP/pythainlp/blob/dev/docs/threadsafe.rst
++https://pythainlp.org/dev-docs/notes/threadsafe.html
+ 
+ For information about data directory configuration in distributed environments, see:
+ https://github.com/PyThaiNLP/pythainlp/issues/475
+
+REVIEW COMMENT:
+`cancel-in-progress: true` uses the same concurrency group for `push`, `pull_request`, and `schedule` runs. This means a routine push to `dev` can cancel the scheduled weekly CodeQL scan (and vice versa), potentially preventing scheduled scans from ever completing on an active repo. Consider using a separate concurrency group for `schedule` events (or disabling cancellation for `schedule`) so scheduled analyses are not interrupted by regular CI runs.
+===== END A0079 =====
+
+===== ITEM A0080 =====
+FILE: examples/distributed_pyspark.py
+COMMENT IS ON: line 14, RIGHT (new code) side
+PR DIFF (114 lines, all files):
+diff --git a/.github/workflows/codeql-analysis.yml b/.github/workflows/codeql-analysis.yml
+index 71db85b70..e75654ab6 100644
+--- a/.github/workflows/codeql-analysis.yml
++++ b/.github/workflows/codeql-analysis.yml
+@@ -32,6 +32,20 @@ on:
+   schedule:
+     - cron: '17 9 * * 5'
+ 
++# Avoid duplicate runs for the same source branch and repository.
++# For pull_request events, uses the source repo name from
++# github.event.pull_request.head.repo.full_name; otherwise uses github.repository.
++# For push events, uses the branch name from github.ref_name.
++# For pull_request events, uses the source branch name from github.head_ref.
++# This ensures events for the same repo and branch share the same group,
++# and avoids cross-fork collisions when branch names are reused.
++concurrency:
++  group: >-
++    ${{ github.workflow }}-${{
++      github.event.pull_request.head.repo.full_name || github.repository
++    }}-${{ github.head_ref || github.ref_name }}
++  cancel-in-progress: true
++
+ jobs:
+   analyze:
+     name: Analyze
+diff --git a/.github/workflows/lint.yml b/.github/workflows/lint.yml
+index 7d88abf11..383158175 100644
+--- a/.github/workflows/lint.yml
++++ b/.github/workflows/lint.yml
+@@ -24,6 +24,20 @@ on:
+       - '**.yml'
+       - 'docs/**'
+ 
++# Avoid duplicate runs for the same source branch and repository.
++# For pull_request events, uses the source repo name from
++# github.event.pull_request.head.repo.full_name; otherwise uses github.repository.
++# For push events, uses the branch name from github.ref_name.
++# For pull_request events, uses the source branch name from github.head_ref.
++# This ensures events for the same repo and branch share the same group,
++# and avoids cross-fork collisions when branch names are reused.
++concurrency:
++  group: >-
++    ${{ github.workflow }}-${{
++      github.event.pull_request.head.repo.full_name || github.repository
++    }}-${{ github.head_ref || github.ref_name }}
++  cancel-in-progress: true
++
+ jobs:
+   ruff:
+     runs-on: ubuntu-latest
+diff --git a/.github/workflows/pypi-publish.yml b/.github/workflows/pypi-publish.yml
+index f3158dec1..de1461fe4 100644
+--- a/.github/workflows/pypi-publish.yml
++++ b/.github/workflows/pypi-publish.yml
+@@ -15,6 +15,21 @@ on:
+     types: [published]  # "Publish release" button
+   workflow_dispatch:    # Manual trigger to test wheel build
+ 
++# Avoid duplicate runs for the same source branch and repository.
++# For pull_request events, uses the source repo name from
++# github.event.pull_request.head.repo.full_name; otherwise uses github.repository.
++# For push events, uses the branch name from github.ref_name.
++# For pull_request events, uses the source branch name from github.head_ref.
++# This ensures events for the same repo and branch share the same group,
++# and avoids cross-fork collisions when branch names are reused.
++# Also applies to release (uses tag name) and workflow_dispatch (uses branch/tag name).
++concurrency:
++  group: >-
++    ${{ github.workflow }}-${{
++      github.event.pull_request.head.repo.full_name || github.repository
++    }}-${{ github.head_ref || github.ref_name }}
++  cancel-in-progress: true
++
+ jobs:
+   echo_github_env:
+     name: Echo env variables
+diff --git a/.github/workflows/unittest.yml b/.github/workflows/unittest.yml
+index 7e2a85328..b1b9f3ad5 100644
+--- a/.github/workflows/unittest.yml
++++ b/.github/workflows/unittest.yml
+@@ -27,6 +27,20 @@ on:
+       - "MANIFEST.in"
+       - "pyproject.toml"
+ 
++# Avoid duplicate runs for the same source branch and repository.
++# For pull_request events, uses the source repo name from
++# github.event.pull_request.head.repo.full_name; otherwise uses github.repository.
++# For push events, uses the branch name from github.ref_name.
++# For pull_request events, uses the source branch name from github.head_ref.
++# This ensures events for the same repo and branch share the same group,
++# and avoids cross-fork collisions when branch names are reused.
++concurrency:
++  group: >-
++    ${{ github.workflow }}-${{
++      github.event.pull_request.head.repo.full_name || github.repository
++    }}-${{ github.head_ref || github.ref_name }}
++  cancel-in-progress: true
++
+ jobs:
+   unittest:
+     strategy:
+diff --git a/examples/distributed_pyspark.py b/examples/distributed_pyspark.py
+index c078d9ab0..b070a5bfa 100644
+--- a/examples/distributed_pyspark.py
++++ b/examples/distributed_pyspark.py
+@@ -11,7 +11,7 @@
+ PyThaiNLP's core tokenization engines are thread-safe, making them suitable
+ for distributed computing environments where multiple threads may process
+ data concurrently. For detailed information about thread safety, see:
+-https://github.com/PyThaiNLP/pythainlp/blob/dev/docs/threadsafe.rst
++https://pythainlp.org/dev-docs/notes/threadsafe.html
+ 
+ For information about data directory configuration in distributed environments, see:
+ https://github.com/PyThaiNLP/pythainlp/issues/475
+
+REVIEW COMMENT:
+This documentation link update is unrelated to the PR’s stated goal (GitHub Actions concurrency / CI deduplication). To keep the change focused and ease review/reverts, consider moving this doc-only change into a separate PR (or update the PR description to explain why it’s included).
+===== END A0080 =====
+
+===== ITEM A0081 =====
+FILE: framework/docs/source/conf.py
+COMMENT IS ON: line 322, RIGHT (new code) side
+PR DIFF (87 lines, all files):
+diff --git a/framework/docs/source/_static/custom.css b/framework/docs/source/_static/custom.css
+index a3bfb1cf600d..4c7bc88894f3 100644
+--- a/framework/docs/source/_static/custom.css
++++ b/framework/docs/source/_static/custom.css
+@@ -11,3 +11,10 @@ img.only-light, img.only-dark {
+     margin-left: auto;
+     margin-right: auto;
+ }
++
++/* Paragraph spacing + leading */
++article p {
++  margin-top: 0.9rem;
++  margin-bottom: 1.1rem;
++  line-height: 1.85;
++}
+\ No newline at end of file
+diff --git a/framework/docs/source/_static/flower-logo-dark.png b/framework/docs/source/_static/flower-logo-dark.png
+new file mode 100644
+index 000000000000..eb1af7c4647e
+Binary files /dev/null and b/framework/docs/source/_static/flower-logo-dark.png differ
+diff --git a/framework/docs/source/_static/flower-logo-light.png b/framework/docs/source/_static/flower-logo-light.png
+new file mode 100644
+index 000000000000..9273509346cb
+Binary files /dev/null and b/framework/docs/source/_static/flower-logo-light.png differ
+diff --git a/framework/docs/source/_static/flower-logo.png b/framework/docs/source/_static/flower-logo.png
+index 921028249aeb..9273509346cb 100644
+Binary files a/framework/docs/source/_static/flower-logo.png and b/framework/docs/source/_static/flower-logo.png differ
+diff --git a/framework/docs/source/conf.py b/framework/docs/source/conf.py
+index 6559b91be539..76ee177f5c56 100644
+--- a/framework/docs/source/conf.py
++++ b/framework/docs/source/conf.py
+@@ -288,7 +288,6 @@ def find_test_modules(package_path):
+ #
+ html_theme = "furo"
+ html_title = "Flower Framework"
+-html_logo = "_static/flower-logo.png"
+ html_favicon = "_static/favicon.ico"
+ html_baseurl = "https://flower.ai/docs/framework/"
+ 
+@@ -319,14 +318,39 @@ def find_test_modules(package_path):
+     #     "for Flower AI Day 2025!<br />"
+     #     "September 25, 🇺🇸 San Francisco"
+     # ),
+-    "light_css_variables": {
+-        "color-announcement-background": "#292f36",
+-        "color-announcement-text": "#ffffff",
+-    },
+-    "dark_css_variables": {
+-        "color-announcement-background": "#292f36",
+-        "color-announcement-text": "#ffffff",
+-    },
++   "light_logo": "flower-logo-light.png",
++"dark_logo": "flower-logo-dark.png",
++
++"light_css_variables": {
++    "color-announcement-text": "#ffffff",
++    "color-sidebar-background": "#f2f2f2",
++    "color-sidebar-search-background": "#f2f2f2",
++    "color-sidebar-search-background--focus": "#e2e2e2",
++
++    # Left sidebar
++    "color-sidebar-link-text": "#5e5e5e",
++    "color-sidebar-link-text--top-level": "#404040",
++    "color-sidebar-item-background--hover": "#e5e5e5",
++},
++
++"dark_css_variables": {
++    "color-announcement-text": "#ffffff",
++    "color-sidebar-background": "#080808",
++    "color-sidebar-search-background": "#080808",
++    "color-sidebar-search-background--focus": "#1c1c1c",
++
++    # Left sidebar
++    "color-sidebar-link-text": "#7c7c7c",
++    "color-sidebar-link-text--top-level": "#7c7c7c",
++    "color-sidebar-item-background--hover": "#262119",
++
++    # Right sidebar (On this page)
++    "color-toc-title-text": "#aab6c3",
++    "color-toc-item-text": "#8fa1b5",
++    "color-toc-item-text--hover": "#d2deea",
++    "color-toc-item-text--active": "#5ca5ff",
++},
++
+ }
+ 
+ # Add any paths that contain custom static files (such as style sheets) here,
+
+REVIEW COMMENT:
+`dark_logo` is not indented consistently with the surrounding dict entries, which makes the config harder to read/maintain. Re-indent `dark_logo` to match the other `html_theme_options` keys.
+```suggestion
+    "dark_logo": "flower-logo-dark.png",
+```
+===== END A0081 =====
+
+===== ITEM A0082 =====
+FILE: src/locales/en/main.json
+COMMENT IS ON: line 815, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/src/locales/en/main.json b/src/locales/en/main.json
+index 3113b703a6ce..6675195d87ba 100644
+--- a/src/locales/en/main.json
++++ b/src/locales/en/main.json
+@@ -812,7 +812,7 @@
+       "activeJobsSuffix": "active jobs",
+       "jobQueue": "Job Queue",
+       "expandCollapsedQueue": "Expand job queue",
+-      "viewJobHistory": "View job history",
++      "viewJobHistory": "View active jobs (right-click to clear queue)",
+       "noActiveJobs": "No active jobs",
+       "stubClipTextEncode": "CLIP Text Encode:",
+       "jobsCompleted": "{count} job completed | {count} jobs completed",
+
+REVIEW COMMENT:
+`sideToolbar.queueProgressOverlay.viewJobHistory` is used both as a tooltip and as the `sr-only` label in `TopMenuSection.vue` (accessibility label). Adding the mouse-specific hint here means screen readers will announce "right-click" as part of the control label; consider splitting this into two i18n entries (one concise aria label, one tooltip that includes the right-click hint).
+```suggestion
+      "viewJobHistory": "View active jobs",
+      "viewJobHistoryTooltip": "View active jobs (right-click to clear queue)",
+```
+===== END A0082 =====
+
+===== ITEM A0083 =====
+FILE: src/locales/en/main.json
+COMMENT IS ON: line 815, RIGHT (new code) side
+PR DIFF (13 lines, all files):
+diff --git a/src/locales/en/main.json b/src/locales/en/main.json
+index 3113b703a6ce..6675195d87ba 100644
+--- a/src/locales/en/main.json
++++ b/src/locales/en/main.json
+@@ -812,7 +812,7 @@
+       "activeJobsSuffix": "active jobs",
+       "jobQueue": "Job Queue",
+       "expandCollapsedQueue": "Expand job queue",
+-      "viewJobHistory": "View job history",
++      "viewJobHistory": "View active jobs (right-click to clear queue)",
+       "noActiveJobs": "No active jobs",
+       "stubClipTextEncode": "CLIP Text Encode:",
+       "jobsCompleted": "{count} job completed | {count} jobs completed",
+
+REVIEW COMMENT:
+This tooltip says "right-click to clear queue", but the actual right-click handler on the button opens a context menu (with a "Clear queue" item) rather than clearing immediately. Consider rephrasing to reflect the real interaction (e.g., that right-click opens a menu / options to clear the queue) to avoid misleading users.
+```suggestion
+      "viewJobHistory": "View active jobs (right-click for options to clear queue)",
+```
+===== END A0083 =====

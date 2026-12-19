@@ -1,0 +1,47 @@
+diff --git a/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts b/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
+index fcec109c6baa..607a39521cdc 100644
+--- a/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
++++ b/packages/react-router/src/vite/makeCustomSentryVitePlugins.ts
+@@ -40,12 +40,12 @@ export async function makeCustomSentryVitePlugins(options: SentryReactRouterBuil
+       ...unstable_sentryVitePluginOptions?.release,
+       ...release,
+     },
++    ...unstable_sentryVitePluginOptions,
+     // will be handled in buildEnd hook
+     sourcemaps: {
+       disable: true,
+       ...unstable_sentryVitePluginOptions?.sourcemaps,
+     },
+-    ...unstable_sentryVitePluginOptions,
+   }) as Plugin[];
+ 
+   return sentryVitePlugins;
+diff --git a/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts b/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts
+index b98a6ebfb80d..db6c733fea91 100644
+--- a/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts
++++ b/packages/react-router/test/vite/makeCustomSentryVitePlugins.test.ts
+@@ -66,7 +66,7 @@ describe('makeCustomSentryVitePlugins', () => {
+     );
+   });
+ 
+-  it('should allow overriding sourcemaps via unstable_sentryVitePluginOptions', async () => {
++  it('should merge sourcemaps options from unstable_sentryVitePluginOptions', async () => {
+     await makeCustomSentryVitePlugins({
+       unstable_sentryVitePluginOptions: {
+         sourcemaps: {
+@@ -75,12 +75,12 @@ describe('makeCustomSentryVitePlugins', () => {
+       },
+     });
+ 
+-    // unstable_sentryVitePluginOptions is spread last, so it fully overrides sourcemaps
+     expect(sentryVitePlugin).toHaveBeenCalledWith(
+       expect.objectContaining({
+-        sourcemaps: {
++        sourcemaps: expect.objectContaining({
++          disable: true,
+           assets: ['dist/**'],
+-        },
++        }),
+       }),
+     );
+   });

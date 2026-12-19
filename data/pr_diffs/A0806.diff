@@ -1,0 +1,81 @@
+diff --git a/development/ts-migration-dashboard/files-to-convert.json b/development/ts-migration-dashboard/files-to-convert.json
+index 330a2e3c867c..3c4257a21cbb 100644
+--- a/development/ts-migration-dashboard/files-to-convert.json
++++ b/development/ts-migration-dashboard/files-to-convert.json
+@@ -277,7 +277,6 @@
+   "shared/lib/mv3.utils.js",
+   "shared/lib/object.utils.js",
+   "shared/lib/provider-injection.js",
+-  "shared/lib/random-id.js",
+   "shared/lib/sentry-release.js",
+   "shared/lib/storage-helpers.js",
+   "shared/lib/string-utils.test.js",
+diff --git a/shared/lib/random-id.js b/shared/lib/random-id.js
+deleted file mode 100644
+index 7bc70b0e9d8b..000000000000
+--- a/shared/lib/random-id.js
++++ /dev/null
+@@ -1,8 +0,0 @@
+-const MAX = Number.MAX_SAFE_INTEGER;
+-
+-let idCounter = Math.round(Math.random() * MAX);
+-export default function createRandomId() {
+-  idCounter %= MAX;
+-  // eslint-disable-next-line no-plusplus
+-  return idCounter++;
+-}
+diff --git a/shared/lib/random-id.test.ts b/shared/lib/random-id.test.ts
+new file mode 100644
+index 000000000000..48dd7cf3dd9a
+--- /dev/null
++++ b/shared/lib/random-id.test.ts
+@@ -0,0 +1,31 @@
++import createRandomId from './random-id';
++
++describe('createRandomId', () => {
++  it('returns a number', () => {
++    expect(typeof createRandomId()).toBe('number');
++  });
++
++  it('returns unique values on successive calls', () => {
++    const ids = Array.from({ length: 10 }, () => createRandomId());
++    const unique = new Set(ids);
++    expect(unique.size).toBe(ids.length);
++  });
++
++  it('returns values that increment by 1 on successive calls', () => {
++    const first = createRandomId();
++    const second = createRandomId();
++    expect(second).toBe(first + 1);
++  });
++
++  it('returns values within safe integer range', () => {
++    const id = createRandomId();
++    expect(id).toBeGreaterThanOrEqual(0);
++    expect(id).toBeLessThan(Number.MAX_SAFE_INTEGER);
++  });
++
++  it('wraps around when idCounter reaches MAX_SAFE_INTEGER', () => {
++    for (let i = 0; i < 100; i++) {
++      expect(createRandomId()).toBeLessThan(Number.MAX_SAFE_INTEGER);
++    }
++  });
++});
+diff --git a/shared/lib/random-id.ts b/shared/lib/random-id.ts
+new file mode 100644
+index 000000000000..a05de390414e
+--- /dev/null
++++ b/shared/lib/random-id.ts
+@@ -0,0 +1,12 @@
++const MAX = Number.MAX_SAFE_INTEGER;
++
++const seed = new BigUint64Array(1);
++crypto.getRandomValues(seed);
++let idCounter = Number(seed[0] % (BigInt(MAX) + 1n));
++
++export default function createRandomId(): number {
++  idCounter %= MAX;
++  const id = idCounter;
++  idCounter += 1;
++  return id;
++}

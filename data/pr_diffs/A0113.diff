@@ -1,0 +1,52 @@
+diff --git a/app/views/badges/index.html.erb b/app/views/badges/index.html.erb
+index 6eb26b2887c90..607d634138571 100644
+--- a/app/views/badges/index.html.erb
++++ b/app/views/badges/index.html.erb
+@@ -22,9 +22,9 @@
+           <%= badge.title %>
+       </p>
+ 
+-      <div id="badge-<%= badge.id %>" class="hidden">
++      <template id="badge-<%= badge.id %>">
+         <%= render partial: "badge_detail", locals: { badge: badge } %>
+-      </div>
++      </template>
+     </div>
+     <% end %>
+   </div>
+diff --git a/app/views/users/_badges_area.html.erb b/app/views/users/_badges_area.html.erb
+index 18e801fe9a513..84c0834617cd1 100644
+--- a/app/views/users/_badges_area.html.erb
++++ b/app/views/users/_badges_area.html.erb
+@@ -21,9 +21,9 @@
+           <% if badge_achievements.length > 1 %><div class="badge-indicator" title="<%= t("views.badges.indicator", user: @user.name, number: badge_achievements.length) %>"><%= badge_achievements.length %></div><% end %>
+         </div>
+ 
+-        <div id="badge-<%= achievement.badge_id %>" class="hidden">
++        <template id="badge-<%= achievement.badge_id %>">
+           <%= render partial: "badges/badge_detail", locals: { badge: achievement.badge } %>
+-        </div>
++        </template>
+       <% end %>
+     </div>
+ 
+diff --git a/spec/requests/badges_spec.rb b/spec/requests/badges_spec.rb
+index 1937294dc3590..212985441d9ba 100644
+--- a/spec/requests/badges_spec.rb
++++ b/spec/requests/badges_spec.rb
+@@ -14,6 +14,7 @@
+         expect(response.body).to include "Badges"
+         badges.each do |badge|
+           expect(response.body).to include CGI.escapeHTML(badge.badge_image_url)
++          expect(response.body).to match(%r{<template id="badge-#{badge.id}">.*?</template>}m)
+         end
+       end
+     end
+@@ -24,6 +25,7 @@
+         expect(response.body).to include "Badges"
+         badges.each do |badge|
+           expect(response.body).to include CGI.escapeHTML(badge.badge_image_url)
++          expect(response.body).to match(%r{<template id="badge-#{badge.id}">.*?</template>}m)
+         end
+       end
+     end

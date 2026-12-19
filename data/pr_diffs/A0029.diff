@@ -1,0 +1,604 @@
+diff --git a/pkg/patch/cmd.go b/pkg/patch/cmd.go
+index 9a37dac4f..e8f2d60d8 100644
+--- a/pkg/patch/cmd.go
++++ b/pkg/patch/cmd.go
+@@ -39,6 +39,8 @@ type patchArgs struct {
+ 	pkgTypes          string
+ 	libraryPatchLevel string
+ 	progress          string
++	eolAPIBaseURL     string
++	exitOnEOL         bool
+ }
+ 
+ func NewPatchCmd() *cobra.Command {
+@@ -74,6 +76,8 @@ func NewPatchCmd() *cobra.Command {
+ 				PkgTypes:          ua.pkgTypes,
+ 				LibraryPatchLevel: ua.libraryPatchLevel,
+ 				Progress:          progressui.DisplayMode(ua.progress),
++				EOLAPIBaseURL:     ua.eolAPIBaseURL,
++				ExitOnEOL:         ua.exitOnEOL,
+ 			}
+ 			return Patch(context.Background(), opts)
+ 		},
+@@ -101,6 +105,8 @@ func NewPatchCmd() *cobra.Command {
+ 			"Valid platforms: linux/amd64, linux/arm64, linux/riscv64, linux/ppc64le, linux/s390x, linux/386, linux/arm/v7, linux/arm/v6. "+
+ 			"If platform flag is used, only specified platforms are patched and the rest are preserved. If not specified, all platforms present in the image are patched.")
+ 	flags.StringVarP(&ua.loader, "loader", "l", "", "Loader to use for loading images. Options: 'docker', 'podman', or empty for auto-detection based on buildkit address")
++	flags.StringVar(&ua.eolAPIBaseURL, "eol-api-url", "", "EOL API base URL, defaults to 'https://endoflife.date/api/v1/products'")
++	flags.BoolVar(&ua.exitOnEOL, "exit-on-eol", false, "Exit with error when EOL (End of Life) operating system is detected")
+ 	flags.StringVar(&ua.progress, "progress", "auto", "Set the buildkit display mode (auto, plain, tty, quiet or rawjson). Set to quiet to discard all output.")
+ 
+ 	// Experimental flags - only available when COPA_EXPERIMENTAL=1
+diff --git a/pkg/patch/core.go b/pkg/patch/core.go
+index 046bd9f7d..3ae89ae17 100644
+--- a/pkg/patch/core.go
++++ b/pkg/patch/core.go
+@@ -34,6 +34,9 @@ type Options struct {
+ 
+ 	// Optional error channel for patch command integration
+ 	ErrorChannel chan error
++
++	// EOL configuration
++	ExitOnEOL bool
+ }
+ 
+ // Result contains the result of the core patching operation.
+@@ -223,6 +226,11 @@ func setupPackageManager(ctx context.Context, c gwclient.Client, config *buildki
+ 				eolMsg += fmt.Sprintf(" (EOL date: %s)", eolDate)
+ 			}
+ 			eolMsg += " Patching may fail, be incomplete, or use archived repositories. Consider upgrading the base image."
++
++			if opts.ExitOnEOL {
++				log.Error(eolMsg)
++				return nil, fmt.Errorf("exiting due to EOL operating system: %s %s", osType, osVersion)
++			}
+ 			log.Warn(eolMsg)
+ 		}
+ 
+diff --git a/pkg/patch/core_test.go b/pkg/patch/core_test.go
+index 5ab3314ec..85526614f 100644
+--- a/pkg/patch/core_test.go
++++ b/pkg/patch/core_test.go
+@@ -4,13 +4,54 @@ import (
+ 	"testing"
+ 
+ 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
++	"github.com/project-copacetic/copacetic/pkg/utils"
+ 	"github.com/stretchr/testify/assert"
+ 
+ 	"github.com/project-copacetic/copacetic/pkg/types"
+ 	"github.com/project-copacetic/copacetic/pkg/types/unversioned"
+-	"github.com/project-copacetic/copacetic/pkg/utils"
+ )
+ 
++func TestExitOnEOLFunctionality(t *testing.T) {
++	// Test the ExitOnEOL functionality with mock EOL API
++	originalBaseURL := utils.GetEOLAPIBaseURL()
++	defer utils.SetEOLAPIBaseURL(originalBaseURL)
++
++	tests := []struct {
++		name        string
++		exitOnEOL   bool
++		expectError bool
++		errorMsg    string
++	}{
++		{
++			name:        "ExitOnEOL disabled - should not exit",
++			exitOnEOL:   false,
++			expectError: false,
++		},
++		{
++			name:        "ExitOnEOL enabled - should exit with error",
++			exitOnEOL:   true,
++			expectError: true,
++			errorMsg:    "exiting due to EOL operating system",
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			// This test validates the ExitOnEOL option is properly passed through
++			// In a full integration test, we would set up a mock BuildKit client
++			// For now, we verify the option is correctly configured
++
++			opts := &Options{
++				ExitOnEOL: tt.exitOnEOL,
++			}
++
++			if opts.ExitOnEOL != tt.exitOnEOL {
++				t.Errorf("ExitOnEOL option not properly set: got %v, want %v", opts.ExitOnEOL, tt.exitOnEOL)
++			}
++		})
++	}
++}
++
+ // Test Options struct initialization and validation.
+ func TestOptions_Initialization(t *testing.T) {
+ 	opts := &Options{
+@@ -150,6 +191,20 @@ func TestResult_CommonPackageTypes(t *testing.T) {
+ 	}
+ }
+ 
++func TestEOLConfigurationIntegration(t *testing.T) {
++	// Test URL configuration
++	originalBaseURL := utils.GetEOLAPIBaseURL()
++	defer utils.SetEOLAPIBaseURL(originalBaseURL)
++
++	testURL := "https://example.com/api/v1/products"
++	utils.SetEOLAPIBaseURL(testURL)
++
++	got := utils.GetEOLAPIBaseURL()
++	if got != testURL {
++		t.Errorf("EOL API URL not properly configured: got %s, want %s", got, testURL)
++	}
++}
++
+ // Test Options with different platform architectures.
+ func TestOptions_DifferentArchitectures(t *testing.T) {
+ 	architectures := []string{"amd64", "arm64", "386", "arm"}
+diff --git a/pkg/patch/patch.go b/pkg/patch/patch.go
+index 636383d87..011dea854 100644
+--- a/pkg/patch/patch.go
++++ b/pkg/patch/patch.go
+@@ -12,6 +12,7 @@ import (
+ 	"github.com/project-copacetic/copacetic/pkg/buildkit"
+ 	"github.com/project-copacetic/copacetic/pkg/common"
+ 	"github.com/project-copacetic/copacetic/pkg/types"
++	"github.com/project-copacetic/copacetic/pkg/utils"
+ )
+ 
+ // for testing.
+@@ -58,6 +59,12 @@ func Patch(ctx context.Context, opts *types.Options) error {
+ 
+ // patchWithContext orchestrates the main patching workflow.
+ func patchWithContext(ctx context.Context, ch chan error, opts *types.Options) error {
++	// Configure EOL API if provided
++	if opts.EOLAPIBaseURL != "" {
++		utils.SetEOLAPIBaseURL(opts.EOLAPIBaseURL)
++		log.Debugf("Configured EOL API base URL: %s", opts.EOLAPIBaseURL)
++	}
++
+ 	image := opts.Image
+ 	reportPath := opts.Report
+ 	targetPlatforms := opts.Platforms
+diff --git a/pkg/patch/single.go b/pkg/patch/single.go
+index 3e27f45d2..3531a6fbe 100644
+--- a/pkg/patch/single.go
++++ b/pkg/patch/single.go
+@@ -194,7 +194,7 @@ func patchSingleArchImage(
+ 	// Start the main build process
+ 	eg.Go(func() error {
+ 		return executePatchBuild(ctx, ch, bkClient, buildConfig, imageName, &targetPlatform,
+-			workingFolder, updates, ignoreError, reportFile, scanner, format, output, patchedImageName, buildChannel)
++			workingFolder, updates, ignoreError, reportFile, scanner, format, output, patchedImageName, buildChannel, opts.ExitOnEOL)
+ 	})
+ 
+ 	// Display progress
+@@ -414,6 +414,7 @@ func executePatchBuild(
+ 	ignoreError bool,
+ 	reportFile, _, format, output, patchedImageName string,
+ 	buildChannel chan *client.SolveStatus,
++	exitOnEOL bool,
+ ) error {
+ 	var pkgType string
+ 	var validatedManifest *unversioned.UpdateManifest
+@@ -449,6 +450,7 @@ func executePatchBuild(
+ 			WorkingFolder:    workingFolder,
+ 			IgnoreError:      ignoreError,
+ 			ErrorChannel:     ch,
++			ExitOnEOL:        exitOnEOL,
+ 		}
+ 
+ 		// Execute the core patching logic
+diff --git a/pkg/types/options.go b/pkg/types/options.go
+index 8b550a0a4..7f6128b61 100644
+--- a/pkg/types/options.go
++++ b/pkg/types/options.go
+@@ -44,4 +44,8 @@ type Options struct {
+ 
+ 	// Generate specific
+ 	OutputContext string
++
++	// EOL configuration
++	EOLAPIBaseURL string
++	ExitOnEOL     bool
+ }
+diff --git a/pkg/utils/eol.go b/pkg/utils/eol.go
+index f7a980e8d..d98464153 100644
+--- a/pkg/utils/eol.go
++++ b/pkg/utils/eol.go
+@@ -4,6 +4,7 @@ import (
+ 	"encoding/json"
+ 	"fmt"
+ 	"io"
++	"math"
+ 	"net/http"
+ 	"strings"
+ 	"time"
+@@ -24,10 +25,23 @@ type EOLAPIResponse struct {
+ }
+ 
+ var (
+-	apiBaseURL = "https://endoflife.date/api/v1/products"
+-	httpClient = &http.Client{Timeout: 10 * time.Second}
++	apiBaseURL   = "https://endoflife.date/api/v1/products"
++	httpClient   = &http.Client{Timeout: 10 * time.Second}
++	retryTimeout = 15 * time.Second
+ )
+ 
++// SetEOLAPIBaseURL allows configuration of the EOL API base URL.
++func SetEOLAPIBaseURL(url string) {
++	if url != "" {
++		apiBaseURL = strings.TrimSuffix(url, "/")
++	}
++}
++
++// GetEOLAPIBaseURL returns the current EOL API base URL.
++func GetEOLAPIBaseURL() string {
++	return apiBaseURL
++}
++
+ func isNumericPrefix(s string) bool {
+ 	if s == "" {
+ 		return false
+@@ -130,53 +144,83 @@ func CheckEOSL(osType, osVersion string) (bool, string, error) {
+ 	url := fmt.Sprintf("%s/%s/releases/%s", apiBaseURL, apiProduct, apiVersion)
+ 	log.Debugf("EOL Check: Querying URL: %s", url)
+ 
+-	req, err := http.NewRequest("GET", url, nil)
+-	if err != nil {
+-		return false, "", fmt.Errorf("failed to create EOL API request for %s/%s: %w", apiProduct, apiVersion, err)
+-	}
+-	req.Header.Set("User-Agent", "copacetic")
++	// Retry logic for 429 responses
++	startTime := time.Now()
++	attempt := 0
++	for {
++		attempt++
++		resp, err := makeEOLAPIRequest(url)
++		if err != nil {
++			return false, "", fmt.Errorf("failed to call EOL API for %s/%s: %w", apiProduct, apiVersion, err)
++		}
++		defer resp.Body.Close()
+ 
+-	resp, err := httpClient.Do(req)
+-	if err != nil {
+-		return false, "", fmt.Errorf("failed to call EOL API for %s/%s: %w", apiProduct, apiVersion, err)
+-	}
+-	defer resp.Body.Close()
++		if resp.StatusCode == http.StatusNotFound {
++			log.Warnf("EOL Check: OS/Version %s/%s not found in the database (404).", apiProduct, apiVersion)
++			return false, "Not in EOL DB", nil
++		}
+ 
+-	if resp.StatusCode == http.StatusNotFound {
+-		log.Warnf("EOL Check: OS/Version %s/%s not found in the database (404).", apiProduct, apiVersion)
+-		return false, "Not in EOL DB", nil
+-	}
++		if resp.StatusCode == http.StatusTooManyRequests {
++			elapsed := time.Since(startTime)
++			if elapsed >= retryTimeout {
++				log.Warnf("EOL Check: Rate limited by API for %s/%s (429). Retry timeout exceeded after %v.", apiProduct, apiVersion, elapsed)
++				return false, "API Rate Limited", fmt.Errorf("rate limited by EOL API, retry timeout exceeded")
++			}
+ 
+-	if resp.StatusCode == http.StatusTooManyRequests {
+-		log.Warnf("EOL Check: Rate limited by API for %s/%s (429).", apiProduct, apiVersion)
+-		return false, "API Rate Limited", fmt.Errorf("rate limited by EOL API")
+-	}
++			// Exponential backoff: 1s, 2s, 4s, 8s...
++			backoffDuration := time.Duration(math.Pow(2, float64(attempt-1))) * time.Second
++			// Cap the backoff to avoid very long waits
++			if backoffDuration > 8*time.Second {
++				backoffDuration = 8 * time.Second
++			}
++			// Don't wait longer than the remaining timeout
++			if elapsed+backoffDuration > retryTimeout {
++				backoffDuration = retryTimeout - elapsed
++			}
+ 
+-	if resp.StatusCode != http.StatusOK {
+-		bodyBytes, _ := io.ReadAll(resp.Body)
+-		return false, "", fmt.Errorf("EOL API for %s/%s returned non-OK status: %d - %s", apiProduct, apiVersion, resp.StatusCode, string(bodyBytes))
+-	}
++			log.Debugf("EOL Check: Rate limited (429) for %s/%s, retrying in %v (attempt %d)", apiProduct, apiVersion, backoffDuration, attempt)
++			time.Sleep(backoffDuration)
++			continue
++		}
+ 
+-	body, err := io.ReadAll(resp.Body)
+-	if err != nil {
+-		return false, "", fmt.Errorf("failed to read EOL API response body for %s/%s: %w", apiProduct, apiVersion, err)
+-	}
++		if resp.StatusCode != http.StatusOK {
++			bodyBytes, _ := io.ReadAll(resp.Body)
++			return false, "", fmt.Errorf("EOL API for %s/%s returned non-OK status: %d - %s", apiProduct, apiVersion, resp.StatusCode, string(bodyBytes))
++		}
+ 
+-	var apiResp EOLAPIResponse
+-	if err := json.Unmarshal(body, &apiResp); err != nil {
+-		log.Debugf("EOL Check: Failed to unmarshal API response for %s/%s. Body: %s. Error: %v", apiProduct, apiVersion, string(body), err)
+-		return false, "", fmt.Errorf("failed to unmarshal EOL API response for %s/%s: %w", apiProduct, apiVersion, err)
+-	}
+-	releaseData := apiResp.Result
++		// Success case - parse the response
++		body, err := io.ReadAll(resp.Body)
++		if err != nil {
++			return false, "", fmt.Errorf("failed to read EOL API response body for %s/%s: %w", apiProduct, apiVersion, err)
++		}
++
++		var apiResp EOLAPIResponse
++		if err := json.Unmarshal(body, &apiResp); err != nil {
++			log.Debugf("EOL Check: Failed to unmarshal API response for %s/%s. Body: %s. Error: %v", apiProduct, apiVersion, string(body), err)
++			return false, "", fmt.Errorf("failed to unmarshal EOL API response for %s/%s: %w", apiProduct, apiVersion, err)
++		}
++		releaseData := apiResp.Result
+ 
+-	log.Debugf("EOL: API Response for %s/%s - IsEOL: %t, EOLDate: '%s', IsMaintained: %t",
+-		apiProduct, apiVersion, releaseData.IsEOL, releaseData.EOLDate, releaseData.IsMaintained)
++		log.Debugf("EOL: API Response for %s/%s - IsEOL: %t, EOLDate: '%s', IsMaintained: %t",
++			apiProduct, apiVersion, releaseData.IsEOL, releaseData.EOLDate, releaseData.IsMaintained)
+ 
+-	isEffectivelyEOL := releaseData.IsEOL || !releaseData.IsMaintained
+-	displayEOLDate := releaseData.EOLDate
+-	if displayEOLDate == "" || strings.EqualFold(displayEOLDate, "null") {
+-		displayEOLDate = "Unknown"
++		isEffectivelyEOL := releaseData.IsEOL || !releaseData.IsMaintained
++		displayEOLDate := releaseData.EOLDate
++		if displayEOLDate == "" || strings.EqualFold(displayEOLDate, "null") {
++			displayEOLDate = "Unknown"
++		}
++
++		return isEffectivelyEOL, displayEOLDate, nil
++	}
++}
++
++// makeEOLAPIRequest creates and executes an HTTP request to the EOL API.
++func makeEOLAPIRequest(url string) (*http.Response, error) {
++	req, err := http.NewRequest("GET", url, nil)
++	if err != nil {
++		return nil, fmt.Errorf("failed to create EOL API request: %w", err)
+ 	}
++	req.Header.Set("User-Agent", "copacetic")
+ 
+-	return isEffectivelyEOL, displayEOLDate, nil
++	return httpClient.Do(req)
+ }
+diff --git a/pkg/utils/eol_test.go b/pkg/utils/eol_test.go
+index 51a0119ec..90457f07f 100644
+--- a/pkg/utils/eol_test.go
++++ b/pkg/utils/eol_test.go
+@@ -5,7 +5,9 @@ import (
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"strings"
++	"sync/atomic"
+ 	"testing"
++	"time"
+ )
+ 
+ func newEOLAPIMockServer(handler http.HandlerFunc) *httptest.Server {
+@@ -15,9 +17,11 @@ func newEOLAPIMockServer(handler http.HandlerFunc) *httptest.Server {
+ func TestCheckEOSL(t *testing.T) {
+ 	originalBaseURL := apiBaseURL
+ 	originalHTTPClient := httpClient
++	originalRetryTimeout := retryTimeout
+ 	defer func() {
+ 		apiBaseURL = originalBaseURL
+ 		httpClient = originalHTTPClient
++		retryTimeout = originalRetryTimeout
+ 	}()
+ 
+ 	tests := []struct {
+@@ -65,7 +69,7 @@ func TestCheckEOSL(t *testing.T) {
+ 			expectError:       false,
+ 		},
+ 		{
+-			name:              "API Rate Limited",
++			name:              "API Rate Limited - No Retry (Short Timeout)",
+ 			osType:            OSTypeUbuntu,
+ 			osVersion:         "22.04",
+ 			mockAPIResponse:   nil,
+@@ -94,6 +98,11 @@ func TestCheckEOSL(t *testing.T) {
+ 			apiBaseURL = strings.TrimSuffix(server.URL, "/")
+ 			httpClient = server.Client()
+ 
++			// Set a short retry timeout for rate limit tests
++			if strings.Contains(tt.name, "Rate Limited") {
++				retryTimeout = 50 * time.Millisecond
++			}
++
+ 			gotIsEOL, gotEOLDate, err := CheckEOSL(tt.osType, tt.osVersion)
+ 
+ 			if tt.expectError {
+@@ -139,6 +148,152 @@ func TestNormalizeOSIdentifierForAPI(t *testing.T) {
+ 	}
+ }
+ 
++func TestRetryOn429(t *testing.T) {
++	originalBaseURL := apiBaseURL
++	originalHTTPClient := httpClient
++	originalRetryTimeout := retryTimeout
++	defer func() {
++		apiBaseURL = originalBaseURL
++		httpClient = originalHTTPClient
++		retryTimeout = originalRetryTimeout
++	}()
++
++	// Set a longer retry timeout for this test
++	retryTimeout = 3 * time.Second
++
++	var requestCount int64
++	server := newEOLAPIMockServer(func(w http.ResponseWriter, _ *http.Request) {
++		count := atomic.AddInt64(&requestCount, 1)
++		if count <= 2 {
++			// First two requests return 429
++			w.WriteHeader(http.StatusTooManyRequests)
++		} else {
++			// Third request succeeds
++			w.WriteHeader(http.StatusOK)
++			response := EOLAPIResponse{
++				Result: EOLProductInfo{IsEOL: false, EOLDate: "2026-07-01", IsMaintained: true},
++			}
++			_ = json.NewEncoder(w).Encode(response)
++		}
++	})
++	defer server.Close()
++
++	apiBaseURL = strings.TrimSuffix(server.URL, "/")
++	httpClient = server.Client()
++
++	start := time.Now()
++	isEOL, eolDate, err := CheckEOSL("debian", "11")
++	elapsed := time.Since(start)
++
++	if err != nil {
++		t.Errorf("CheckEOSL() with retry: unexpected error = %v", err)
++	}
++	if isEOL != false {
++		t.Errorf("CheckEOSL() with retry: gotIsEOL = %v, want false", isEOL)
++	}
++	if eolDate != "2026-07-01" {
++		t.Errorf("CheckEOSL() with retry: gotEOLDate = '%s', want '2026-07-01'", eolDate)
++	}
++	if atomic.LoadInt64(&requestCount) != 3 {
++		t.Errorf("Expected 3 requests, got %d", atomic.LoadInt64(&requestCount))
++	}
++	// Should have taken at least 1s + 2s = 3s for the backoff
++	if elapsed < 3*time.Second {
++		t.Errorf("Expected at least 3s for retry backoff, got %v", elapsed)
++	}
++}
++
++func TestRetryTimeoutExceeded(t *testing.T) {
++	originalBaseURL := apiBaseURL
++	originalHTTPClient := httpClient
++	originalRetryTimeout := retryTimeout
++	defer func() {
++		apiBaseURL = originalBaseURL
++		httpClient = originalHTTPClient
++		retryTimeout = originalRetryTimeout
++	}()
++
++	// Set a very short retry timeout
++	retryTimeout = 100 * time.Millisecond
++
++	var requestCount int64
++	server := newEOLAPIMockServer(func(w http.ResponseWriter, _ *http.Request) {
++		atomic.AddInt64(&requestCount, 1)
++		// Always return 429
++		w.WriteHeader(http.StatusTooManyRequests)
++	})
++	defer server.Close()
++
++	apiBaseURL = strings.TrimSuffix(server.URL, "/")
++	httpClient = server.Client()
++
++	start := time.Now()
++	isEOL, eolDate, err := CheckEOSL("debian", "11")
++	elapsed := time.Since(start)
++
++	if err == nil {
++		t.Error("CheckEOSL() with timeout: expected error, got nil")
++	}
++	if !strings.Contains(err.Error(), "retry timeout exceeded") {
++		t.Errorf("CheckEOSL() with timeout: expected 'retry timeout exceeded' error, got %v", err)
++	}
++	if isEOL != false {
++		t.Errorf("CheckEOSL() with timeout: gotIsEOL = %v, want false", isEOL)
++	}
++	if eolDate != "API Rate Limited" {
++		t.Errorf("CheckEOSL() with timeout: gotEOLDate = '%s', want 'API Rate Limited'", eolDate)
++	}
++	// Should have completed within retry timeout + some buffer
++	if elapsed > 500*time.Millisecond {
++		t.Errorf("Expected completion within 500ms, got %v", elapsed)
++	}
++	// Should have made at least one request
++	if atomic.LoadInt64(&requestCount) < 1 {
++		t.Errorf("Expected at least 1 request, got %d", atomic.LoadInt64(&requestCount))
++	}
++}
++
++func TestSetEOLAPIBaseURL(t *testing.T) {
++	originalBaseURL := apiBaseURL
++	defer func() {
++		apiBaseURL = originalBaseURL
++	}()
++
++	tests := []struct {
++		name     string
++		input    string
++		expected string
++	}{
++		{
++			name:     "Normal URL",
++			input:    "https://example.com/api/v1/products",
++			expected: "https://example.com/api/v1/products",
++		},
++		{
++			name:     "URL with trailing slash",
++			input:    "https://example.com/api/v1/products/",
++			expected: "https://example.com/api/v1/products",
++		},
++		{
++			name:     "Empty URL",
++			input:    "",
++			expected: originalBaseURL, // Should not change
++		},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			// Reset to original before each test
++			apiBaseURL = originalBaseURL
++			SetEOLAPIBaseURL(tt.input)
++			got := GetEOLAPIBaseURL()
++			if got != tt.expected {
++				t.Errorf("SetEOLAPIBaseURL(%s): got %s, want %s", tt.input, got, tt.expected)
++			}
++		})
++	}
++}
++
+ func TestIsNumericPrefix(t *testing.T) {
+ 	tests := []struct {
+ 		name     string
+diff --git a/website/docs/faq.md b/website/docs/faq.md
+index 23d76ba9d..519349c70 100644
+--- a/website/docs/faq.md
++++ b/website/docs/faq.md
+@@ -143,6 +143,33 @@ Visit [endoflife.date](https://endoflife.date/) to easily check the End-of-Life
+ 
+ :::
+ 
++## How does Copa check for EOL status?
++
++Copa automatically checks if an image's operating system is End-of-Life by querying the [endoflife.date API](https://endoflife.date/). This check:
++
++- Runs before attempting to patch the image
++- Warns you if the OS is EOL and patching may fail
++- Can optionally exit with an error if EOL is detected (using `--exit-on-eol`)
++- Has built-in retry logic for 15s for rate limiting (HTTP 429 responses)
++
++### EOL Check Configuration
++
++You can customize the EOL check behavior using these flags:
++
++- `--exit-on-eol`: Exit with an error when an EOL operating system is detected (default: false)
++- `--eol-api-url`: Specify a custom EOL API base URL (default: `https://endoflife.date/api/v1/products`)
++
++### Retry Behavior
++
++If the EOL API returns a rate limit response (HTTP 429), Copa will automatically retry with exponential backoff:
++
++1. First retry: after 1 second
++2. Second retry: after 2 seconds
++3. Third retry: after 4 seconds
++4. Fourth retry: after 8 seconds (capped)
++
++If retries are exhausted, Copa logs a warning and continues with patching.
++
+ ## What are my options for handling EOL images?
+ 
+ 1. **Preferred: Upgrade to a supported distribution version**

@@ -1,0 +1,1019 @@
+diff --git a/filekit-dialogs-compose/build.gradle.kts b/filekit-dialogs-compose/build.gradle.kts
+index 3a2d11bd..553d0910 100644
+--- a/filekit-dialogs-compose/build.gradle.kts
++++ b/filekit-dialogs-compose/build.gradle.kts
+@@ -29,6 +29,10 @@ kotlin {
+             implementation(libs.androidx.exifinterface)
+         }
+ 
++        androidHostTest.dependencies {
++            implementation(libs.test.android.robolectric)
++        }
++
+         jvmMain.dependencies {
+             implementation(libs.compose.ui)
+         }
+diff --git a/filekit-dialogs-compose/src/androidHostTest/kotlin/io/github/vinceglb/filekit/dialogs/compose/AndroidComposePickerReliabilityTest.kt b/filekit-dialogs-compose/src/androidHostTest/kotlin/io/github/vinceglb/filekit/dialogs/compose/AndroidComposePickerReliabilityTest.kt
+new file mode 100644
+index 00000000..a5d14c0d
+--- /dev/null
++++ b/filekit-dialogs-compose/src/androidHostTest/kotlin/io/github/vinceglb/filekit/dialogs/compose/AndroidComposePickerReliabilityTest.kt
+@@ -0,0 +1,147 @@
++@file:Suppress("ktlint:standard:function-naming", "TestFunctionName")
++@file:OptIn(io.github.vinceglb.filekit.dialogs.FileKitDialogsInternalApi::class)
++
++package io.github.vinceglb.filekit.dialogs.compose
++
++import android.net.Uri
++import io.github.vinceglb.filekit.PlatformFile
++import io.github.vinceglb.filekit.dialogs.FileKitAndroidDialogsInternal
++import io.github.vinceglb.filekit.dialogs.FileKitPickerState
++import io.github.vinceglb.filekit.path
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertIs
++import kotlin.test.assertNull
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [36])
++class AndroidComposePickerReliabilityTest {
++    @Test
++    fun CameraResult_successWithPendingUri_returnsPlatformFile() {
++        val result = resolveCameraResult(
++            success = true,
++            pendingDestinationUri = "content://example.provider/camera/photo.jpg",
++        )
++
++        assertEquals(
++            expected = "content://example.provider/camera/photo.jpg",
++            actual = result?.path,
++        )
++    }
++
++    @Test
++    fun CameraResult_withoutPendingUri_returnsNull() {
++        val result = resolveCameraResult(
++            success = true,
++            pendingDestinationUri = null,
++        )
++
++        assertNull(result)
++    }
++
++    @Test
++    fun CameraResult_cancelledWithPendingUri_returnsNull() {
++        val result = resolveCameraResult(
++            success = false,
++            pendingDestinationUri = "content://example.provider/camera/photo.jpg",
++        )
++
++        assertNull(result)
++    }
++
++    @Test
++    fun PickerResult_singleModeWhenCancelled_emitsNullResult() {
++        val consumed = mutableListOf<Any?>()
++
++        dispatchPickerConsumedResult(
++            modeId = PICKER_MODE_SINGLE,
++            maxItems = null,
++            files = null,
++            onConsumed = { consumed += it },
++        )
++
++        assertEquals(expected = 1, actual = consumed.size)
++        assertNull(consumed.single())
++    }
++
++    @Test
++    fun PickerResult_multipleModeWithMaxItems_truncatesResult() {
++        val consumed = mutableListOf<Any?>()
++        val files = listOf(
++            PlatformFile(Uri.parse("content://example.provider/file/1")),
++            PlatformFile(Uri.parse("content://example.provider/file/2")),
++            PlatformFile(Uri.parse("content://example.provider/file/3")),
++        )
++
++        dispatchPickerConsumedResult(
++            modeId = PICKER_MODE_MULTIPLE,
++            maxItems = 2,
++            files = files,
++            onConsumed = { consumed += it },
++        )
++
++        val result = assertIs<List<*>>(consumed.single())
++        assertEquals(expected = 2, actual = result.size)
++        assertEquals(
++            expected = listOf(
++                "content://example.provider/file/1",
++                "content://example.provider/file/2",
++            ),
++            actual = result
++                .map { it as PlatformFile }
++                .map { it.path },
++        )
++    }
++
++    @Test
++    fun PickerResult_singleWithState_emitsStartedProgressAndCompleted() {
++        val consumed = mutableListOf<Any?>()
++        val file = PlatformFile(Uri.parse("content://example.provider/image/42"))
++
++        dispatchPickerConsumedResult(
++            modeId = PICKER_MODE_SINGLE_WITH_STATE,
++            maxItems = null,
++            files = listOf(file),
++            onConsumed = { consumed += it },
++        )
++
++        assertEquals(expected = 3, actual = consumed.size)
++        assertIs<FileKitPickerState.Started>(consumed[0])
++
++        val progress = assertIs<FileKitPickerState.Progress<*>>(consumed[1])
++        assertEquals(expected = file.path, actual = (progress.processed as PlatformFile).path)
++
++        val completed = assertIs<FileKitPickerState.Completed<*>>(consumed[2])
++        assertEquals(expected = file.path, actual = (completed.result as PlatformFile).path)
++    }
++
++    @Test
++    fun PickerResult_multipleWithStateWhenEmpty_emitsCancelled() {
++        val consumed = mutableListOf<Any?>()
++
++        dispatchPickerConsumedResult(
++            modeId = PICKER_MODE_MULTIPLE_WITH_STATE,
++            maxItems = 3,
++            files = emptyList(),
++            onConsumed = { consumed += it },
++        )
++
++        assertEquals(expected = 1, actual = consumed.size)
++        assertIs<FileKitPickerState.Cancelled>(consumed.single())
++    }
++
++    @Test
++    fun FileSaverName_normalizesAndBuildsSuggestedName() {
++        assertEquals("pdf", FileKitAndroidDialogsInternal.normalizeFileSaverExtension(" .pdf "))
++        assertEquals(
++            expected = "report.pdf",
++            actual = FileKitAndroidDialogsInternal.buildFileSaverSuggestedName(
++                suggestedName = "report",
++                extension = " .pdf ",
++            ),
++        )
++    }
++}
+diff --git a/filekit-dialogs-compose/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.android.kt b/filekit-dialogs-compose/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.android.kt
+index 051e878e..f80e431b 100644
+--- a/filekit-dialogs-compose/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.android.kt
++++ b/filekit-dialogs-compose/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.android.kt
+@@ -1,8 +1,18 @@
++@file:OptIn(io.github.vinceglb.filekit.dialogs.FileKitDialogsInternalApi::class)
++
+ package io.github.vinceglb.filekit.dialogs.compose
+ 
++import android.content.Context
++import android.content.Intent
++import android.net.Uri
+ import androidx.activity.compose.LocalActivityResultRegistryOwner
+ import androidx.activity.compose.rememberLauncherForActivityResult
++import androidx.activity.result.PickVisualMediaRequest
++import androidx.activity.result.contract.ActivityResultContract
+ import androidx.activity.result.contract.ActivityResultContracts
++import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo
++import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
++import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.VideoOnly
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+@@ -16,12 +26,26 @@ import androidx.core.net.toUri
+ import io.github.vinceglb.filekit.FileKit
+ import io.github.vinceglb.filekit.PlatformFile
+ import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
++import io.github.vinceglb.filekit.dialogs.FileKitAndroidDialogsInternal
++import io.github.vinceglb.filekit.dialogs.FileKitMode
+ import io.github.vinceglb.filekit.dialogs.FileKitOpenCameraSettings
++import io.github.vinceglb.filekit.dialogs.FileKitPickerState
++import io.github.vinceglb.filekit.dialogs.FileKitType
+ import io.github.vinceglb.filekit.dialogs.TakePictureWithCameraFacing
+ import io.github.vinceglb.filekit.dialogs.init
+ import io.github.vinceglb.filekit.dialogs.toAndroidUri
+ import io.github.vinceglb.filekit.path
+ 
++internal const val PICKER_MODE_SINGLE = "single"
++internal const val PICKER_MODE_MULTIPLE = "multiple"
++internal const val PICKER_MODE_SINGLE_WITH_STATE = "single_with_state"
++internal const val PICKER_MODE_MULTIPLE_WITH_STATE = "multiple_with_state"
++
++private const val LAUNCHER_VISUAL_SINGLE = "visual_single"
++private const val LAUNCHER_VISUAL_MULTIPLE = "visual_multiple"
++private const val LAUNCHER_FILE_SINGLE = "file_single"
++private const val LAUNCHER_FILE_MULTIPLE = "file_multiple"
++
+ @Composable
+ internal actual fun InitFileKit() {
+     if (!LocalInspectionMode.current) {
+@@ -38,6 +62,129 @@ internal actual fun InitFileKit() {
+     }
+ }
+ 
++@Composable
++internal actual fun <PickerResult, ConsumedResult> rememberPlatformFilePickerLauncher(
++    type: FileKitType,
++    mode: FileKitMode<PickerResult, ConsumedResult>,
++    directory: PlatformFile?,
++    dialogSettings: FileKitDialogSettings,
++    onResult: (ConsumedResult) -> Unit,
++): PickerResultLauncher {
++    val currentType by rememberUpdatedState(type)
++    val currentMode by rememberUpdatedState(mode)
++    val currentOnConsumed by rememberUpdatedState(onResult)
++
++    var pendingModeId by rememberSaveable { mutableStateOf<String?>(null) }
++    var pendingMaxItems by rememberSaveable { mutableStateOf<Int?>(null) }
++    var pendingLauncherId by rememberSaveable { mutableStateOf<String?>(null) }
++
++    fun dispatchPendingResult(launcherId: String, files: List<PlatformFile>?) {
++        if (pendingLauncherId != launcherId) return
++
++        val modeId = pendingModeId ?: return
++
++        dispatchPickerConsumedResult(
++            modeId = modeId,
++            maxItems = pendingMaxItems,
++            files = files,
++            onConsumed = { consumed ->
++                @Suppress("UNCHECKED_CAST")
++                currentOnConsumed(consumed as ConsumedResult)
++            },
++        )
++
++        pendingModeId = null
++        pendingMaxItems = null
++        pendingLauncherId = null
++    }
++
++    val visualSingleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
++        dispatchPendingResult(
++            launcherId = LAUNCHER_VISUAL_SINGLE,
++            files = uri?.let { listOf(PlatformFile(it)) },
++        )
++    }
++
++    val visualMultipleLauncher = rememberLauncherForActivityResult(DynamicPickMultipleVisualMediaContract()) { uris ->
++        dispatchPendingResult(
++            launcherId = LAUNCHER_VISUAL_MULTIPLE,
++            files = uris.map(::PlatformFile),
++        )
++    }
++
++    val fileSingleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
++        dispatchPendingResult(
++            launcherId = LAUNCHER_FILE_SINGLE,
++            files = uri?.let { listOf(PlatformFile(it)) },
++        )
++    }
++
++    val fileMultipleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
++        dispatchPendingResult(
++            launcherId = LAUNCHER_FILE_MULTIPLE,
++            files = uris.map(::PlatformFile),
++        )
++    }
++
++    return remember(
++        visualSingleLauncher,
++        visualMultipleLauncher,
++        fileSingleLauncher,
++        fileMultipleLauncher,
++    ) {
++        PickerResultLauncher {
++            val modeSnapshot = currentMode.toPendingModeSnapshot()
++            pendingModeId = modeSnapshot.modeId
++            pendingMaxItems = modeSnapshot.maxItems
++
++            when (val pickerType = currentType) {
++                FileKitType.Image,
++                FileKitType.Video,
++                FileKitType.ImageAndVideo,
++                -> {
++                    val request = when (pickerType) {
++                        FileKitType.Image -> PickVisualMediaRequest(ImageOnly)
++                        FileKitType.Video -> PickVisualMediaRequest(VideoOnly)
++                        FileKitType.ImageAndVideo -> PickVisualMediaRequest(ImageAndVideo)
++                    }
++
++                    when {
++                        modeSnapshot.isSingleMode() -> {
++                            pendingLauncherId = LAUNCHER_VISUAL_SINGLE
++                            visualSingleLauncher.launch(request)
++                        }
++
++                        else -> {
++                            pendingLauncherId = LAUNCHER_VISUAL_MULTIPLE
++                            visualMultipleLauncher.launch(
++                                DynamicPickMultipleVisualMediaInput(
++                                    request = request,
++                                    maxItems = modeSnapshot.maxItems,
++                                ),
++                            )
++                        }
++                    }
++                }
++
++                is FileKitType.File -> {
++                    val mimeTypes = FileKitAndroidDialogsInternal.getMimeTypes(pickerType.extensions)
++                    when {
++                        modeSnapshot.isSingleMode() -> {
++                            pendingLauncherId = LAUNCHER_FILE_SINGLE
++                            fileSingleLauncher.launch(mimeTypes)
++                        }
++
++                        else -> {
++                            pendingLauncherId = LAUNCHER_FILE_MULTIPLE
++                            fileMultipleLauncher.launch(mimeTypes)
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
++
+ /**
+  * Creates and remembers a [PickerResultLauncher] for picking a directory.
+  *
+@@ -58,7 +205,12 @@ public actual fun rememberDirectoryPickerLauncher(
+     val currentOnResult by rememberUpdatedState(onResult)
+     val currentDirectory by rememberUpdatedState(directory)
+ 
++    var hasPendingLaunch by rememberSaveable { mutableStateOf(false) }
++
+     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
++        if (!hasPendingLaunch) return@rememberLauncherForActivityResult
++
++        hasPendingLaunch = false
+         val platformDirectory = treeUri?.let(::PlatformFile)
+         currentOnResult(platformDirectory)
+     }
+@@ -66,11 +218,48 @@ public actual fun rememberDirectoryPickerLauncher(
+     return remember(launcher) {
+         PickerResultLauncher {
+             val initialUri = currentDirectory?.path?.toUri()
++            hasPendingLaunch = true
+             launcher.launch(initialUri)
+         }
+     }
+ }
+ 
++@Composable
++internal actual fun rememberPlatformFileSaverLauncher(
++    dialogSettings: FileKitDialogSettings,
++    onResult: (PlatformFile?) -> Unit,
++): SaverResultLauncher {
++    val currentOnResult by rememberUpdatedState(onResult)
++
++    var hasPendingLaunch by rememberSaveable { mutableStateOf(false) }
++
++    val launcher = rememberLauncherForActivityResult(CreateDocumentDynamicContract()) { uri ->
++        if (!hasPendingLaunch) return@rememberLauncherForActivityResult
++
++        hasPendingLaunch = false
++        currentOnResult(uri?.let(::PlatformFile))
++    }
++
++    return remember(launcher) {
++        SaverResultLauncher { suggestedName, extension, directory ->
++            val normalizedExtension = FileKitAndroidDialogsInternal.normalizeFileSaverExtension(extension)
++            val fileName = FileKitAndroidDialogsInternal.buildFileSaverSuggestedName(
++                suggestedName = suggestedName,
++                extension = normalizedExtension,
++            )
++            val mimeType = FileKitAndroidDialogsInternal.getMimeType(normalizedExtension)
++
++            hasPendingLaunch = true
++            launcher.launch(
++                CreateDocumentInput(
++                    mimeType = mimeType,
++                    fileName = fileName,
++                ),
++            )
++        }
++    }
++}
++
+ /**
+  * Creates and remembers a [PhotoResultLauncher] for taking a picture or video with the camera.
+  *
+@@ -86,7 +275,8 @@ public actual fun rememberCameraPickerLauncher(
+     // Init FileKit
+     InitFileKit()
+ 
+-    // Store the destination file URI string to survive process death
++    // Store the destination file URI string to survive process death.
++    // If the user launches again before a callback, latest launch wins.
+     var pendingDestinationUri by rememberSaveable { mutableStateOf<String?>(null) }
+ 
+     // Updated callback
+@@ -97,14 +287,9 @@ public actual fun rememberCameraPickerLauncher(
+ 
+     // Create the launcher using the Activity Result API
+     val launcher = rememberLauncherForActivityResult(contract) { success ->
+-        val uri = pendingDestinationUri
+-        val result = if (success && uri != null) {
+-            PlatformFile(uri.toUri())
+-        } else {
+-            null
+-        }
++        val pendingUri = pendingDestinationUri ?: return@rememberLauncherForActivityResult
+         pendingDestinationUri = null
+-        currentOnResult(result)
++        currentOnResult(resolveCameraResult(success, pendingUri))
+     }
+ 
+     // Return the PhotoResultLauncher wrapper
+@@ -122,3 +307,184 @@ public actual fun rememberCameraPickerLauncher(
+         }
+     }
+ }
++
++internal fun resolveCameraResult(
++    success: Boolean,
++    pendingDestinationUri: String?,
++): PlatformFile? {
++    val uri = pendingDestinationUri ?: return null
++    return if (success) PlatformFile(uri.toUri()) else null
++}
++
++private data class PendingModeSnapshot(
++    val modeId: String,
++    val maxItems: Int?,
++)
++
++private fun PendingModeSnapshot.isSingleMode(): Boolean =
++    modeId == PICKER_MODE_SINGLE || modeId == PICKER_MODE_SINGLE_WITH_STATE
++
++private fun <PickerResult, ConsumedResult> FileKitMode<PickerResult, ConsumedResult>.toPendingModeSnapshot(): PendingModeSnapshot = when (this) {
++    FileKitMode.Single -> PendingModeSnapshot(PICKER_MODE_SINGLE, null)
++    is FileKitMode.Multiple -> PendingModeSnapshot(PICKER_MODE_MULTIPLE, maxItems)
++    FileKitMode.SingleWithState -> PendingModeSnapshot(PICKER_MODE_SINGLE_WITH_STATE, null)
++    is FileKitMode.MultipleWithState -> PendingModeSnapshot(PICKER_MODE_MULTIPLE_WITH_STATE, maxItems)
++}
++
++internal fun dispatchPickerConsumedResult(
++    modeId: String,
++    maxItems: Int?,
++    files: List<PlatformFile>?,
++    onConsumed: (Any?) -> Unit,
++) {
++    val states = files.toPickerStates()
++
++    when (modeId) {
++        PICKER_MODE_SINGLE -> {
++            val result = when (val lastState = states.last()) {
++                is FileKitPickerState.Completed -> lastState.result.firstOrNull()
++                else -> null
++            }
++            onConsumed(result)
++        }
++
++        PICKER_MODE_MULTIPLE -> {
++            val result = when (val lastState = states.last()) {
++                is FileKitPickerState.Completed -> {
++                    maxItems?.let { max -> lastState.result.take(max) } ?: lastState.result
++                }
++
++                else -> {
++                    null
++                }
++            }
++            onConsumed(result)
++        }
++
++        PICKER_MODE_SINGLE_WITH_STATE -> {
++            states.forEach { state ->
++                when (state) {
++                    is FileKitPickerState.Cancelled -> {
++                        onConsumed(FileKitPickerState.Cancelled)
++                    }
++
++                    is FileKitPickerState.Started -> {
++                        onConsumed(FileKitPickerState.Started(total = state.total))
++                    }
++
++                    is FileKitPickerState.Progress -> {
++                        val file = state.processed.firstOrNull()
++                        if (file != null) {
++                            onConsumed(
++                                FileKitPickerState.Progress(
++                                    processed = file,
++                                    total = state.total,
++                                ),
++                            )
++                        }
++                    }
++
++                    is FileKitPickerState.Completed -> {
++                        val file = state.result.firstOrNull()
++                        if (file != null) {
++                            onConsumed(FileKitPickerState.Completed(result = file))
++                        } else {
++                            onConsumed(FileKitPickerState.Cancelled)
++                        }
++                    }
++                }
++            }
++        }
++
++        PICKER_MODE_MULTIPLE_WITH_STATE -> {
++            states.forEach { state ->
++                when (state) {
++                    is FileKitPickerState.Cancelled -> {
++                        onConsumed(FileKitPickerState.Cancelled)
++                    }
++
++                    is FileKitPickerState.Started -> {
++                        onConsumed(
++                            FileKitPickerState.Started(
++                                total = maxItems?.let { max -> minOf(state.total, max) } ?: state.total,
++                            ),
++                        )
++                    }
++
++                    is FileKitPickerState.Progress -> {
++                        onConsumed(
++                            FileKitPickerState.Progress(
++                                processed = maxItems?.let { max -> state.processed.take(max) } ?: state.processed,
++                                total = maxItems?.let { max -> minOf(state.total, max) } ?: state.total,
++                            ),
++                        )
++                    }
++
++                    is FileKitPickerState.Completed -> {
++                        onConsumed(
++                            FileKitPickerState.Completed(
++                                result = maxItems?.let { max -> state.result.take(max) } ?: state.result,
++                            ),
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
++
++internal fun List<PlatformFile>?.toPickerStates(): List<FileKitPickerState<List<PlatformFile>>> {
++    val files = this
++    return when {
++        files.isNullOrEmpty() -> listOf(FileKitPickerState.Cancelled)
++
++        else -> buildList {
++            add(FileKitPickerState.Started(total = files.size))
++            files.forEachIndexed { index, _ ->
++                add(
++                    FileKitPickerState.Progress(
++                        processed = files.subList(0, index + 1),
++                        total = files.size,
++                    ),
++                )
++            }
++            add(FileKitPickerState.Completed(result = files))
++        }
++    }
++}
++
++private data class DynamicPickMultipleVisualMediaInput(
++    val request: PickVisualMediaRequest,
++    val maxItems: Int?,
++)
++
++private class DynamicPickMultipleVisualMediaContract : ActivityResultContract<DynamicPickMultipleVisualMediaInput, List<Uri>>() {
++    override fun createIntent(context: Context, input: DynamicPickMultipleVisualMediaInput): Intent {
++        val delegate = input.maxItems
++            ?.let { ActivityResultContracts.PickMultipleVisualMedia(it) }
++            ?: ActivityResultContracts.PickMultipleVisualMedia()
++        return delegate.createIntent(context, input.request)
++    }
++
++    override fun parseResult(resultCode: Int, intent: Intent?): List<Uri> = ActivityResultContracts.PickMultipleVisualMedia().parseResult(
++        resultCode,
++        intent,
++    )
++}
++
++private data class CreateDocumentInput(
++    val mimeType: String,
++    val fileName: String,
++)
++
++private class CreateDocumentDynamicContract : ActivityResultContract<CreateDocumentInput, Uri?>() {
++    override fun createIntent(
++        context: Context,
++        input: CreateDocumentInput,
++    ): Intent = ActivityResultContracts.CreateDocument(input.mimeType).createIntent(context, input.fileName)
++
++    override fun parseResult(resultCode: Int, intent: Intent?): Uri? = ActivityResultContracts
++        .CreateDocument(
++            "*/*",
++        ).parseResult(resultCode, intent)
++}
+diff --git a/filekit-dialogs-compose/src/commonMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.kt b/filekit-dialogs-compose/src/commonMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.kt
+index 6c116d4c..9792b678 100644
+--- a/filekit-dialogs-compose/src/commonMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.kt
++++ b/filekit-dialogs-compose/src/commonMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.kt
+@@ -3,17 +3,10 @@
+ package io.github.vinceglb.filekit.dialogs.compose
+ 
+ import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.remember
+-import androidx.compose.runtime.rememberCoroutineScope
+-import androidx.compose.runtime.rememberUpdatedState
+-import io.github.vinceglb.filekit.FileKit
+ import io.github.vinceglb.filekit.PlatformFile
+ import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
+ import io.github.vinceglb.filekit.dialogs.FileKitMode
+ import io.github.vinceglb.filekit.dialogs.FileKitType
+-import io.github.vinceglb.filekit.dialogs.openFilePicker
+-import kotlinx.coroutines.launch
+ 
+ /**
+  * Creates and remembers a [PickerResultLauncher] for picking files.
+@@ -35,32 +28,13 @@ public fun <PickerResult, ConsumedResult> rememberFilePickerLauncher(
+ ): PickerResultLauncher {
+     // Init FileKit
+     InitFileKit()
+-
+-    // Coroutine
+-    val coroutineScope = rememberCoroutineScope()
+-
+-    // Updated state
+-    val currentType by rememberUpdatedState(type)
+-    val currentMode by rememberUpdatedState(mode)
+-    val currentDirectory by rememberUpdatedState(directory)
+-    val currentOnConsumed by rememberUpdatedState(onResult)
+-
+-    // FileKit launcher
+-    val returnedLauncher = remember {
+-        PickerResultLauncher {
+-            coroutineScope.launch {
+-                val result = FileKit.openFilePicker(
+-                    type = currentType,
+-                    mode = currentMode,
+-                    directory = currentDirectory,
+-                    dialogSettings = dialogSettings,
+-                )
+-                mode.consumeResult(result, currentOnConsumed)
+-            }
+-        }
+-    }
+-
+-    return returnedLauncher
++    return rememberPlatformFilePickerLauncher(
++        type = type,
++        mode = mode,
++        directory = directory,
++        dialogSettings = dialogSettings,
++        onResult = onResult,
++    )
+ }
+ 
+ /**
+@@ -88,3 +62,12 @@ public fun rememberFilePickerLauncher(
+ 
+ @Composable
+ internal expect fun InitFileKit()
++
++@Composable
++internal expect fun <PickerResult, ConsumedResult> rememberPlatformFilePickerLauncher(
++    type: FileKitType,
++    mode: FileKitMode<PickerResult, ConsumedResult>,
++    directory: PlatformFile?,
++    dialogSettings: FileKitDialogSettings,
++    onResult: (ConsumedResult) -> Unit,
++): PickerResultLauncher
+diff --git a/filekit-dialogs-compose/src/jvmAndNativeMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nativeAndJvm.kt b/filekit-dialogs-compose/src/jvmAndNativeMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nativeAndJvm.kt
+index d20914e9..49ef8683 100644
+--- a/filekit-dialogs-compose/src/jvmAndNativeMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nativeAndJvm.kt
++++ b/filekit-dialogs-compose/src/jvmAndNativeMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nativeAndJvm.kt
+@@ -9,6 +9,7 @@ import io.github.vinceglb.filekit.FileKit
+ import io.github.vinceglb.filekit.PlatformFile
+ import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
+ import io.github.vinceglb.filekit.dialogs.openDirectoryPicker
++import io.github.vinceglb.filekit.dialogs.openFileSaver
+ import kotlinx.coroutines.launch
+ 
+ /**
+@@ -50,3 +51,26 @@ public actual fun rememberDirectoryPickerLauncher(
+ 
+     return returnedLauncher
+ }
++
++@Composable
++internal actual fun rememberPlatformFileSaverLauncher(
++    dialogSettings: FileKitDialogSettings,
++    onResult: (PlatformFile?) -> Unit,
++): SaverResultLauncher {
++    val coroutineScope = rememberCoroutineScope()
++    val currentOnResult by rememberUpdatedState(onResult)
++
++    return remember {
++        SaverResultLauncher { suggestedName, extension, directory ->
++            coroutineScope.launch {
++                val result = FileKit.openFileSaver(
++                    suggestedName = suggestedName,
++                    extension = extension,
++                    directory = directory,
++                    dialogSettings = dialogSettings,
++                )
++                currentOnResult(result)
++            }
++        }
++    }
++}
+diff --git a/filekit-dialogs-compose/src/nonAndroidMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nonAndroid.kt b/filekit-dialogs-compose/src/nonAndroidMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nonAndroid.kt
+new file mode 100644
+index 00000000..ccef4bb8
+--- /dev/null
++++ b/filekit-dialogs-compose/src/nonAndroidMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nonAndroid.kt
+@@ -0,0 +1,44 @@
++package io.github.vinceglb.filekit.dialogs.compose
++
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.rememberUpdatedState
++import io.github.vinceglb.filekit.FileKit
++import io.github.vinceglb.filekit.PlatformFile
++import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
++import io.github.vinceglb.filekit.dialogs.FileKitMode
++import io.github.vinceglb.filekit.dialogs.FileKitType
++import io.github.vinceglb.filekit.dialogs.openFilePicker
++import kotlinx.coroutines.launch
++
++@Composable
++internal actual fun <PickerResult, ConsumedResult> rememberPlatformFilePickerLauncher(
++    type: FileKitType,
++    mode: FileKitMode<PickerResult, ConsumedResult>,
++    directory: PlatformFile?,
++    dialogSettings: FileKitDialogSettings,
++    onResult: (ConsumedResult) -> Unit,
++): PickerResultLauncher {
++    val coroutineScope = rememberCoroutineScope()
++
++    val currentType by rememberUpdatedState(type)
++    val currentMode by rememberUpdatedState(mode)
++    val currentDirectory by rememberUpdatedState(directory)
++    val currentOnConsumed by rememberUpdatedState(onResult)
++
++    return remember {
++        PickerResultLauncher {
++            coroutineScope.launch {
++                val result = FileKit.openFilePicker(
++                    type = currentType,
++                    mode = currentMode,
++                    directory = currentDirectory,
++                    dialogSettings = dialogSettings,
++                )
++                currentMode.consumeResult(result, currentOnConsumed)
++            }
++        }
++    }
++}
+diff --git a/filekit-dialogs-compose/src/nonWebMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nonWeb.kt b/filekit-dialogs-compose/src/nonWebMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nonWeb.kt
+index 0b12c1f8..659ef2d6 100644
+--- a/filekit-dialogs-compose/src/nonWebMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nonWeb.kt
++++ b/filekit-dialogs-compose/src/nonWebMain/kotlin/io/github/vinceglb/filekit/dialogs/compose/FileKitCompose.nonWeb.kt
+@@ -1,15 +1,8 @@
+ package io.github.vinceglb.filekit.dialogs.compose
+ 
+ import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.remember
+-import androidx.compose.runtime.rememberCoroutineScope
+-import androidx.compose.runtime.rememberUpdatedState
+-import io.github.vinceglb.filekit.FileKit
+ import io.github.vinceglb.filekit.PlatformFile
+ import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
+-import io.github.vinceglb.filekit.dialogs.openFileSaver
+-import kotlinx.coroutines.launch
+ 
+ /**
+  * Creates and remembers a [PickerResultLauncher] for picking a directory.
+@@ -40,27 +33,14 @@ public fun rememberFileSaverLauncher(
+ ): SaverResultLauncher {
+     // Init FileKit
+     InitFileKit()
+-
+-    // Coroutine
+-    val coroutineScope = rememberCoroutineScope()
+-
+-    // Updated state
+-    val currentOnResult by rememberUpdatedState(onResult)
+-
+-    // FileKit launcher
+-    val returnedLauncher = remember {
+-        SaverResultLauncher { suggestedName, extension, directory ->
+-            coroutineScope.launch {
+-                val result = FileKit.openFileSaver(
+-                    suggestedName = suggestedName,
+-                    extension = extension,
+-                    directory = directory,
+-                    dialogSettings = dialogSettings,
+-                )
+-                currentOnResult(result)
+-            }
+-        }
+-    }
+-
+-    return returnedLauncher
++    return rememberPlatformFileSaverLauncher(
++        dialogSettings = dialogSettings,
++        onResult = onResult,
++    )
+ }
++
++@Composable
++internal expect fun rememberPlatformFileSaverLauncher(
++    dialogSettings: FileKitDialogSettings,
++    onResult: (PlatformFile?) -> Unit,
++): SaverResultLauncher
+diff --git a/filekit-dialogs/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKit.android.kt b/filekit-dialogs/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKit.android.kt
+index ed5676ac..81eba3d9 100644
+--- a/filekit-dialogs/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKit.android.kt
++++ b/filekit-dialogs/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKit.android.kt
+@@ -1,3 +1,5 @@
++@file:OptIn(FileKitDialogsInternalApi::class)
++
+ package io.github.vinceglb.filekit.dialogs
+ 
+ import android.content.ClipData
+@@ -7,7 +9,6 @@ import android.content.Intent.ACTION_VIEW
+ import android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+ import android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+ import android.net.Uri
+-import android.webkit.MimeTypeMap
+ import androidx.activity.ComponentActivity
+ import androidx.activity.result.ActivityResultLauncher
+ import androidx.activity.result.ActivityResultRegistry
+@@ -62,10 +63,10 @@ public actual suspend fun FileKit.openFileSaver(
+     dialogSettings: FileKitDialogSettings,
+ ): PlatformFile? {
+     val registry = FileKit.registry
+-    val normalizedExtension = normalizeFileSaverExtension(extension)
+-    val mimeType = getMimeType(normalizedExtension)
++    val normalizedExtension = FileKitAndroidDialogsInternal.normalizeFileSaverExtension(extension)
++    val mimeType = FileKitAndroidDialogsInternal.getMimeType(normalizedExtension)
+     val contract = ActivityResultContracts.CreateDocument(mimeType)
+-    val fileName = buildFileSaverSuggestedName(
++    val fileName = FileKitAndroidDialogsInternal.buildFileSaverSuggestedName(
+         suggestedName = suggestedName,
+         extension = normalizedExtension,
+     )
+@@ -213,7 +214,7 @@ public actual suspend fun FileKit.shareFile(
+ 
+     val mimeTypes = files
+         .map { platformFile ->
+-            getMimeType(platformFile.extension)
++            FileKitAndroidDialogsInternal.getMimeType(platformFile.extension)
+         }.distinct()
+         .let { types ->
+             if (types.size == 1) types.first() else "*/*"
+@@ -261,7 +262,7 @@ public actual fun FileKit.openFileWithDefaultApplication(
+     openFileSettings: FileKitOpenFileSettings,
+ ) {
+     val uri = file.toAndroidUri(openFileSettings.authority)
+-    val mimeType = getMimeType(file.extension)
++    val mimeType = FileKitAndroidDialogsInternal.getMimeType(file.extension)
+     val intent = Intent(ACTION_VIEW)
+     intent.setDataAndType(uri, mimeType)
+     intent.flags = FLAG_GRANT_READ_URI_PERMISSION or FLAG_ACTIVITY_NEW_TASK
+@@ -320,7 +321,7 @@ private suspend fun callFilePicker(
+                     awaitActivityResult(
+                         registry = registry,
+                         contract = contract,
+-                        input = getMimeTypes(type.extensions),
++                        input = FileKitAndroidDialogsInternal.getMimeTypes(type.extensions),
+                     )?.let { listOf(PlatformFile(it)) }
+                 }
+ 
+@@ -331,7 +332,7 @@ private suspend fun callFilePicker(
+                     awaitActivityResult(
+                         registry = registry,
+                         contract = contract,
+-                        input = getMimeTypes(type.extensions),
++                        input = FileKitAndroidDialogsInternal.getMimeTypes(type.extensions),
+                     ).map(::PlatformFile)
+                 }
+             }
+@@ -376,35 +377,6 @@ private suspend fun <I, O> awaitActivityResult(
+     }
+ }
+ 
+-private fun getMimeTypes(fileExtensions: Set<String>?): Array<String> {
+-    val mimeTypeMap = MimeTypeMap.getSingleton()
+-    return fileExtensions
+-        ?.map {
+-            when (it) {
+-                "csv" -> listOf(
+-                    "text/csv",
+-                    "application/csv",
+-                    "application/x-csv",
+-                    "text/comma-separated-values",
+-                    "text/x-comma-separated-values",
+-                    "text/x-csv",
+-                )
+-
+-                else -> listOf(mimeTypeMap.getMimeTypeFromExtension(it))
+-            }
+-        }?.let { res -> res.flatten().mapNotNull { it } }
+-        ?.takeIf { it.isNotEmpty() }
+-        ?.toTypedArray()
+-        ?: arrayOf("*/*")
+-}
+-
+-private fun getMimeType(fileExtension: String?): String {
+-    val mimeTypeMap = MimeTypeMap.getSingleton()
+-    return fileExtension
+-        ?.let { mimeTypeMap.getMimeTypeFromExtension(it) }
+-        ?: "*/*"
+-}
+-
+ internal object FileKitDialog {
+     private var _registry: WeakReference<ActivityResultRegistry?> = WeakReference(null)
+     val registry: ActivityResultRegistry
+diff --git a/filekit-dialogs/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKitAndroidDialogsInternal.kt b/filekit-dialogs/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKitAndroidDialogsInternal.kt
+new file mode 100644
+index 00000000..148b1c26
+--- /dev/null
++++ b/filekit-dialogs/src/androidMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKitAndroidDialogsInternal.kt
+@@ -0,0 +1,46 @@
++package io.github.vinceglb.filekit.dialogs
++
++import android.webkit.MimeTypeMap
++
++@FileKitDialogsInternalApi
++public object FileKitAndroidDialogsInternal {
++    public fun getMimeTypes(fileExtensions: Set<String>?): Array<String> {
++        val mimeTypeMap = MimeTypeMap.getSingleton()
++        return fileExtensions
++            ?.map {
++                when (it) {
++                    "csv" -> listOf(
++                        "text/csv",
++                        "application/csv",
++                        "application/x-csv",
++                        "text/comma-separated-values",
++                        "text/x-comma-separated-values",
++                        "text/x-csv",
++                    )
++
++                    else -> listOf(mimeTypeMap.getMimeTypeFromExtension(it))
++                }
++            }?.let { res -> res.flatten().mapNotNull { it } }
++            ?.takeIf { it.isNotEmpty() }
++            ?.toTypedArray()
++            ?: arrayOf("*/*")
++    }
++
++    public fun getMimeType(fileExtension: String?): String {
++        val mimeTypeMap = MimeTypeMap.getSingleton()
++        return fileExtension
++            ?.let { mimeTypeMap.getMimeTypeFromExtension(it) }
++            ?: "*/*"
++    }
++
++    public fun normalizeFileSaverExtension(extension: String?): String? =
++        io.github.vinceglb.filekit.dialogs.normalizeFileSaverExtension(extension)
++
++    public fun buildFileSaverSuggestedName(
++        suggestedName: String,
++        extension: String?,
++    ): String = io.github.vinceglb.filekit.dialogs.buildFileSaverSuggestedName(
++        suggestedName = suggestedName,
++        extension = extension,
++    )
++}
+diff --git a/filekit-dialogs/src/commonMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKitDialogsInternalApi.kt b/filekit-dialogs/src/commonMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKitDialogsInternalApi.kt
+new file mode 100644
+index 00000000..5bf46683
+--- /dev/null
++++ b/filekit-dialogs/src/commonMain/kotlin/io/github/vinceglb/filekit/dialogs/FileKitDialogsInternalApi.kt
+@@ -0,0 +1,13 @@
++package io.github.vinceglb.filekit.dialogs
++
++/**
++ * Marks internal FileKit Dialogs APIs that may change without notice.
++ *
++ * This is intended for internal module coordination (for example, filekit-dialogs-compose).
++ */
++@RequiresOptIn(
++    message = "This API is internal to FileKit modules and may change without notice.",
++    level = RequiresOptIn.Level.WARNING,
++)
++@Retention(AnnotationRetention.BINARY)
++public annotation class FileKitDialogsInternalApi

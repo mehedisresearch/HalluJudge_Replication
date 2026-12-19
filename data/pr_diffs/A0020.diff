@@ -1,0 +1,1057 @@
+diff --git a/frontend/apps/app/app/(app)/app/pglite/page.tsx b/frontend/apps/app/app/(app)/app/pglite/page.tsx
+deleted file mode 100644
+index 0cbc437e2a..0000000000
+--- a/frontend/apps/app/app/(app)/app/pglite/page.tsx
++++ /dev/null
+@@ -1,33 +0,0 @@
+-'use client'
+-
+-/**
+- * This is a sample implementation page. PGlitePlayground and PGlitePlaygroundHandle need to be referenced somewhere
+- * to avoid being flagged as unused by knip. Please remove this page when it is used with AI Agent.
+- */
+-import { useEffect, useRef } from 'react'
+-import {
+-  PGlitePlayground,
+-  type PGlitePlaygroundHandle,
+-} from '@/components/PGlitePage'
+-
+-export default function Page() {
+-  const playgroundRef = useRef<PGlitePlaygroundHandle>(null)
+-
+-  useEffect(() => {
+-    // Simple demonstration that the PGlitePlaygroundHandle interface is being used
+-    // This ensures the interface is not flagged as unused by knip
+-    const demonstrateHandle = () => {
+-      if (playgroundRef.current) {
+-        // Just verify the methods exist - minimal usage to satisfy knip
+-        playgroundRef.current.getSessionId()
+-        playgroundRef.current.getDDLResults()
+-      }
+-    }
+-
+-    // Small delay to ensure the component is initialized
+-    const timer = setTimeout(demonstrateHandle, 1000)
+-    return () => clearTimeout(timer)
+-  }, [])
+-
+-  return <PGlitePlayground ref={playgroundRef} />
+-}
+diff --git a/frontend/apps/app/components/PGlitePage/DDLInputSection.module.css b/frontend/apps/app/components/PGlitePage/DDLInputSection.module.css
+deleted file mode 100644
+index f3c0bf2c91..0000000000
+--- a/frontend/apps/app/components/PGlitePage/DDLInputSection.module.css
++++ /dev/null
+@@ -1,76 +0,0 @@
+-.playgroundSection {
+-  margin-bottom: 2rem;
+-  padding: 1.5rem;
+-  border-radius: var(--border-radius-2);
+-  background-color: var(--global-background-secondary);
+-  border: 1px solid var(--global-border);
+-}
+-
+-.sectionHeader {
+-  display: flex;
+-  justify-content: space-between;
+-  align-items: center;
+-  margin-bottom: 1rem;
+-  padding-bottom: 0.5rem;
+-  border-bottom: 1px solid var(--global-border);
+-}
+-
+-.sectionTitle {
+-  font-size: var(--font-size-4);
+-  font-weight: 600;
+-  color: #000;
+-  margin: 0;
+-}
+-
+-.description {
+-  margin-bottom: 1rem;
+-  color: var(--global-foreground-secondary);
+-  font-size: var(--font-size-3);
+-}
+-
+-.codeHighlight {
+-  background-color: var(--global-background-tertiary);
+-  padding: 0.2rem 0.4rem;
+-  border-radius: var(--border-radius-1);
+-  font-family: var(--code-font);
+-}
+-
+-.sqlTextarea {
+-  width: 100%;
+-  font-family: var(--code-font);
+-  padding: 0.75rem;
+-  border-radius: var(--border-radius-2);
+-  border: 1px solid var(--global-border);
+-  background-color: var(--global-background);
+-  color: var(--global-foreground);
+-  resize: vertical;
+-  margin-bottom: 0.75rem;
+-}
+-
+-.actionButton {
+-  padding: 0.5rem 1rem;
+-  border-radius: var(--border-radius-2);
+-  font-weight: 500;
+-  cursor: pointer;
+-  transition:
+-    background-color 0.2s,
+-    border-color 0.2s;
+-}
+-
+-.primaryButton {
+-  background-color: var(--primary-accent);
+-  color: var(--primary-accent-foreground);
+-  border: 1px solid var(--primary-accent);
+-}
+-
+-.primaryButton:hover {
+-  background-color: var(--primary-accent-hover);
+-  border-color: var(--primary-accent-hover);
+-}
+-
+-.buttonGroup {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 0.5rem;
+-  margin-top: 1rem;
+-}
+diff --git a/frontend/apps/app/components/PGlitePage/DMLInputSection.module.css b/frontend/apps/app/components/PGlitePage/DMLInputSection.module.css
+deleted file mode 100644
+index 8996cdcf7a..0000000000
+--- a/frontend/apps/app/components/PGlitePage/DMLInputSection.module.css
++++ /dev/null
+@@ -1,72 +0,0 @@
+-.dmlSection {
+-  margin-bottom: 1.5rem;
+-  padding: 1.25rem;
+-  border-radius: var(--border-radius-2);
+-  border: 1px solid var(--global-border);
+-  background-color: var(--global-background-tertiary);
+-}
+-
+-.dmlHeader {
+-  display: flex;
+-  justify-content: space-between;
+-  align-items: center;
+-  margin-bottom: 1rem;
+-}
+-
+-.dmlTitle {
+-  font-size: var(--font-size-3);
+-  font-weight: 600;
+-  color: #000;
+-  margin: 0;
+-}
+-
+-.sqlTextarea {
+-  width: 100%;
+-  font-family: var(--code-font);
+-  padding: 0.75rem;
+-  border-radius: var(--border-radius-2);
+-  border: 1px solid var(--global-border);
+-  background-color: var(--global-background);
+-  color: var(--global-foreground);
+-  resize: vertical;
+-  margin-bottom: 0.75rem;
+-}
+-
+-.actionButton {
+-  padding: 0.5rem 1rem;
+-  border-radius: var(--border-radius-2);
+-  font-weight: 500;
+-  cursor: pointer;
+-  transition:
+-    background-color 0.2s,
+-    border-color 0.2s;
+-}
+-
+-.primaryButton {
+-  background-color: var(--primary-accent);
+-  color: var(--primary-accent-foreground);
+-  border: 1px solid var(--primary-accent);
+-}
+-
+-.primaryButton:hover {
+-  background-color: var(--primary-accent-hover);
+-  border-color: var(--primary-accent-hover);
+-}
+-
+-.dangerButton {
+-  background-color: var(--error-background);
+-  color: var(--error-foreground);
+-  border: 1px solid var(--error-border);
+-}
+-
+-.dangerButton:hover {
+-  background-color: var(--error-background-hover);
+-  border-color: var(--error-border-hover);
+-}
+-
+-.buttonGroup {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 0.5rem;
+-  margin-top: 1rem;
+-}
+diff --git a/frontend/apps/app/components/PGlitePage/DdlInputSection.tsx b/frontend/apps/app/components/PGlitePage/DdlInputSection.tsx
+deleted file mode 100644
+index 73756712d3..0000000000
+--- a/frontend/apps/app/components/PGlitePage/DdlInputSection.tsx
++++ /dev/null
+@@ -1,54 +0,0 @@
+-'use client'
+-
+-import clsx from 'clsx'
+-import styles from './DDLInputSection.module.css'
+-import { QueryResultBox } from './QueryResultBox'
+-import type { DDLState } from './utils'
+-
+-type DDLInputSectionProps = {
+-  ddlState: DDLState
+-  updateDdlInput: (value: string) => void
+-  executeDDL: () => Promise<void>
+-}
+-
+-export function DDLInputSection({
+-  ddlState,
+-  updateDdlInput,
+-  executeDDL,
+-}: DDLInputSectionProps) {
+-  return (
+-    <div className={styles.playgroundSection}>
+-      <div className={styles.sectionHeader}>
+-        <h2 className={styles.sectionTitle}>DDL Input Area (Global)</h2>
+-      </div>
+-      <p className={styles.description}>
+-        When you enter and execute DDL, it will be applied to all DML forms. You
+-        can execute multiple SQL statements at once. Separate each SQL statement
+-        with a<code className={styles.codeHighlight}>;</code>
+-        (semicolon).
+-      </p>
+-      <textarea
+-        rows={5}
+-        className={styles.sqlTextarea}
+-        placeholder="CREATE TABLE users (id SERIAL PRIMARY KEY, name TEXT);
+-CREATE TABLE posts (id SERIAL PRIMARY KEY, title TEXT, user_id INTEGER REFERENCES users(id));"
+-        value={ddlState.ddlInput}
+-        onChange={(e) => updateDdlInput(e.target.value)}
+-      />
+-      <button
+-        type="button"
+-        onClick={executeDDL}
+-        className={clsx(styles.actionButton, styles.primaryButton)}
+-      >
+-        Execute DDL
+-      </button>
+-
+-      {/* DDL Execution Results */}
+-      <div className={styles.buttonGroup}>
+-        {ddlState.results.map((result) => (
+-          <QueryResultBox key={result.id} result={result} />
+-        ))}
+-      </div>
+-    </div>
+-  )
+-}
+diff --git a/frontend/apps/app/components/PGlitePage/DmlInputSection.tsx b/frontend/apps/app/components/PGlitePage/DmlInputSection.tsx
+deleted file mode 100644
+index 6550e86274..0000000000
+--- a/frontend/apps/app/components/PGlitePage/DmlInputSection.tsx
++++ /dev/null
+@@ -1,59 +0,0 @@
+-'use client'
+-
+-import clsx from 'clsx'
+-import styles from './DMLInputSection.module.css'
+-import { QueryResultBox } from './QueryResultBox'
+-import type { DMLSection } from './utils'
+-
+-type DMLInputSectionProps = {
+-  section: DMLSection
+-  updateDmlInput: (sectionId: string, value: string) => void
+-  executeDML: (sectionId: string) => Promise<void>
+-  removeDMLSection: (sectionId: string) => void
+-}
+-
+-export function DMLInputSection({
+-  section,
+-  updateDmlInput,
+-  executeDML,
+-  removeDMLSection,
+-}: DMLInputSectionProps) {
+-  return (
+-    <div className={styles.dmlSection}>
+-      <div className={styles.dmlHeader}>
+-        <h3 className={styles.dmlTitle}>DML Use Case</h3>
+-        <button
+-          type="button"
+-          onClick={() => removeDMLSection(section.id)}
+-          className={clsx(styles.actionButton, styles.dangerButton)}
+-          aria-label="Delete DML Section"
+-        >
+-          Delete
+-        </button>
+-      </div>
+-
+-      <textarea
+-        rows={4}
+-        className={styles.sqlTextarea}
+-        placeholder="INSERT INTO users (name) VALUES ('Taro'), ('Jiro');
+-SELECT * FROM users;"
+-        value={section.dmlInput}
+-        onChange={(e) => updateDmlInput(section.id, e.target.value)}
+-      />
+-      <button
+-        type="button"
+-        onClick={() => executeDML(section.id)}
+-        className={clsx(styles.actionButton, styles.primaryButton)}
+-      >
+-        Execute
+-      </button>
+-
+-      {/* DML Execution Results */}
+-      <div className={styles.buttonGroup}>
+-        {section.results.map((result) => (
+-          <QueryResultBox key={result.id} result={result} />
+-        ))}
+-      </div>
+-    </div>
+-  )
+-}
+diff --git a/frontend/apps/app/components/PGlitePage/PGlitePlayground.module.css b/frontend/apps/app/components/PGlitePage/PGlitePlayground.module.css
+deleted file mode 100644
+index b9ac21ead2..0000000000
+--- a/frontend/apps/app/components/PGlitePage/PGlitePlayground.module.css
++++ /dev/null
+@@ -1,92 +0,0 @@
+-.container {
+-  font-family: var(--main-font);
+-  max-width: 800px;
+-  margin: 0 auto;
+-  padding: 20px;
+-  line-height: 1.6;
+-}
+-
+-.title {
+-  color: var(--global-foreground);
+-  border-bottom: 2px solid var(--global-border);
+-  padding-bottom: 10px;
+-  margin-bottom: 20px;
+-}
+-
+-.status {
+-  padding: 10px;
+-  margin: 10px 0;
+-  border-radius: var(--border-radius-2);
+-}
+-
+-.loading {
+-  background-color: var(--warning-background);
+-  border: 1px solid var(--warning-border);
+-}
+-
+-.success {
+-  background-color: var(--success-background);
+-  border: 1px solid var(--success-border);
+-}
+-
+-.error {
+-  background-color: var(--error-background);
+-  border: 1px solid var(--error-border);
+-}
+-
+-.divider {
+-  height: 1px;
+-  background-color: var(--global-border);
+-  margin: 2rem 0;
+-  width: 100%;
+-}
+-
+-.playgroundSection {
+-  margin-bottom: 2rem;
+-  padding: 1.5rem;
+-  border-radius: var(--border-radius-2);
+-  background-color: var(--global-background-secondary);
+-  border: 1px solid var(--global-border);
+-}
+-
+-.sectionHeader {
+-  display: flex;
+-  justify-content: space-between;
+-  align-items: center;
+-  margin-bottom: 1rem;
+-  padding-bottom: 0.5rem;
+-  border-bottom: 1px solid var(--global-border);
+-}
+-
+-.sectionTitle {
+-  font-size: var(--font-size-4);
+-  font-weight: 600;
+-  color: #000;
+-  margin: 0;
+-}
+-
+-.description {
+-  margin-bottom: 1rem;
+-  color: var(--global-foreground-secondary);
+-  font-size: var(--font-size-3);
+-}
+-
+-.actionButton {
+-  padding: 0.5rem 1rem;
+-  border-radius: var(--border-radius-2);
+-  font-weight: 500;
+-  cursor: pointer;
+-  transition:
+-    background-color 0.2s,
+-    border-color 0.2s;
+-}
+-
+-.secondaryButton {
+-  background-color: var(--global-background-secondary);
+-  color: #000;
+-  border: 1px solid var(--global-border);
+-}
+-
+-.secondaryButton:hover {
+-  background-color: var(--global-background-tertiary);
+-}
+diff --git a/frontend/apps/app/components/PGlitePage/PGlitePlayground.tsx b/frontend/apps/app/components/PGlitePage/PGlitePlayground.tsx
+deleted file mode 100644
+index babc6ff143..0000000000
+--- a/frontend/apps/app/components/PGlitePage/PGlitePlayground.tsx
++++ /dev/null
+@@ -1,497 +0,0 @@
+-'use client'
+-
+-import { executeQuery } from '@liam-hq/pglite-server'
+-import clsx from 'clsx'
+-import {
+-  type Ref,
+-  useCallback,
+-  useEffect,
+-  useImperativeHandle,
+-  useState,
+-} from 'react'
+-import { DDLInputSection } from './DdlInputSection'
+-import { DMLInputSection } from './DmlInputSection'
+-import styles from './PGlitePlayground.module.css'
+-import type { DDLState, DMLSection, SqlResult } from './utils/types'
+-
+-/**
+- * PGlitePlayground Handle Interface
+- *
+- * This interface provides methods to control the PGlitePlayground component imperatively
+- * from parent components through a ref.
+- *
+- * @example
+- * ```tsx
+- * import { useRef } from 'react';
+- * import { PGlitePlayground, PGlitePlaygroundHandle } from '@/components/PGlitePage';
+- *
+- * function ParentComponent() {
+- *   const ref = useRef<PGlitePlaygroundHandle>(null);
+- *
+- *   // LLM agent example
+- *   const handleAgentCommand = async () => {
+- *     // Insert DDL statement and execute it
+- *     await ref.current?.insertDDL("CREATE TABLE users (id INT);");
+- *
+- *     // Add a new DML section with a query and execute it
+- *     await ref.current?.addDMLWithQuery("INSERT INTO users VALUES (1);");
+- *
+- *     // Get results from the first DML section
+- *     const result = ref.current?.getDMLResults(0);
+- *     console.log(result);
+- *   };
+- *
+- *   return (
+- *     <div>
+- *       <button onClick={handleAgentCommand}>Run Agent Command</button>
+- *       <PGlitePlayground ref={ref} />
+- *     </div>
+- *   );
+- * }
+- * ```
+- */
+-
+-/**
+- * Interface for the PGlitePlayground component's imperative handle
+- * Provides methods for external control of the playground
+- */
+-export type PGlitePlaygroundHandle = {
+-  /**
+-   * Inserts DDL and executes it immediately.
+-   * Supports multiple statements.
+-   */
+-  insertDDL: (ddl: string) => Promise<void>
+-
+-  /**
+-   * Adds a new DML section with the specified query and executes it.
+-   */
+-  addDMLWithQuery: (query: string) => Promise<void>
+-
+-  /**
+-   * Updates the query in a specific DML section (by index) and executes it.
+-   */
+-  updateDMLQueryAt: (index: number, query: string) => Promise<void>
+-
+-  /**
+-   * Returns the current session ID for the global database.
+-   */
+-  getSessionId: () => string
+-
+-  /**
+-   * Returns the DDL execution results (cumulative).
+-   */
+-  getDDLResults: () => SqlResult[]
+-
+-  /**
+-   * Returns the execution results for a specific DML section.
+-   * Returns null if the index is invalid.
+-   */
+-  getDMLResults: (index: number) => SqlResult[] | null
+-}
+-
+-export const PGlitePlayground = ({
+-  ref,
+-}: {
+-  ref: Ref<PGlitePlaygroundHandle>
+-}) => {
+-  const [sessionId] = useState<string>(() => crypto.randomUUID())
+-  const [isConnected, setIsConnected] = useState<boolean>(false)
+-
+-  // DDL section state
+-  const [ddlState, setDdlState] = useState<DDLState>({
+-    ddlInput: '',
+-    results: [],
+-  })
+-
+-  // DML sections state (multiple)
+-  const [dmlSections, setDmlSections] = useState<DMLSection[]>([])
+-
+-  // Add DML section
+-  const addDMLSection = useCallback(async () => {
+-    setDmlSections((prev) => [
+-      ...prev,
+-      {
+-        id: crypto.randomUUID(),
+-        dmlInput: '',
+-        results: [],
+-        db: null, // No longer needed as we use server-side instances
+-      },
+-    ])
+-  }, [])
+-
+-  // Initialization
+-  useEffect(() => {
+-    const initializeConnection = async () => {
+-      try {
+-        await executeQuery(sessionId, 'SELECT 1')
+-        setIsConnected(true)
+-
+-        // Add one initial DML section
+-        addDMLSection()
+-      } catch (error) {
+-        console.error('Failed to initialize PGlite connection:', error)
+-        setIsConnected(false)
+-      }
+-    }
+-
+-    initializeConnection()
+-  }, [sessionId, addDMLSection])
+-
+-  // Update DDL input
+-  const updateDdlInput = (value: string) => {
+-    setDdlState((prev) => ({
+-      ...prev,
+-      ddlInput: value,
+-    }))
+-  }
+-
+-  // Update DML input
+-  const updateDmlInput = (sectionId: string, value: string) => {
+-    setDmlSections((prev) =>
+-      prev.map((section) =>
+-        section.id === sectionId ? { ...section, dmlInput: value } : section,
+-      ),
+-    )
+-  }
+-
+-  // Execute DDL
+-  const executeDDL = async () => {
+-    if (!isConnected || !ddlState.ddlInput.trim()) return
+-
+-    try {
+-      // Execute DDL using server-side PGlite instance
+-      const results = await executeQuery(sessionId, ddlState.ddlInput)
+-      setDdlState((prev) => ({
+-        ...prev,
+-        results: [...prev.results, ...results],
+-      }))
+-    } catch (error) {
+-      console.error('DDL execution failed:', error)
+-      const errorResult: SqlResult = {
+-        sql: ddlState.ddlInput,
+-        result: {
+-          error: error instanceof Error ? error.message : String(error),
+-        },
+-        success: false,
+-        id: crypto.randomUUID(),
+-        metadata: {
+-          executionTime: 0,
+-          timestamp: new Date().toLocaleString(),
+-        },
+-      }
+-      setDdlState((prev) => ({
+-        ...prev,
+-        results: [...prev.results, errorResult],
+-      }))
+-    }
+-  }
+-
+-  // Execute DML (for a specific section)
+-  const executeDML = async (sectionId: string) => {
+-    const sectionIndex = dmlSections.findIndex((s) => s.id === sectionId)
+-    if (sectionIndex === -1) return
+-
+-    const section = dmlSections[sectionIndex]
+-    if (!isConnected || !section?.dmlInput.trim()) return
+-
+-    try {
+-      // Execute DML using server-side PGlite instance
+-      const results = await executeQuery(sessionId, section.dmlInput)
+-
+-      setDmlSections((prev) => {
+-        const newSections = [...prev]
+-        const currentSection = newSections[sectionIndex]
+-        if (currentSection) {
+-          newSections[sectionIndex] = {
+-            ...currentSection,
+-            results: [...(currentSection.results ?? []), ...results],
+-            dmlInput: '', // Clear input
+-          }
+-        }
+-        return newSections
+-      })
+-    } catch (error) {
+-      console.error('DML execution failed:', error)
+-      const errorResult: SqlResult = {
+-        sql: section.dmlInput,
+-        result: {
+-          error: error instanceof Error ? error.message : String(error),
+-        },
+-        success: false,
+-        id: crypto.randomUUID(),
+-        metadata: {
+-          executionTime: 0,
+-          timestamp: new Date().toLocaleString(),
+-        },
+-      }
+-
+-      setDmlSections((prev) => {
+-        const newSections = [...prev]
+-        const currentSection = newSections[sectionIndex]
+-        if (currentSection) {
+-          newSections[sectionIndex] = {
+-            ...currentSection,
+-            results: [...(currentSection.results ?? []), errorResult],
+-            dmlInput: '', // Clear input
+-          }
+-        }
+-        return newSections
+-      })
+-    }
+-  }
+-
+-  // Remove DML section
+-  const removeDMLSection = (sectionId: string) => {
+-    setDmlSections((prev) => prev.filter((section) => section.id !== sectionId))
+-  }
+-
+-  // Expose imperative methods via ref
+-  useImperativeHandle(
+-    ref,
+-    () => ({
+-      // Insert and execute DDL
+-      insertDDL: async (ddl: string) => {
+-        if (!isConnected) return
+-
+-        // Update DDL input
+-        setDdlState((prev) => ({
+-          ...prev,
+-          ddlInput: ddl,
+-        }))
+-
+-        try {
+-          // Execute DDL using server-side PGlite instance
+-          const results = await executeQuery(sessionId, ddl)
+-          setDdlState((prev) => ({
+-            ...prev,
+-            results: [...prev.results, ...results],
+-          }))
+-        } catch (error) {
+-          console.error('DDL execution failed:', error)
+-          const errorResult: SqlResult = {
+-            sql: ddl,
+-            result: {
+-              error: error instanceof Error ? error.message : String(error),
+-            },
+-            success: false,
+-            id: crypto.randomUUID(),
+-            metadata: {
+-              executionTime: 0,
+-              timestamp: new Date().toLocaleString(),
+-            },
+-          }
+-          setDdlState((prev) => ({
+-            ...prev,
+-            results: [...prev.results, errorResult],
+-          }))
+-        }
+-      },
+-
+-      // Add new DML section with query and execute
+-      addDMLWithQuery: async (query: string) => {
+-        if (!isConnected) return
+-
+-        const newSectionId = crypto.randomUUID()
+-
+-        // Add new section
+-        setDmlSections((prev) => [
+-          ...prev,
+-          {
+-            id: newSectionId,
+-            dmlInput: query,
+-            results: [],
+-            db: null, // No longer needed
+-          },
+-        ])
+-
+-        try {
+-          // Execute the query using server-side PGlite instance
+-          const results = await executeQuery(sessionId, query)
+-
+-          setDmlSections((prev) => {
+-            const sectionIndex = prev.findIndex((s) => s.id === newSectionId)
+-            if (sectionIndex === -1) return prev
+-
+-            const newSections = [...prev]
+-            const currentSection = newSections[sectionIndex]
+-            if (currentSection) {
+-              newSections[sectionIndex] = {
+-                ...currentSection,
+-                results,
+-                dmlInput: '', // Clear input after execution
+-              }
+-            }
+-            return newSections
+-          })
+-        } catch (error) {
+-          console.error('DML execution failed:', error)
+-          const errorResult: SqlResult = {
+-            sql: query,
+-            result: {
+-              error: error instanceof Error ? error.message : String(error),
+-            },
+-            success: false,
+-            id: crypto.randomUUID(),
+-            metadata: {
+-              executionTime: 0,
+-              timestamp: new Date().toLocaleString(),
+-            },
+-          }
+-
+-          setDmlSections((prev) => {
+-            const sectionIndex = prev.findIndex((s) => s.id === newSectionId)
+-            if (sectionIndex === -1) return prev
+-
+-            const newSections = [...prev]
+-            const currentSection = newSections[sectionIndex]
+-            if (currentSection) {
+-              newSections[sectionIndex] = {
+-                ...currentSection,
+-                results: [errorResult],
+-                dmlInput: '', // Clear input after execution
+-              }
+-            }
+-            return newSections
+-          })
+-        }
+-      },
+-
+-      // Update and execute query in specific DML section
+-      updateDMLQueryAt: async (index: number, query: string) => {
+-        if (index < 0 || index >= dmlSections.length || !isConnected) return
+-
+-        // Update the query
+-        setDmlSections((prev) => {
+-          const newSections = [...prev]
+-          const currentSection = newSections[index]
+-          if (currentSection) {
+-            newSections[index] = {
+-              ...currentSection,
+-              dmlInput: query,
+-            }
+-          }
+-          return newSections
+-        })
+-
+-        try {
+-          // Execute the query using server-side PGlite instance
+-          const results = await executeQuery(sessionId, query)
+-
+-          setDmlSections((prev) => {
+-            const newSections = [...prev]
+-            const currentSection = newSections[index]
+-            if (currentSection) {
+-              newSections[index] = {
+-                ...currentSection,
+-                results: [...(currentSection.results ?? []), ...results],
+-                dmlInput: '', // Clear input after execution
+-              }
+-            }
+-            return newSections
+-          })
+-        } catch (error) {
+-          console.error('DML execution failed:', error)
+-          const errorResult: SqlResult = {
+-            sql: query,
+-            result: {
+-              error: error instanceof Error ? error.message : String(error),
+-            },
+-            success: false,
+-            id: crypto.randomUUID(),
+-            metadata: {
+-              executionTime: 0,
+-              timestamp: new Date().toLocaleString(),
+-            },
+-          }
+-
+-          setDmlSections((prev) => {
+-            const newSections = [...prev]
+-            const currentSection = newSections[index]
+-            if (currentSection) {
+-              newSections[index] = {
+-                ...currentSection,
+-                results: [...(currentSection.results ?? []), errorResult],
+-                dmlInput: '', // Clear input after execution
+-              }
+-            }
+-            return newSections
+-          })
+-        }
+-      },
+-
+-      getSessionId: () => sessionId,
+-
+-      // Get DDL results
+-      getDDLResults: () => ddlState.results,
+-
+-      // Get DML results for specific section
+-      getDMLResults: (index: number) => {
+-        if (index < 0 || index >= dmlSections.length) return null
+-        return dmlSections[index]?.results ?? []
+-      },
+-    }),
+-    [sessionId, isConnected, ddlState, dmlSections],
+-  )
+-
+-  return (
+-    <div className={styles.container}>
+-      <h1 className={styles.title}>PGlite Playground</h1>
+-
+-      <div
+-        className={clsx(
+-          styles.status,
+-          isConnected ? styles.success : styles.loading,
+-        )}
+-      >
+-        {isConnected
+-          ? 'PGlite Database Connected'
+-          : 'PGlite Database Connecting...'}
+-      </div>
+-
+-      {/* DDL Input Section (Global) - Componentized */}
+-      <DDLInputSection
+-        ddlState={ddlState}
+-        updateDdlInput={updateDdlInput}
+-        executeDDL={executeDDL}
+-      />
+-
+-      <div className={styles.divider} />
+-
+-      {/* DML Sections (Multiple) */}
+-      <div className={styles.playgroundSection}>
+-        <div className={styles.sectionHeader}>
+-          <h2 className={styles.sectionTitle}>DML Use Case Section</h2>
+-        </div>
+-        <p className={styles.description}>
+-          Each DML form runs in an isolated environment. Results are not
+-          affected by other forms' executions.
+-        </p>
+-
+-        {dmlSections.map((section) => {
+-          // Use DMLInputSection component
+-          return (
+-            <DMLInputSection
+-              key={section.id}
+-              section={section}
+-              updateDmlInput={updateDmlInput}
+-              executeDML={executeDML}
+-              removeDMLSection={removeDMLSection}
+-            />
+-          )
+-        })}
+-
+-        {/* Add DML Form Button */}
+-        <button
+-          type="button"
+-          onClick={() => addDMLSection()}
+-          className={clsx(styles.actionButton, styles.secondaryButton)}
+-        >
+-          ＋ Add DML Form
+-        </button>
+-      </div>
+-    </div>
+-  )
+-}
+-
+-// Add display name for debugging
+-PGlitePlayground.displayName = 'PGlitePlayground'
+diff --git a/frontend/apps/app/components/PGlitePage/index.ts b/frontend/apps/app/components/PGlitePage/index.ts
+deleted file mode 100644
+index c56488857f..0000000000
+--- a/frontend/apps/app/components/PGlitePage/index.ts
++++ /dev/null
+@@ -1,4 +0,0 @@
+-export * from './DdlInputSection'
+-export * from './DmlInputSection'
+-export * from './PGlitePlayground'
+-export * from './QueryResultBox'
+diff --git a/frontend/apps/app/components/PGlitePage/utils/index.ts b/frontend/apps/app/components/PGlitePage/utils/index.ts
+deleted file mode 100644
+index c9f6f047dc..0000000000
+--- a/frontend/apps/app/components/PGlitePage/utils/index.ts
++++ /dev/null
+@@ -1 +0,0 @@
+-export * from './types'
+diff --git a/frontend/apps/app/components/PGlitePage/utils/types.ts b/frontend/apps/app/components/PGlitePage/utils/types.ts
+deleted file mode 100644
+index fd9247ce3a..0000000000
+--- a/frontend/apps/app/components/PGlitePage/utils/types.ts
++++ /dev/null
+@@ -1,30 +0,0 @@
+-'use client'
+-
+-import type { PGlite } from '@electric-sql/pglite'
+-
+-// Result type definition - aligned with pglite-server package
+-export type SqlResult = {
+-  sql: string
+-  result: unknown
+-  success: boolean
+-  id: string
+-  metadata: {
+-    executionTime: number
+-    timestamp: string
+-    affectedRows?: number | undefined
+-  }
+-}
+-
+-// State for DDL section
+-export type DDLState = {
+-  ddlInput: string
+-  results: SqlResult[]
+-}
+-
+-// State for DML section (each section is independent)
+-export type DMLSection = {
+-  id: string
+-  dmlInput: string
+-  results: SqlResult[]
+-  db: PGlite | null // No longer used with server-side instances
+-}
+diff --git a/frontend/apps/app/components/SessionDetailPage/components/Chat/components/TimelineItem/components/QueryResultMessage/QueryResultMessage.tsx b/frontend/apps/app/components/SessionDetailPage/components/Chat/components/TimelineItem/components/QueryResultMessage/QueryResultMessage.tsx
+index c34cf82b2b..98a9329d1c 100644
+--- a/frontend/apps/app/components/SessionDetailPage/components/Chat/components/TimelineItem/components/QueryResultMessage/QueryResultMessage.tsx
++++ b/frontend/apps/app/components/SessionDetailPage/components/Chat/components/TimelineItem/components/QueryResultMessage/QueryResultMessage.tsx
+@@ -4,7 +4,7 @@ import type { SqlResult } from '@liam-hq/pglite-server/src/types'
+ import { Button, ChevronDown, ChevronRight } from '@liam-hq/ui'
+ import clsx from 'clsx'
+ import React, { type FC, useState } from 'react'
+-import { QueryResultBox } from '@/components/PGlitePage/QueryResultBox'
++import { QueryResultBox } from './components/QueryResultBox'
+ import styles from './QueryResultMessage.module.css'
+ 
+ type Props = {
+diff --git a/frontend/apps/app/components/PGlitePage/QueryResultBox.module.css b/frontend/apps/app/components/SessionDetailPage/components/Chat/components/TimelineItem/components/QueryResultMessage/components/QueryResultBox.module.css
+similarity index 100%
+rename from frontend/apps/app/components/PGlitePage/QueryResultBox.module.css
+rename to frontend/apps/app/components/SessionDetailPage/components/Chat/components/TimelineItem/components/QueryResultMessage/components/QueryResultBox.module.css
+diff --git a/frontend/apps/app/components/PGlitePage/QueryResultBox.tsx b/frontend/apps/app/components/SessionDetailPage/components/Chat/components/TimelineItem/components/QueryResultMessage/components/QueryResultBox.tsx
+similarity index 97%
+rename from frontend/apps/app/components/PGlitePage/QueryResultBox.tsx
+rename to frontend/apps/app/components/SessionDetailPage/components/Chat/components/TimelineItem/components/QueryResultMessage/components/QueryResultBox.tsx
+index c2830f49cf..666f1bb736 100644
+--- a/frontend/apps/app/components/PGlitePage/QueryResultBox.tsx
++++ b/frontend/apps/app/components/SessionDetailPage/components/Chat/components/TimelineItem/components/QueryResultMessage/components/QueryResultBox.tsx
+@@ -1,9 +1,9 @@
+ 'use client'
+ 
++import type { SqlResult } from '@liam-hq/pglite-server/src/types'
+ import clsx from 'clsx'
+ import { useState } from 'react'
+ import styles from './QueryResultBox.module.css'
+-import type { SqlResult } from './utils'
+ 
+ export const QueryResultBox = ({ result }: { result: SqlResult }) => {
+   const [isExpanded, setIsExpanded] = useState(false)
+diff --git a/frontend/apps/app/package.json b/frontend/apps/app/package.json
+index ef4ccf39cc..e2ad2c37ff 100644
+--- a/frontend/apps/app/package.json
++++ b/frontend/apps/app/package.json
+@@ -9,7 +9,6 @@
+     "@codemirror/merge": "6.10.2",
+     "@codemirror/state": "6.5.2",
+     "@codemirror/view": "6.38.1",
+-    "@electric-sql/pglite": "0.3.6",
+     "@lezer/highlight": "1.2.1",
+     "@liam-hq/agent": "workspace:*",
+     "@liam-hq/artifact": "workspace:*",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 5005a54658..5e7ae4b333 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -80,9 +80,6 @@ importers:
+       '@codemirror/view':
+         specifier: 6.38.1
+         version: 6.38.1
+-      '@electric-sql/pglite':
+-        specifier: 0.3.6
+-        version: 0.3.6
+       '@lezer/highlight':
+         specifier: 1.2.1
+         version: 1.2.1
+@@ -18464,7 +18461,7 @@ snapshots:
+       isstream: 0.1.2
+       jsonwebtoken: 9.0.2
+       mime-types: 2.1.35
+-      retry-axios: 2.6.0(axios@1.11.0)
++      retry-axios: 2.6.0(axios@1.11.0(debug@4.4.1))
+       tough-cookie: 4.1.4
+     transitivePeerDependencies:
+       - supports-color
+@@ -21108,7 +21105,7 @@ snapshots:
+       onetime: 7.0.0
+       signal-exit: 4.1.0
+ 
+-  retry-axios@2.6.0(axios@1.11.0):
++  retry-axios@2.6.0(axios@1.11.0(debug@4.4.1)):
+     dependencies:
+       axios: 1.11.0(debug@4.4.1)
+ 

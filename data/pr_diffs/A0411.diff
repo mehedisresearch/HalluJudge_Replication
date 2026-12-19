@@ -1,0 +1,259 @@
+diff --git a/appcast.xml b/appcast.xml
+index b01defa54294d..5a43fbfc41e38 100644
+--- a/appcast.xml
++++ b/appcast.xml
+@@ -212,7 +212,7 @@
+             <title>2026.2.26</title>
+             <pubDate>Thu, 26 Feb 2026 23:37:15 +0100</pubDate>
+             <link>https://raw.githubusercontent.com/openclaw/openclaw/main/appcast.xml</link>
+-            <sparkle:version>15221</sparkle:version>
++            <sparkle:version>202602260</sparkle:version>
+             <sparkle:shortVersionString>2026.2.26</sparkle:shortVersionString>
+             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+             <description><![CDATA[<h2>OpenClaw 2026.2.26</h2>
+diff --git a/docs/platforms/mac/release.md b/docs/platforms/mac/release.md
+index ebe4b1c8d1b7b..696ef8ecb9119 100644
+--- a/docs/platforms/mac/release.md
++++ b/docs/platforms/mac/release.md
+@@ -27,15 +27,17 @@ This app now ships Sparkle auto-updates. Release builds must be Developer ID–s
+ Notes:
+ 
+ - `APP_BUILD` maps to `CFBundleVersion`/`sparkle:version`; keep it numeric + monotonic (no `-beta`), or Sparkle compares it as equal.
++- If `APP_BUILD` is omitted, `scripts/package-mac-app.sh` derives a Sparkle-safe default from `APP_VERSION` (`YYYYMMDDNN`: stable defaults to `90`, prereleases use a suffix-derived lane) and uses the higher of that value and git commit count.
++- You can still override `APP_BUILD` explicitly when release engineering needs a specific monotonic value.
+ - Defaults to the current architecture (`$(uname -m)`). For release/universal builds, set `BUILD_ARCHS="arm64 x86_64"` (or `BUILD_ARCHS=all`).
+ - Use `scripts/package-mac-dist.sh` for release artifacts (zip + DMG + notarization). Use `scripts/package-mac-app.sh` for local/dev packaging.
+ 
+ ```bash
+ # From repo root; set release IDs so Sparkle feed is enabled.
+ # APP_BUILD must be numeric + monotonic for Sparkle compare.
++# Default is auto-derived from APP_VERSION when omitted.
+ BUNDLE_ID=ai.openclaw.mac \
+ APP_VERSION=2026.2.27 \
+-APP_BUILD="$(git rev-list --count HEAD)" \
+ BUILD_CONFIG=release \
+ SIGN_IDENTITY="Developer ID Application: <Developer Name> (<TEAMID>)" \
+ scripts/package-mac-app.sh
+@@ -53,7 +55,6 @@ scripts/create-dmg.sh dist/OpenClaw.app dist/OpenClaw-2026.2.27.dmg
+ NOTARIZE=1 NOTARYTOOL_PROFILE=openclaw-notary \
+ BUNDLE_ID=ai.openclaw.mac \
+ APP_VERSION=2026.2.27 \
+-APP_BUILD="$(git rev-list --count HEAD)" \
+ BUILD_CONFIG=release \
+ SIGN_IDENTITY="Developer ID Application: <Developer Name> (<TEAMID>)" \
+ scripts/package-mac-dist.sh
+diff --git a/scripts/package-mac-app.sh b/scripts/package-mac-app.sh
+index 455c118f9b569..182eb3f018820 100755
+--- a/scripts/package-mac-app.sh
++++ b/scripts/package-mac-app.sh
+@@ -14,7 +14,7 @@ BUILD_TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+ GIT_COMMIT=$(cd "$ROOT_DIR" && git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+ GIT_BUILD_NUMBER=$(cd "$ROOT_DIR" && git rev-list --count HEAD 2>/dev/null || echo "0")
+ APP_VERSION="${APP_VERSION:-$PKG_VERSION}"
+-APP_BUILD="${APP_BUILD:-$GIT_BUILD_NUMBER}"
++APP_BUILD="${APP_BUILD:-}"
+ BUILD_CONFIG="${BUILD_CONFIG:-debug}"
+ BUILD_ARCHS_VALUE="${BUILD_ARCHS:-$(uname -m)}"
+ if [[ "${BUILD_ARCHS_VALUE}" == "all" ]]; then
+@@ -29,6 +29,20 @@ if [[ "$BUNDLE_ID" == *.debug ]]; then
+   SPARKLE_FEED_URL=""
+   AUTO_CHECKS=false
+ fi
++
++sparkle_canonical_build_from_version() {
++  node --import tsx "$ROOT_DIR/scripts/sparkle-build.ts" canonical-build "$1"
++}
++
++if [[ -z "${APP_BUILD:-}" ]]; then
++  APP_BUILD="$GIT_BUILD_NUMBER"
++  if CANONICAL_BUILD="$(sparkle_canonical_build_from_version "$APP_VERSION" 2>/dev/null)"; then
++    if [[ "$CANONICAL_BUILD" =~ ^[0-9]+$ ]] && (( CANONICAL_BUILD > APP_BUILD )); then
++      APP_BUILD="$CANONICAL_BUILD"
++    fi
++  fi
++fi
++
+ if [[ "$AUTO_CHECKS" == "true" && ! "$APP_BUILD" =~ ^[0-9]+$ ]]; then
+   echo "ERROR: APP_BUILD must be numeric for Sparkle compare (CFBundleVersion). Got: $APP_BUILD" >&2
+   exit 1
+diff --git a/scripts/release-check.ts b/scripts/release-check.ts
+index 0ccc3efc1de46..3ed05b4c85f9d 100755
+--- a/scripts/release-check.ts
++++ b/scripts/release-check.ts
+@@ -3,6 +3,7 @@
+ import { execSync } from "node:child_process";
+ import { readdirSync, readFileSync } from "node:fs";
+ import { join, resolve } from "node:path";
++import { sparkleBuildFloorsFromShortVersion, type SparkleBuildFloors } from "./sparkle-build.ts";
+ 
+ type PackFile = { path: string };
+ type PackResult = { files?: PackFile[] };
+@@ -15,6 +16,7 @@ const requiredPathGroups = [
+   "dist/build-info.json",
+ ];
+ const forbiddenPrefixes = ["dist/OpenClaw.app/"];
++const appcastPath = resolve("appcast.xml");
+ 
+ type PackageJson = {
+   name?: string;
+@@ -87,8 +89,78 @@ function checkPluginVersions() {
+   }
+ }
+ 
++function extractTag(item: string, tag: string): string | null {
++  const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++  const regex = new RegExp(`<${escapedTag}>([^<]+)</${escapedTag}>`);
++  return regex.exec(item)?.[1]?.trim() ?? null;
++}
++
++function checkAppcastSparkleVersions() {
++  const xml = readFileSync(appcastPath, "utf8");
++  const itemMatches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)];
++  const errors: string[] = [];
++  const calverItems: Array<{ title: string; sparkleBuild: number; floors: SparkleBuildFloors }> =
++    [];
++
++  if (itemMatches.length === 0) {
++    errors.push("appcast.xml contains no <item> entries.");
++  }
++
++  for (const [, item] of itemMatches) {
++    const title = extractTag(item, "title") ?? "unknown";
++    const shortVersion = extractTag(item, "sparkle:shortVersionString");
++    const sparkleVersion = extractTag(item, "sparkle:version");
++
++    if (!sparkleVersion) {
++      errors.push(`appcast item '${title}' is missing sparkle:version.`);
++      continue;
++    }
++    if (!/^[0-9]+$/.test(sparkleVersion)) {
++      errors.push(`appcast item '${title}' has non-numeric sparkle:version '${sparkleVersion}'.`);
++      continue;
++    }
++
++    if (!shortVersion) {
++      continue;
++    }
++    const floors = sparkleBuildFloorsFromShortVersion(shortVersion);
++    if (floors === null) {
++      continue;
++    }
++
++    calverItems.push({ title, sparkleBuild: Number(sparkleVersion), floors });
++  }
++
++  const adoptionDateKey = calverItems
++    .filter((item) => item.sparkleBuild >= 1_000_000_000)
++    .map((item) => item.floors.dateKey)
++    .toSorted((a, b) => a - b)[0];
++
++  for (const item of calverItems) {
++    const expectLaneFloor =
++      item.sparkleBuild >= 1_000_000_000 ||
++      (typeof adoptionDateKey === "number" && item.floors.dateKey >= adoptionDateKey);
++    const floor = expectLaneFloor ? item.floors.laneFloor : item.floors.legacyFloor;
++    if (item.sparkleBuild < floor) {
++      const floorLabel = expectLaneFloor ? "lane floor" : "legacy floor";
++      errors.push(
++        `appcast item '${item.title}' has sparkle:version ${item.sparkleBuild} below ${floorLabel} ${floor}.`,
++      );
++    }
++  }
++
++  if (errors.length > 0) {
++    console.error("release-check: appcast sparkle version validation failed:");
++    for (const error of errors) {
++      console.error(`  - ${error}`);
++    }
++    process.exit(1);
++  }
++}
++
+ function main() {
+   checkPluginVersions();
++  checkAppcastSparkleVersions();
+ 
+   const results = runPackDry();
+   const files = results.flatMap((entry) => entry.files ?? []);
+diff --git a/scripts/sparkle-build.ts b/scripts/sparkle-build.ts
+new file mode 100644
+index 0000000000000..0aa1f45a9b698
+--- /dev/null
++++ b/scripts/sparkle-build.ts
+@@ -0,0 +1,76 @@
++#!/usr/bin/env -S node --import tsx
++
++import { pathToFileURL } from "node:url";
++
++export type SparkleBuildFloors = {
++  dateKey: number;
++  legacyFloor: number;
++  laneFloor: number;
++  lane: number;
++};
++
++const CALVER_REGEX = /^([0-9]{4})\.([0-9]{1,2})\.([0-9]{1,2})([.-].*)?$/;
++
++export function sparkleBuildFloorsFromShortVersion(
++  shortVersion: string,
++): SparkleBuildFloors | null {
++  const match = CALVER_REGEX.exec(shortVersion.trim());
++  if (!match) {
++    return null;
++  }
++
++  const year = Number.parseInt(match[1], 10);
++  const month = Number.parseInt(match[2], 10);
++  const day = Number.parseInt(match[3], 10);
++  if (
++    !Number.isInteger(year) ||
++    !Number.isInteger(month) ||
++    !Number.isInteger(day) ||
++    month < 1 ||
++    month > 12 ||
++    day < 1 ||
++    day > 31
++  ) {
++    return null;
++  }
++
++  const dateKey = Number(`${year}${String(month).padStart(2, "0")}${String(day).padStart(2, "0")}`);
++  const legacyFloor = Number(`${dateKey}0`);
++
++  let lane = 90;
++  const suffix = match[4] ?? "";
++  if (suffix.length > 0) {
++    const numericSuffix = /([0-9]+)$/.exec(suffix)?.[1];
++    if (numericSuffix) {
++      lane = Math.min(Number.parseInt(numericSuffix, 10), 89);
++    } else {
++      lane = 1;
++    }
++  }
++
++  const laneFloor = Number(`${dateKey}${String(lane).padStart(2, "0")}`);
++  return { dateKey, legacyFloor, laneFloor, lane };
++}
++
++export function canonicalSparkleBuildFromVersion(shortVersion: string): number | null {
++  return sparkleBuildFloorsFromShortVersion(shortVersion)?.laneFloor ?? null;
++}
++
++function runCli(args: string[]): number {
++  const [command, version] = args;
++  if (command !== "canonical-build" || !version) {
++    return 1;
++  }
++
++  const build = canonicalSparkleBuildFromVersion(version);
++  if (build === null) {
++    return 1;
++  }
++
++  console.log(String(build));
++  return 0;
++}
++
++if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
++  process.exit(runCli(process.argv.slice(2)));
++}

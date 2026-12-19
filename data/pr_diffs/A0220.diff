@@ -1,0 +1,1149 @@
+diff --git a/src/agent/runloop/mod.rs b/src/agent/runloop/mod.rs
+index aea02375f7..a355e78973 100644
+--- a/src/agent/runloop/mod.rs
++++ b/src/agent/runloop/mod.rs
+@@ -5,6 +5,7 @@ use vtcode_core::config::types::{AgentConfig as CoreAgentConfig, ModelSelectionS
+ mod context;
+ mod git;
+ mod mcp_events;
++mod model_picker;
+ mod prompt;
+ mod slash_commands;
+ mod telemetry;
+@@ -25,8 +26,7 @@ pub async fn run_single_agent_loop(
+ 
+     apply_runtime_overrides(vt_cfg.as_mut(), config);
+ 
+-    unified::run_single_agent_loop_unified(config, vt_cfg.as_ref(), skip_confirmations, full_auto)
+-        .await
++    unified::run_single_agent_loop_unified(config, vt_cfg, skip_confirmations, full_auto).await
+ }
+ 
+ pub(crate) fn is_context_overflow_error(message: &str) -> bool {
+diff --git a/src/agent/runloop/model_picker.rs b/src/agent/runloop/model_picker.rs
+new file mode 100644
+index 0000000000..497b36c483
+--- /dev/null
++++ b/src/agent/runloop/model_picker.rs
+@@ -0,0 +1,510 @@
++use anyhow::{Context, Result, anyhow};
++use once_cell::sync::Lazy;
++use std::collections::HashMap;
++use std::str::FromStr;
++
++use vtcode_core::config::loader::{ConfigManager, VTCodeConfig};
++use vtcode_core::config::models::{ModelId, Provider};
++use vtcode_core::config::types::ReasoningEffortLevel;
++use vtcode_core::utils::ansi::{AnsiRenderer, MessageStyle};
++use vtcode_core::utils::dot_config::update_model_preference;
++
++#[derive(Clone, Copy)]
++struct ModelOption {
++    index: usize,
++    provider: Provider,
++    id: &'static str,
++    display: &'static str,
++    description: &'static str,
++    supports_reasoning: bool,
++}
++
++static MODEL_OPTIONS: Lazy<Vec<ModelOption>> = Lazy::new(|| {
++    let mut index = 1usize;
++    let mut options = Vec::new();
++    for model in ModelId::all_models() {
++        options.push(ModelOption {
++            index,
++            provider: model.provider(),
++            id: model.as_str(),
++            display: model.display_name(),
++            description: model.description(),
++            supports_reasoning: model.supports_reasoning_effort(),
++        });
++        index += 1;
++    }
++    options
++});
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++enum PickerStep {
++    AwaitModel,
++    AwaitReasoning,
++    AwaitApiKey,
++}
++
++#[derive(Clone)]
++struct SelectionDetail {
++    provider_key: String,
++    provider_label: String,
++    provider_enum: Option<Provider>,
++    model_id: String,
++    model_display: String,
++    known_model: bool,
++    reasoning_supported: bool,
++    reasoning_optional: bool,
++    requires_api_key: bool,
++    env_key: String,
++}
++
++pub struct ModelSelectionResult {
++    pub provider: String,
++    pub provider_label: String,
++    pub provider_enum: Option<Provider>,
++    pub model: String,
++    pub model_display: String,
++    pub known_model: bool,
++    pub reasoning_supported: bool,
++    pub reasoning: ReasoningEffortLevel,
++    pub reasoning_changed: bool,
++    pub api_key: Option<String>,
++    pub env_key: String,
++    pub requires_api_key: bool,
++}
++
++pub enum ModelPickerProgress {
++    InProgress,
++    Completed(ModelSelectionResult),
++    Cancelled,
++}
++
++pub struct ModelPickerState {
++    options: &'static [ModelOption],
++    step: PickerStep,
++    current_reasoning: ReasoningEffortLevel,
++    selection: Option<SelectionDetail>,
++    selected_reasoning: Option<ReasoningEffortLevel>,
++    pending_api_key: Option<String>,
++}
++
++impl ModelPickerState {
++    pub fn new(
++        renderer: &mut AnsiRenderer,
++        current_reasoning: ReasoningEffortLevel,
++    ) -> Result<Self> {
++        let options = MODEL_OPTIONS.as_slice();
++        render_step_one(renderer, options)?;
++        Ok(Self {
++            options,
++            step: PickerStep::AwaitModel,
++            current_reasoning,
++            selection: None,
++            selected_reasoning: None,
++            pending_api_key: None,
++        })
++    }
++
++    pub fn handle_input(
++        &mut self,
++        renderer: &mut AnsiRenderer,
++        input: &str,
++    ) -> Result<ModelPickerProgress> {
++        let trimmed = input.trim();
++        if trimmed.is_empty() {
++            renderer.line(
++                MessageStyle::Error,
++                "Please enter a value or type 'cancel'.",
++            )?;
++            return Ok(ModelPickerProgress::InProgress);
++        }
++        if is_cancel_command(trimmed) {
++            renderer.line(MessageStyle::Info, "Model picker cancelled.")?;
++            return Ok(ModelPickerProgress::Cancelled);
++        }
++
++        match self.step {
++            PickerStep::AwaitModel => self.handle_model_selection(renderer, trimmed),
++            PickerStep::AwaitReasoning => self.handle_reasoning(renderer, trimmed),
++            PickerStep::AwaitApiKey => self.handle_api_key(renderer, trimmed),
++        }
++    }
++
++    pub fn persist_selection(
++        &self,
++        workspace: &std::path::Path,
++        selection: &ModelSelectionResult,
++    ) -> Result<VTCodeConfig> {
++        let manager = ConfigManager::load_from_workspace(workspace).with_context(|| {
++            format!(
++                "Failed to load vtcode configuration for workspace {}",
++                workspace.display()
++            )
++        })?;
++        let mut config = manager.config().clone();
++        config.agent.provider = selection.provider.clone();
++        config.agent.default_model = selection.model.clone();
++        config.agent.reasoning_effort = selection.reasoning;
++        config.router.models.simple = selection.model.clone();
++        config.router.models.standard = selection.model.clone();
++        config.router.models.complex = selection.model.clone();
++        config.router.models.codegen_heavy = selection.model.clone();
++        config.router.models.retrieval_heavy = selection.model.clone();
++        manager.save_config(&config)?;
++        update_model_preference(&selection.provider, &selection.model).ok();
++        Ok(config)
++    }
++
++    fn handle_model_selection(
++        &mut self,
++        renderer: &mut AnsiRenderer,
++        input: &str,
++    ) -> Result<ModelPickerProgress> {
++        let selection = match parse_model_selection(self.options, input) {
++            Ok(detail) => detail,
++            Err(err) => {
++                renderer.line(MessageStyle::Error, &err.to_string())?;
++                renderer.line(
++                    MessageStyle::Info,
++                    "Try again with a model number or '<provider> <model-id>'.",
++                )?;
++                return Ok(ModelPickerProgress::InProgress);
++            }
++        };
++
++        let message = format!(
++            "Selected {} ({}) from {}.",
++            selection.model_display, selection.model_id, selection.provider_label
++        );
++        renderer.line(MessageStyle::Info, &message)?;
++
++        self.selection = Some(selection);
++        if self
++            .selection
++            .as_ref()
++            .map(|detail| detail.reasoning_supported)
++            .unwrap_or(false)
++        {
++            self.step = PickerStep::AwaitReasoning;
++            prompt_reasoning(
++                renderer,
++                self.selection.as_ref().unwrap(),
++                self.current_reasoning,
++            )?;
++            return Ok(ModelPickerProgress::InProgress);
++        }
++
++        if self
++            .selection
++            .as_ref()
++            .map(|detail| detail.requires_api_key)
++            .unwrap_or(false)
++        {
++            self.step = PickerStep::AwaitApiKey;
++            prompt_api_key(renderer, self.selection.as_ref().unwrap())?;
++            return Ok(ModelPickerProgress::InProgress);
++        }
++
++        let result = self.build_result();
++        Ok(ModelPickerProgress::Completed(result?))
++    }
++
++    fn handle_reasoning(
++        &mut self,
++        renderer: &mut AnsiRenderer,
++        input: &str,
++    ) -> Result<ModelPickerProgress> {
++        let Some(selection) = self.selection.as_ref() else {
++            return Err(anyhow!("Reasoning requested before selecting a model"));
++        };
++
++        let normalized = input.to_ascii_lowercase();
++        let level = match normalized.as_str() {
++            "easy" | "low" => Some(ReasoningEffortLevel::Low),
++            "medium" => Some(ReasoningEffortLevel::Medium),
++            "hard" | "high" => Some(ReasoningEffortLevel::High),
++            "skip" => Some(self.current_reasoning),
++            _ => None,
++        };
++
++        let Some(selected) = level else {
++            renderer.line(
++                MessageStyle::Error,
++                "Unknown reasoning level. Use easy, medium, hard, or skip.",
++            )?;
++            prompt_reasoning(renderer, selection, self.current_reasoning)?;
++            return Ok(ModelPickerProgress::InProgress);
++        };
++
++        self.selected_reasoning = Some(selected);
++        if selection.requires_api_key {
++            self.step = PickerStep::AwaitApiKey;
++            prompt_api_key(renderer, selection)?;
++            return Ok(ModelPickerProgress::InProgress);
++        }
++
++        let result = self.build_result();
++        Ok(ModelPickerProgress::Completed(result?))
++    }
++
++    fn handle_api_key(
++        &mut self,
++        renderer: &mut AnsiRenderer,
++        input: &str,
++    ) -> Result<ModelPickerProgress> {
++        let Some(selection) = self.selection.as_ref() else {
++            return Err(anyhow!("API key requested before selecting a model"));
++        };
++
++        if input.eq_ignore_ascii_case("skip") {
++            match std::env::var(&selection.env_key) {
++                Ok(value) if !value.trim().is_empty() => {
++                    renderer.line(
++                        MessageStyle::Info,
++                        &format!(
++                            "Using existing environment variable {} for {}.",
++                            selection.env_key, selection.provider_label
++                        ),
++                    )?;
++                    self.pending_api_key = None;
++                    let result = self.build_result();
++                    return Ok(ModelPickerProgress::Completed(result?));
++                }
++                _ => {
++                    renderer.line(
++                        MessageStyle::Error,
++                        &format!(
++                            "Environment variable {} is not set. Please provide an API key.",
++                            selection.env_key
++                        ),
++                    )?;
++                    prompt_api_key(renderer, selection)?;
++                    return Ok(ModelPickerProgress::InProgress);
++                }
++            }
++        }
++
++        self.pending_api_key = Some(input.to_string());
++        let result = self.build_result();
++        Ok(ModelPickerProgress::Completed(result?))
++    }
++
++    fn build_result(&self) -> Result<ModelSelectionResult> {
++        let selection = self
++            .selection
++            .as_ref()
++            .ok_or_else(|| anyhow!("Model selection missing"))?;
++        let chosen_reasoning = self.selected_reasoning.unwrap_or(self.current_reasoning);
++        let reasoning_changed = chosen_reasoning != self.current_reasoning;
++
++        Ok(ModelSelectionResult {
++            provider: selection.provider_key.clone(),
++            provider_label: selection.provider_label.clone(),
++            provider_enum: selection.provider_enum,
++            model: selection.model_id.clone(),
++            model_display: selection.model_display.clone(),
++            known_model: selection.known_model,
++            reasoning_supported: selection.reasoning_supported,
++            reasoning: chosen_reasoning,
++            reasoning_changed,
++            api_key: self.pending_api_key.clone(),
++            env_key: selection.env_key.clone(),
++            requires_api_key: selection.requires_api_key,
++        })
++    }
++}
++
++fn render_step_one(renderer: &mut AnsiRenderer, options: &[ModelOption]) -> Result<()> {
++    renderer.line(
++        MessageStyle::Info,
++        "Model picker – Step 1: select the model you want to use.",
++    )?;
++    renderer.line(
++        MessageStyle::Info,
++        "Enter the number next to a model or type '<provider> <model-id>' for custom entries.",
++    )?;
++    renderer.line(
++        MessageStyle::Info,
++        "Type 'cancel' to exit the picker at any time.",
++    )?;
++
++    let mut grouped: HashMap<Provider, Vec<&ModelOption>> = HashMap::new();
++    for option in options {
++        grouped.entry(option.provider).or_default().push(option);
++    }
++
++    for provider in Provider::all_providers() {
++        let Some(list) = grouped.get(&provider) else {
++            continue;
++        };
++        renderer.line(MessageStyle::Info, &format!("[{}]", provider.label()))?;
++        for option in list {
++            renderer.line(
++                MessageStyle::Info,
++                &format!("  ({}) {} • {}", option.index, option.display, option.id),
++            )?;
++            renderer.line(MessageStyle::Info, &format!("      {}", option.description))?;
++        }
++    }
++
++    Ok(())
++}
++
++fn prompt_reasoning(
++    renderer: &mut AnsiRenderer,
++    selection: &SelectionDetail,
++    current: ReasoningEffortLevel,
++) -> Result<()> {
++    if selection.reasoning_optional {
++        renderer.line(
++            MessageStyle::Info,
++            &format!(
++                "Step 2 – reasoning effort (current: {}). Choose easy/medium/hard or type 'skip' if the model does not expose configurable reasoning.",
++                current
++            ),
++        )?
++    } else {
++        renderer.line(
++            MessageStyle::Info,
++            &format!(
++                "Step 2 – select reasoning effort for {} (easy/medium/hard). Current: {}.",
++                selection.model_display, current
++            ),
++        )?
++    }
++    Ok(())
++}
++
++fn prompt_api_key(renderer: &mut AnsiRenderer, selection: &SelectionDetail) -> Result<()> {
++    renderer.line(
++        MessageStyle::Info,
++        &format!(
++            "Step 3 – enter an API key for {} (env: {}).",
++            selection.provider_label, selection.env_key
++        ),
++    )?;
++    renderer.line(
++        MessageStyle::Info,
++        "Paste the API key now or type 'skip' to reuse the existing environment value.",
++    )?;
++    Ok(())
++}
++
++fn parse_model_selection(options: &[ModelOption], input: &str) -> Result<SelectionDetail> {
++    if let Ok(index) = input.parse::<usize>() {
++        if let Some(option) = options.iter().find(|candidate| candidate.index == index) {
++            return Ok(selection_from_option(option));
++        }
++        return Err(anyhow!("No model with number {}", index));
++    }
++
++    let mut parts = input.split_whitespace();
++    let Some(provider_token) = parts.next() else {
++        return Err(anyhow!("Please provide a provider and model identifier."));
++    };
++    let model_token = parts.collect::<Vec<&str>>().join(" ");
++    if model_token.trim().is_empty() {
++        return Err(anyhow!(
++            "Provide both provider and model. Example: 'openai gpt-5'"
++        ));
++    }
++
++    let provider_lower = provider_token.to_ascii_lowercase();
++    let provider_enum = Provider::from_str(&provider_lower).ok();
++
++    if let Some(option) = options
++        .iter()
++        .find(|candidate| candidate.id.eq_ignore_ascii_case(model_token.trim()))
++    {
++        if let Some(provider) = provider_enum {
++            if provider == option.provider {
++                return Ok(selection_from_option(option));
++            }
++        }
++    }
++
++    let provider_label = provider_enum
++        .map(|provider| provider.label().to_string())
++        .unwrap_or_else(|| title_case(&provider_lower));
++    let env_key = provider_enum
++        .map(|provider| provider.default_api_key_env().to_string())
++        .unwrap_or_else(|| derive_env_key(&provider_lower));
++    let reasoning_supported = provider_enum
++        .map(|provider| provider.supports_reasoning_effort(model_token.trim()))
++        .unwrap_or(true);
++    let requires_api_key = match std::env::var(&env_key) {
++        Ok(value) => value.trim().is_empty(),
++        Err(_) => true,
++    };
++
++    Ok(SelectionDetail {
++        provider_key: provider_lower,
++        provider_label,
++        provider_enum,
++        model_id: model_token.trim().to_string(),
++        model_display: model_token.trim().to_string(),
++        known_model: false,
++        reasoning_supported,
++        reasoning_optional: true,
++        requires_api_key,
++        env_key,
++    })
++}
++
++fn selection_from_option(option: &ModelOption) -> SelectionDetail {
++    let env_key = option.provider.default_api_key_env().to_string();
++    let requires_api_key = match std::env::var(&env_key) {
++        Ok(value) => value.trim().is_empty(),
++        Err(_) => true,
++    };
++    SelectionDetail {
++        provider_key: option.provider.to_string(),
++        provider_label: option.provider.label().to_string(),
++        provider_enum: Some(option.provider),
++        model_id: option.id.to_string(),
++        model_display: option.display.to_string(),
++        known_model: true,
++        reasoning_supported: option.supports_reasoning,
++        reasoning_optional: false,
++        requires_api_key,
++        env_key,
++    }
++}
++
++fn is_cancel_command(input: &str) -> bool {
++    matches!(
++        input.to_ascii_lowercase().as_str(),
++        "cancel" | "/cancel" | "abort" | "quit"
++    )
++}
++
++fn derive_env_key(provider: &str) -> String {
++    let mut key = String::new();
++    for ch in provider.chars() {
++        if ch.is_ascii_alphanumeric() {
++            key.push(ch.to_ascii_uppercase());
++        } else if !key.ends_with('_') {
++            key.push('_');
++        }
++    }
++    if key.is_empty() {
++        key.push_str("LLM");
++    }
++    if !key.ends_with("_API_KEY") {
++        if !key.ends_with('_') {
++            key.push('_');
++        }
++        key.push_str("API_KEY");
++    }
++    key
++}
++
++fn title_case(value: &str) -> String {
++    let mut chars = value.chars();
++    let Some(first) = chars.next() else {
++        return String::new();
++    };
++    let mut result = String::new();
++    result.push(first.to_ascii_uppercase());
++    result.push_str(&chars.as_str().to_ascii_lowercase());
++    result
++}
+diff --git a/src/agent/runloop/slash_commands.rs b/src/agent/runloop/slash_commands.rs
+index bb0344292e..84449d3a1f 100644
+--- a/src/agent/runloop/slash_commands.rs
++++ b/src/agent/runloop/slash_commands.rs
+@@ -20,6 +20,7 @@ pub enum SlashCommandOutcome {
+     },
+     ShowConfig,
+     Exit,
++    StartModelSelection,
+ }
+ 
+ pub fn handle_slash_command(
+@@ -121,6 +122,7 @@ pub fn handle_slash_command(
+             Ok(SlashCommandOutcome::InitializeWorkspace { force })
+         }
+         "config" => Ok(SlashCommandOutcome::ShowConfig),
++        "model" => Ok(SlashCommandOutcome::StartModelSelection),
+         "sessions" => {
+             let limit = parts
+                 .next()
+diff --git a/src/agent/runloop/unified/turn.rs b/src/agent/runloop/unified/turn.rs
+index 64e03d1ae6..b3d5a2fe09 100644
+--- a/src/agent/runloop/unified/turn.rs
++++ b/src/agent/runloop/unified/turn.rs
+@@ -16,6 +16,7 @@ use serde_json::Value;
+ use toml::Value as TomlValue;
+ use tracing::warn;
+ use vtcode_core::SimpleIndexer;
++use vtcode_core::config::api_keys::{ApiKeySources, get_api_key};
+ use vtcode_core::config::constants::tools as tool_names;
+ use vtcode_core::config::constants::{defaults, ui};
+ use vtcode_core::config::loader::{ConfigManager, VTCodeConfig};
+@@ -28,6 +29,7 @@ use vtcode_core::core::decision_tracker::{Action as DTAction, DecisionOutcome};
+ use vtcode_core::core::router::{Router, TaskClass};
+ use vtcode_core::core::token_budget::{ContextComponent, TokenBudgetManager};
+ use vtcode_core::llm::error_display;
++use vtcode_core::llm::factory::create_provider_with_config;
+ use vtcode_core::llm::provider::{self as uni, LLMStreamEvent};
+ use vtcode_core::tool_policy::ToolPolicy;
+ use vtcode_core::tools::registry::{ToolErrorType, ToolExecutionError, ToolPermissionDecision};
+@@ -45,6 +47,9 @@ use crate::agent::runloop::context::{
+ };
+ use crate::agent::runloop::git::confirm_changes_with_git_diff;
+ use crate::agent::runloop::is_context_overflow_error;
++use crate::agent::runloop::model_picker::{
++    ModelPickerProgress, ModelPickerState, ModelSelectionResult,
++};
+ use crate::agent::runloop::prompt::refine_user_prompt_if_enabled;
+ use crate::agent::runloop::slash_commands::{SlashCommandOutcome, handle_slash_command};
+ use crate::agent::runloop::text_tools::detect_textual_tool_call;
+@@ -55,6 +60,7 @@ use super::display::{display_user_message, ensure_turn_bottom_gap, persist_theme
+ use super::session_setup::{SessionState, initialize_session};
+ use super::shell::{derive_recent_tool_output, should_short_circuit_shell};
+ use crate::agent::runloop::mcp_events;
++use crate::agent::runloop::welcome::SessionBootstrap;
+ 
+ #[derive(Default)]
+ struct SessionStats {
+@@ -253,6 +259,154 @@ fn build_curator_tools(tools: &[uni::ToolDefinition]) -> Vec<CuratorToolDefiniti
+         .collect()
+ }
+ 
++fn finalize_model_selection(
++    renderer: &mut AnsiRenderer,
++    picker: &ModelPickerState,
++    selection: ModelSelectionResult,
++    config: &mut CoreAgentConfig,
++    vt_cfg: &mut Option<VTCodeConfig>,
++    provider_client: &mut Box<dyn uni::LLMProvider>,
++    session_bootstrap: &SessionBootstrap,
++    handle: &InlineHandle,
++    full_auto: bool,
++) -> Result<()> {
++    let workspace = config.workspace.clone();
++
++    let api_key = if let Some(key) = selection.api_key.as_ref() {
++        persist_env_value(&workspace, &selection.env_key, key)?;
++        unsafe {
++            // SAFETY: we only write ASCII-alphanumeric keys derived from known providers or
++            // sanitized user input, and values are supplied directly by the user.
++            std::env::set_var(&selection.env_key, key);
++        }
++        key.clone()
++    } else {
++        let key = get_api_key(&selection.provider, &ApiKeySources::default())
++            .with_context(|| format!("API key not found for provider '{}'", selection.provider))?;
++        unsafe {
++            // SAFETY: see above. Keys are sanitized and values come from configuration sources.
++            std::env::set_var(&selection.env_key, &key);
++        }
++        key
++    };
++
++    let updated_cfg = picker.persist_selection(&workspace, &selection)?;
++    *vt_cfg = Some(updated_cfg);
++
++    if let Some(provider_enum) = selection.provider_enum {
++        let provider_name = selection.provider.clone();
++        let new_client = create_provider_with_config(
++            &provider_name,
++            Some(api_key.clone()),
++            None,
++            Some(selection.model.clone()),
++            Some(config.prompt_cache.clone()),
++        )
++        .context("Failed to initialize provider for the selected model")?;
++        *provider_client = new_client;
++        config.provider = provider_enum.to_string();
++    } else {
++        renderer.line(
++            MessageStyle::Info,
++            "Saved selection, but custom providers require manual configuration before taking effect.",
++        )?;
++        config.provider = selection.provider.clone();
++    }
++
++    config.model = selection.model.clone();
++    config.api_key = api_key;
++    config.reasoning_effort = selection.reasoning;
++
++    let reasoning_label = selection.reasoning.as_str().to_string();
++    let mode_label = resolve_mode_label(config.ui_surface, full_auto);
++    let header_context = build_inline_header_context(
++        config,
++        session_bootstrap,
++        selection.provider_label.clone(),
++        selection.model.clone(),
++        mode_label,
++        reasoning_label.clone(),
++    )?;
++    handle.set_header_context(header_context);
++
++    renderer.line(
++        MessageStyle::Info,
++        &format!(
++            "Model set to {} ({}) via {}.",
++            selection.model_display, selection.model, selection.provider_label
++        ),
++    )?;
++
++    if !selection.known_model {
++        renderer.line(
++            MessageStyle::Info,
++            "The selected model is not part of VTCode's curated list; capabilities may vary.",
++        )?;
++    }
++
++    if selection.reasoning_supported {
++        let message = if selection.reasoning_changed {
++            format!("Reasoning effort updated to '{}'.", selection.reasoning)
++        } else {
++            format!("Reasoning effort remains '{}'.", selection.reasoning)
++        };
++        renderer.line(MessageStyle::Info, &message)?;
++    }
++
++    if selection.api_key.is_some() {
++        renderer.line(
++            MessageStyle::Info,
++            &format!(
++                "Stored credential under {} and updated the active environment.",
++                selection.env_key
++            ),
++        )?;
++    } else if selection.requires_api_key {
++        renderer.line(
++            MessageStyle::Info,
++            &format!(
++                "Using environment variable {} for authentication.",
++                selection.env_key
++            ),
++        )?;
++    }
++
++    Ok(())
++}
++
++fn persist_env_value(workspace: &Path, key: &str, value: &str) -> Result<()> {
++    let env_path = workspace.join(".env");
++    let mut lines: Vec<String> = if env_path.exists() {
++        std::fs::read_to_string(&env_path)
++            .with_context(|| format!("Failed to read {}", env_path.display()))?
++            .lines()
++            .map(|line| line.to_string())
++            .collect()
++    } else {
++        Vec::new()
++    };
++
++    let mut replaced = false;
++    for line in lines.iter_mut() {
++        if let Some((existing_key, _)) = line.split_once('=') {
++            if existing_key.trim() == key {
++                *line = format!("{key}={value}");
++                replaced = true;
++            }
++        }
++    }
++
++    if !replaced {
++        lines.push(format!("{key}={value}"));
++    }
++
++    let mut content = lines.join("\n");
++    content.push('\n');
++    std::fs::write(&env_path, content)
++        .with_context(|| format!("Failed to write {}", env_path.display()))?;
++    Ok(())
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ enum HitlDecision {
+     Approved,
+@@ -1175,7 +1329,7 @@ fn is_sensitive_key(key: &str) -> bool {
+ 
+ pub(crate) async fn run_single_agent_loop_unified(
+     config: &CoreAgentConfig,
+-    vt_cfg: Option<&VTCodeConfig>,
++    mut vt_cfg: Option<VTCodeConfig>,
+     skip_confirmations: bool,
+     full_auto: bool,
+ ) -> Result<()> {
+@@ -1187,9 +1341,10 @@ pub(crate) async fn run_single_agent_loop_unified(
+         // The cleanup will happen in the Drop implementations
+         original_hook(panic_info);
+     }));
++    let mut config = config.clone();
+     let SessionState {
+         session_bootstrap,
+-        provider_client,
++        mut provider_client,
+         mut tool_registry,
+         tools,
+         trim_config,
+@@ -1204,7 +1359,7 @@ pub(crate) async fn run_single_agent_loop_unified(
+         token_budget,
+         token_budget_enabled,
+         mut curator,
+-    } = initialize_session(config, vt_cfg, full_auto).await?;
++    } = initialize_session(&config, vt_cfg.as_ref(), full_auto).await?;
+ 
+     let curator_tool_catalog = build_curator_tools(&tools);
+ 
+@@ -1212,9 +1367,11 @@ pub(crate) async fn run_single_agent_loop_unified(
+     let theme_spec = theme_from_styles(&active_styles);
+     let default_placeholder = session_bootstrap.placeholder.clone();
+     let inline_rows = vt_cfg
++        .as_ref()
+         .map(|cfg| cfg.ui.inline_viewport_rows)
+         .unwrap_or(ui::DEFAULT_INLINE_VIEWPORT_ROWS);
+     let show_timeline_pane = vt_cfg
++        .as_ref()
+         .map(|cfg| cfg.ui.show_timeline_pane)
+         .unwrap_or(ui::INLINE_SHOW_TIMELINE_PANE);
+     let session = spawn_session(
+@@ -1227,6 +1384,7 @@ pub(crate) async fn run_single_agent_loop_unified(
+     .context("failed to launch inline session")?;
+     let handle = session.handle.clone();
+     let highlight_config = vt_cfg
++        .as_ref()
+         .map(|cfg| cfg.syntax_highlighting.clone())
+         .unwrap_or_default();
+     let mut renderer = AnsiRenderer::with_inline_ui(handle.clone(), highlight_config);
+@@ -1268,19 +1426,20 @@ pub(crate) async fn run_single_agent_loop_unified(
+     handle.set_placeholder(default_placeholder.clone());
+ 
+     let reasoning_label = vt_cfg
++        .as_ref()
+         .map(|cfg| cfg.agent.reasoning_effort.as_str().to_string())
+         .unwrap_or_else(|| config.reasoning_effort.as_str().to_string());
+ 
+     render_session_banner(
+         &mut renderer,
+-        config,
++        &config,
+         &session_bootstrap,
+         &config.model,
+         &reasoning_label,
+     )?;
+     let mode_label = resolve_mode_label(config.ui_surface, full_auto);
+     let header_context = build_inline_header_context(
+-        config,
++        &config,
+         &session_bootstrap,
+         header_provider_label,
+         config.model.clone(),
+@@ -1363,6 +1522,7 @@ pub(crate) async fn run_single_agent_loop_unified(
+     }
+ 
+     let mut session_stats = SessionStats::default();
++    let mut model_picker_state: Option<ModelPickerState> = None;
+     let mut events = session.events;
+     let mut last_forced_redraw = Instant::now();
+     loop {
+@@ -1451,6 +1611,31 @@ pub(crate) async fn run_single_agent_loop_unified(
+                             apply_prompt_style(&handle);
+                             continue;
+                         }
++                        SlashCommandOutcome::StartModelSelection => {
++                            if model_picker_state.is_some() {
++                                renderer.line(
++                                    MessageStyle::Error,
++                                    "A model picker session is already active. Complete or type 'cancel' to exit it before starting another.",
++                                )?;
++                                continue;
++                            }
++                            let reasoning = vt_cfg
++                                .as_ref()
++                                .map(|cfg| cfg.agent.reasoning_effort)
++                                .unwrap_or(config.reasoning_effort);
++                            match ModelPickerState::new(&mut renderer, reasoning) {
++                                Ok(picker) => {
++                                    model_picker_state = Some(picker);
++                                }
++                                Err(err) => {
++                                    renderer.line(
++                                        MessageStyle::Error,
++                                        &format!("Failed to start model picker: {}", err),
++                                    )?;
++                                }
++                            }
++                            continue;
++                        }
+                         SlashCommandOutcome::InitializeWorkspace { force } => {
+                             let workspace_path = config.workspace.clone();
+                             let workspace_label = workspace_path.display().to_string();
+@@ -1518,7 +1703,7 @@ pub(crate) async fn run_single_agent_loop_unified(
+                         }
+                         SlashCommandOutcome::ShowConfig => {
+                             let workspace_path = config.workspace.clone();
+-                            let vt_snapshot = vt_cfg.cloned();
++                            let vt_snapshot = vt_cfg.clone();
+                             match load_config_modal_content(workspace_path, vt_snapshot).await {
+                                 Ok(content) => {
+                                     if renderer.prefers_untruncated_output() {
+@@ -1602,9 +1787,40 @@ pub(crate) async fn run_single_agent_loop_unified(
+             _ => {}
+         }
+ 
++        if let Some(picker) = model_picker_state.as_mut() {
++            let progress = picker.handle_input(&mut renderer, input_owned.as_str())?;
++            match progress {
++                ModelPickerProgress::InProgress => continue,
++                ModelPickerProgress::Cancelled => {
++                    model_picker_state = None;
++                    continue;
++                }
++                ModelPickerProgress::Completed(selection) => {
++                    let picker_state = model_picker_state.take().unwrap();
++                    if let Err(err) = finalize_model_selection(
++                        &mut renderer,
++                        &picker_state,
++                        selection,
++                        &mut config,
++                        &mut vt_cfg,
++                        &mut provider_client,
++                        &session_bootstrap,
++                        &handle,
++                        full_auto,
++                    ) {
++                        renderer.line(
++                            MessageStyle::Error,
++                            &format!("Failed to apply model selection: {}", err),
++                        )?;
++                    }
++                    continue;
++                }
++            }
++        }
++
+         let input = input_owned.as_str();
+ 
+-        let refined_user = refine_user_prompt_if_enabled(input, config, vt_cfg).await;
++        let refined_user = refine_user_prompt_if_enabled(input, &config, vt_cfg.as_ref()).await;
+         // Display the user message with inline border decoration
+         display_user_message(&mut renderer, &refined_user)?;
+         conversation_history.push(uni::Message::user(refined_user));
+@@ -1626,6 +1842,7 @@ pub(crate) async fn run_single_agent_loop_unified(
+ 
+         let mut working_history = conversation_history.clone();
+         let max_tool_loops = vt_cfg
++            .as_ref()
+             .map(|cfg| cfg.tools.max_tool_loops)
+             .filter(|&value| value > 0)
+             .unwrap_or(defaults::DEFAULT_MAX_TOOL_LOOPS);
+@@ -1659,10 +1876,10 @@ pub(crate) async fn run_single_agent_loop_unified(
+ 
+             let _ = enforce_unified_context_window(&mut working_history, trim_config);
+ 
+-            let decision = if let Some(cfg) = vt_cfg.filter(|cfg| cfg.router.enabled) {
+-                Router::route_async(cfg, config, &config.api_key, input).await
++            let decision = if let Some(cfg) = vt_cfg.as_ref().filter(|cfg| cfg.router.enabled) {
++                Router::route_async(cfg, &config, &config.api_key, input).await
+             } else {
+-                Router::route(&VTCodeConfig::default(), config, input)
++                Router::route(&VTCodeConfig::default(), &config, input)
+             };
+             traj.log_route(
+                 working_history.len(),
+@@ -1678,7 +1895,7 @@ pub(crate) async fn run_single_agent_loop_unified(
+             );
+ 
+             let active_model = decision.selected_model;
+-            let (max_tokens_opt, parallel_cfg_opt) = if let Some(vt) = vt_cfg {
++            let (max_tokens_opt, parallel_cfg_opt) = if let Some(vt) = vt_cfg.as_ref() {
+                 let key = match decision.class {
+                     TaskClass::Simple => "simple",
+                     TaskClass::Standard => "standard",
+@@ -1768,7 +1985,7 @@ pub(crate) async fn run_single_agent_loop_unified(
+                 }
+ 
+                 let use_streaming = provider_client.supports_streaming();
+-                let reasoning_effort = vt_cfg.and_then(|cfg| {
++                let reasoning_effort = vt_cfg.as_ref().and_then(|cfg| {
+                     if provider_client.supports_reasoning_effort(&active_model) {
+                         Some(cfg.agent.reasoning_effort.as_str().to_string())
+                     } else {
+@@ -2035,7 +2252,7 @@ pub(crate) async fn run_single_agent_loop_unified(
+                                         &mut renderer,
+                                         Some(name),
+                                         &tool_output,
+-                                        vt_cfg,
++                                        vt_cfg.as_ref(),
+                                     )?;
+                                     last_tool_stdout = tool_output
+                                         .get("stdout")
+@@ -2242,7 +2459,12 @@ pub(crate) async fn run_single_agent_loop_unified(
+                             )
+                             .to_json_value();
+                             traj.log_tool_call(working_history.len(), name, &args_val, false);
+-                            render_tool_output(&mut renderer, Some(name), &denial, vt_cfg)?;
++                            render_tool_output(
++                                &mut renderer,
++                                Some(name),
++                                &denial,
++                                vt_cfg.as_ref(),
++                            )?;
+                             let content =
+                                 serde_json::to_string(&denial).unwrap_or("{}".to_string());
+                             working_history
+@@ -2310,9 +2532,11 @@ pub(crate) async fn run_single_agent_loop_unified(
+ 
+             if let Some(mut text) = final_text.clone() {
+                 let do_review = vt_cfg
++                    .as_ref()
+                     .map(|cfg| cfg.agent.enable_self_review)
+                     .unwrap_or(false);
+                 let review_passes = vt_cfg
++                    .as_ref()
+                     .map(|cfg| cfg.agent.max_review_passes)
+                     .unwrap_or(1)
+                     .max(1);
+@@ -2333,7 +2557,7 @@ pub(crate) async fn run_single_agent_loop_unified(
+                             tool_choice: Some(uni::ToolChoice::none()),
+                             parallel_tool_calls: None,
+                             parallel_tool_config: None,
+-                            reasoning_effort: vt_cfg.and_then(|cfg| {
++                            reasoning_effort: vt_cfg.as_ref().and_then(|cfg| {
+                                 if provider_client.supports_reasoning_effort(&active_model) {
+                                     Some(cfg.agent.reasoning_effort.as_str().to_string())
+                                 } else {
+diff --git a/vtcode-core/src/config/loader/mod.rs b/vtcode-core/src/config/loader/mod.rs
+index add385a1e3..9051674fae 100644
+--- a/vtcode-core/src/config/loader/mod.rs
++++ b/vtcode-core/src/config/loader/mod.rs
+@@ -421,4 +421,30 @@ impl ConfigManager {
+     pub fn project_name(&self) -> Option<&str> {
+         self.project_name.as_deref()
+     }
++
++    /// Persist configuration to a specific path
++    pub fn save_config_to_path(path: impl AsRef<Path>, config: &VTCodeConfig) -> Result<()> {
++        let path = path.as_ref();
++        let content =
++            toml::to_string_pretty(config).context("Failed to serialize configuration")?;
++        fs::write(path, content)
++            .with_context(|| format!("Failed to write config file: {}", path.display()))?;
++        Ok(())
++    }
++
++    /// Persist configuration to the manager's associated path or workspace
++    pub fn save_config(&self, config: &VTCodeConfig) -> Result<()> {
++        if let Some(path) = &self.config_path {
++            return Self::save_config_to_path(path, config);
++        }
++
++        if let Some(manager) = &self.project_manager {
++            let path = manager.workspace_root().join("vtcode.toml");
++            return Self::save_config_to_path(path, config);
++        }
++
++        let cwd = std::env::current_dir().context("Failed to resolve current directory")?;
++        let path = cwd.join("vtcode.toml");
++        Self::save_config_to_path(path, config)
++    }
+ }
+diff --git a/vtcode-core/src/config/models.rs b/vtcode-core/src/config/models.rs
+index f1be0cd76c..6dbaacb55d 100644
+--- a/vtcode-core/src/config/models.rs
++++ b/vtcode-core/src/config/models.rs
+@@ -9,7 +9,7 @@ use std::fmt;
+ use std::str::FromStr;
+ 
+ /// Supported AI model providers
+-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+ pub enum Provider {
+     /// Google Gemini models
+     #[default]
+@@ -50,6 +50,32 @@ impl Provider {
+             Provider::XAI,
+         ]
+     }
++
++    /// Human-friendly label for display purposes
++    pub fn label(&self) -> &'static str {
++        match self {
++            Provider::Gemini => "Gemini",
++            Provider::OpenAI => "OpenAI",
++            Provider::Anthropic => "Anthropic",
++            Provider::DeepSeek => "DeepSeek",
++            Provider::OpenRouter => "OpenRouter",
++            Provider::XAI => "xAI",
++        }
++    }
++
++    /// Determine if the provider supports configurable reasoning effort for the model
++    pub fn supports_reasoning_effort(&self, model: &str) -> bool {
++        use crate::config::constants::models;
++
++        match self {
++            Provider::Gemini => model == models::google::GEMINI_2_5_PRO,
++            Provider::OpenAI => models::openai::REASONING_MODELS.contains(&model),
++            Provider::Anthropic => models::anthropic::SUPPORTED_MODELS.contains(&model),
++            Provider::DeepSeek => model == models::deepseek::DEEPSEEK_REASONER,
++            Provider::OpenRouter => models::openrouter::REASONING_MODELS.contains(&model),
++            Provider::XAI => model == models::xai::GROK_2_REASONING,
++        }
++    }
+ }
+ 
+ impl fmt::Display for Provider {
+@@ -82,7 +108,7 @@ impl FromStr for Provider {
+ }
+ 
+ /// Centralized enum for all supported model identifiers
+-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+ pub enum ModelId {
+     // Gemini models
+     /// Gemini 2.5 Flash Preview - Latest fast model with advanced capabilities
+@@ -215,6 +241,11 @@ impl ModelId {
+         }
+     }
+ 
++    /// Whether this model supports configurable reasoning effort levels
++    pub fn supports_reasoning_effort(&self) -> bool {
++        self.provider().supports_reasoning_effort(self.as_str())
++    }
++
+     /// Get the display name for the model (human-readable)
+     pub fn display_name(&self) -> &'static str {
+         match self {
+diff --git a/vtcode-core/src/lib.rs b/vtcode-core/src/lib.rs
+index a433f66ab5..635bf443a3 100644
+--- a/vtcode-core/src/lib.rs
++++ b/vtcode-core/src/lib.rs
+@@ -186,7 +186,7 @@ pub use ui::diff_renderer::DiffRenderer;
+ pub use utils::dot_config::{
+     CacheConfig, DotConfig, DotManager, ProviderConfigs, UiConfig, UserPreferences,
+     WorkspaceTrustLevel, WorkspaceTrustRecord, WorkspaceTrustStore, initialize_dot_folder,
+-    load_user_config, save_user_config, update_theme_preference,
++    load_user_config, save_user_config, update_model_preference, update_theme_preference,
+ };
+ pub use utils::vtcodegitignore::initialize_vtcode_gitignore;
+ 
+diff --git a/vtcode-core/src/ui/slash.rs b/vtcode-core/src/ui/slash.rs
+index 175c1589c9..79b13b79aa 100644
+--- a/vtcode-core/src/ui/slash.rs
++++ b/vtcode-core/src/ui/slash.rs
+@@ -18,6 +18,10 @@ pub static SLASH_COMMANDS: Lazy<Vec<SlashCommandInfo>> = Lazy::new(|| {
+             name: "config",
+             description: "View the effective vtcode.toml configuration",
+         },
++        SlashCommandInfo {
++            name: "model",
++            description: "Launch the interactive model picker",
++        },
+         SlashCommandInfo {
+             name: "theme",
+             description: "Switch UI theme (usage: /theme <theme-id>)",
+diff --git a/vtcode-core/src/utils/dot_config.rs b/vtcode-core/src/utils/dot_config.rs
+index 8688b7199d..8f4fe1ad87 100644
+--- a/vtcode-core/src/utils/dot_config.rs
++++ b/vtcode-core/src/utils/dot_config.rs
+@@ -494,6 +494,15 @@ pub fn update_theme_preference(theme: &str) -> Result<(), DotError> {
+     manager.update_config(|cfg| cfg.preferences.theme = theme.to_string())
+ }
+ 
++/// Persist the preferred provider and model combination.
++pub fn update_model_preference(provider: &str, model: &str) -> Result<(), DotError> {
++    let manager = get_dot_manager().lock().unwrap();
++    manager.update_config(|cfg| {
++        cfg.preferences.default_provider = provider.to_string();
++        cfg.preferences.default_model = model.to_string();
++    })
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

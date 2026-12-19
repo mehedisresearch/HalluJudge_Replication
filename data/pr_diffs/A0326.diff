@@ -1,0 +1,13 @@
+diff --git a/package.json b/package.json
+index 2be5b7230..bbf54c52f 100644
+--- a/package.json
++++ b/package.json
+@@ -23,7 +23,7 @@
+     "build:package": "pnpm -r --parallel build",
+     "build:extensionReplace": "jscodeshift -t ./bin/outputExtensionReplace.js packages/*/dist/** --extensions=mjs",
+     "prepare": "is-ci || husky install",
+-    "version-packages": "changeset version",
++    "version-packages": "changeset version && pnpm install --lockfile-only",
+     "release": "changeset publish"
+   },
+   "devDependencies": {

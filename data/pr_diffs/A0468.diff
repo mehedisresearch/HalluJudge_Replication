@@ -1,0 +1,125 @@
+diff --git a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor
+index d3218dca1..9bd2c6ec6 100644
+--- a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor
++++ b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor
+@@ -1,17 +1,22 @@
+ ﻿@namespace Havit.Blazor.Documentation.Shared.Components
+ @using System.Globalization
+ 
+-<HxAutosuggest Placeholder="Search"
+-                TItem="SearchItem"
+-                TValue="SearchItem"
+-                @bind-Value="@SelectedResult"
+-                MinimumLength="1"
+-                Delay="1"
+-                CssClass="sidebar-search"
+-                DataProvider="ProvideSuggestions"
+-                @ref="_autosuggest">
+-    <ItemTemplate Context="searchItem"><span class="small">@searchItem.Title</span></ItemTemplate>
+-    <EmptyTemplate>
+-        <span class="p-2">No matches found</span>
+-    </EmptyTemplate>
+-</HxAutosuggest>
++<div class="position-relative">
++	<HxAutosuggest Placeholder="Search"
++	                TItem="SearchItem"
++	                TValue="SearchItem"
++	                @bind-Value="@SelectedResult"
++	                MinimumLength="1"
++	                Delay="1"
++	                CssClass="sidebar-search"
++	                DataProvider="ProvideSuggestions"
++	                @ref="_autosuggest">
++	    <ItemTemplate Context="searchItem"><span class="small">@searchItem.Title</span></ItemTemplate>
++	    <EmptyTemplate>
++	        <span class="p-2">No matches found</span>
++	    </EmptyTemplate>
++	</HxAutosuggest>
++	<small class="position-absolute top-50 translate-middle-y text-muted user-select-none" style="pointer-events: none; font-size: 0.75rem; right: 2.75rem;">
++		@(_isMac ? "⌘K" : "Ctrl+K")
++	</small>
++</div>
+diff --git a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.cs b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.cs
+index 47d2e6904..325851950 100644
+--- a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.cs
++++ b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.cs
+@@ -1,8 +1,15 @@
+-﻿namespace Havit.Blazor.Documentation.Shared.Components;
++﻿using Microsoft.JSInterop;
+ 
+-public partial class Search
++namespace Havit.Blazor.Documentation.Shared.Components;
++
++public partial class Search : IAsyncDisposable
+ {
+ 	[Inject] private NavigationManager NavigationManager { get; set; }
++	[Inject] private IJSRuntime JSRuntime { get; set; }
++
++	private IJSObjectReference _jsModule;
++	private DotNetObjectReference<Search> _dotNetObjectReference;
++	private bool _isMac;
+ 
+ 	private SearchItem SelectedResult
+ 	{
+@@ -232,7 +239,22 @@ private SearchItem SelectedResult
+ 
+ 	protected override async Task OnAfterRenderAsync(bool firstRender)
+ 	{
+-		if (firstRender && (_autosuggest is not null))
++		if (firstRender)
++		{
++			_isMac = await JSRuntime.InvokeAsync<bool>("eval", "navigator.platform.indexOf('Mac') > -1");
++
++			_dotNetObjectReference = DotNetObjectReference.Create(this);
++			_jsModule = await JSRuntime.InvokeAsync<IJSObjectReference>("import", "./Shared/Components/Search/Search.razor.js");
++			await _jsModule.InvokeVoidAsync("initializeGlobalSearchShortcut", _dotNetObjectReference);
++
++			await FocusSearchInputAsync();
++		}
++	}
++
++	[JSInvokable]
++	public async Task FocusSearchInputAsync()
++	{
++		if (_autosuggest is not null)
+ 		{
+ 			await _autosuggest.FocusAsync();
+ 		}
+@@ -262,4 +284,14 @@ public void NavigateToSelectedPage(SearchItem searchItem)
+ 	{
+ 		NavigationManager.NavigateTo(searchItem.Href);
+ 	}
++
++	public async ValueTask DisposeAsync()
++	{
++		if (_jsModule is not null)
++		{
++			await _jsModule.InvokeVoidAsync("disposeGlobalSearchShortcut");
++			await _jsModule.DisposeAsync();
++		}
++		_dotNetObjectReference?.Dispose();
++	}
+ }
+diff --git a/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.js b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.js
+new file mode 100644
+index 000000000..4cc41e779
+--- /dev/null
++++ b/Havit.Blazor.Documentation/Shared/Components/Search/Search.razor.js
+@@ -0,0 +1,16 @@
++function handleKeyDown(event) {
++	if ((event.ctrlKey || event.metaKey) && event.key?.toLowerCase() === 'k') {
++		event.preventDefault();
++		handleKeyDown._dotnetObjectReference.invokeMethodAsync('FocusSearchInputAsync');
++	}
++}
++
++export function initializeGlobalSearchShortcut(searchDotnetObjectReference) {
++	handleKeyDown._dotnetObjectReference = searchDotnetObjectReference;
++	window.addEventListener('keydown', handleKeyDown);
++}
++
++export function disposeGlobalSearchShortcut() {
++	window.removeEventListener('keydown', handleKeyDown);
++	handleKeyDown._dotnetObjectReference = null;
++}
+\ No newline at end of file

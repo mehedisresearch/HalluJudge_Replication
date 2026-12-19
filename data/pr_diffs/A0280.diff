@@ -1,0 +1,555 @@
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/GraphicsTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/GraphicsTest.java
+new file mode 100644
+index 00000000000..2e20e724f3b
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/GraphicsTest.java
+@@ -0,0 +1,161 @@
++package com.codename1.ui;
++
++import com.codename1.test.UITestBase;
++import com.codename1.ui.geom.Rectangle;
++import com.codename1.ui.geom.Rectangle2D;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.ArgumentCaptor;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.*;
++import static org.mockito.Mockito.*;
++
++class GraphicsTest extends UITestBase {
++
++    private Graphics graphics;
++    private Object nativeGraphics;
++
++    @BeforeEach
++    void setupGraphics() throws Exception {
++        graphics = createGraphics();
++        nativeGraphics = getNativeGraphics(graphics);
++    }
++
++    @Test
++    void testTranslateWhenTranslationUnsupportedTracksOffsetsLocally() {
++        when(implementation.isTranslationSupported()).thenReturn(false);
++        graphics.translate(5, 7);
++        verify(implementation, never()).translate(any(), anyInt(), anyInt());
++        assertEquals(5, graphics.getTranslateX());
++        assertEquals(7, graphics.getTranslateY());
++    }
++
++    @Test
++    void testTranslateWhenTranslationSupportedDelegatesToImplementation() {
++        when(implementation.isTranslationSupported()).thenReturn(true);
++        when(implementation.getTranslateX(nativeGraphics)).thenReturn(5);
++        when(implementation.getTranslateY(nativeGraphics)).thenReturn(6);
++        graphics.translate(3, 4);
++        verify(implementation).translate(nativeGraphics, 3, 4);
++        assertEquals(5, graphics.getTranslateX());
++        assertEquals(6, graphics.getTranslateY());
++    }
++
++    @Test
++    void testSetColorClearsPaintAndMasksAlpha() {
++        DummyPaint paint = new DummyPaint();
++        graphics.setColor(paint);
++        assertSame(paint, graphics.getPaint());
++        graphics.setColor(0x80FF0000);
++        assertNull(graphics.getPaint());
++        assertEquals(0xFF0000, graphics.getColor());
++        verify(implementation).setColor(nativeGraphics, 0xFF0000);
++    }
++
++    @Test
++    void testSetAndGetColorReturnsPreviousValue() {
++        graphics.setColor(0x00112233);
++        int previous = graphics.setAndGetColor(0x00ABCDEF);
++        assertEquals(0x112233, previous);
++        assertEquals(0xABCDEF, graphics.getColor());
++    }
++
++    @Test
++    void testSetClipRectangleAppliesTranslation() {
++        when(implementation.isTranslationSupported()).thenReturn(false);
++        graphics.translate(2, 3);
++        graphics.setClip(4, 5, 6, 7);
++        verify(implementation).setClip(nativeGraphics, 6, 8, 6, 7);
++    }
++
++    @Test
++    void testClipRectUsesTranslation() {
++        when(implementation.isTranslationSupported()).thenReturn(false);
++        graphics.translate(1, 2);
++        graphics.clipRect(5, 6, 7, 8);
++        verify(implementation).clipRect(nativeGraphics, 6, 8, 7, 8);
++    }
++
++    @Test
++    void testGetClipAccountsForTranslation() {
++        when(implementation.isTranslationSupported()).thenReturn(false);
++        when(implementation.getClipX(nativeGraphics)).thenReturn(15);
++        when(implementation.getClipY(nativeGraphics)).thenReturn(25);
++        when(implementation.getClipWidth(nativeGraphics)).thenReturn(30);
++        when(implementation.getClipHeight(nativeGraphics)).thenReturn(40);
++        graphics.translate(5, 5);
++        int[] clip = graphics.getClip();
++        assertArrayEquals(new int[]{10, 20, 30, 40}, clip);
++    }
++
++    @Test
++    void testSetClipWithTranslationWrapsShape() {
++        when(implementation.isTranslationSupported()).thenReturn(false);
++        graphics.translate(3, 3);
++        Rectangle rectangle = new Rectangle(0, 0, 10, 10);
++        ArgumentCaptor<com.codename1.ui.geom.Shape> captor = ArgumentCaptor.forClass(com.codename1.ui.geom.Shape.class);
++        graphics.setClip(rectangle);
++        verify(implementation).setClip(eq(nativeGraphics), captor.capture());
++        assertNotSame(rectangle, captor.getValue());
++    }
++
++    @Test
++    void testDrawShapeDelegatesWhenSupported() {
++        when(implementation.isShapeSupported(nativeGraphics)).thenReturn(true);
++        Rectangle rectangle = new Rectangle(0, 0, 5, 5);
++        Stroke stroke = new Stroke(2, Stroke.CAP_ROUND, Stroke.JOIN_ROUND, 1f);
++        graphics.drawShape(rectangle, stroke);
++        verify(implementation).drawShape(nativeGraphics, rectangle, stroke);
++    }
++
++    @Test
++    void testFillShapeWithPaintUsesCustomPaint() {
++        when(implementation.isShapeSupported(nativeGraphics)).thenReturn(true);
++        graphics.setColor(new DummyPaint());
++        Rectangle rectangle = new Rectangle(0, 0, 10, 20);
++        graphics.fillShape(rectangle);
++        assertTrue(((DummyPaint) graphics.getPaint()).wasPainted());
++        verify(implementation, never()).fillShape(any(), any());
++    }
++
++    @Test
++    void testLighterAndDarkerColorAdjustments() {
++        graphics.setColor(0x00101010);
++        graphics.lighterColor(0x20);
++        assertEquals(0x303030, graphics.getColor());
++        graphics.darkerColor(0x10);
++        assertEquals(0x202020, graphics.getColor());
++    }
++
++    private Graphics createGraphics() throws Exception {
++        java.lang.reflect.Constructor<Graphics> constructor = Graphics.class.getDeclaredConstructor(Object.class);
++        constructor.setAccessible(true);
++        Graphics instance = constructor.newInstance(new Object());
++        return instance;
++    }
++
++    private Object getNativeGraphics(Graphics g) throws Exception {
++        java.lang.reflect.Field field = Graphics.class.getDeclaredField("nativeGraphics");
++        field.setAccessible(true);
++        return field.get(g);
++    }
++
++    private static class DummyPaint implements Paint {
++        private boolean painted;
++
++        @Override
++        public void paint(Graphics g, Rectangle2D bounds) {
++            painted = true;
++        }
++
++        @Override
++        public void paint(Graphics g, double x, double y, double w, double h) {
++            painted = true;
++        }
++
++        boolean wasPainted() {
++            return painted;
++        }
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/geom/GeneralPathTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/geom/GeneralPathTest.java
+new file mode 100644
+index 00000000000..94492794845
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/geom/GeneralPathTest.java
+@@ -0,0 +1,154 @@
++package com.codename1.ui.geom;
++
++import com.codename1.ui.Transform;
++import org.junit.jupiter.api.Test;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class GeneralPathTest {
++
++    @Test
++    void testLineToWithoutMoveThrowsException() {
++        GeneralPath path = new GeneralPath();
++        assertThrows(IndexOutOfBoundsException.class, () -> path.lineTo(1f, 1f));
++    }
++
++    @Test
++    void testMoveToOverwritesPreviousMove() {
++        GeneralPath path = new GeneralPath();
++        path.moveTo(5f, 7f);
++        assertEquals(1, path.typeSize);
++        assertEquals(PathIterator.SEG_MOVETO, path.types[0]);
++        path.moveTo(9f, 11f);
++        assertEquals(1, path.typeSize);
++        assertEquals(9f, path.points[0]);
++        assertEquals(11f, path.points[1]);
++    }
++
++    @Test
++    void testAppendWithConnection() {
++        GeneralPath first = new GeneralPath();
++        first.moveTo(0f, 0f);
++        first.lineTo(1f, 1f);
++
++        GeneralPath second = new GeneralPath();
++        second.moveTo(2f, 2f);
++        second.lineTo(3f, 3f);
++
++        first.append(second, true);
++
++        List<Integer> segmentTypes = new ArrayList<Integer>();
++        List<float[]> coords = new ArrayList<float[]>();
++        PathIterator iterator = first.getPathIterator();
++        float[] buffer = new float[6];
++        while (!iterator.isDone()) {
++            segmentTypes.add(iterator.currentSegment(buffer));
++            coords.add(new float[]{buffer[0], buffer[1]});
++            iterator.next();
++        }
++
++        assertEquals(4, segmentTypes.size());
++        assertEquals(PathIterator.SEG_MOVETO, segmentTypes.get(0).intValue());
++        assertArrayEquals(new float[]{0f, 0f}, coords.get(0), 0.0001f);
++        assertEquals(PathIterator.SEG_LINETO, segmentTypes.get(1).intValue());
++        assertArrayEquals(new float[]{1f, 1f}, coords.get(1), 0.0001f);
++        assertEquals(PathIterator.SEG_LINETO, segmentTypes.get(2).intValue());
++        assertArrayEquals(new float[]{2f, 2f}, coords.get(2), 0.0001f);
++        assertEquals(PathIterator.SEG_LINETO, segmentTypes.get(3).intValue());
++        assertArrayEquals(new float[]{3f, 3f}, coords.get(3), 0.0001f);
++    }
++
++    @Test
++    void testSetShapeWithTransform() {
++        Rectangle rectangle = new Rectangle(5, 7, 10, 20);
++        Transform transform = Transform.makeScale(2f, 3f);
++
++        GeneralPath path = new GeneralPath();
++        path.setShape(rectangle, transform);
++
++        Rectangle bounds = path.getBounds();
++        assertEquals(10, bounds.getX());
++        assertEquals(21, bounds.getY());
++        assertEquals(20, bounds.getWidth());
++        assertEquals(60, bounds.getHeight());
++        assertTrue(path.isRectangle());
++    }
++
++    @Test
++    void testCreateTransformedShapeReturnsScaledCopy() {
++        GeneralPath original = new GeneralPath();
++        original.setRect(new Rectangle(0, 0, 10, 10), null);
++
++        Shape transformed = original.createTransformedShape(Transform.makeTranslation(5f, 10f));
++        assertTrue(transformed instanceof GeneralPath);
++        Rectangle bounds = transformed.getBounds();
++        assertEquals(5, bounds.getX());
++        assertEquals(10, bounds.getY());
++        assertEquals(10, bounds.getWidth());
++        assertEquals(10, bounds.getHeight());
++    }
++
++    @Test
++    void testArcProducesExpectedBounds() {
++        GeneralPath path = new GeneralPath();
++        path.arc(100f, 200f, 300f, 400f, 0f, (float) (Math.PI * 2));
++        Rectangle bounds = path.getBounds();
++        assertEquals(100, bounds.getX());
++        assertEquals(200, bounds.getY());
++        assertEquals(300, bounds.getWidth());
++        assertEquals(400, bounds.getHeight());
++    }
++
++    @Test
++    void testGetCurrentPointAfterClosePath() {
++        GeneralPath path = new GeneralPath();
++        path.setRect(new Rectangle(0, 0, 10, 10), null);
++        float[] current = path.getCurrentPoint();
++        assertArrayEquals(new float[]{0f, 0f}, current, 0.0001f);
++    }
++
++    @Test
++    void testResetClearsAllSegments() {
++        GeneralPath path = new GeneralPath();
++        path.moveTo(0f, 0f);
++        path.lineTo(10f, 0f);
++        assertNotNull(path.getCurrentPoint());
++        path.reset();
++        assertNull(path.getCurrentPoint());
++        float[] bounds = path.getBounds2D();
++        assertArrayEquals(new float[]{0f, 0f, 0f, 0f}, bounds, 0.0001f);
++    }
++
++    @Test
++    void testIsRectangleDetection() {
++        GeneralPath rectanglePath = new GeneralPath();
++        rectanglePath.setRect(new Rectangle(0, 0, 5, 5), null);
++        assertTrue(rectanglePath.isRectangle());
++
++        GeneralPath curved = new GeneralPath();
++        curved.moveTo(0f, 0f);
++        curved.quadTo(5f, 5f, 10f, 0f);
++        assertFalse(curved.isRectangle());
++    }
++
++    @Test
++    void testIntersectWithRectangleUpdatesPath() {
++        GeneralPath path = new GeneralPath();
++        path.setRect(new Rectangle(0, 0, 10, 10), null);
++
++        Rectangle intersecting = new Rectangle(5, 5, 10, 10);
++        assertTrue(path.intersect(intersecting));
++        Rectangle bounds = path.getBounds();
++        assertEquals(5, bounds.getX());
++        assertEquals(5, bounds.getY());
++        assertEquals(5, bounds.getWidth());
++        assertEquals(5, bounds.getHeight());
++
++        Rectangle outside = new Rectangle(50, 50, 10, 10);
++        assertFalse(path.intersect(outside));
++        assertNull(path.getCurrentPoint());
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/geom/GeometryTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/geom/GeometryTest.java
+new file mode 100644
+index 00000000000..51385137f9c
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/geom/GeometryTest.java
+@@ -0,0 +1,107 @@
++package com.codename1.ui.geom;
++
++import com.codename1.ui.geom.Geometry.BezierCurve;
++import org.junit.jupiter.api.Test;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class GeometryTest {
++
++    @Test
++    void testBezierCurveRequiresEvenNumberOfCoordinates() {
++        assertThrows(IllegalArgumentException.class, () -> new BezierCurve(0d, 0d, 1d));
++    }
++
++    @Test
++    void testCopyConstructorCreatesIndependentCurve() {
++        BezierCurve original = new BezierCurve(0d, 0d, 5d, 10d, 10d, 0d);
++        BezierCurve copy = new BezierCurve(original);
++        assertNotSame(original, copy);
++        assertEquals(original.getStartPoint().getX(), copy.getStartPoint().getX(), 0.0001);
++        assertEquals(original.getEndPoint().getY(), copy.getEndPoint().getY(), 0.0001);
++    }
++
++    @Test
++    void testExtractBezierCurvesFromPath() {
++        GeneralPath path = new GeneralPath();
++        path.moveTo(0f, 0f);
++        path.quadTo(10f, 20f, 20f, 0f);
++        path.curveTo(30f, 30f, 40f, -10f, 50f, 0f);
++        List<BezierCurve> curves = new ArrayList<BezierCurve>();
++        BezierCurve.extractBezierCurvesFromPath(path, curves);
++        assertEquals(2, curves.size());
++        BezierCurve first = curves.get(0);
++        assertEquals(0d, first.getStartPoint().getX(), 0.0001);
++        assertEquals(0d, first.getStartPoint().getY(), 0.0001);
++        BezierCurve second = curves.get(1);
++        assertEquals(20d, second.getStartPoint().getX(), 0.0001);
++    }
++
++    @Test
++    void testParametricEvaluationForQuadraticCurve() {
++        BezierCurve curve = new BezierCurve(0d, 0d, 50d, 100d, 100d, 0d);
++        assertEquals(0d, curve.x(0d), 0.0001);
++        assertEquals(50d, curve.x(0.5d), 0.0001);
++        assertEquals(100d, curve.x(1d), 0.0001);
++        assertEquals(0d, curve.y(0d), 0.0001);
++        assertEquals(50d, curve.y(0.5d), 0.0001);
++        assertEquals(0d, curve.y(1d), 0.0001);
++    }
++
++    @Test
++    void testDerivativeCoefficientsForQuadraticCurve() {
++        BezierCurve curve = new BezierCurve(0d, 0d, 50d, 100d, 100d, 0d);
++        double[] derivativeX = curve.getDerivativeCoefficientsX();
++        assertEquals(100d, derivativeX[0], 0.0001);
++        assertEquals(0d, derivativeX[1], 0.0001);
++        assertEquals(0d, derivativeX[2], 0.0001);
++        double[] derivativeY = curve.getDerivativeCoefficientsY();
++        assertEquals(200d, derivativeY[0], 0.0001);
++        assertEquals(-200d, derivativeY[1], 0.0001);
++        assertEquals(0d, derivativeY[2], 0.0001);
++    }
++
++    @Test
++    void testReverseSwapsStartAndEndPoints() {
++        BezierCurve curve = new BezierCurve(0d, 0d, 10d, 0d);
++        BezierCurve reversed = curve.reverse();
++        assertEquals(curve.getStartPoint().getX(), reversed.getEndPoint().getX(), 0.0001);
++        assertEquals(curve.getEndPoint().getY(), reversed.getStartPoint().getY(), 0.0001);
++    }
++
++    @Test
++    void testSegmentSplitsCurveIntoTwoParts() {
++        BezierCurve curve = new BezierCurve(0d, 0d, 50d, 100d, 100d, 0d);
++        List<BezierCurve> segments = new ArrayList<BezierCurve>();
++        curve.segment(0.5d, segments);
++        assertEquals(2, segments.size());
++        BezierCurve firstHalf = segments.get(0);
++        BezierCurve secondHalf = segments.get(1);
++        assertEquals(curve.getStartPoint().getX(), firstHalf.getStartPoint().getX(), 0.0001);
++        assertEquals(curve.getEndPoint().getY(), secondHalf.getEndPoint().getY(), 0.0001);
++        assertEquals(firstHalf.getEndPoint().getX(), secondHalf.getStartPoint().getX(), 0.0001);
++    }
++
++    @Test
++    void testBoundingRectIncludesCurveExtrema() {
++        BezierCurve curve = new BezierCurve(0d, 0d, 50d, 100d, 100d, 0d);
++        Rectangle2D bounds = curve.getBoundingRect();
++        assertEquals(0d, bounds.getX(), 0.0001);
++        assertEquals(0d, bounds.getY(), 0.0001);
++        assertEquals(100d, bounds.getWidth(), 0.0001);
++        assertEquals(50d, bounds.getHeight(), 0.0001);
++    }
++
++    @Test
++    void testSegmentWithRectangleOutsideReturnsOriginal() {
++        BezierCurve curve = new BezierCurve(0d, 0d, 50d, 100d, 100d, 0d);
++        Rectangle2D rect = new Rectangle2D(200d, 200d, 10d, 10d);
++        List<BezierCurve> segments = new ArrayList<BezierCurve>();
++        curve.segment(rect, segments);
++        assertEquals(1, segments.size());
++        assertTrue(curve.equals(segments.get(0), 0.0001));
++    }
++}
+diff --git a/maven/core-unittests/src/test/java/com/codename1/ui/geom/RectangleTest.java b/maven/core-unittests/src/test/java/com/codename1/ui/geom/RectangleTest.java
+new file mode 100644
+index 00000000000..cfc77a38945
+--- /dev/null
++++ b/maven/core-unittests/src/test/java/com/codename1/ui/geom/RectangleTest.java
+@@ -0,0 +1,109 @@
++package com.codename1.ui.geom;
++
++import org.junit.jupiter.api.Test;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class RectangleTest {
++
++    @Test
++    void testCreateFromPoolReusesInstances() {
++        Rectangle first = Rectangle.createFromPool(1, 2, 3, 4);
++        Rectangle.recycle(first);
++        Rectangle second = Rectangle.createFromPool(5, 6, 7, 8);
++        assertSame(first, second);
++        assertEquals(5, second.getX());
++        assertEquals(6, second.getY());
++        assertEquals(7, second.getWidth());
++        assertEquals(8, second.getHeight());
++        Rectangle.recycle(second);
++    }
++
++    @Test
++    void testContainsPointAndRectangle() {
++        Rectangle rect = new Rectangle(0, 0, 10, 20);
++        assertTrue(rect.contains(5, 5));
++        assertTrue(rect.contains(0, 0, 10, 20));
++        assertFalse(rect.contains(11, 5));
++        Rectangle other = new Rectangle(2, 2, 5, 5);
++        assertTrue(rect.contains(other));
++    }
++
++    @Test
++    void testStaticContains() {
++        assertTrue(Rectangle.contains(0, 0, 10, 10, 2, 2, 4, 4));
++        assertFalse(Rectangle.contains(0, 0, 5, 5, 3, 3, 4, 4));
++    }
++
++    @Test
++    void testIntersects() {
++        assertTrue(Rectangle.intersects(0, 0, 10, 10, 5, 5, 10, 10));
++        assertFalse(Rectangle.intersects(0, 0, 5, 5, 10, 10, 2, 2));
++        Rectangle rect = new Rectangle(0, 0, 10, 10);
++        assertTrue(rect.intersects(5, 5, 4, 4));
++        assertFalse(rect.intersects(20, 20, 2, 2));
++    }
++
++    @Test
++    void testStaticIntersectionPopulatesDestination() {
++        Rectangle dest = new Rectangle();
++        Rectangle.intersection(0, 0, 10, 10, 5, 5, 10, 10, dest);
++        assertEquals(5, dest.getX());
++        assertEquals(5, dest.getY());
++        assertEquals(5, dest.getWidth());
++        assertEquals(5, dest.getHeight());
++    }
++
++    @Test
++    void testInstanceIntersectionProducesExpectedRectangle() {
++        Rectangle rect = new Rectangle(0, 0, 10, 10);
++        Rectangle intersection = rect.intersection(5, 5, 10, 10);
++        assertEquals(new Rectangle(5, 5, 5, 5), intersection);
++    }
++
++    @Test
++    void testIntersectionWithOutputRectangle() {
++        Rectangle source = new Rectangle(0, 0, 10, 10);
++        Rectangle input = new Rectangle(8, -5, 10, 10);
++        Rectangle output = new Rectangle();
++        source.intersection(input, output);
++        assertEquals(8, output.getX());
++        assertEquals(0, output.getY());
++        assertEquals(2, output.getWidth());
++        assertEquals(5, output.getHeight());
++    }
++
++    @Test
++    void testPathIteratorCreatesRectangleShape() {
++        Rectangle rect = new Rectangle(1, 2, 3, 4);
++        PathIterator iterator = rect.getPathIterator();
++        List<Integer> segments = new ArrayList<Integer>();
++        float[] coords = new float[6];
++        while (!iterator.isDone()) {
++            segments.add(iterator.currentSegment(coords));
++            iterator.next();
++        }
++        assertEquals(5, segments.size());
++        assertEquals(PathIterator.SEG_MOVETO, segments.get(0).intValue());
++        assertEquals(PathIterator.SEG_CLOSE, segments.get(4).intValue());
++    }
++
++    @Test
++    void testEqualsAndHashCode() {
++        Rectangle first = new Rectangle(1, 2, 3, 4);
++        Rectangle second = new Rectangle(1, 2, 3, 4);
++        assertEquals(first, second);
++        assertEquals(first.hashCode(), second.hashCode());
++        assertNotEquals(first, new Rectangle(2, 2, 3, 4));
++    }
++
++    @Test
++    void testGetBounds2D() {
++        Rectangle rect = new Rectangle(3, 4, 5, 6);
++        float[] bounds = rect.getBounds2D();
++        assertArrayEquals(new float[]{3f, 4f, 5f, 6f}, bounds, 0.0001f);
++    }
++}

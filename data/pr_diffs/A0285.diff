@@ -1,0 +1,603 @@
+diff --git a/app/modules/asset/service.server.ts b/app/modules/asset/service.server.ts
+index b090a01e39..a1d36708f6 100644
+--- a/app/modules/asset/service.server.ts
++++ b/app/modules/asset/service.server.ts
+@@ -65,6 +65,7 @@ import {
+ import {
+   buildCustomFieldValue,
+   extractCustomFieldValuesFromPayload,
++  formatInvalidNumericCustomFieldMessage,
+   getDefinitionFromCsvHeader,
+ } from "~/utils/custom-fields";
+ import { dateTimeInUnix } from "~/utils/date-time-in-unix";
+@@ -2172,18 +2173,65 @@ export async function createAssetsFromContentImport({
+ 
+       const customFieldsValues: ShelfAssetCustomFieldValueType[] =
+         Object.entries(asset).reduce((res, [key, val]) => {
+-          if (key.startsWith("cf:") && val) {
+-            const { name } = getDefinitionFromCsvHeader(key);
+-            if (customFields[name].id) {
++          if (!key.startsWith("cf:")) {
++            return res;
++          }
++
++          if (
++            val === undefined ||
++            val === null ||
++            (typeof val === "string" && val.trim() === "")
++          ) {
++            return res;
++          }
++
++          const { name } = getDefinitionFromCsvHeader(key);
++          const definition = customFields[name];
++
++          if (!definition?.id) {
++            return res;
++          }
++
++          try {
++            const value = buildCustomFieldValue(
++              { raw: asset[key] },
++              definition
++            );
++
++            if (value) {
+               res.push({
+-                id: customFields[name].id,
+-                value: buildCustomFieldValue(
+-                  { raw: asset[key] },
+-                  customFields[name]
+-                ),
++                id: definition.id,
++                value,
+               } as ShelfAssetCustomFieldValueType);
+             }
++          } catch (error) {
++            const isNumericField =
++              definition.type === "AMOUNT" || definition.type === "NUMBER";
++
++            if (isNumericField) {
++              const message = formatInvalidNumericCustomFieldMessage(
++                definition.name,
++                asset[key],
++                { assetTitle: asset.title }
++              );
++
++              throw new ShelfError({
++                cause: error,
++                label,
++                message,
++                additionalData: {
++                  assetKey: asset.key,
++                  customFieldId: definition.id,
++                  customFieldType: definition.type,
++                  rawValue: asset[key],
++                },
++                shouldBeCaptured: false,
++              });
++            }
++
++            throw error;
+           }
++
+           return res;
+         }, [] as ShelfAssetCustomFieldValueType[]);
+ 
+@@ -2291,6 +2339,37 @@ export async function createAssetsFromContentImport({
+     return true;
+   } catch (cause) {
+     const isShelfError = isLikeShelfError(cause);
++    const rawConstraintMessage = (() => {
++      if (isShelfError && cause.cause instanceof Error) {
++        return cause.cause.message;
++      }
++
++      if (cause instanceof Error) {
++        return cause.message;
++      }
++
++      return undefined;
++    })();
++
++    if (
++      rawConstraintMessage &&
++      rawConstraintMessage.includes("AssetCustomFieldValue") &&
++      rawConstraintMessage.includes("ensure_value_structure_and_types")
++    ) {
++      throw new ShelfError({
++        cause,
++        label,
++        message:
++          "We were unable to save numeric custom field values. Please ensure AMOUNT and NUMBER fields use plain numbers without currency symbols or letters (e.g., 600.00).",
++        additionalData: {
++          userId,
++          organizationId,
++          ...(isShelfError && cause.additionalData),
++        },
++        shouldBeCaptured: false,
++      });
++    }
++
+     throw new ShelfError({
+       cause,
+       message: isShelfError
+diff --git a/app/utils/custom-fields.ts b/app/utils/custom-fields.ts
+index f0b777ca33..d1c94eebd4 100644
+--- a/app/utils/custom-fields.ts
++++ b/app/utils/custom-fields.ts
+@@ -9,7 +9,7 @@ import {
+   formatDateBasedOnLocaleOnly,
+   parseDateOnlyString,
+ } from "./client-hints";
+-import { ShelfError } from "./error";
++import { ShelfError, isLikeShelfError } from "./error";
+ import { parseMarkdownToReact } from "./md";
+ /** Returns the schema depending on the field type.
+  * Also handles the required field error message.
+@@ -167,6 +167,130 @@ export const extractCustomFieldValuesFromPayload = ({
+  * @param def - The custom field definition
+  * @returns Formatted custom field value or undefined if no valid value
+  */
++const NUMERIC_VALUE_GUIDANCE =
++  "Please use plain numbers without currency symbols or letters (e.g., 600.00).";
++
++const CURRENCY_SYMBOLS_REGEX = /[$€£¥₹₽₩₪₫฿₴₦₲₵₡₺₨]/g;
++const THOUSAND_SEPARATOR_REGEX =
++  /[\s\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000_'’]/g;
++
++function formatInvalidNumericMessage(
++  fieldName: string,
++  rawValue: unknown,
++  options?: { assetTitle?: string }
++) {
++  const value =
++    typeof rawValue === "string"
++      ? rawValue.trim()
++      : rawValue === undefined || rawValue === null
++      ? ""
++      : String(rawValue);
++  const assetPart = options?.assetTitle
++    ? ` on asset '${options.assetTitle}'`
++    : "";
++  return `Custom field '${fieldName}' has invalid numeric value '${value}'${assetPart}. ${NUMERIC_VALUE_GUIDANCE}`;
++}
++
++function sanitizeNumericInput(
++  raw: unknown,
++  def: CustomField
++): { numericValue: number; normalizedText: string } {
++  const throwInvalid = (): never => {
++    throw new ShelfError({
++      cause: null,
++      label: "Custom fields",
++      message: formatInvalidNumericMessage(def.name, raw),
++      shouldBeCaptured: false,
++      additionalData: {
++        customFieldId: def.id,
++        customFieldType: def.type,
++        rawValue: raw == null ? raw : String(raw),
++      },
++    });
++  };
++
++  if (typeof raw === "number") {
++    if (!Number.isFinite(raw)) {
++      throwInvalid();
++    }
++    return {
++      numericValue: raw,
++      normalizedText: raw.toString(),
++    };
++  }
++
++  if (typeof raw === "string") {
++    let value = raw.trim();
++
++    if (!value) {
++      throwInvalid();
++    }
++
++    let isNegative = false;
++
++    if (value.startsWith("(") && value.endsWith(")")) {
++      isNegative = true;
++      value = value.slice(1, -1);
++    }
++
++    value = value.replace(CURRENCY_SYMBOLS_REGEX, "");
++    value = value.replace(THOUSAND_SEPARATOR_REGEX, "");
++
++    if (value.endsWith("-")) {
++      isNegative = true;
++      value = value.slice(0, -1);
++    }
++
++    if (value.startsWith("-")) {
++      isNegative = true;
++      value = value.slice(1);
++    }
++
++    if (value.startsWith("+")) {
++      value = value.slice(1);
++    }
++
++    const hasComma = value.includes(",");
++    const hasDot = value.includes(".");
++
++    if (hasComma && hasDot) {
++      if (value.lastIndexOf(",") > value.lastIndexOf(".")) {
++        value = value.replace(/\./g, "");
++        value = value.replace(/,/g, ".");
++      } else {
++        value = value.replace(/,/g, "");
++      }
++    } else if (hasComma) {
++      value = value.replace(/,/g, ".");
++    } else if (hasDot) {
++      const dotMatches = value.match(/\./g) ?? [];
++      if (dotMatches.length > 1) {
++        value = value.replace(/\./g, "");
++      }
++    }
++
++    if (!/^[0-9]+(?:\.[0-9]+)?$/.test(value)) {
++      throwInvalid();
++    }
++
++    const numericValue = Number(value);
++
++    if (!Number.isFinite(numericValue)) {
++      throwInvalid();
++    }
++
++    const finalValue = isNegative ? -numericValue : numericValue;
++    const normalizedText = `${isNegative ? "-" : ""}${value}`;
++
++    return {
++      numericValue: finalValue,
++      normalizedText,
++    };
++  }
++
++  return throwInvalid();
++}
++
+ export const buildCustomFieldValue = (
+   value: ShelfAssetCustomFieldValueType["value"],
+   def: CustomField
+@@ -174,7 +298,10 @@ export const buildCustomFieldValue = (
+   try {
+     const { raw } = value;
+     /** We handle boolean different because it returns false */
+-    if (def.type !== "BOOLEAN" && !raw) {
++    if (
++      def.type !== "BOOLEAN" &&
++      (raw === undefined || raw === null || raw === "")
++    ) {
+       return undefined;
+     }
+ 
+@@ -204,28 +331,42 @@ export const buildCustomFieldValue = (
+       case "MULTILINE_TEXT":
+         return { raw, valueMultiLineText: String(raw) };
+       case "AMOUNT": {
+-        return { raw: Number(raw), valueText: String(raw) };
++        const { numericValue, normalizedText } = sanitizeNumericInput(raw, def);
++        return { raw: numericValue, valueText: normalizedText };
+       }
+       case "NUMBER": {
+-        return { raw: Number(raw), valueText: String(raw) };
++        const { numericValue, normalizedText } = sanitizeNumericInput(raw, def);
++        return { raw: numericValue, valueText: normalizedText };
+       }
+     }
+ 
+     return { raw, valueText: String(raw) };
+   } catch (cause) {
++    if (isLikeShelfError(cause)) {
++      throw cause;
++    }
++
+     throw new ShelfError({
+       cause: cause,
+       title:
+         cause instanceof RangeError
+           ? cause?.message
+           : "Invalid custom field value",
+-      message: `Failed to read/process custom field value for '${def.name}' with type '${def.type}'. The value we found is: '${value.raw}'. Make sure to format your dates using the format: YYYY-MM-DD`,
++      message: `Failed to read/process custom field value for '${
++        def.name
++      }' with type '${def.type}'. The value we found is: '${value.raw}'. ${
++        def.type === "DATE"
++          ? "Make sure to format your dates using the format: YYYY-MM-DD"
++          : "Please verify the provided value matches the expected format"
++      }`,
+       label: "Custom fields",
+       shouldBeCaptured: false,
+     });
+   }
+ };
+ 
++export { formatInvalidNumericMessage as formatInvalidNumericCustomFieldMessage };
++
+ /**
+  * Returns a display value for a custom field based on its type
+  * For dates, uses the raw date string to avoid timezone conversions
+diff --git a/test/modules/asset/create-assets-from-content-import.test.ts b/test/modules/asset/create-assets-from-content-import.test.ts
+new file mode 100644
+index 0000000000..85f19d972d
+--- /dev/null
++++ b/test/modules/asset/create-assets-from-content-import.test.ts
+@@ -0,0 +1,202 @@
++import type { CustomField } from "@prisma/client";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++
++import type { CreateAssetFromContentImportPayload } from "~/modules/asset/types";
++import { createAssetsFromContentImport } from "~/modules/asset/service.server";
++import { ShelfError } from "~/utils/error";
++
++const dbMocks = vi.hoisted(() => ({
++  queryRaw: vi.fn(),
++  assetCreate: vi.fn(),
++  kitFindMany: vi.fn(),
++  kitUpdate: vi.fn(),
++}));
++
++const moduleMocks = vi.hoisted(() => ({
++  createCustomFieldsIfNotExists: vi.fn(),
++  parseQrCodesFromImportData: vi.fn(),
++  parseBarcodesFromImportData: vi.fn(),
++  createKitsIfNotExists: vi.fn(),
++  createCategoriesIfNotExists: vi.fn(),
++  createLocationsIfNotExists: vi.fn(),
++  createTeamMemberIfNotExists: vi.fn(),
++  createTagsIfNotExists: vi.fn(),
++  getQr: vi.fn(),
++}));
++
++vi.mock("~/database/db.server", () => ({
++  db: {
++    $queryRaw: dbMocks.queryRaw,
++    asset: { create: dbMocks.assetCreate },
++    kit: { findMany: dbMocks.kitFindMany, update: dbMocks.kitUpdate },
++  },
++}));
++
++vi.mock("~/modules/custom-field/service.server", () => ({
++  createCustomFieldsIfNotExists: moduleMocks.createCustomFieldsIfNotExists,
++  getActiveCustomFields: vi.fn(),
++  upsertCustomField: vi.fn(),
++}));
++
++vi.mock("~/modules/qr/service.server", () => ({
++  getQr: moduleMocks.getQr,
++  parseQrCodesFromImportData: moduleMocks.parseQrCodesFromImportData,
++}));
++
++vi.mock("~/modules/barcode/service.server", () => ({
++  parseBarcodesFromImportData: moduleMocks.parseBarcodesFromImportData,
++  updateBarcodes: vi.fn(),
++  validateBarcodeUniqueness: vi.fn(),
++}));
++
++vi.mock("~/modules/kit/service.server", () => ({
++  createKitsIfNotExists: moduleMocks.createKitsIfNotExists,
++}));
++
++vi.mock("~/modules/category/service.server", () => ({
++  createCategoriesIfNotExists: moduleMocks.createCategoriesIfNotExists,
++}));
++
++vi.mock("~/modules/location/service.server", () => ({
++  createLocationsIfNotExists: moduleMocks.createLocationsIfNotExists,
++  createLocationChangeNote: vi.fn(),
++}));
++
++vi.mock("~/modules/team-member/service.server", () => ({
++  createTeamMemberIfNotExists: moduleMocks.createTeamMemberIfNotExists,
++  getTeamMemberForCustodianFilter: vi.fn(),
++}));
++
++vi.mock("~/modules/tag/service.server", () => ({
++  createTagsIfNotExists: moduleMocks.createTagsIfNotExists,
++}));
++
++vi.mock("~/utils/id/id.server", () => ({
++  id: () => "generated-id",
++}));
++
++vi.mock("~/utils/import.image-cache.server", () => ({
++  MAX_CACHE_SIZE: 10,
++}));
++
++vi.mock("~/utils/storage.server", () => ({
++  createSignedUrl: vi.fn(),
++  parseFileFormData: vi.fn(),
++  uploadImageFromUrl: vi.fn(),
++}));
++
++const userId = "user-1";
++const organizationId = "org-1";
++
++const amountCustomField: CustomField = {
++  id: "cf_amount",
++  name: "Budget",
++  helpText: null,
++  required: false,
++  active: true,
++  type: "AMOUNT",
++  options: [],
++  organizationId,
++  userId,
++  createdAt: new Date("2024-01-01T00:00:00.000Z"),
++  updatedAt: new Date("2024-01-01T00:00:00.000Z"),
++};
++
++const numberCustomField: CustomField = {
++  ...amountCustomField,
++  id: "cf_number",
++  name: "Quantity",
++  type: "NUMBER",
++};
++
++function buildImportData(value: string): CreateAssetFromContentImportPayload[] {
++  return [
++    {
++      key: "row-1",
++      title: "Camera",
++      "cf:Budget,type:amount": value,
++    } as CreateAssetFromContentImportPayload,
++  ];
++}
++
++describe("createAssetsFromContentImport", () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++
++    dbMocks.queryRaw.mockResolvedValue([
++      { get_next_sequential_id: "SAM-0001" },
++    ] as any);
++    dbMocks.assetCreate.mockResolvedValue({ id: "asset-1" });
++
++    moduleMocks.getQr.mockResolvedValue(null);
++    moduleMocks.parseQrCodesFromImportData.mockResolvedValue([]);
++    moduleMocks.parseBarcodesFromImportData.mockResolvedValue([]);
++    moduleMocks.createKitsIfNotExists.mockResolvedValue({});
++    moduleMocks.createCategoriesIfNotExists.mockResolvedValue({});
++    moduleMocks.createLocationsIfNotExists.mockResolvedValue({});
++    moduleMocks.createTeamMemberIfNotExists.mockResolvedValue({});
++    moduleMocks.createTagsIfNotExists.mockResolvedValue({});
++    moduleMocks.createCustomFieldsIfNotExists.mockResolvedValue({
++      customFields: {
++        Budget: amountCustomField,
++        Quantity: numberCustomField,
++      },
++      newOrUpdatedFields: [],
++    });
++  });
++
++  it("sanitizes numeric custom field values before asset creation", async () => {
++    const data = buildImportData("$600.00 ");
++
++    await createAssetsFromContentImport({
++      data,
++      userId,
++      organizationId,
++    });
++
++    expect(dbMocks.assetCreate).toHaveBeenCalledTimes(1);
++    const createArgs = dbMocks.assetCreate.mock.calls[0][0];
++    expect(createArgs.data.customFields.create).toEqual([
++      {
++        value: { raw: 600, valueText: "600.00" },
++        customFieldId: amountCustomField.id,
++      },
++    ]);
++  });
++
++  it("throws a descriptive error when numeric custom field values are invalid", async () => {
++    const data = buildImportData("invalid");
++
++    const promise = createAssetsFromContentImport({
++      data,
++      userId,
++      organizationId,
++    });
++
++    await expect(promise).rejects.toThrowError(ShelfError);
++    await expect(promise).rejects.toThrowError(
++      "Custom field 'Budget' has invalid numeric value 'invalid' on asset 'Camera'. Please use plain numbers without currency symbols or letters (e.g., 600.00)."
++    );
++
++    expect(dbMocks.assetCreate).not.toHaveBeenCalled();
++  });
++
++  it("provides guidance when database constraint rejects numeric custom field values", async () => {
++    const constraintError = new Error(
++      'new row for relation "AssetCustomFieldValue" violates check constraint "ensure_value_structure_and_types"'
++    );
++    dbMocks.assetCreate.mockRejectedValueOnce(constraintError);
++
++    const data = buildImportData("600");
++
++    const promise = createAssetsFromContentImport({
++      data,
++      userId,
++      organizationId,
++    });
++
++    await expect(promise).rejects.toThrowError(
++      "We were unable to save numeric custom field values. Please ensure AMOUNT and NUMBER fields use plain numbers without currency symbols or letters (e.g., 600.00)."
++    );
++  });
++});
+diff --git a/test/utils/custom-fields.test.ts b/test/utils/custom-fields.test.ts
+new file mode 100644
+index 0000000000..5884b7b603
+--- /dev/null
++++ b/test/utils/custom-fields.test.ts
+@@ -0,0 +1,63 @@
++import type { CustomField } from "@prisma/client";
++import { describe, expect, it } from "vitest";
++
++import { buildCustomFieldValue } from "~/utils/custom-fields";
++import { ShelfError } from "~/utils/error";
++
++const baseCustomField: Omit<CustomField, "type"> & {
++  type: CustomField["type"];
++} = {
++  id: "cf_1",
++  name: "Budget",
++  helpText: null,
++  required: false,
++  active: true,
++  type: "AMOUNT",
++  options: [],
++  organizationId: "org_1",
++  userId: "user_1",
++  createdAt: new Date("2023-01-01T00:00:00.000Z"),
++  updatedAt: new Date("2023-01-01T00:00:00.000Z"),
++};
++
++describe("buildCustomFieldValue", () => {
++  it("sanitizes currency formatted AMOUNT values", () => {
++    const customField: CustomField = {
++      ...baseCustomField,
++      name: "Budget",
++      type: "AMOUNT",
++    } as CustomField;
++
++    const result = buildCustomFieldValue({ raw: "$600.00 " }, customField);
++
++    expect(result).toEqual({ raw: 600, valueText: "600.00" });
++  });
++
++  it("sanitizes european formatted NUMBER values", () => {
++    const customField: CustomField = {
++      ...baseCustomField,
++      name: "Quantity",
++      type: "NUMBER",
++    } as CustomField;
++
++    const result = buildCustomFieldValue({ raw: "€1.234,56" }, customField);
++
++    expect(result).toEqual({ raw: 1234.56, valueText: "1234.56" });
++  });
++
++  it("throws descriptive error for invalid numeric values", () => {
++    const customField: CustomField = {
++      ...baseCustomField,
++      name: "Budget",
++      type: "AMOUNT",
++    } as CustomField;
++
++    const buildInvalidValue = () =>
++      buildCustomFieldValue({ raw: "invalid" }, customField);
++
++    expect(buildInvalidValue).toThrowError(ShelfError);
++    expect(buildInvalidValue).toThrowError(
++      "Custom field 'Budget' has invalid numeric value 'invalid'. Please use plain numbers without currency symbols or letters (e.g., 600.00)."
++    );
++  });
++});

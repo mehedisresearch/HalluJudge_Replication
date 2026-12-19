@@ -1,0 +1,157 @@
+diff --git a/.pre-commit-config.yaml b/.pre-commit-config.yaml
+index 32a040d53..8d421533a 100644
+--- a/.pre-commit-config.yaml
++++ b/.pre-commit-config.yaml
+@@ -1,41 +1,44 @@
+-# See https://pre-commit.com for more information
+-# See https://pre-commit.com/hooks.html for more hooks
+-exclude: ".git"
+-default_stages:
+-    - pre-commit
+-fail_fast: true
++# See https://pre-commit.com
++exclude: ".git|tests/snapshots/.*/.*"
+ 
+ repos:
+--   repo: https://github.com/pre-commit/pre-commit-hooks
+-    rev: v5.0.0
++  - repo: https://github.com/astral-sh/ruff-pre-commit
++    rev: v0.11.10
++    hooks:
++      - id: ruff
++        args: [ --fix, --exit-non-zero-on-fix ]
++
++  - repo: https://github.com/Lucas-C/pre-commit-hooks
++    rev: v1.5.5
++    hooks:
++      - id: insert-license
++        files: \.py$
++        args:
++          - --license-filepath
++          - etc/license_header.txt
++          - --use-current-year
++
++  - repo: https://github.com/psf/black
++    rev: 25.1.0
+     hooks:
+-    -   id: trailing-whitespace
+-    -   id: end-of-file-fixer
+-    -   id: check-yaml
+-        args: ['--unsafe']
+-    -   id: check-toml
+-    -   id: check-merge-conflict
+-    -   id: check-added-large-files
++      - id: black
+ 
+-- repo: https://github.com/astral-sh/ruff-pre-commit
+-  rev: v0.11.10
+-  hooks:
+-    - id: ruff
+-      args: [ --fix, --exit-non-zero-on-fix ]
++  - repo: https://github.com/pre-commit/pre-commit-hooks
++    rev: v5.0.0
++    hooks:
++      - id: check-added-large-files
++      - id: check-ast
++      - id: check-case-conflict
++      - id: check-merge-conflict
++      - id: check-toml
++      - id: check-yaml
++        args: [ --unsafe ]
++      - id: end-of-file-fixer
++      - id: trailing-whitespace
+ 
+--   repo: https://github.com/pre-commit/mirrors-mypy
+-    rev: 'v1.4.1'
++  - repo: https://github.com/pre-commit/mirrors-mypy
++    rev: v1.4.1
+     hooks:
+-    -   id: mypy
++      - id: mypy
+         args: [--ignore-missing-imports]
+         additional_dependencies: [wandb==0.17.8, types-PyYAML]
+-
+-#- repo: local
+-#  hooks:
+-#    - id: ty-check
+-#      name: ty-check
+-#      language: python
+-#      entry: ty check
+-#      pass_filenames: false
+-#      args: [--python=.venv/]
+-#      additional_dependencies: [ty]
+diff --git a/AUTHORS.md b/AUTHORS.md
+new file mode 100644
+index 000000000..945c2115e
+--- /dev/null
++++ b/AUTHORS.md
+@@ -0,0 +1,4 @@
++# The Levanter Authors
++
++The Levanter Authors currently include:
++- The Board of Trustees of the Leland Stanford Junior University
+diff --git a/CONTRIBUTORS.md b/CONTRIBUTORS.md
+new file mode 100644
+index 000000000..6f5e144fe
+--- /dev/null
++++ b/CONTRIBUTORS.md
+@@ -0,0 +1,38 @@
++# Contributors
++
++The following individuals have authored commits to this project (listed by commit count):
++
++- 633 David Hall <dlwh@stanford.edu>
++- 508 David Hall <dlwh@cs.stanford.edu>
++- 124 Ahmed Ahmed <ahmedah@stanford.edu>
++- 46 Yifan Mai <yifan@cs.stanford.edu>
++- 33 Ivan Zhou <ivan.zhouyq@gmail.com>
++- 30 dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>
++- 29 William Held <Wbh230@nyu.edu>
++- 21 Jason Wang <blahblahj.wsy@gmail.com>
++- 16 Kaiyue Wen <kaiyue@sc.stanford.edu>
++- 11 Gary Miguel <garymm@garymm.org>
++- 11 Kamyar Salahi <kam.salahi@berkeley.edu>
++- 11 Russell Power <russell.power@gmail.com>
++- 8 whenwen <kaiyuewen3@gmail.com>
++- 6 William Arnold <will748@gmail.com>
++- 5 Nikil Ravi <nravi@stanford.edu>
++- 5 Virginia Adams <78445382+vadam5@users.noreply.github.com>
++- 4 Javier de la Rosa <versae@gmail.com>
++- 4 Nikil Ravi <55033516+nikil-ravi@users.noreply.github.com>
++- 3 Suhas Kotha <38450656+kothasuhas@users.noreply.github.com>
++- 2 Abhinav Garg <abhinavg@stanford.edu>
++- 2 Emmanuel Ferdman <emmanuelferdman@gmail.com>
++- 2 Jennifer Zhou <jennifer@jezh.me>
++- 2 Marcel Rød <marcelroed@gmail.com>
++- 2 Mike Lay <mike@mkly.io>
++- 1 Anh Tong <anhth@unist.ac.kr>
++- 1 Calvin Xu <calvinxu806@gmail.com>
++- 1 Joel Niklaus <j.niklaus.95@gmail.com>
++- 1 Neel Gupta <neelgupta04@outlook.com>
++- 1 Oleg <142805497+devactivity-team@users.noreply.github.com>
++- 1 Patrick Kidger <33688385+patrick-kidger@users.noreply.github.com>
++- 1 Rohan Taori <rtaori13@gmail.com>
++- 1 Sunil Pinnamaneni <2009181+raisin@users.noreply.github.com>
++- 1 Will <212922539+cats-marin@users.noreply.github.com>
++- 1 jyc <jyc@eqv.io>
+diff --git a/LICENSE b/LICENSE
+index 310ad3656..1270bbab2 100644
+--- a/LICENSE
++++ b/LICENSE
+@@ -186,7 +186,7 @@
+       same "printed page" as the copyright notice for easier
+       identification within third-party archives.
+ 
+-   Copyright 2022 Stanford University
++   Copyright 2025 The Board of Trustees of the Leland Stanford Junior University
+ 
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+diff --git a/etc/license_header.txt b/etc/license_header.txt
+new file mode 100644
+index 000000000..a15b91f73
+--- /dev/null
++++ b/etc/license_header.txt
+@@ -0,0 +1,2 @@
++Copyright 2025 The Levanter Authors
++SPDX-License-Identifier: Apache-2.0
